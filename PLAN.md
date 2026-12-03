@@ -512,6 +512,28 @@ mic ──► 5 s rolling buffer (RAM only) ──► energy gate ──► VAD 
 - Slash commands: `/teach`, `/quiz`, `/review`, `/walk`, `/brain`, `/video`, `/3d`.
 - Conversations are saved and every lesson is linked to the Brain concepts it produced.
 
+### 11.1 Projects and the Files sidebar
+
+A **project** is one topic the user is learning ("How engines work"), stored as a plain folder so the user can also use it in Finder.
+
+- **Creating one:** the user names it in the sidebar (or from the main chat: "start a project on engines"). Mnemo creates `~/Mnemo/Projects/<name>/` with `notes/`, `models/`, `media/` and `sources/`, a `mnemo-project.json` metadata file and a starter `notes/README.md`. Names are sanitised and an existing project is never overwritten (`<name> 2`, `<name> 3`…).
+- **What goes in it:** lesson notes (Markdown), 3D models (`*.assembly.json` and `.glb`), generated images and videos, Blender files, and anything the user drops in.
+- **Files sidebar (right side, like a claude.ai project):** shows the project's folder tree, folders first. Folders expand and collapse; each file shows a type icon and its size. The list refreshes every 2 seconds (moving to file-system events, see the to-do list).
+- **Opening a file** opens it in the main area as a tab next to the 3D view: 3D models load into the explorer, text and Markdown show as text, images show as images, and video, audio and PDF get a card with "Open in default app" until in-app players exist (§9).
+- **Safety:** only files inside the project folder can be opened from the sidebar (paths are resolved first, so `..` and symlinks cannot escape). Symlinked folders are not followed, and listing stops after 5,000 entries.
+- **The AI uses it too:** when the AI saves notes, builds a model or renders a video, the file appears in the sidebar and the step appears in the Activity panel.
+
+### 11.2 Activity panel
+
+A second sidebar tab that shows every step Mnemo takes, newest first, so the user can see what the AI is doing and why something is slow or failed.
+
+- **Each step shows** a status (running, done, failed), its kind (Thinking, Tool, File, 3D, Brain, Voice), a title and how long it took.
+- **Click a step** to expand it: the detail lines (which context a side chat used, which file was written, which Blender command ran) and, for failures, the error.
+- The tab label shows how many steps are running ("Activity (2)").
+- **Sources of steps:** model calls and streaming replies, tool and MCP calls (Blender, web, video rendering), file writes, model loads, Brain updates, voice events (wake word, transcription).
+- Kept in memory, capped at 500 steps per session. Saving it to the project, and a filter per kind, are on the to-do list.
+- The sidebar has three tabs: **Files**, **Activity** and **Part** (the isolated part chat from §8.3, shown while a part is selected). It can be hidden.
+
 ---
 
 ## 12. Data and privacy
@@ -531,7 +553,7 @@ mic ──► 5 s rolling buffer (RAM only) ──► energy gate ──► VAD 
 | # | Milestone | Outcome |
 |---|---|---|
 | **0** | Spikes (1–2 wks) | Confirm `iced`: streamed markdown plus a `wgpu` 3D viewer inside it (load a glTF, scroll to explode, click to pick a part). Prove whisper-rs + AVSpeech round trip. |
-| **1** | Chat core | Workspace, SQLite store, Keychain, provider trait with Anthropic + OpenAI + Ollama, streaming chat UI, model picker. |
+| **1** | Chat core | Workspace, SQLite store, Keychain, provider trait with Anthropic + OpenAI + Ollama, streaming chat UI, model picker, projects with the Files sidebar and Activity panel (§11.1–11.2). |
 | **2** | Teaching + depth | LessonSpec, depth levels, quizzes, rich text/diagram rendering. |
 | **3** | Brain v1 | Concept graph, extractor, FSRS, mastery states, changelog, Brain view, review queue. |
 | **4** | Memory palace | Palace model, loci + mnemonic images, palace view, walk/recall mode, Brain↔palace linking. |
@@ -615,3 +637,4 @@ Rough scale: an MVP that covers milestones 1–4 is the point where the product'
 | 2026-12-03 | Added voice activation: wake word "Mnemo" (me-ne-mo), always-on mode, 5 s RAM-only buffer, voice identification (§10.1). |
 | 2026-12-03 | Added stop commands, Standby default, two-question flow for "stop listening", "Be quiet."/"Quiet." (§10.1). |
 | 2026-12-03 | Fast-stop path with under-90 ms target for "Quiet" (§10.2). |
+| 2026-12-03 | Added projects with a Files sidebar and an Activity panel (§11.1, §11.2). |

@@ -1,5 +1,8 @@
 //! Orchestrator crate: sessions, lesson engine, event bus. (Stub for Milestone 0.)
 
+pub mod activity;
+pub mod project;
+
 use serde::{Deserialize, Serialize};
 
 /// How deep the user wants to go on a concept (see PLAN.md §5.1).

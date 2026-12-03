@@ -1,0 +1,92 @@
+# Mnemo — to-do
+
+Working list of everything still to build or check. Sections follow the milestones in
+[PLAN.md §13](PLAN.md#13-milestones). `[x]` = done, `[ ]` = open, `[?]` = done but not verified.
+
+## Now (open items from the current work)
+
+- [ ] Push the repository: needs a GitHub repo to push to (none exists yet).
+- [x] Scroll-to-explode verified in the app (the earlier failed check scrolled the wrong direction).
+- [x] Typing in the part chat verified (the earlier failed check never gave the window keyboard focus).
+- [ ] Scroll step is coarse (12% per mouse-wheel notch); tune for a Mac trackpad's pixel deltas.
+- [ ] Run the app on macOS / Metal for the first time (everything so far ran on Linux with software Vulkan).
+- [ ] Selection dimming of other parts is weak in exploded views; tune.
+- [ ] Exploded view still leaves empty space around the model; fit the camera to the projected bounds instead of the bounding sphere.
+- [ ] Files sidebar: replace the 2-second rescan with file-system events (`notify` crate).
+- [ ] Files sidebar: open-project picker (list `~/Mnemo/Projects`, recent projects), rename, delete to Trash, reveal in Finder, drag files in.
+- [ ] Files sidebar: right-click menu (open, rename, reveal, copy path); keyboard navigation.
+- [ ] Opened files: Markdown rendering (not plain text), syntax highlighting, editing and saving notes.
+- [ ] Opened files: in-app video/audio player and PDF viewer (currently "Open in default app").
+- [ ] Activity panel: persist per project, filter by kind, copy details, "running" spinner animation, link a step to the file it wrote.
+- [ ] Save the current model as GLB into the project (export, not just the assembly JSON).
+- [ ] Remember explorer camera/explode state per model file.
+
+## Milestone 0 — spikes
+
+- [x] Workspace scaffold (core, llm, brain, 3d, app).
+- [x] 3D explorer: assembly spec, shape builders, staged explode, picking, orbit camera, glTF import.
+- [x] Detailed ~60-part inline-4 engine template.
+- [x] Renderer: PBR materials, shadows, floor, 4× MSAA, tone mapping, selection outlines, auto-fit camera.
+- [x] Headless snapshot render check.
+- [x] Projects, Files sidebar, Activity panel (first version).
+- [ ] Streamed Markdown rendering inside iced (the other half of the UI spike).
+- [ ] whisper-rs + AVSpeechSynthesizer round trip.
+
+## Milestone 1 — chat core
+
+- [ ] SQLite store (conversations, projects index, settings).
+- [ ] Keychain storage for API keys.
+- [ ] Provider trait; Anthropic, OpenAI, Ollama, LM Studio / llama.cpp backends.
+- [ ] Streaming chat UI with model picker and depth slider.
+- [ ] Main chat panel in the app layout (left of the explorer), separate from part chats.
+- [ ] Real AI answers in the part side chat (fast model, part + neighbours as context).
+- [ ] Activity entries for every model call and tool call (tokens, latency, provider).
+- [ ] Provider settings tab; "which provider sees what" view.
+
+## Milestone 2 — teaching and depth
+
+- [ ] LessonSpec, the five depth levels, quizzes.
+- [ ] Rich lesson cards, diagrams, images in chat.
+- [ ] Lesson notes saved to the project's `notes/`.
+
+## Milestone 3 — Brain
+
+- [ ] Concept graph, extractor, FSRS scheduling, mastery states.
+- [ ] Automatic learned/forgotten updates and the changelog.
+- [ ] Brain view and review queue.
+
+## Milestone 4 — memory palace
+
+- [ ] Palace model, loci and mnemonic images, palace view, walk/recall mode.
+- [ ] Brain ↔ palace linking; 3D parts as loci.
+
+## Milestone 5 / 5b — voice
+
+- [ ] Conversation mode with barge-in and synced visuals.
+- [ ] Rolling 5 s RAM-only buffer, VAD, voiceprint enrollment and speaker check.
+- [ ] Wake word "Mnemo" (me-ne-mo); stop phrases; Standby default; the two-question "stop listening" flow.
+- [ ] Fast-stop for "Be quiet." / "Quiet." under 90 ms, with latency tests.
+- [ ] Menu bar agent and privacy view.
+
+## Milestone 6 — video
+
+- [ ] Script/storyboard, local explainer renderer, TTS narration, MP4 export, player; saved to `media/`.
+
+## Milestone 7 / 7b / 7c — 3D
+
+- [ ] AI-generated assembly specs (LLM writes the spec; validator feeds errors back).
+- [ ] Template library beyond the engine (cell, atom/molecule, circuit).
+- [ ] Animation (running engine), AI scene commands from the main chat, glTF export.
+- [ ] Blender bridge: bundled add-on, detection, first-run modal linking to blender.org, socket client, screenshot feedback loop, GLB export into `models/`.
+- [ ] Hand control: camera capture, Vision hand tracking, gestures, live on-screen feedback, calibration.
+
+## Milestone 8 — ship
+
+- [ ] Onboarding, accessibility, notarization, Sparkle auto-update, opt-in crash reports, beta.
+
+## Open questions for the user (PLAN.md §16)
+
+- [ ] Pricing model.
+- [ ] First 3D template set.
+- [ ] Whether part side chats feed the Brain.
+- [ ] Whether always-on voice works during calls.
