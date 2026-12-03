@@ -18,7 +18,7 @@ use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
-use crate::{App, Message};
+use crate::{App, Message, PlayerPlace, Playing};
 use mnemo_app::animations::{self, Animation, Segment};
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
@@ -1013,6 +1013,13 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
         .size(12)
         .color(MUTED),
     );
+    if let Some(p) = app
+        .player
+        .as_ref()
+        .filter(|p| p.place == PlayerPlace::Chat(msg))
+    {
+        col = col.push(player_view(p));
+    }
     for (s, (scene, state)) in board.scenes.iter().zip(&states).enumerate() {
         let line = if scene.narration.trim().is_empty() {
             &scene.visual
@@ -1046,7 +1053,11 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
                 )
                 .padding([3, 10])
                 .style(ui::chip)
-                .on_press(Message::VideoPlay(path.clone())),
+                .on_press(Message::PlayerOpen(
+                    PlayerPlace::Chat(msg),
+                    path.clone(),
+                    format!("Scene {}", s + 1),
+                )),
             );
         }
         col = col.push(container(scene_row).padding([4, 6]));
@@ -1105,6 +1116,79 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
         .into()
 }
 
+/// The in-app video player: the picture, then play/pause, the time, a slider to seek,
+/// open in the system's player, and close.
+pub fn player_view(p: &Playing) -> Element<'_, Message> {
+    use mnemo_app::video_player::clock_text;
+    let player = &p.player;
+    let picture: Element<'_, Message> = match &p.image {
+        Some(handle) => iced::widget::image(handle.clone())
+            .width(Length::Fill)
+            .content_fit(iced::ContentFit::Contain)
+            .into(),
+        None => container(text("Loading…").size(12).color(FAINT))
+            .center_x(Length::Fill)
+            .center_y(Length::Fixed(160.0))
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                ..container::Style::default()
+            })
+            .into(),
+    };
+    let duration = player.duration().unwrap_or(0.0).max(0.1) as f32;
+    let at = p.drag.unwrap_or(player.position() as f32).min(duration);
+    let label = if player.ended() {
+        "Replay"
+    } else if player.is_playing() {
+        "Pause"
+    } else {
+        "Play"
+    };
+    let controls = row![
+        button(text(label).size(12))
+            .padding([3, 10])
+            .style(ui::chip)
+            .on_press(Message::PlayerToggle),
+        text(format!(
+            "{} / {}",
+            clock_text(f64::from(at)),
+            player.duration().map_or("–:––".into(), clock_text)
+        ))
+        .size(12)
+        .color(MUTED),
+        iced::widget::slider(0.0..=duration, at, Message::PlayerDrag)
+            .on_release(Message::PlayerSeek)
+            .step(0.05_f32)
+            .width(Length::Fill),
+        tooltip(
+            button(icon(&ui::EXTERNAL, 14.0, MUTED))
+                .padding(4)
+                .style(ui::icon_button)
+                .on_press(Message::OpenExternally(player.path().to_path_buf())),
+            container(text("Open in your video player").size(12)).padding([4, 8]),
+            tooltip::Position::Top,
+        )
+        .style(ui::tooltip_box),
+        button(icon(&ui::CLOSE, 14.0, MUTED))
+            .padding(4)
+            .style(ui::icon_button)
+            .on_press(Message::PlayerClose),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    column![
+        text(&p.label).size(12).color(MUTED),
+        container(picture).style(|_: &Theme| container::Style {
+            background: Some(Background::Color(Color::BLACK)),
+            border: iced::border::rounded(6),
+            ..container::Style::default()
+        }),
+        controls,
+    ]
+    .spacing(6)
+    .into()
+}
+
 /// The bottom of a finished video's card: play the scenes joined into one video, or see
 /// that they are being joined, or why they couldn't be.
 fn whole_video_row<'a>(
@@ -1134,7 +1218,11 @@ fn whole_video_row<'a>(
             )
             .padding([5, 12])
             .style(ui::round(ui::ACCENT, true))
-            .on_press(Message::VideoPlay(path)),
+            .on_press(Message::PlayerOpen(
+                PlayerPlace::Chat(msg),
+                path,
+                format!("{} · whole video", board.title),
+            )),
         ],
         Some(JoinState::Joining) => row![note(
             format!("Joining the {} scenes into one video…", board.scenes.len()),

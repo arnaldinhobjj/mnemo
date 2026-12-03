@@ -23,7 +23,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Explainer videos: when Claude teaches a school subject (Maths, the sciences, History, Geography, PE, Art, Music, Computing/CS/IT, RE, MFL, DT, Drama, Philosophy, Sociology, Psychology, Economics, Business, Politics, Food Tech, Media, Citizenship, Environmental Science, Statistics, Accounting, Photography, Health and Social Care, PSHE; never English Language or Literature) at Overview depth or deeper, its reply ends with a ```` ```video ```` storyboard (up to 3 scenes, each a visual and a narration). The chat shows a video card; each scene is made as an 8 s clip by the learner's chosen video AI (default Gemini Veo 3.1 Fast; also Veo 3.1, Veo 3.1 Lite, Sora 2, Sora 2 Pro) in one flat-vector explainer style described in words (no studio named), with a negative prompt against text, logos and photorealism. Background jobs poll every 10 s and save to `~/Mnemo/Videos/<chat>/<storyboard id>-scene<n>.mp4`; **Play** opens a clip in the default player; progress and failures in Activity (Tool). Per-provider keys (Keychain on macOS), **Video AI** settings in the card (provider, key, "make videos automatically"), `Settings/video.json`. Tested only against `scripts/mock_claude.py`, not the real APIs.
 - [x] Videos: once every scene is made, they are joined in order into one MP4 (`<storyboard id>.mp4` beside the clips) with ffmpeg's concat demuxer in the background: streams copied (instant, lossless; provider clips share codecs), re-encoded to H.264/AAC if copying fails, written via a temporary file. The card then shows **Play video** for the whole video, or "Joining…", or the error with **Try again**, and **Join into one video** for older videos. ffmpeg is looked for on `PATH` and in the Homebrew/MacPorts folders (`MNEMO_FFMPEG` overrides); without it the card says how to install it and the scenes still play one by one. Logged as a "Join video" step in Activity.
 - [ ] Videos: bundle ffmpeg (or join with AVFoundation on macOS) so joining needs no install.
-- [ ] Videos: play in the app; a cost estimate per provider before the first paid clip; cancel a running video; retry with backoff on 429/5xx; check the real Veo and Sora APIs with real keys (only the mock has been used).
+- [x] Videos play in the app (`mnemo_app::video_player`): the video card's **Play video** and each scene's **Play** open a player inside the card (picture, Play/Pause/Replay, time, a slider to seek, open in the system player, close), and a video file opened from the Files sidebar gets **Play** in its tab. ffmpeg decodes: one process pipes 640×360 RGBA frames at 24 fps, another pipes f32 PCM at the output device's rate to a cpal stream; a wall clock (started by the first frame) keeps them together, late frames are skipped, seeking reopens at the new time. One video plays at a time; it stops when its chat or tab closes. Without ffmpeg, Play opens the system player. Sound needs an output device with f32 samples; it was not heard in the headless container (no device), only its decoding was tested.
+- [ ] Video player: keyboard (space, arrows), full-window view, frames at the video's own size and rate, sound on devices that only take i16/u16 samples, an Activity "Play" step only on failure today.
+- [ ] Videos: a cost estimate per provider before the first paid clip; cancel a running video; retry with backoff on 429/5xx; check the real Veo and Sora APIs with real keys (only the mock has been used).
 - [ ] Videos: keep a consistent character and palette across scenes (Veo reference images / Sora remix), and let the learner turn the narration off.
 - [ ] Palace reviews: "I half remembered it" as a third grade.
 - [ ] Palace walk: feed misses to the Brain once it exists; optionally let Claude grade a typed answer.
@@ -50,7 +52,8 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Theme: the "Reset view" button and explode slider are filled orange; make them quieter like claude.ai's secondary buttons.
 - [ ] 3D viewer: the light floor's contact shadow is faint under the model in the rear view; strengthen it a little.
 - [ ] Code view: Rust names (modules, types) are not coloured by the current grammar; try a richer syntax set.
-- [ ] Opened files: in-app video/audio player and PDF viewer (currently "Open in default app").
+- [x] Opened files: video files play in their tab (the in-app player).
+- [ ] Opened files: in-app audio player and PDF viewer (currently "Open in default app").
 - [ ] Activity panel: persist steps and Outputs per project (Outputs only lists this session's files now), filter by clicking a legend kind, copy details, "running" spinner animation, link a step to the file it wrote.
 - [ ] Save the current model as GLB into the project (export, not just the assembly JSON).
 - [ ] Remember explorer camera/explode state per model file.
@@ -183,7 +186,7 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Encode with bundled `ffmpeg` or AVFoundation; MP4 export saved to `media/`.
 - [x] Generative-video adapters with the user's own keys: Gemini Veo 3.1 (Fast, standard, Lite) and OpenAI Sora 2 (and Pro) in `mnemo_llm::video`; background jobs with progress in Activity (see "Now").
 - [ ] Cost estimate before any paid call.
-- [ ] In-app video player.
+- [x] In-app video player (see "Now").
 
 ## Milestone 7 / 7b / 7c — 3D
 

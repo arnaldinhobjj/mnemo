@@ -14,7 +14,7 @@ and run in the middle, project files and an activity log on the right. Product d
 | Crate | Contents |
 |---|---|
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine; the memory palace's houses and objects in `templates/palace.rs`), reusable parts library (`library.rs`). |
-| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
+| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
 | `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`), the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser) and explainer video plans (`video.rs`: the subjects that get videos, the ```` ```video ```` storyboard parser, the art style and negative prompt, `video.json` settings, clip paths). |
 | `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video APIs (`video.rs`: Gemini Veo and OpenAI Sora start, poll, download) and the per-provider API key store (`keys.rs`, `Service`). |
 | `crates/mnemo-brain` | Stub for now. |
@@ -92,6 +92,9 @@ Functions in code meant to be reused:
   reports `News` over a channel; `video_jobs::{join, spawn_join, ffmpeg}` join clips into
   one MP4 with ffmpeg (stream copy, re-encode fallback) and find ffmpeg;
   `mnemo_core::video::video_path` is where the joined video goes.
+  `mnemo_app::video_player::Player::{open, tick, frame, play, pause, position, duration}`
+  plays an MP4 (RGBA frames of `FRAME_W` × `FRAME_H`, sound on the default device); the app
+  wraps it in `Playing` and shows it with `chat::player_view`.
 - `mnemo_app::notify::{send, command}`: show a system notification through `osascript`
   (macOS) or `notify-send` (Linux) without waiting; `command_for(os, …)` builds each
   system's command for tests.

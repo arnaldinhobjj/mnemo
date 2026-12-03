@@ -420,9 +420,10 @@ default; Veo 3.1, Veo 3.1 Lite, Sora 2 and Sora 2 Pro selectable), in one fixed 
 narration is spoken in the clip (both models make audio). Jobs run in the background and
 save MP4s under `~/Mnemo/Videos`; the chat card shows each scene's state and plays finished
 clips in the default player. Once every scene is there they are joined, in order, into one
-MP4 with ffmpeg (streams copied; re-encoded only if needed), which **Play video** opens. Videos start on their own when a key is set (the learner can
+MP4 with ffmpeg (streams copied; re-encoded only if needed), which **Play video** plays inside the card (ffmpeg decodes frames and sound; cpal plays the
+sound); scenes and video files in a project play the same way. Videos start on their own when a key is set (the learner can
 turn that off in the card's **Video AI** settings, after which **Make video** starts them).
-Next: a bundled ffmpeg (or AVFoundation) so joining needs no install, an in-app player, a cost estimate before paying, and the local Tier 1
+Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, a cost estimate before paying, and the local Tier 1
 renderer for learners without a video key.
 
 ---
@@ -599,7 +600,7 @@ A **project** is one topic the user is learning ("How engines work"), stored as 
 - **What goes in it:** lesson notes (Markdown), 3D models (`*.assembly.json` and `.glb`), generated images and videos, Blender files, and anything the user drops in.
 - **Look:** the app uses a light theme like claude.ai's: warm off-white chrome, white panels, near-black text, light grey borders and an orange accent. The 3D viewer sits in a matching light studio with a soft floor shadow. A dark theme that follows the macOS setting is on the to-do list.
 - **Files sidebar (right side, styled like claude.ai's file browser):** a "Filter files…" box and a collapse-all button on top, then a tree whose top-level folders are all projects in `~/Mnemo/Projects`. The open project expands to its files (folders first); clicking another project opens it. Rows use chevrons for folders, coloured file-type icons (3D, notes, code, data, image, video, audio, PDF), indent guide lines and a rounded highlight on the file that is showing. Filtering keeps the matching files and the folders that hold them. "+ New project" at the bottom opens the name field. The list refreshes every 2 seconds (moving to file-system events, see the to-do list).
-- **Opening a file** opens it in its own tab above the main area, next to the 3D tab; tabs can be closed and an open file is never opened twice. Under the tabs, a path bar shows "Project / folder / file". 3D models load into the explorer; text, Markdown and code show with line numbers and syntax highlighting (first 3,000 lines); images show as images; video, audio and PDF get a card with "Open in default app" until in-app players exist (§9). Switching project closes the file tabs.
+- **Opening a file** opens it in its own tab above the main area, next to the 3D tab; tabs can be closed and an open file is never opened twice. Under the tabs, a path bar shows "Project / folder / file". 3D models load into the explorer; text, Markdown and code show with line numbers and syntax highlighting (first 3,000 lines); images show as images; videos play in the tab with the in-app player; audio and PDF get a card with "Open in default app" until in-app players exist (§9). Switching project closes the file tabs.
 - **Safety:** only files inside the project folder can be opened from the sidebar (paths are resolved first, so `..` and symlinks cannot escape). Symlinked folders are not followed, and listing stops after 5,000 entries.
 - **The AI uses it too:** when the AI saves notes, builds a model or renders a video, the file appears in the sidebar and the step appears in the Activity panel.
 

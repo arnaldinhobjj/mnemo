@@ -121,6 +121,16 @@ video** (shown when the clips exist but the joined file doesn't): the card shows
 install ffmpeg, with **Try again**. Reopen the chat after a restart: finished clips
 show Ready from disk.
 
+In-app player: with a made video, press **Play video** (or a scene's **Play**) with no
+wait (`mnemo_click x y 0`) and take `mnemo_frames prefix 6 0.6 <card crop>`: the first frame
+says "Loading…", then the picture and the time move. The mock clips are ffmpeg test
+patterns, so frames differ visibly. After the end the button reads **Replay**; click the
+slider's middle to seek (about 0:03 of 0:06), **Pause** must hold the time. `pgrep -c
+ffmpeg` is 1 while playing headless (the sound process needs an audio device, which the
+container lacks) and 0 after closing the player or its tab. For a video file in Files, write
+`mnemo-project.json` (`{"name":…,"created":0}`) in a folder under the projects dir, put an
+MP4 in it and start with `--project <folder>`.
+
 Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a
 log (`printf '%s|' "$@" >> log`), `export PATH=…` before `mnemo_start`, seed due objects
 and delete `Palace/reminders.json`. Then start `xeyes` and `xdotool windowfocus --sync` it

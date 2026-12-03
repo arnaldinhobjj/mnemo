@@ -6,4 +6,5 @@ pub mod notify;
 pub mod renderer;
 pub mod stroke;
 pub mod video_jobs;
+pub mod video_player;
 pub mod viewer;

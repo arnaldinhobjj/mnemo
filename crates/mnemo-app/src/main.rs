@@ -34,6 +34,7 @@ use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::notify;
 use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
+use mnemo_app::video_player::{self, Player};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation, Speaker};
@@ -168,6 +169,14 @@ pub enum Message {
     /// Make (or retry) the explainer video in this message.
     VideoMake(usize),
     VideoPlay(PathBuf),
+    /// Play a video file in the app, in the given place, under the given label.
+    PlayerOpen(PlayerPlace, PathBuf, String),
+    PlayerToggle,
+    /// Dragging the time slider (seconds), then letting go.
+    PlayerDrag(f32),
+    PlayerSeek,
+    PlayerClose,
+    PlayerFrame(iced::time::Instant),
     /// Join the finished scenes of the video in this message into one file (again).
     VideoJoin(usize),
     /// Open or close the video AI settings in this message's video card.
@@ -241,6 +250,40 @@ pub struct Chunk {
 }
 
 /// A file open in its own tab of the main area (the 3D explorer is the first tab).
+/// Where the video player is showing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlayerPlace {
+    /// In the video card of this chat message.
+    Chat(usize),
+    /// In this video file's tab.
+    File(PathBuf),
+}
+
+/// The video playing in the app (one at a time).
+pub struct Playing {
+    pub place: PlayerPlace,
+    pub label: String,
+    pub player: Player,
+    /// The frame on screen, and which of the player's frames it is.
+    pub image: Option<image::Handle>,
+    shown: u64,
+    /// Where the time slider is while being dragged.
+    pub drag: Option<f32>,
+}
+
+impl Playing {
+    /// Takes the frames that are due and makes the newest one an image.
+    fn tick(&mut self) {
+        self.player.tick();
+        if self.player.generation != self.shown {
+            self.shown = self.player.generation;
+            self.image = self.player.frame().map(|f| {
+                image::Handle::from_rgba(video_player::FRAME_W, video_player::FRAME_H, f.to_vec())
+            });
+        }
+    }
+}
+
 pub enum OpenedFile {
     Text {
         path: PathBuf,
@@ -384,6 +427,8 @@ pub struct App {
     /// Joining each storyboard's scenes into one video, and its Activity entry.
     video_joins: HashMap<String, JoinState>,
     video_join_activity: HashMap<String, u64>,
+    /// The video playing in the app, if any.
+    player: Option<Playing>,
     /// The message whose video card shows the video AI settings.
     video_connect: Option<usize>,
     video_key_draft: String,
@@ -613,6 +658,7 @@ impl App {
             video_files: HashMap::new(),
             video_joins: HashMap::new(),
             video_join_activity: HashMap::new(),
+            player: None,
             video_connect: None,
             video_key_draft: String::new(),
             video_key_error: None,
@@ -710,7 +756,18 @@ impl App {
         } else {
             Subscription::none()
         };
-        Subscription::batch([tick, stream, engine, anims, palace, due, focus, videos])
+        let player = if self
+            .player
+            .as_ref()
+            .is_some_and(|p| p.player.is_playing() || p.player.loading())
+        {
+            iced::window::frames().map(Message::PlayerFrame)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([
+            tick, stream, engine, anims, palace, due, focus, videos, player,
+        ])
     }
 
     /// Review reminders are switched on (the palace's bell).
@@ -1009,9 +1066,24 @@ impl App {
         self.active = Some(self.opened.len() - 1);
     }
 
+    /// Stops a video playing in the chat (message numbers change with the chat).
+    fn close_chat_player(&mut self) {
+        if matches!(
+            self.player.as_ref().map(|p| &p.place),
+            Some(PlayerPlace::Chat(_))
+        ) {
+            self.player = None;
+        }
+    }
+
     fn close_tab(&mut self, i: usize) {
         if i >= self.opened.len() {
             return;
+        }
+        if self.player.as_ref().map(|p| &p.place)
+            == Some(&PlayerPlace::File(self.opened[i].path().to_path_buf()))
+        {
+            self.player = None;
         }
         self.opened.remove(i);
         self.active = match self.active {
@@ -1428,6 +1500,7 @@ impl App {
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
                 self.video_connect = None;
+                self.close_chat_player();
                 self.composer = text_editor::Content::new();
             }
             Message::SetDepth(d) => self.depth = d,
@@ -1470,6 +1543,50 @@ impl App {
             }
             Message::VideoMake(i) => self.make_video(i),
             Message::VideoPlay(path) => video_jobs::open(&path),
+            Message::PlayerOpen(place, path, label) => {
+                self.open_player(place, &path, label, 0.0, true)
+            }
+            Message::PlayerToggle => {
+                if let Some(p) = &mut self.player {
+                    if p.player.ended() {
+                        // Play again from the start.
+                        let (place, path, label) = (
+                            p.place.clone(),
+                            p.player.path().to_path_buf(),
+                            p.label.clone(),
+                        );
+                        self.open_player(place, &path, label, 0.0, true);
+                    } else if p.player.is_playing() {
+                        p.player.pause();
+                    } else {
+                        p.player.play();
+                    }
+                }
+            }
+            Message::PlayerDrag(t) => {
+                if let Some(p) = &mut self.player {
+                    p.drag = Some(t);
+                }
+            }
+            Message::PlayerSeek => {
+                if let Some(p) = &self.player {
+                    if let Some(t) = p.drag {
+                        let playing = p.player.is_playing() || p.player.ended();
+                        let (place, path, label) = (
+                            p.place.clone(),
+                            p.player.path().to_path_buf(),
+                            p.label.clone(),
+                        );
+                        self.open_player(place, &path, label, f64::from(t), playing);
+                    }
+                }
+            }
+            Message::PlayerClose => self.player = None,
+            Message::PlayerFrame(_) => {
+                if let Some(p) = &mut self.player {
+                    p.tick();
+                }
+            }
             Message::VideoJoin(i) => {
                 if let Some(board) = self.board_in(i) {
                     let (clips, out) = self.video_files_for(&board);
@@ -1789,6 +1906,38 @@ impl App {
         if !stopped && self.video_settings.automatic && self.video_key.is_some() {
             if let Some(i) = self.conversation.messages.len().checked_sub(1) {
                 self.make_video(i);
+            }
+        }
+    }
+
+    /// Plays `path` in the app at `place`, from `at` seconds. Without ffmpeg, opens it in
+    /// the system's player instead.
+    fn open_player(&mut self, place: PlayerPlace, path: &Path, label: String, at: f64, play: bool) {
+        // Stop the old one first, so two never sound at once.
+        self.player = None;
+        let Some(ff) = video_jobs::ffmpeg() else {
+            video_jobs::open(path);
+            return;
+        };
+        match Player::open(&ff, path, at, play) {
+            Ok(player) => {
+                let mut p = Playing {
+                    place,
+                    label,
+                    player,
+                    image: None,
+                    shown: 0,
+                    drag: None,
+                };
+                p.tick();
+                self.player = Some(p);
+            }
+            Err(e) => {
+                let id = self
+                    .activity
+                    .start(ActivityKind::File, format!("Play {}", file_name(path)));
+                self.activity.fail(id, e);
+                video_jobs::open(path);
             }
         }
     }
@@ -2137,6 +2286,7 @@ impl App {
                 self.chat_created = saved.created;
                 self.anim_clocks.clear();
                 self.video_connect = None;
+                self.close_chat_player();
             }
             Err(e) => {
                 let a = self.activity.start(ActivityKind::File, "Open chat");
@@ -2219,6 +2369,7 @@ impl App {
                     self.chat_blocks.clear();
                     self.anim_clocks.clear();
                     self.video_connect = None;
+                    self.close_chat_player();
                 }
             }
             Err(e) => {
@@ -2487,6 +2638,16 @@ impl App {
                     .center(Length::Fill)
                     .into()
             }
+            OpenedFile::Other { path, .. }
+                if self.player.as_ref().map(|p| &p.place)
+                    == Some(&PlayerPlace::File(path.clone())) =>
+            {
+                let p = self.player.as_ref().expect("checked above");
+                container(container(chat::player_view(p)).max_width(960))
+                    .padding(16)
+                    .center_x(Length::Fill)
+                    .into()
+            }
             OpenedFile::Other { path, kind, size } => {
                 let what = match kind {
                     FileKind::Video => "Video",
@@ -2502,12 +2663,37 @@ impl App {
                         text(format!("{what} · {}", format_size(*size)))
                             .size(14)
                             .color(MUTED),
-                        text("Mnemo can't preview this kind of file yet.")
-                            .size(14)
-                            .color(MUTED),
-                        button(text("Open in default app").size(14))
-                            .padding([7, 14])
-                            .on_press(Message::OpenExternally(path.clone())),
+                        if *kind == FileKind::Video {
+                            Element::from(
+                                row![
+                                    button(text("Play").size(14).color(Color::WHITE))
+                                        .padding([7, 16])
+                                        .style(ui::round(ui::ACCENT, true))
+                                        .on_press(Message::PlayerOpen(
+                                            PlayerPlace::File(path.clone()),
+                                            path.clone(),
+                                            file_name(path).to_string(),
+                                        )),
+                                    button(text("Open in default app").size(14))
+                                        .padding([7, 14])
+                                        .style(ui::chip)
+                                        .on_press(Message::OpenExternally(path.clone())),
+                                ]
+                                .spacing(8),
+                            )
+                        } else {
+                            column![
+                                text("Mnemo can't preview this kind of file yet.")
+                                    .size(14)
+                                    .color(MUTED),
+                                button(text("Open in default app").size(14))
+                                    .padding([7, 14])
+                                    .on_press(Message::OpenExternally(path.clone())),
+                            ]
+                            .spacing(10)
+                            .align_x(Alignment::Center)
+                            .into()
+                        },
                     ]
                     .spacing(10)
                     .align_x(Alignment::Center),
