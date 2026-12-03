@@ -7,6 +7,10 @@ Working list of everything still to build or check. Sections follow the mileston
 
 - [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
 - [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.
+- [x] Main chat screen like claude.ai's: left column with title, new chat, suggestions, streamed Markdown replies, composer (Enter sends, Shift+Enter new line), depth and model pickers, stop; each reply logged in Activity. Replies are placeholders until a provider is connected.
+- [ ] Chat: connect a real provider (Anthropic first; key via Keychain) so replies are real answers.
+- [ ] Chat: save conversations per project and list past chats; copy / retry buttons on replies; code blocks with syntax highlighting and a copy button.
+- [ ] Chat: drag the divider to resize the chat column; collapse it automatically on narrow windows.
 - [x] 3D model quality guide saved as the `3d-model-quality` skill; `CLAUDE.md` points to the skills folder.
 - [x] Scroll-to-explode verified in the app (the earlier failed check scrolled the wrong direction).
 - [x] Typing in the part chat verified (the earlier failed check never gave the window keyboard focus).
@@ -42,7 +46,7 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Headless snapshot render check.
 - [x] Projects, Files sidebar, Activity panel (first version).
 - [x] Files sidebar and Activity panel restyled after claude.ai (filter, project roots, icons, guides, file tabs, path bar, syntax highlighting; Activity sections, kind bar, groups, Outputs).
-- [ ] Streamed Markdown rendering inside iced (the other half of the UI spike).
+- [x] Streamed Markdown rendering inside iced (the other half of the UI spike).
 - [ ] whisper-rs + AVSpeechSynthesizer round trip.
 
 ## Milestone 1 — chat core
@@ -50,8 +54,8 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] SQLite store (conversations, projects index, settings).
 - [ ] Keychain storage for API keys.
 - [ ] Provider trait; Anthropic, OpenAI, Ollama, LM Studio / llama.cpp backends.
-- [ ] Streaming chat UI with model picker and depth slider.
-- [ ] Main chat panel in the app layout (left of the explorer), separate from part chats.
+- [x] Streaming chat UI with model picker and depth picker (placeholder replies for now).
+- [x] Main chat panel in the app layout (left of the explorer), separate from part chats.
 - [ ] Real AI answers in the part side chat (fast model, part + neighbours as context).
 - [ ] Activity entries for every model call and tool call (tokens, latency, provider).
 - [ ] Provider settings tab; "which provider sees what" view.

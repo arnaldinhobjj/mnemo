@@ -7,7 +7,7 @@ Native macOS AI tutor in Rust. Full design: [PLAN.md](PLAN.md).
 | Crate | State |
 |---|---|
 | `mnemo-3d` | Assembly spec + validation, shape builders (lathe, extrude, tubes, gears…), staged explode, ray picking, orbit camera, glTF/GLB import, detailed ~60-part engine template. 29 unit tests. |
-| `mnemo-app` | `iced` window in a light theme like claude.ai's, with a `wgpu` viewer (PBR, shadows, MSAA, outlines): drag = orbit, scroll = explode, Cmd/Ctrl+scroll = zoom, click a part for its own side chat (no AI attached yet). Right sidebar with **Files** (all projects as a filterable tree; click a file to open it in a tab, with syntax highlighting for text) and **Activity** (project, a breakdown of steps by kind, expandable step lists and the files Mnemo wrote). |
+| `mnemo-app` | `iced` window in a light theme like claude.ai's. On the left, the **chat** (streamed Markdown replies, depth and model pickers, stop, new chat; replies are placeholders until an AI provider is connected). In the middle, a `wgpu` viewer (PBR, shadows, MSAA, outlines): drag = orbit, scroll = explode, Cmd/Ctrl+scroll = zoom, click a part for its own side chat (no AI attached yet). Right sidebar with **Files** (all projects as a filterable tree; click a file to open it in a tab, with syntax highlighting for text) and **Activity** (project, a breakdown of steps by kind, expandable step lists and the files Mnemo wrote). |
 | `mnemo-core` | Projects (folder per topic, file tree, path containment) and the activity log. 8 unit tests. |
 | `mnemo-llm`, `mnemo-brain` | Stubs with the first real types only. |
 
@@ -29,5 +29,5 @@ cargo run -p mnemo-app --example snapshot -- out/
 
 ## Not built yet
 
-See [TODO.md](TODO.md). In short: LLM providers and the main chat, the Brain, memory palace, voice, video, Blender bridge, hand tracking.
+See [TODO.md](TODO.md). In short: LLM providers (the chat screen is built, it needs a real model behind it), the Brain, memory palace, voice, video, Blender bridge, hand tracking.
 Not yet run on macOS/Metal; everything so far was verified on Linux with software Vulkan.

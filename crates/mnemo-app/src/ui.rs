@@ -128,6 +128,15 @@ icon_svg!(
     AUDIO,
     r#"<path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>"#
 );
+icon_svg!(ARROW_UP, r#"<path d="M12 19V5.5M6 11.5l6-6 6 6"/>"#);
+icon_svg!(
+    STOP,
+    r#"<rect x="7" y="7" width="10" height="10" rx="2" fill="black"/>"#
+);
+icon_svg!(
+    CHAT,
+    r#"<path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-4.5 3.5v-3.5a1 1 0 0 1-1-1z"/>"#
+);
 icon_svg!(CLOSE, r#"<path d="M7 7l10 10M17 7L7 17"/>"#);
 icon_svg!(PLUS, r#"<path d="M12 5.5v13M5.5 12h13"/>"#);
 icon_svg!(
@@ -300,4 +309,94 @@ pub fn line<'a, M: 'a>(width: Length, height: Length, colour: Color) -> Element<
             ..container::Style::default()
         })
         .into()
+}
+
+/// claude.ai's beige bubble behind the user's own messages.
+pub const USER_BUBBLE: Color = rgb(0xf0, 0xee, 0xe6);
+
+/// An outlined chip, used for suggested questions.
+pub fn chip(_: &Theme, status: button::Status) -> button::Style {
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        background: Some(Background::Color(if hovered { HOVER } else { EDITOR_BG })),
+        text_color: TEXT,
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+/// A round icon button filled with `fill` (send and stop in the composer).
+pub fn round(fill: Color, enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let mut c = fill;
+        if !enabled {
+            c.a = 0.35;
+        } else if hovered {
+            c = Color::from_rgb(c.r * 0.9, c.g * 0.9, c.b * 0.9);
+        }
+        button::Style {
+            background: Some(Background::Color(c)),
+            text_color: Color::WHITE,
+            border: border::rounded(10),
+            ..button::Style::default()
+        }
+    }
+}
+
+/// The composer box: white, a light border and a soft shadow, like claude.ai's.
+pub fn composer_box(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(EDITOR_BG)),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 18.0.into(),
+        },
+        shadow: iced::Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.06),
+            offset: iced::Vector::new(0.0, 2.0),
+            blur_radius: 10.0,
+        },
+        ..container::Style::default()
+    }
+}
+
+/// A borderless picker (depth and model) inside the composer.
+pub fn quiet_pick(
+    _: &Theme,
+    status: iced::widget::pick_list::Status,
+) -> iced::widget::pick_list::Style {
+    let hovered = !matches!(status, iced::widget::pick_list::Status::Active);
+    iced::widget::pick_list::Style {
+        text_color: MUTED,
+        placeholder_color: FAINT,
+        handle_color: FAINT,
+        background: Background::Color(if hovered { HOVER } else { Color::TRANSPARENT }),
+        border: border::rounded(8),
+    }
+}
+
+/// The drop-down list of a [`quiet_pick`]: a white card like claude.ai's menus.
+pub fn quiet_menu(_: &Theme) -> iced::overlay::menu::Style {
+    iced::overlay::menu::Style {
+        background: Background::Color(Color::WHITE),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        text_color: TEXT,
+        selected_text_color: TEXT,
+        selected_background: Background::Color(SELECTED),
+        shadow: iced::Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.08),
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 16.0,
+        },
+    }
 }

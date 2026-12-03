@@ -1,0 +1,366 @@
+//! The main chat panel (PLAN.md §11), on the left of the window like claude.ai's chat next
+//! to an open artifact. Replies render as Markdown and stream in word by word.
+//!
+//! No AI provider is connected yet, so replies are honest placeholders built by
+//! [`placeholder_reply`]; the streaming, Markdown, composer and Activity steps are the real
+//! thing and stay when a provider is plugged in.
+
+use iced::font::{Family, Weight};
+use iced::keyboard::{self, key};
+use iced::widget::{
+    button, column, container, markdown, pick_list, row, scrollable, text, text_editor, Column,
+    Space,
+};
+use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
+use mnemo_core::chat::Speaker;
+use mnemo_core::Depth;
+
+use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
+use crate::{App, Message};
+
+pub const WIDTH: f32 = 430.0;
+
+/// Widget id of the composer, so new chats and suggestions can focus it.
+pub const COMPOSER: &str = "chat-composer";
+
+/// The model the next reply is meant to use (shown in the composer's model picker).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModelChoice {
+    ClaudeOpus,
+    #[default]
+    ClaudeSonnet,
+    ClaudeHaiku,
+    Local,
+}
+
+impl ModelChoice {
+    pub const ALL: [ModelChoice; 4] = [
+        ModelChoice::ClaudeOpus,
+        ModelChoice::ClaudeSonnet,
+        ModelChoice::ClaudeHaiku,
+        ModelChoice::Local,
+    ];
+}
+
+impl std::fmt::Display for ModelChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ModelChoice::ClaudeOpus => "Claude Opus 5.5",
+            ModelChoice::ClaudeSonnet => "Claude Sonnet 5.5",
+            ModelChoice::ClaudeHaiku => "Claude Haiku 5.5",
+            ModelChoice::Local => "Local model (Ollama)",
+        })
+    }
+}
+
+/// What a placeholder reply can mention about the current context.
+pub struct ReplyContext<'a> {
+    pub question: &'a str,
+    pub depth: Depth,
+    pub model: ModelChoice,
+    pub scene: &'a str,
+    pub parts: usize,
+    pub selected: Option<&'a str>,
+    pub project: Option<&'a str>,
+}
+
+/// The reply shown while no AI is connected. It says so plainly, and shows what a real
+/// answer would draw on, so the streaming and Markdown rendering can be judged.
+pub fn placeholder_reply(c: &ReplyContext<'_>) -> String {
+    // Keep the echoed question from breaking the Markdown around it.
+    let mut q: String = c
+        .question
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|ch| !matches!(ch, '*' | '_' | '`' | '[' | ']' | '#'))
+        .collect();
+    if q.chars().count() > 90 {
+        q = q.chars().take(90).collect::<String>() + "…";
+    }
+    let selection = match c.selected {
+        Some(part) => format!(", with the **{}** selected", part.to_lowercase()),
+        None => String::new(),
+    };
+    let project = match c.project {
+        Some(name) => format!("the notes and files in the **{name}** project"),
+        None => "your project's notes and files, once you create a project".into(),
+    };
+    format!(
+        "**No AI is connected yet**, so this is a placeholder reply. It streams in and \
+         renders Markdown the same way real answers will.\n\n\
+         With a provider connected, Mnemo would answer *“{q}”* at the **{depth}** depth \
+         ({goal}) using **{model}**, drawing on:\n\n\
+         - the model on screen: *{scene}* ({parts} parts){selection}\n\
+         - {project}\n\
+         - what you already know, from the Brain\n\n\
+         Connecting Anthropic, OpenAI or a local model is the next step on the to-do list.",
+        depth = c.depth,
+        goal = c.depth.goal(),
+        model = c.model,
+        scene = c.scene,
+        parts = c.parts,
+    )
+}
+
+/// Questions offered on an empty chat, about what is on screen.
+pub fn suggestions(app: &App) -> Vec<String> {
+    let part = app
+        .selected
+        .map(|i| app.scene.parts[i].name.to_lowercase())
+        .unwrap_or_else(|| "cylinder head".into());
+    vec![
+        format!("How does the {} work?", app.scene.name.to_lowercase()),
+        format!("What does the {part} do?"),
+        "Quiz me on the parts of this model".into(),
+    ]
+}
+
+/// Enter sends; Shift+Enter starts a new line.
+fn composer_keys(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+    let focused = matches!(press.status, text_editor::Status::Focused { .. });
+    if focused
+        && matches!(press.key, keyboard::Key::Named(key::Named::Enter))
+        && !press.modifiers.shift()
+    {
+        return Some(text_editor::Binding::Custom(Message::ChatSubmit));
+    }
+    text_editor::Binding::from_key_press(press)
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    let header = row![
+        text(app.conversation.title())
+            .size(14)
+            .font(Font {
+                weight: Weight::Medium,
+                ..Font::DEFAULT
+            })
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill),
+        button(icon(&ui::PLUS, 17.0, MUTED))
+            .padding(6)
+            .style(ui::icon_button)
+            .on_press(Message::ChatNew),
+    ]
+    .align_y(Alignment::Center)
+    .padding([8, 16]);
+
+    let body: Element<'_, Message> = if app.conversation.is_empty() {
+        empty_state(app)
+    } else {
+        messages(app)
+    };
+
+    column![
+        header,
+        ui::line(Length::Fill, Length::Fixed(1.0), BORDER),
+        container(body).height(Length::Fill),
+        container(composer(app)).padding(Padding {
+            top: 6.0,
+            right: 16.0,
+            bottom: 4.0,
+            left: 16.0
+        }),
+        container(
+            text("No AI connected yet · replies are placeholders")
+                .size(11)
+                .color(FAINT)
+        )
+        .width(Length::Fill)
+        .align_x(Alignment::Center)
+        .padding([0, 0]),
+        Space::new().height(8),
+    ]
+    .width(WIDTH)
+    .height(Length::Fill)
+    .into()
+}
+
+fn empty_state(app: &App) -> Element<'_, Message> {
+    let mut chips = Column::new().spacing(8).width(Length::Fill);
+    for s in suggestions(app) {
+        chips = chips.push(
+            button(text(s.clone()).size(14))
+                .width(Length::Fill)
+                .padding([9, 14])
+                .style(ui::chip)
+                .on_press(Message::ChatSuggest(s)),
+        );
+    }
+    container(
+        column![
+            text("What do you want to learn?").size(25).font(Font {
+                family: Family::Serif,
+                ..Font::DEFAULT
+            }),
+            text(
+                "Ask about the model on screen, a file in your project, or something new. \
+                 Pick how deep to go below."
+            )
+            .size(14)
+            .color(MUTED)
+            .align_x(Alignment::Center),
+            Space::new().height(8),
+            chips,
+        ]
+        .spacing(10)
+        .align_x(Alignment::Center)
+        .max_width(370),
+    )
+    .center(Length::Fill)
+    .padding(16)
+    .into()
+}
+
+fn markdown_settings() -> markdown::Settings {
+    let mut style = markdown::Style::from_palette(ui::theme().palette());
+    style.inline_code_color = TEXT;
+    style.inline_code_highlight = markdown::Highlight {
+        background: Background::Color(ui::USER_BUBBLE),
+        border: iced::border::rounded(4),
+    };
+    style.link_color = ui::ACCENT;
+    let mut settings = markdown::Settings::with_text_size(15, style);
+    settings.spacing = 12.into();
+    settings
+}
+
+fn messages(app: &App) -> Element<'_, Message> {
+    let mut col = Column::new().spacing(20).padding(Padding {
+        top: 16.0,
+        right: 18.0,
+        bottom: 16.0,
+        left: 16.0,
+    });
+    for (i, m) in app.conversation.messages.iter().enumerate() {
+        match m.speaker {
+            Speaker::User => {
+                col = col.push(
+                    row![
+                        Space::new().width(Length::Fill),
+                        container(text(m.text.clone()).size(15))
+                            .padding([10, 14])
+                            .max_width(WIDTH * 0.78)
+                            .style(|_: &Theme| container::Style {
+                                background: Some(Background::Color(ui::USER_BUBBLE)),
+                                border: Border {
+                                    radius: 14.0.into(),
+                                    ..Border::default()
+                                },
+                                text_color: Some(TEXT),
+                                ..container::Style::default()
+                            }),
+                    ]
+                    .width(Length::Fill),
+                );
+            }
+            Speaker::Mnemo => {
+                let mut reply = Column::new().spacing(8);
+                match app.chat_markdown.get(i) {
+                    Some(content) if !m.text.is_empty() => {
+                        reply = reply.push(
+                            markdown::view(content.items(), markdown_settings())
+                                .map(Message::LinkClicked),
+                        );
+                    }
+                    _ => {}
+                }
+                if m.streaming {
+                    reply = reply.push(text("●").size(12).color(ui::ACCENT));
+                } else if m.stopped {
+                    reply = reply.push(text("Stopped").size(12).color(FAINT));
+                }
+                col = col.push(reply);
+            }
+        }
+    }
+    scrollable(col).anchor_bottom().height(Length::Fill).into()
+}
+
+fn composer(app: &App) -> Element<'_, Message> {
+    let editor = text_editor(&app.composer)
+        .id(COMPOSER)
+        .placeholder("Ask Mnemo anything…")
+        .on_action(Message::ChatAction)
+        .key_binding(composer_keys)
+        .size(15)
+        .padding(Padding::ZERO)
+        .max_height(180.0)
+        .style(|_: &Theme, _| text_editor::Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border::default(),
+            placeholder: FAINT,
+            value: TEXT,
+            selection: Color {
+                a: 0.3,
+                ..ui::ACCENT
+            },
+        });
+
+    let streaming = app.conversation.is_streaming();
+    let can_send = !streaming && !app.composer.text().trim().is_empty();
+    let action = if streaming {
+        button(icon(&ui::STOP, 16.0, Color::WHITE))
+            .padding(8)
+            .style(ui::round(TEXT, true))
+            .on_press(Message::ChatStop)
+    } else {
+        button(icon(&ui::ARROW_UP, 16.0, Color::WHITE))
+            .padding(8)
+            .style(ui::round(ui::ACCENT, can_send))
+            .on_press_maybe(can_send.then_some(Message::ChatSubmit))
+    };
+
+    let controls = row![
+        pick_list(&Depth::ALL[..], Some(app.depth), Message::SetDepth)
+            .text_size(13)
+            .padding([5, 8])
+            .style(ui::quiet_pick)
+            .menu_style(ui::quiet_menu),
+        Space::new().width(Length::Fill),
+        pick_list(&ModelChoice::ALL[..], Some(app.model), Message::SetModel)
+            .text_size(13)
+            .padding([5, 8])
+            .style(ui::quiet_pick)
+            .menu_style(ui::quiet_menu),
+        action,
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    container(column![editor, controls].spacing(10))
+        .padding(Padding {
+            top: 14.0,
+            right: 10.0,
+            bottom: 10.0,
+            left: 16.0,
+        })
+        .style(ui::composer_box)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholder_says_no_ai_and_echoes_context() {
+        let reply = placeholder_reply(&ReplyContext {
+            question: "What does the *cam* do?",
+            depth: Depth::Deep,
+            model: ModelChoice::ClaudeOpus,
+            scene: "Inline four-cylinder engine",
+            parts: 81,
+            selected: Some("Valve cover"),
+            project: None,
+        });
+        assert!(reply.starts_with("**No AI is connected yet**"));
+        assert!(reply.contains("What does the cam do?"));
+        assert!(reply.contains("**Deep** depth"));
+        assert!(reply.contains("Claude Opus 5.5"));
+        assert!(reply.contains("**valve cover** selected"));
+        assert!(reply.contains("once you create a project"));
+    }
+}

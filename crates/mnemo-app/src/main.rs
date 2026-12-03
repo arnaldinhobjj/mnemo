@@ -1,13 +1,15 @@
 //! Mnemo desktop app (Milestone 0 spike + project workspace).
 //!
-//! Layout, like a claude.ai project: the main work area on the left (the 3D explorer, or a
-//! file opened from the project) and a sidebar on the right with three tabs:
+//! Layout, like a claude.ai project: the main chat on the left (`chat.rs`), the main work
+//! area in the middle (the 3D explorer, or a file opened from the project) and a sidebar on
+//! the right with three tabs:
 //! - Files: the project's folder tree; click a file to open it.
 //! - Activity: every step Mnemo takes (loading models, writing files, chat replies…).
 //! - Part: the isolated side chat for the selected 3D part.
 //!
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
+mod chat;
 mod sidebar;
 mod ui;
 
@@ -19,14 +21,18 @@ use std::time::Duration;
 use iced::font::Weight;
 use iced::widget::text::Span;
 use iced::widget::{
-    button, column, container, image, rich_text, row, scrollable, shader, slider, span, text,
-    Column, Row,
+    button, column, container, image, markdown, rich_text, row, scrollable, shader, slider, span,
+    text, text_editor, Column, Row,
 };
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Scene};
 use mnemo_app::renderer::fitted_camera;
 use mnemo_app::viewer::{Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
+use mnemo_core::chat::{word_chunks, Conversation};
+use mnemo_core::Depth;
+
+use crate::chat::ModelChoice;
 use mnemo_core::project::{format_size, FileKind, FileNode, Project, ASSEMBLY_SUFFIX};
 
 use crate::ui::{icon, FAINT, MUTED, TEXT};
@@ -97,6 +103,25 @@ pub enum Message {
     ToggleActivity(u64),
     ToggleGroup(Group),
     Tick,
+    // Main chat
+    ToggleChat,
+    ChatAction(text_editor::Action),
+    ChatSubmit,
+    ChatSuggest(String),
+    ChatStop,
+    ChatNew,
+    SetDepth(Depth),
+    SetModel(ModelChoice),
+    StreamTick,
+    LinkClicked(markdown::Uri),
+}
+
+/// A reply streaming into the main chat, word by word.
+struct Stream {
+    chunks: Vec<String>,
+    next: usize,
+    /// The Activity step for this reply.
+    activity: u64,
 }
 
 pub struct ChatLine {
@@ -180,6 +205,15 @@ pub struct App {
     open_groups: HashSet<Group>,
     /// Files Mnemo wrote this session, listed under Outputs in the Activity panel.
     outputs: Vec<PathBuf>,
+    // Main chat
+    chat_open: bool,
+    conversation: Conversation,
+    /// Parsed Markdown for each message, in step with `conversation.messages`.
+    chat_markdown: Vec<markdown::Content>,
+    composer: text_editor::Content,
+    depth: Depth,
+    model: ModelChoice,
+    stream: Option<Stream>,
 }
 
 struct Args {
@@ -328,6 +362,13 @@ impl App {
             expanded_activity: HashSet::new(),
             open_groups: HashSet::from([Group::All]),
             outputs: Vec::new(),
+            chat_open: true,
+            conversation: Conversation::default(),
+            chat_markdown: Vec::new(),
+            composer: text_editor::Content::new(),
+            depth: Depth::default(),
+            model: ModelChoice::default(),
+            stream: None,
         };
         app.projects = Project::list(&app.projects_dir);
         if let Some(dir) = args.project {
@@ -362,11 +403,18 @@ impl App {
     fn subscription(&self) -> Subscription<Message> {
         // Keeps the file list in step with the disk, and running timers and "2 minutes
         // ago" labels ticking.
-        if self.project.is_some() || self.activity.running() > 0 || self.tab == Tab::Activity {
-            iced::time::every(Duration::from_secs(2)).map(|_| Message::Tick)
+        let tick =
+            if self.project.is_some() || self.activity.running() > 0 || self.tab == Tab::Activity {
+                iced::time::every(Duration::from_secs(2)).map(|_| Message::Tick)
+            } else {
+                Subscription::none()
+            };
+        let stream = if self.stream.is_some() {
+            iced::time::every(Duration::from_millis(40)).map(|_| Message::StreamTick)
         } else {
             Subscription::none()
-        }
+        };
+        Subscription::batch([tick, stream])
     }
 
     fn set_project(&mut self, project: Project) {
@@ -605,9 +653,14 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         // Opening the new-project form puts the cursor straight into its name field.
         let focus_name = matches!(message, Message::ToggleNewProject) && !self.creating_project;
+        // New chats and opening the chat put the cursor in the composer.
+        let focus_composer = matches!(message, Message::ChatNew)
+            || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
         if focus_name {
             iced::widget::operation::focus(sidebar::NEW_PROJECT_INPUT)
+        } else if focus_composer {
+            iced::widget::operation::focus(chat::COMPOSER)
         } else {
             Task::none()
         }
@@ -699,7 +752,120 @@ impl App {
                     self.open_groups.insert(g);
                 }
             }
+            Message::ToggleChat => self.chat_open = !self.chat_open,
+            Message::ChatAction(action) => self.composer.perform(action),
+            Message::ChatSubmit => {
+                let question = self.composer.text().trim().to_string();
+                if !question.is_empty() && !self.conversation.is_streaming() {
+                    self.composer = text_editor::Content::new();
+                    self.ask(question);
+                }
+            }
+            Message::ChatSuggest(question) => {
+                if !self.conversation.is_streaming() {
+                    self.ask(question);
+                }
+            }
+            Message::ChatStop => self.end_stream(true),
+            Message::ChatNew => {
+                self.end_stream(true);
+                self.conversation = Conversation::default();
+                self.chat_markdown.clear();
+                self.composer = text_editor::Content::new();
+            }
+            Message::SetDepth(d) => self.depth = d,
+            Message::SetModel(m) => self.model = m,
+            Message::StreamTick => self.stream_step(),
+            Message::LinkClicked(uri) => {
+                // Only web links; anything else in a reply is ignored.
+                if uri.starts_with("http://") || uri.starts_with("https://") {
+                    let opener = if cfg!(target_os = "macos") {
+                        "open"
+                    } else {
+                        "xdg-open"
+                    };
+                    let _ = std::process::Command::new(opener).arg(uri.as_str()).spawn();
+                }
+            }
         }
+    }
+
+    /// Sends a question to the main chat and starts streaming the reply.
+    fn ask(&mut self, question: String) {
+        let selected = self.selected.map(|i| self.scene.parts[i].name.clone());
+        let reply = chat::placeholder_reply(&chat::ReplyContext {
+            question: &question,
+            depth: self.depth,
+            model: self.model,
+            scene: &self.scene.name,
+            parts: self.scene.parts.len(),
+            selected: selected.as_deref(),
+            project: self.project.as_ref().map(|p| p.meta.name.as_str()),
+        });
+
+        let mut title: String = question.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.chars().count() > 40 {
+            title = title.chars().take(40).collect::<String>() + "…";
+        }
+        let id = self
+            .activity
+            .start(ActivityKind::Thinking, format!("Reply to “{title}”"));
+        self.activity
+            .note(id, format!("Model: {} · Depth: {}", self.model, self.depth));
+        self.activity.note(
+            id,
+            format!(
+                "Context: {} ({} parts){}",
+                self.scene.name,
+                self.scene.parts.len(),
+                selected
+                    .map(|p| format!(", {p} selected"))
+                    .unwrap_or_default()
+            ),
+        );
+        self.activity
+            .note(id, "No AI provider connected: placeholder reply");
+
+        let mut user_md = markdown::Content::new();
+        user_md.push_str(&question);
+        self.conversation.push_user(question);
+        self.chat_markdown.push(user_md);
+        self.conversation.start_reply();
+        self.chat_markdown.push(markdown::Content::new());
+        self.stream = Some(Stream {
+            chunks: word_chunks(&reply).into_iter().map(String::from).collect(),
+            next: 0,
+            activity: id,
+        });
+    }
+
+    /// Streams the next word of the reply in progress.
+    fn stream_step(&mut self) {
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
+        if let Some(chunk) = stream.chunks.get(stream.next) {
+            self.conversation.append(chunk);
+            if let Some(md) = self.chat_markdown.last_mut() {
+                md.push_str(chunk);
+            }
+            stream.next += 1;
+        }
+        if stream.next >= stream.chunks.len() {
+            self.end_stream(false);
+        }
+    }
+
+    /// Ends the reply in progress, finished or stopped by the user.
+    fn end_stream(&mut self, stopped: bool) {
+        let Some(stream) = self.stream.take() else {
+            return;
+        };
+        self.conversation.end_reply(stopped);
+        if stopped {
+            self.activity.note(stream.activity, "Stopped by the user");
+        }
+        self.activity.finish(stream.activity);
     }
 
     fn send_part_chat(&mut self) {
@@ -740,16 +906,21 @@ impl App {
             .spacing(10)
             .padding(12)
             .width(Length::Fill);
-        if self.sidebar_open {
-            row![
-                main,
-                ui::line(Length::Fixed(1.0), Length::Fill, ui::BORDER),
-                sidebar::view(self)
-            ]
-            .into()
-        } else {
-            main.into()
+        let mut layout = Row::new();
+        if self.chat_open {
+            layout = layout.push(chat::view(self)).push(ui::line(
+                Length::Fixed(1.0),
+                Length::Fill,
+                ui::BORDER,
+            ));
         }
+        layout = layout.push(main);
+        if self.sidebar_open {
+            layout = layout
+                .push(ui::line(Length::Fixed(1.0), Length::Fill, ui::BORDER))
+                .push(sidebar::view(self));
+        }
+        layout.into()
     }
 
     /// One tab in the strip above the main area, with an optional close button.
@@ -785,6 +956,14 @@ impl App {
     }
 
     fn top_bar(&self) -> Element<'_, Message> {
+        let chat_toggle = button(icon(
+            &ui::CHAT,
+            18.0,
+            if self.chat_open { TEXT } else { MUTED },
+        ))
+        .padding(6)
+        .style(ui::icon_button)
+        .on_press(Message::ToggleChat);
         let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
         tabs = tabs.push(Self::tab(
             icon(&ui::CUBE, 15.0, ui::file_icon(Path::new("x.glb")).1),
@@ -807,10 +986,14 @@ impl App {
             .padding(6)
             .style(ui::icon_button)
             .on_press(Message::ToggleSidebar);
-        row![container(tabs).width(Length::Fill).clip(true), toggle]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .into()
+        row![
+            chat_toggle,
+            container(tabs).width(Length::Fill).clip(true),
+            toggle
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
     }
 
     /// "Project / notes / file.md" above an open file, the file name brightest.
