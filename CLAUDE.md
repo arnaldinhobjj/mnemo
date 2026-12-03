@@ -7,12 +7,12 @@ when you finish or discover work). `AGENTS.md` is the same guide for every AI as
 ## Workspace
 
 - `crates/mnemo-3d`: assembly spec, mesh builders, scene, picking, camera, glTF import,
-  templates, reusable parts library (`library.rs`).
+  templates (engine; memory palace houses and objects), reusable parts library (`library.rs`).
 - `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / Part),
-  engine run panel, captions, sound, the engine editor (`editor.rs`) and the chat's
-  teaching animations (`animations.rs`).
-- `crates/mnemo-core`: projects, chats and the activity log. `mnemo-llm`: Claude (Messages
-  API over SSE) and the API key store. `mnemo-brain`: stub.
+  engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
+  (`palace_view.rs`) and the chat's teaching animations (`animations.rs`).
+- `crates/mnemo-core`: projects, chats, the activity log and the stored memory palace.
+  `mnemo-llm`: Claude (Messages API over SSE) and the API key store. `mnemo-brain`: stub.
 - Before finishing: `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
   `cargo test --workspace`.
 
@@ -49,6 +49,9 @@ Render command (software Vulkan works headless):
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>
 ```
+
+Add `palace` (sample memory palace) or `object` (every palace object on a grid) after
+`<out_dir>` to render those instead of the engine.
 
 Chat animations, without a window or GPU:
 

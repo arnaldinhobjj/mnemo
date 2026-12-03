@@ -13,6 +13,7 @@ mod chat;
 mod editor;
 mod engine_captions;
 mod engine_run;
+mod palace_view;
 mod sidebar;
 mod tutor;
 mod ui;
@@ -43,6 +44,7 @@ use crate::chat::ModelChoice;
 use crate::editor::{Editor, EditorMsg};
 use crate::engine_captions::CaptionHold;
 use crate::engine_run::{EngineRun, Speed};
+use crate::palace_view::{PalaceMsg, PalaceView};
 use mnemo_app::engine_sound::{self, EngineSound, SoundMode};
 use mnemo_core::project::{format_size, FileKind, FileNode, Project, ASSEMBLY_SUFFIX};
 
@@ -171,6 +173,11 @@ pub enum Message {
     EditCancel,
     /// Show or hide the 3D workspace (viewer, editor and file tabs).
     ToggleWorkspace,
+    /// The memory palace: show it in the workspace, act on it, open one item's lesson
+    /// (by topic and title, as a reply names it).
+    ShowPalace,
+    Palace(PalaceMsg),
+    OpenPalaceItem(String, String),
     SetDepth(Depth),
     SetModel(ModelChoice),
     StreamTick,
@@ -260,6 +267,9 @@ pub struct App {
     editor: Option<Editor>,
     /// The editor is showing (when no file tab is active).
     editor_shown: bool,
+    /// The memory palace is showing (when no file tab is active).
+    palace_shown: bool,
+    palace: PalaceView,
     /// The editor's tab is in the tab strip. It is hidden until "Open editor" is pressed.
     editor_open: bool,
     /// Side-chat threads keyed by part id. Deliberately a separate store from any
@@ -365,6 +375,11 @@ fn settings_dir(projects_dir: &Path) -> PathBuf {
         .parent()
         .unwrap_or(projects_dir)
         .join("Settings")
+}
+
+/// Where the memory palace is kept (`~/Mnemo/Palace`).
+fn palace_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir.parent().unwrap_or(projects_dir).join("Palace")
 }
 
 fn chats_dir(projects_dir: &Path) -> PathBuf {
@@ -480,6 +495,8 @@ impl App {
             editor: None,
             editor_shown: false,
             editor_open: false,
+            palace_shown: false,
+            palace: PalaceView::new(PathBuf::new()),
             scene: Arc::new(scene),
             scene_key: viewer::next_scene_key(),
             model_path: None,
@@ -537,6 +554,7 @@ impl App {
         };
         app.projects = Project::list(&app.projects_dir);
         app.chats_dir = chats_dir(&app.projects_dir);
+        app.palace = PalaceView::new(palace_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.chat_history = chat_store::list(&app.chats_dir);
@@ -916,7 +934,7 @@ impl App {
                 }
                 ViewerMessage::ExplodeBy(d) => self.explode = (self.explode + d).clamp(0.0, 1.0),
                 ViewerMessage::ZoomBy(f) => self.zoom = (self.zoom * f).clamp(0.15, 4.0),
-                ViewerMessage::Hover(h) => self.hovered = h,
+                ViewerMessage::Hover(h) | ViewerMessage::HoverAt(h, _) => self.hovered = h,
                 ViewerMessage::Select(s) => {
                     self.selected = s;
                     self.draft.clear();
@@ -1042,6 +1060,20 @@ impl App {
                 self.workspace_open = true;
                 self.active = None;
                 self.editor_shown = false;
+                self.palace_shown = false;
+            }
+            Message::ShowPalace => {
+                self.workspace_open = true;
+                self.active = None;
+                self.editor_shown = false;
+                self.palace_shown = true;
+            }
+            Message::Palace(m) => self.palace.update(m),
+            Message::OpenPalaceItem(topic, title) => {
+                self.apply(Message::ShowPalace);
+                if let Some((h, i)) = self.palace.find(&topic, &title) {
+                    self.palace.open_item(h, i);
+                }
             }
             Message::CloseEditor => {
                 // The design is kept; opening the editor again brings it back.
@@ -1051,6 +1083,7 @@ impl App {
             Message::ShowEditor => {
                 self.workspace_open = true;
                 self.active = None;
+                self.palace_shown = false;
                 self.editor_shown = true;
                 self.editor_open = true;
                 if self.editor.is_none() {
@@ -1530,9 +1563,78 @@ impl App {
         self.conversation.end_reply(stopped);
         if stopped {
             self.activity.note(stream.activity, "Stopped by the user");
+        } else {
+            self.store_in_palace();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
+    }
+
+    /// Puts the objects a finished reply asked for (its ```` ```palace ```` blocks) in the
+    /// memory palace, and records where they went in Activity.
+    fn store_in_palace(&mut self) {
+        let Some(reply) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+        else {
+            return;
+        };
+        let lessons = chat::palace_lessons(&reply.text);
+        if lessons.is_empty() {
+            return;
+        }
+        // Save first so the items can point back to the chat they came from.
+        self.save_chat();
+        for lesson in lessons {
+            let items: Vec<_> = lesson
+                .items
+                .into_iter()
+                .map(|mut i| {
+                    i.chat = self.chat_id.clone();
+                    i
+                })
+                .collect();
+            let lines: Vec<String> = items
+                .iter()
+                .map(|i| {
+                    if i.image.is_empty() {
+                        i.title.clone()
+                    } else {
+                        format!("{}: {}", i.title, i.image)
+                    }
+                })
+                .collect();
+            let placed = self.palace.add(&lesson.topic, items);
+            let topic = placed
+                .first()
+                .and_then(|p| self.palace.palace.houses.get(p.house))
+                .map_or_else(String::new, |h| h.topic.clone());
+            let built = placed.iter().any(|p| p.new_house);
+            self.activity.record(
+                ActivityKind::Brain,
+                format!(
+                    "{} {} to the {topic} house",
+                    if built {
+                        "Built a house and added"
+                    } else {
+                        "Added"
+                    },
+                    match placed.len() {
+                        1 => "1 object".to_string(),
+                        n => format!("{n} objects"),
+                    }
+                ),
+                lines,
+            );
+            if let Some(e) = &self.palace.error {
+                let id = self
+                    .activity
+                    .start(ActivityKind::Brain, "Save the memory palace");
+                self.activity.fail(id, e.clone());
+            }
+        }
     }
 
     /// Saves the open chat to `chats_dir` (nothing for an empty chat). A failure is shown in
@@ -1795,15 +1897,22 @@ impl App {
         tabs = tabs.push(Self::tab(
             icon(&ui::CUBE, 15.0, ui::file_icon(Path::new("x.glb")).1),
             self.scene.name.clone(),
-            self.active.is_none() && !self.editor_shown,
+            self.active.is_none() && !self.editor_shown && !self.palace_shown,
             Message::ShowModel,
+            None,
+        ));
+        tabs = tabs.push(Self::tab(
+            icon(&ui::HOUSE, 15.0, ui::ACCENT),
+            "Memory palace".into(),
+            self.active.is_none() && self.palace_shown,
+            Message::ShowPalace,
             None,
         ));
         if self.editor_open {
             tabs = tabs.push(Self::tab(
                 icon(&ui::CUBE, 15.0, ui::ACCENT),
                 "Engine editor".into(),
-                self.active.is_none() && self.editor_shown,
+                self.active.is_none() && self.editor_shown && !self.palace_shown,
                 Message::ShowEditor,
                 Some(Message::CloseEditor),
             ));
@@ -1864,6 +1973,9 @@ impl App {
 
     fn main_area(&self) -> Element<'_, Message> {
         let Some(file) = self.active.and_then(|i| self.opened.get(i)) else {
+            if self.palace_shown {
+                return palace_view::view(self);
+            }
             return match self.editor.as_ref().filter(|_| self.editor_shown) {
                 Some(ed) => ed.view(),
                 None => self.explorer(),
@@ -1986,6 +2098,7 @@ impl App {
                 .or(self.captions.current().and_then(|c| c.part)),
             selected: self.selected,
             tints: engine_run::tints(&self.scene, &self.engine),
+            track_pointer: false,
         })
         .width(Length::Fill)
         .height(Length::Fill);

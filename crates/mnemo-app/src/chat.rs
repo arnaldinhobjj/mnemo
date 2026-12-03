@@ -13,26 +13,69 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::chat::Speaker;
+use mnemo_core::palace::{self, Lesson};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
 use crate::{App, Message};
 use mnemo_app::animations::{self, Animation, Segment};
 
-/// A rendered piece of a message: Markdown, or a teaching animation.
+/// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
+/// put in the memory palace.
 pub enum ReplyBlock {
     Markdown(Box<markdown::Content>),
     Animation(Animation),
+    Palace(Lesson),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
 pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
-    animations::split(reply)
+    let mut out = Vec::new();
+    for piece in split_palace(reply) {
+        match piece {
+            Ok(text) => out.extend(animations::split(text).into_iter().map(|seg| match seg {
+                Segment::Text(t) => ReplyBlock::Markdown(Box::new(markdown::Content::parse(t))),
+                Segment::Animation(a) => ReplyBlock::Animation(a),
+            })),
+            Err(lesson) => out.push(ReplyBlock::Palace(lesson)),
+        }
+    }
+    out
+}
+
+const PALACE_FENCE: &str = "```palace";
+
+/// Splits reply text at its ```` ```palace ```` blocks: text pieces, and the lessons the
+/// blocks hold. A block still streaming in is hidden; one that isn't valid is dropped.
+fn split_palace(reply: &str) -> Vec<Result<&str, Lesson>> {
+    let mut out = Vec::new();
+    let mut rest = reply;
+    loop {
+        let Some(start) = animations::find_fence(rest, PALACE_FENCE) else {
+            if !rest.trim().is_empty() {
+                out.push(Ok(rest));
+            }
+            return out;
+        };
+        if !rest[..start].trim().is_empty() {
+            out.push(Ok(&rest[..start]));
+        }
+        let body = start + PALACE_FENCE.len();
+        let Some(close) = rest.get(body..).and_then(|b| b.find("\n```")) else {
+            return out;
+        };
+        if let Some(lesson) = palace::parse_block(&rest[body..body + close]) {
+            out.push(Err(lesson));
+        }
+        rest = &rest[body + close + 4..];
+    }
+}
+
+/// The memory-palace lessons in a finished reply, to store.
+pub fn palace_lessons(reply: &str) -> Vec<Lesson> {
+    split_palace(reply)
         .into_iter()
-        .map(|seg| match seg {
-            Segment::Text(t) => ReplyBlock::Markdown(Box::new(markdown::Content::parse(t))),
-            Segment::Animation(a) => ReplyBlock::Animation(a),
-        })
+        .filter_map(Result::err)
         .collect()
 }
 
@@ -251,6 +294,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .padding([5, 10])
     .style(ui::toggle_chip(app.history_open))
     .on_press(Message::ToggleHistory);
+    let palace_on = app.workspace_open && app.palace_shown && app.active.is_none();
+    let palace_button = button(
+        row![
+            icon(&ui::HOUSE, 15.0, if palace_on { TEXT } else { MUTED }),
+            text("Palace").size(13),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([5, 10])
+    .style(ui::toggle_chip(palace_on))
+    .on_press(Message::ShowPalace);
     let workspace_button = button(text("3D").size(13).font(Font {
         weight: Weight::Semibold,
         ..Font::DEFAULT
@@ -259,21 +314,25 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .style(ui::toggle_chip(app.workspace_open))
     .on_press(Message::ToggleWorkspace);
     let mut header = row![
-        text(if app.history_open {
-            "Past chats".to_string()
-        } else {
-            app.chat_title
-                .clone()
-                .unwrap_or_else(|| app.conversation.title())
-        })
-        .size(14)
-        .font(Font {
-            weight: Weight::Medium,
-            ..Font::DEFAULT
-        })
-        .wrapping(text::Wrapping::None)
-        .width(Length::Fill),
+        container(
+            text(if app.history_open {
+                "Past chats".to_string()
+            } else {
+                app.chat_title
+                    .clone()
+                    .unwrap_or_else(|| app.conversation.title())
+            })
+            .size(14)
+            .font(Font {
+                weight: Weight::Medium,
+                ..Font::DEFAULT
+            })
+            .wrapping(text::Wrapping::None)
+        )
+        .width(Length::Fill)
+        .clip(true),
         history_button,
+        palace_button,
         workspace_button,
         button(icon(&ui::PLUS, 17.0, MUTED))
             .padding(6)
@@ -648,7 +707,7 @@ fn empty_state(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-fn markdown_settings() -> markdown::Settings {
+pub fn markdown_settings() -> markdown::Settings {
     let mut style = markdown::Style::from_palette(ui::theme().palette());
     style.inline_code_color = TEXT;
     style.inline_code_highlight = markdown::Highlight {
@@ -730,6 +789,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                                     app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
                                 animation_card(*a, clock, i, b)
                             }
+                            ReplyBlock::Palace(lesson) => palace_card(lesson),
                         });
                     }
                 }
@@ -807,6 +867,50 @@ fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
 }
 
 /// A teaching animation inside a reply: title, controls, drawing and a live caption.
+/// What a lesson put in the memory palace: one row per object, each opening its lesson in
+/// the palace.
+fn palace_card(lesson: &Lesson) -> Element<'_, Message> {
+    let topic = if lesson.topic.is_empty() {
+        "Everything else"
+    } else {
+        lesson.topic.as_str()
+    };
+    let mut col = column![row![
+        icon(&ui::HOUSE, 16.0, ui::ACCENT),
+        text(format!("In your memory palace · {topic} house"))
+            .size(13)
+            .font(Font {
+                weight: Weight::Semibold,
+                ..Font::DEFAULT
+            })
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(4);
+    for item in &lesson.items {
+        let mut lines = column![text(&item.title).size(13).color(TEXT)].spacing(1);
+        if !item.image.is_empty() {
+            lines = lines.push(text(&item.image).size(12).color(MUTED));
+        }
+        col = col.push(
+            button(lines)
+                .width(Length::Fill)
+                .padding([5, 8])
+                .style(ui::row_button(false))
+                .on_press(Message::OpenPalaceItem(
+                    lesson.topic.clone(),
+                    item.title.clone(),
+                )),
+        );
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 fn animation_card(
     a: Animation,
     clock: AnimClock,
@@ -913,6 +1017,31 @@ fn composer(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palace_blocks_become_cards_and_lessons() {
+        let block = "```palace\n{\"topic\": \"Physics\", \"items\": [{\"title\": \"Radio waves\", \
+                     \"base\": \"bed\", \"covering\": \"chocolate\", \"on_top\": \"radio\"}]}\n```";
+        let reply = format!("Radio waves carry sound.\n\n{block}\n\nWhich wave is longest?");
+        let kinds: Vec<&str> = blocks(&reply)
+            .iter()
+            .map(|b| match b {
+                ReplyBlock::Markdown(_) => "md",
+                ReplyBlock::Animation(_) => "anim",
+                ReplyBlock::Palace(_) => "palace",
+            })
+            .collect();
+        assert_eq!(kinds, ["md", "palace", "md"]);
+        let lessons = palace_lessons(&reply);
+        assert_eq!(lessons.len(), 1);
+        assert_eq!(lessons[0].items[0].title, "Radio waves");
+        // Half-streamed: the block is hidden, not shown as raw JSON, and nothing is stored.
+        let partial = &reply[..reply.find("chocolate").unwrap()];
+        assert_eq!(blocks(partial).len(), 1);
+        assert!(palace_lessons(partial).is_empty());
+        // A broken block is dropped.
+        assert!(palace_lessons("```palace\nnot json\n```").is_empty());
+    }
 
     #[test]
     fn app_notes_are_not_sent_back_as_history() {

@@ -1,6 +1,8 @@
 //! Headless render check: draws the demo engine at several explode amounts, sliced open and
 //! running, into PNG files.
-//! Usage: cargo run -p mnemo-app --example snapshot -- <out_dir> [model.glb]
+//! Usage: cargo run -p mnemo-app --example snapshot -- <out_dir> [model.glb | palace | object]
+//! `palace` renders the sample memory palace; `object` renders a single palace object (bed
+//! covered in chocolate with a radio on top) close up.
 
 use iced::wgpu;
 use mnemo_3d::{gltf_load, templates, Pose, Scene};
@@ -11,10 +13,59 @@ const W: u32 = 960;
 const H: u32 = 640;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+/// Every palace object type on a 4 × 4 grid, without houses, to judge them close up. The
+/// first is the bed covered in chocolate with a radio on top.
+fn catalogue() -> mnemo_3d::AssemblySpec {
+    use templates::{object_shapes, PalaceObject, BASES, COVERINGS, TOPPERS};
+    let parts = (0..16)
+        .map(|i| {
+            let o = PalaceObject {
+                title: format!("Object {i}"),
+                base: BASES[i % BASES.len()].into(),
+                covering: Some(COVERINGS[i % COVERINGS.len()].into()),
+                on_top: Some(TOPPERS[i].into()),
+            };
+            let mut shapes = object_shapes(&o);
+            for s in &mut shapes {
+                s.position[0] += (i % 4) as f32 * 24.0;
+                s.position[2] += (i / 4) as f32 * 24.0;
+            }
+            mnemo_3d::PartSpec {
+                id: format!("o{i}"),
+                name: o.title,
+                description: String::new(),
+                shape: None,
+                shapes,
+                position: [0.0; 3],
+                rotation_deg: [0.0; 3],
+                scale: 1.0,
+                color: [0.8; 3],
+                material: Default::default(),
+                explode: Default::default(),
+                motion: None,
+                cutaway: false,
+            }
+        })
+        .collect();
+    mnemo_3d::AssemblySpec {
+        name: "Palace objects".into(),
+        parts,
+        mechanism: None,
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let out = args.next().unwrap_or_else(|| ".".into());
-    let scene = match args.next() {
+    let which = args.next();
+    let prefix = match which.as_deref() {
+        Some("palace") => "palace",
+        Some("object") => "object",
+        _ => "engine",
+    };
+    let scene = match which.as_deref() {
+        Some("palace") => Scene::from_spec(&templates::palace(&templates::demo_houses()).0),
+        Some("object") => Scene::from_spec(&catalogue()),
         Some(path) => gltf_load::load_glb_file(path).expect("load glb"),
         None => Scene::from_spec(&templates::engine_demo()),
     };
@@ -182,7 +233,7 @@ fn main() {
         drop(data);
         buf.unmap();
 
-        let path = format!("{out}/engine_{name}.png");
+        let path = format!("{out}/{prefix}_{name}.png");
         let file = std::fs::File::create(&path).unwrap();
         let mut enc = png::Encoder::new(std::io::BufWriter::new(file), W, H);
         enc.set_color(png::ColorType::Rgba);

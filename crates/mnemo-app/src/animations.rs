@@ -259,7 +259,7 @@ pub fn split(reply: &str) -> Vec<Segment<'_>> {
 }
 
 /// Where a fence starts at the beginning of a line, if anywhere.
-fn find_fence(s: &str, fence: &str) -> Option<usize> {
+pub fn find_fence(s: &str, fence: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(i) = s[from..].find(fence) {
         let at = from + i;

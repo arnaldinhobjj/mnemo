@@ -22,9 +22,17 @@ cam-valve
 
 **Memory palace**
 
-1. **Front door:** a giant egg-shaped doorknob rolls round and shoves the door open: the *lobe* opening the valve.
-2. **Hallway:** a coiled spring on the floor boings and slams the door shut behind you: the *valve spring*.
-3. **Kitchen:** a bicycle chain links the oven clock to a slow-turning rotisserie, one turn for every two of the clock: *half speed*.
+1. **Front door:** a grandfather clock dripping honey, with a giant egg-shaped gear on top that rolls round and shoves the door open: the *lobe* opening the valve.
+2. **Hallway:** a bed covered in snow with a magnet on top that snaps the door shut behind you: the *valve spring*.
+3. **Kitchen:** a stove covered in spaghetti with an alarm clock on top, ticking once for every two turns of the oven fan: *half speed*.
+
+```palace
+{"topic": "Cars", "items": [
+ {"title": "Cam lobe", "image": "A grandfather clock dripping honey with a gear on top", "base": "grandfather clock", "covering": "honey", "on_top": "gear", "content": "A **cam lobe** is an egg-shaped bump on the camshaft. As the shaft turns, the lobe's nose pushes the valve open; as it passes, the valve closes again. The lobe's shape sets how far and how long the valve opens.\\n\\nThe honey drips as slowly as the lobe turns; the gear on top is the camshaft."},
+ {"title": "Valve spring", "image": "A bed covered in snow with a magnet on top", "base": "bed", "covering": "snow", "on_top": "magnet", "content": "The **valve spring** pulls the valve shut once the lobe has passed, and keeps it pressed against its seat so the cylinder seals.\\n\\nThe magnet snaps things shut like the spring."},
+ {"title": "Half speed", "image": "A stove covered in spaghetti with an alarm clock on top", "base": "stove", "covering": "spaghetti", "on_top": "alarm clock", "content": "The camshaft turns at **half** the crankshaft's speed, because each valve opens once per four-stroke cycle, which takes two crank turns.\\n\\nThe alarm clock rings once for every two turns of the oven fan."}
+]}
+```
 
 Walk it back from the door: what does each stop mean?
 

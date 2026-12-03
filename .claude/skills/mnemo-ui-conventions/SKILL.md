@@ -47,7 +47,8 @@ so new screens look like they belong.
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
   animation cards, composer (Enter sends, Shift+Enter new line), suggestions.
 - `engine_run.rs`, `engine_captions.rs`: run panel and caption card. `editor.rs`: engine
-  editor. `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
+  editor. `palace_view.rs`: the memory palace (its own `PalaceMsg` wrapped in
+  `Message::Palace`, its own camera and scene, cards over the 3D view). `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
 - Library code that examples or tests need without the app lives in `lib.rs` modules
   (`animations`, `stroke`, `engine_sound`, `renderer`, `viewer`); app-only views stay in the
   binary.
@@ -68,3 +69,11 @@ so new screens look like they belong.
   `text_editor(..).id(ID)`) and return `iced::widget::operation::focus(ID)` from `update`.
 - A large enum variant (e.g. `markdown::Content`) inside a `Vec` triggers clippy's
   `large_enum_variant`: box it.
+- Tooltips that follow the pointer over the 3D view: set `track_pointer: true` on the
+  `Viewer`; it then sends `ViewerMessage::HoverAt(part, point)` on every move over a part.
+  Put the card in a `Stack` layer inside a container padded by the point.
+- A card over the 3D view does not stop clicks reaching the view below: wrap it in
+  `mouse_area` with an `on_press`, and use `on_enter`/`on_exit` to hide the tooltip while
+  the pointer is on the card.
+- Header titles beside buttons: put the text in `container(..).width(Fill).clip(true)`,
+  or a long title draws over the buttons.

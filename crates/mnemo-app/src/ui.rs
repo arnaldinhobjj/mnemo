@@ -149,6 +149,10 @@ icon_svg!(
     CHAT,
     r#"<path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-4.5 3.5v-3.5a1 1 0 0 1-1-1z"/>"#
 );
+icon_svg!(
+    HOUSE,
+    r#"<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>"#
+);
 icon_svg!(CLOSE, r#"<path d="M7 7l10 10M17 7L7 17"/>"#);
 icon_svg!(PLUS, r#"<path d="M12 5.5v13M5.5 12h13"/>"#);
 icon_svg!(

@@ -1,6 +1,7 @@
 //! What Claude is told before each chat reply: how to teach (the stable, cached part) and
 //! what is on screen right now (the context part).
 
+use mnemo_3d::templates;
 use mnemo_core::Depth;
 use mnemo_llm::anthropic::Effort;
 
@@ -41,9 +42,39 @@ brings the idea back. Then, in a few words, the idea it stands for.
 - Finish by asking the learner to walk through the palace from the door and say what \
 each stop means.
 
+Storing lessons in the learner's 3D memory palace:
+- The app keeps a 3D memory palace: one strange house per topic, one object per idea. \
+Whenever you write a **Memory palace** section, also store its stops so the learner can \
+find them later: right after the section, add a fenced block with the language `palace` \
+holding JSON, and nothing else in it:
+```palace
+{{\"topic\": \"Physics\", \"items\": [{{\"title\": \"Radio waves\", \"image\": \"A bed covered in \
+chocolate with a radio on top of it\", \"base\": \"bed\", \"covering\": \"chocolate\", \"on_top\": \
+\"radio\", \"content\": \"Radio waves are one of the ...\"}}]}}
+```
+- `topic`: a broad subject in one or two words (Physics, Biology, World history, Cars), \
+the same each time for the same subject, so its ideas share one house.
+- One item per stop, and describe each stop in the section with the same object you store \
+for it. `title`: the idea in a few words, shown when the learner hovers the \
+object. `image`: the object in one sentence. `content`: the lesson for that idea in \
+Markdown, 40 to 120 words, complete on its own (it is read later, away from this chat), \
+ending with one line that ties the image to the idea.
+- Build each object from these lists only, choosing pieces that fit the idea or make it \
+memorable. `base` (furniture): {}. `covering` (what covers it, or null): {}. `on_top` (what \
+sits on top, or null): {}.
+- The app shows the block as a card listing the stored objects; do not mention the block \
+or the JSON in your text.
+
 {}",
+        list(templates::BASES),
+        list(templates::COVERINGS),
+        list(templates::TOPPERS),
         mnemo_app::animations::prompt_catalog()
     )
+}
+
+fn list(names: &[&str]) -> String {
+    names.join(", ")
 }
 
 /// What is on screen and how deep to go, sent after the cached part.
@@ -107,6 +138,8 @@ mod tests {
         let p = system_prompt();
         assert!(p.contains("Memory palace"));
         assert!(p.contains("```animation"), "lists the animations");
+        assert!(p.contains("```palace"), "asks for the palace block");
+        assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         // Stable text only: nothing that changes between requests.
         assert_eq!(p, system_prompt());
     }

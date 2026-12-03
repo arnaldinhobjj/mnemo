@@ -263,8 +263,10 @@ Never judge quality from the code. After each layer:
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
-  cargo run -q -p mnemo-app --example snapshot -- <out_dir> [model.glb]
+  cargo run -q -p mnemo-app --example snapshot -- <out_dir> [model.glb | palace | object]
 ```
+
+`palace` renders the sample memory palace and `object` every palace object on a grid.
 
 It renders the demo template (or a `.glb` you pass) assembled, half and fully exploded, close
 up, from the back, in cutaway and running. To render a new template, point the example at it
@@ -318,7 +320,26 @@ Tests to keep: every family has a library entry, recentring keeps every part in 
 turned and resized), a copy at home behaves exactly like the original, and repeated parts
 rebuilt from the library match the originals at every driver position.
 
-## 9. Mistakes made before (avoid them)
+## 9. A second worked example: catalogue objects (the memory palace)
+
+`templates/palace.rs` builds scenes from *combinations* rather than one fixed model: each
+object is furniture + a covering + a thing on top, chosen by name. The method:
+
+- Build every catalogue piece at its natural size in its own frame (origin on the floor at
+  the footprint centre, front +Z) and return its sub-shapes plus the facts the next layer
+  needs (the furniture's top surface and footprint).
+- Fit pieces together by scaling sub-shapes (`transform`/`scale_shape` scale positions and
+  shape parameters uniformly; a `PartSpec` scale would apply to the whole part), then scale
+  the whole object down to its slot only if it is too big.
+- Vary repeated detail (drips, spots, blobs) with a stable hash of the item's title, never a
+  random generator, so the same palace looks the same every run.
+- Test every combination: it validates, fits its slot and stays above the floor. Look at the
+  `object` snapshot (every piece on a grid) and the `palace` snapshot after each change.
+- Leave open the sides the camera looks through (a doll's house), keep props that would
+  block the view (signs, lollipops) behind or beside the rooms, and check from the app's
+  default angle, not only the snapshot's.
+
+## 10. Mistakes made before (avoid them)
 
 - Judging the model from the code or from one angle: overlaps only showed in the back view.
 - Fixing geometry but not shading, or the other way round (see the core lesson above).

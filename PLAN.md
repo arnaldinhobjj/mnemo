@@ -164,6 +164,18 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
 - **Linking to the Brain**: each Brain domain maps to a wing. Concepts added later get new loci in the right wing. The palace grows with the user's knowledge.
 - **Recall mode**: "Walk the palace." The user is dropped at the entrance and asked what is at the next locus. Misses feed back to the Brain.
 - **Rendering**: a 2.5D top-down map plus a first-person "locus card" (image, caption, key fact). A full 3D walkthrough is a stretch goal (wgpu scene).
+- **Built (first version, 3D):** the **Memory palace** tab in the workspace (or the chat's
+  Palace button) shows one odd house per topic (candy cottage, mushroom house, teapot house,
+  wizard tower, cycling for new topics) as an open-fronted doll's house. Every idea is one
+  object made of three picks from a fixed catalogue: furniture (bed, sofa, piano, fridge…),
+  what covers it (chocolate, honey, snow, slime, gold…) and what sits on top (radio, rubber
+  duck, trumpet, rocket…), e.g. "a bed covered in chocolate with a radio on top" for *radio
+  waves*. Hovering an object shows its title; clicking opens its lesson (Markdown) with
+  "Quiz me on this" and Remove. A house holds four objects per room and four rooms per
+  floor, then gains a floor; scrolling lifts the roofs and upper floors off. Claude adds
+  items by writing a ```` ```palace ```` JSON block after its Memory palace section (topic,
+  title, image, the three picks, the lesson); the chat shows it as a card linking to each
+  lesson. Stored in `~/Mnemo/Palace/palace.json`.
 
 Quality risks: weak mnemonics are the main failure. Mitigation: a mnemonic-quality rubric in the Planner prompt, a "regenerate this image" control, and letting the user rewrite any locus.
 

@@ -32,6 +32,9 @@ pub enum ViewerMessage {
     /// Zoom factor, > 1 zooms out.
     ZoomBy(f32),
     Hover(Option<usize>),
+    /// Sent instead of `Hover` by viewers that track the pointer: the part under it and
+    /// where the pointer is inside the view, on every move over a part (for tooltips).
+    HoverAt(Option<usize>, iced::Point),
     Select(Option<usize>),
 }
 
@@ -50,6 +53,8 @@ pub struct Viewer {
     pub selected: Option<usize>,
     /// Colour overrides (part index, sRGB), e.g. pistons tinted by stroke.
     pub tints: Vec<(usize, [f32; 3])>,
+    /// Report the pointer position with hovers ([`ViewerMessage::HoverAt`]).
+    pub track_pointer: bool,
 }
 
 /// The cutaway plane: removes the intake half (z > 0) of parts marked as cutaway.
@@ -122,9 +127,13 @@ impl shader::Program<ViewerMessage> for Viewer {
                         shader::Action::publish(ViewerMessage::Orbit(delta)).and_capture(),
                     );
                 }
-                let hovered = cursor
-                    .position_in(bounds)
-                    .and_then(|p| self.pick_at(bounds, p));
+                let at = cursor.position_in(bounds);
+                let hovered = at.and_then(|p| self.pick_at(bounds, p));
+                if self.track_pointer && (hovered.is_some() || hovered != state.hovered) {
+                    state.hovered = hovered;
+                    let at = at.unwrap_or_default();
+                    return Some(shader::Action::publish(ViewerMessage::HoverAt(hovered, at)));
+                }
                 if hovered != state.hovered {
                     state.hovered = hovered;
                     return Some(shader::Action::publish(ViewerMessage::Hover(hovered)));

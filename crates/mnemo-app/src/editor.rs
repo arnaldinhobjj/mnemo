@@ -459,7 +459,7 @@ impl Editor {
                 }
                 ViewerMessage::ExplodeBy(d) => self.explode = (self.explode + d).clamp(0.0, 1.0),
                 ViewerMessage::ZoomBy(f) => self.zoom = (self.zoom * f).clamp(0.15, 4.0),
-                ViewerMessage::Hover(h) => self.hovered = h,
+                ViewerMessage::Hover(h) | ViewerMessage::HoverAt(h, _) => self.hovered = h,
                 ViewerMessage::Select(s) => self.selected = s,
             },
             EditorMsg::ResetView => {
@@ -842,6 +842,7 @@ impl Editor {
                 hovered: self.hovered,
                 selected: self.selected,
                 tints: Vec::new(),
+                track_pointer: false,
             })
             .width(Length::Fill)
             .height(Length::Fill);

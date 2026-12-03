@@ -12,6 +12,11 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Guides so any AI assistant can reproduce this work: `AGENTS.md` (plus `GEMINI.md`, `.github/copilot-instructions.md`), generic skills (any subject; the engine is only a worked example): `mechanism-simulation`, `chat-teaching-animations`, `mnemo-ui-conventions`, `headless-app-verification`; tools `animation_frames` example (PNG/SVG without a window), `scripts/headless.sh` functions; `animations::prompt_catalog()` for the AI's system prompt.
 - [x] `animations::prompt_catalog()` is in Claude's system prompt, so real replies can show animations.
 - [ ] Animations: more of them (gearbox, differential, lubrication, cooling, ignition timing); scrub bar; link an animation to the 3D view (highlight the same part); pause when scrolled out of view.
+- [x] 3D memory palace (first version): one strange house per topic (candy cottage, mushroom, teapot, wizard tower), one object per idea built from furniture + covering + thing on top (12 × 10 × 16 combinations, `templates/palace.rs`). Houses grow four objects per room, four rooms per floor, then a new floor; new topics get new houses. Hover = title; click = the lesson; click a house to go closer. Claude stores items with a ```` ```palace ```` block after its Memory palace section; the chat shows them as a card that opens each lesson. Kept in `~/Mnemo/Palace/palace.json`.
+- [ ] Palace: walk/recall mode (go stop by stop, ask what each object means, count misses); first-person walk-through.
+- [ ] Palace: edit an item (title, lesson, object pieces), move it to another house, rename a house, choose a house style.
+- [ ] Palace: more furniture, coverings, toppers and house styles (castle, lighthouse, shoe house, upside-down house), and pan as well as orbit with many houses.
+- [ ] Palace: items stored from a reply that was later edited and resent stay (they are replaced only when the new reply uses the same title).
 - [x] Chat: real answers from Claude (Opus, Sonnet or Haiku 5.5), streamed, with the tutor system prompt (depth, 3D context, selected part, animations catalogue, memory palaces). See Milestone 1.
 - [x] 3D model quality guide saved as the `3d-model-quality` skill; `CLAUDE.md` points to the skills folder.
 - [x] Scroll-to-explode verified in the app (the earlier failed check scrolled the wrong direction).
@@ -138,7 +143,8 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] `mnemo-palace`: Palace → Wing → Room → Locus model; journeys in order.
 - [ ] Locus assignment from a LessonSpec; mnemonic image prompts with a quality rubric; image provider adapter with an on-disk cache.
 - [ ] Palace styles: generated, user-described real place, themed.
-- [ ] Palace view: 2.5D map plus locus cards; regenerate and edit any locus.
+- [x] Palace view: 3D houses per topic with an object per idea, hover titles and lesson cards (first version; see Now).
+- [ ] Regenerate and edit any locus.
 - [ ] Walk/recall mode feeding misses back to the Brain.
 - [ ] Brain ↔ palace linking (domain = wing); 3D parts as loci ("mechanical palace").
 

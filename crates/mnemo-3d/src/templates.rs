@@ -227,4 +227,9 @@ impl PartBuilder {
 }
 
 mod engine;
+mod palace;
 pub use engine::engine_demo;
+pub use palace::{
+    demo_houses, lookup, object_shapes, palace, rooms_for, PalaceHouse, PalaceObject, PalacePick,
+    BASES, COVERINGS, STYLES, TOPPERS,
+};

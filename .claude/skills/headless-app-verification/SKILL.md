@@ -44,14 +44,15 @@ mnemo_start --projects-dir /tmp/mnemo-check/Projects
 | `mnemo_new_chat` | The + at the top of the chat. |
 | `mnemo_chats` | Shows or hides the list of past chats (its search box takes focus, so `mnemo_type` searches). |
 | `mnemo_3d` | Opens or closes the 3D workspace (closed at start). |
+| `mnemo_palace` | Shows the memory palace (opens the workspace). |
 | `mnemo_shot file.png [WxH+X+Y]` | Screenshot, or a crop of it. |
 | `mnemo_frames prefix n interval [crop]` | n shots `interval` s apart plus `prefix_sheet.png`. |
 
 Useful places (1440 × 860). The app **starts in the chat layout**: the chat fills x 0–1110
-(composer around 555, 772; Chats 932, 22; 3D 999, 22; new chat 1042, 22; suggestions from
-y 411) next to the Files/Activity sidebar from x 1110, opened on Activity. After **3D**
+(composer around 555, 772; Chats 843, 22; Palace 929, 22; 3D 999, 22; new chat 1042, 22;
+suggestions from y 411) next to the Files/Activity sidebar from x 1110, opened on Activity. After **3D**
 (`mnemo_3d`), the **workspace layout**: the chat is a column x 0–430 (composer 200, 772;
-Chats 289, 22; 3D 356, 22; new chat 399, 22); the 3D view is about x 443–1097, y 52–576;
+Chats 200, 22; Palace 286, 22; 3D 356, 22; new chat 399, 22); the 3D view is about x 443–1097, y 52–576;
 "Open editor" and "Reset view" are under it; the engine panel is below them. The helper
 functions track the layout in `MNEMO_LAYOUT`; take a full screenshot first if unsure.
 In the chat layout's list of past chats the first row is at y ≈ 128, with its rename pencil
@@ -71,7 +72,17 @@ mnemo_start --projects-dir /tmp/mnemo-check/Projects
 
 Click **Connect Claude** in the footer under the composer (chat layout: about 676, 844),
 type `sk-ant-test-key-1234`, press Return, then `mnemo_ask`. Any other key gets a 401, which
-checks the error path. Read the log to check the headers and body the app sent.
+checks the error path. Read the log to check the headers and body the app sent. Once
+connected the footer takes two lines in the workspace layout and the composer moves up to
+about y 757: click it there before typing. The mock reply ends with a ```` ```palace ````
+block, so a finished reply also adds three objects to a "Cars" house: check the card in the
+chat, the Brain step in Activity and `<projects-dir>/../Palace/palace.json`.
+
+To check the palace with many houses without asking anything, write a `palace.json` into
+`<projects-dir>/../Palace/` first (`{"houses":[{"topic","style","items":[{"title","image",
+"object":{"base","covering","on_top"},"content"}]}]}`), then `mnemo_palace`. Hover an object
+with two `xdotool mousemove` calls a few pixels apart (the tooltip follows the pointer),
+then `xdotool click 1` to open its lesson.
 
 ## Workflow
 
