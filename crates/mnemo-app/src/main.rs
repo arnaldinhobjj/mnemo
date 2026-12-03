@@ -10,6 +10,7 @@
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
 mod chat;
+mod editor;
 mod engine_captions;
 mod engine_run;
 mod sidebar;
@@ -28,12 +29,13 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
-use mnemo_app::viewer::{Viewer, ViewerMessage};
+use mnemo_app::viewer::{self, Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation};
 use mnemo_core::Depth;
 
 use crate::chat::ModelChoice;
+use crate::editor::{Editor, EditorMsg};
 use crate::engine_captions::CaptionHold;
 use crate::engine_run::{EngineRun, Speed};
 use mnemo_app::engine_sound::{self, EngineSound, SoundMode};
@@ -102,6 +104,9 @@ pub enum Message {
     FollowCylinder(usize),
     SetSound(SoundMode),
     ClearSelection,
+    // Engine editor
+    ShowEditor,
+    Editor(EditorMsg),
     ChatInput(String),
     ChatSend,
     // Sidebar
@@ -206,6 +211,10 @@ pub struct App {
     captions: CaptionHold,
     /// Engine sound, played on its own thread.
     sound: EngineSound,
+    /// The engine editor, created the first time it is opened.
+    editor: Option<Editor>,
+    /// The editor is showing (when no file tab is active).
+    editor_shown: bool,
     /// Side-chat threads keyed by part id. Deliberately a separate store from any
     /// main-chat history: nothing here is ever sent to or read from the main chat.
     part_chats: HashMap<String, Vec<ChatLine>>,
@@ -263,6 +272,19 @@ fn parse_args() -> Args {
         }
     }
     args
+}
+
+/// The user's saved library parts: next to the projects folder, shared by all projects.
+fn parts_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir.parent().unwrap_or(projects_dir).join("Parts")
+}
+
+/// Where editor designs go when no project is open.
+fn designs_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir
+        .parent()
+        .unwrap_or(projects_dir)
+        .join("Designs")
 }
 
 fn default_projects_dir() -> PathBuf {
@@ -363,8 +385,10 @@ impl App {
             engine: EngineRun::new(scene.mechanism.as_ref()),
             captions: CaptionHold::default(),
             sound: EngineSound::new(),
+            editor: None,
+            editor_shown: false,
             scene: Arc::new(scene),
-            scene_key: 1,
+            scene_key: viewer::next_scene_key(),
             model_path: None,
             yaw: DEFAULT_YAW,
             pitch: DEFAULT_PITCH,
@@ -461,6 +485,12 @@ impl App {
         self.opened.clear();
         self.active = None;
         self.project = Some(project);
+        if let Some(ed) = self.editor.as_mut() {
+            ed.set_designs_dir(self.project.as_ref().map_or_else(
+                || designs_dir(&self.projects_dir),
+                |p| p.root.join("models"),
+            ));
+        }
         self.root_collapsed = false;
         self.creating_project = false;
         self.filter.clear();
@@ -530,8 +560,9 @@ impl App {
     fn set_scene(&mut self, scene: Scene, path: Option<PathBuf>) {
         self.distance = scene.default_explode_distance();
         self.scene = Arc::new(scene);
-        self.scene_key += 1;
+        self.scene_key = viewer::next_scene_key();
         self.model_path = path;
+        self.editor_shown = false;
         self.hovered = None;
         self.selected = None;
         self.part_chats.clear();
@@ -848,7 +879,58 @@ impl App {
                 }
             }
             Message::OpenFile(p) => self.open_file(p),
-            Message::ShowModel => self.active = None,
+            Message::ShowModel => {
+                self.active = None;
+                self.editor_shown = false;
+            }
+            Message::ShowEditor => {
+                self.active = None;
+                self.editor_shown = true;
+                if self.editor.is_none() {
+                    let designs = self.project.as_ref().map_or_else(
+                        || designs_dir(&self.projects_dir),
+                        |p| p.root.join("models"),
+                    );
+                    let ed = Editor::new(parts_dir(&self.projects_dir), designs);
+                    self.activity.record(
+                        ActivityKind::Model,
+                        "Open the engine editor",
+                        vec![format!("{} parts in the library", ed.library.len())],
+                    );
+                    self.editor = Some(ed);
+                }
+            }
+            Message::Editor(m) => {
+                let Some(ed) = self.editor.as_mut() else {
+                    return;
+                };
+                match ed.update(m) {
+                    editor::Effect::None => {}
+                    editor::Effect::Explore(spec) => {
+                        let scene = Scene::from_spec(&spec);
+                        self.activity.record(
+                            ActivityKind::Model,
+                            format!("Showing “{}” from the editor", spec.name),
+                            vec![format!(
+                                "{} parts, {} triangles",
+                                scene.parts.len(),
+                                scene.triangle_count()
+                            )],
+                        );
+                        self.set_scene(scene, None);
+                        self.active = None;
+                    }
+                    editor::Effect::Wrote(path, what) => {
+                        self.activity.record(
+                            ActivityKind::File,
+                            what,
+                            vec![format!("Wrote {}", path.display())],
+                        );
+                        self.outputs.push(path);
+                        self.refresh_tree();
+                    }
+                }
+            }
             Message::ActivateTab(i) => {
                 if i < self.opened.len() {
                     self.active = Some(i);
@@ -1096,8 +1178,15 @@ impl App {
         tabs = tabs.push(Self::tab(
             icon(&ui::CUBE, 15.0, ui::file_icon(Path::new("x.glb")).1),
             self.scene.name.clone(),
-            self.active.is_none(),
+            self.active.is_none() && !self.editor_shown,
             Message::ShowModel,
+            None,
+        ));
+        tabs = tabs.push(Self::tab(
+            icon(&ui::CUBE, 15.0, ui::ACCENT),
+            "Engine editor".into(),
+            self.active.is_none() && self.editor_shown,
+            Message::ShowEditor,
             None,
         ));
         for (i, f) in self.opened.iter().enumerate() {
@@ -1156,7 +1245,10 @@ impl App {
 
     fn main_area(&self) -> Element<'_, Message> {
         let Some(file) = self.active.and_then(|i| self.opened.get(i)) else {
-            return self.explorer();
+            return match self.editor.as_ref().filter(|_| self.editor_shown) {
+                Some(ed) => ed.view(),
+                None => self.explorer(),
+            };
         };
         let body: Element<'_, Message> = match file {
             OpenedFile::Text {

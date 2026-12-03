@@ -13,6 +13,14 @@ use crate::renderer::{
     fitted_camera, frame_parts, staging, Frame, PartDraw, SceneRenderer, Staging,
 };
 
+/// A fresh key for [`Viewer::scene_key`]. Every viewer shares one GPU cache, so keys must be
+/// unique across the explorer and the editor.
+pub fn next_scene_key() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Pixels of drag before a press counts as an orbit instead of a click.
 const CLICK_SLOP: f32 = 4.0;
 

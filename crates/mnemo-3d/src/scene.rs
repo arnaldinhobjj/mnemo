@@ -4,7 +4,7 @@ use glam::{Mat4, Vec3};
 
 use crate::mesh::{self, Mesh};
 use crate::pick::{ray_mesh, Aabb, Ray};
-use crate::spec::{AssemblySpec, Crank, Mechanism, Motion, Shape};
+use crate::spec::{AssemblySpec, Crank, Mechanism, Motion, PartSpec, Shape};
 
 #[derive(Debug, Clone)]
 pub struct ScenePart {
@@ -117,45 +117,64 @@ pub fn build_shape(shape: &Shape) -> Mesh {
     }
 }
 
+/// A part's mesh in its own local space: its shape and sub-shapes merged.
+pub fn part_mesh(p: &PartSpec) -> Mesh {
+    let mut mesh = p.shape.as_ref().map(build_shape).unwrap_or_default();
+    for sub in &p.shapes {
+        mesh.append(
+            &build_shape(&sub.shape),
+            mesh::transform(sub.position, sub.rotation_deg),
+            sub.color,
+        );
+    }
+    mesh
+}
+
+/// A part's placement: scale, then rotation, then translation.
+pub fn rest_matrix(p: &PartSpec) -> Mat4 {
+    mesh::transform(p.position, p.rotation_deg) * Mat4::from_scale(Vec3::splat(p.scale))
+}
+
+impl ScenePart {
+    /// Builds one part. Its explode direction is left as given (zero = not set);
+    /// [`Scene::from_spec`] fills missing ones from the whole assembly.
+    pub fn from_spec(p: &PartSpec) -> ScenePart {
+        let mesh = part_mesh(p);
+        ScenePart {
+            bounds: mesh.aabb(),
+            id: p.id.clone(),
+            name: p.name.clone(),
+            description: p.description.clone(),
+            mesh,
+            rest: rest_matrix(p),
+            color: p.color,
+            metallic: p.material.metallic,
+            roughness: p.material.roughness,
+            finish: p.material.finish,
+            explode_dir: Vec3::from(p.explode.dir).normalize_or_zero(),
+            explode_scale: p.explode.scale,
+            stage: p.explode.stage,
+            motion: p.motion.clone(),
+            cutaway: p.cutaway,
+        }
+    }
+}
+
 impl Scene {
     pub fn from_spec(spec: &AssemblySpec) -> Scene {
-        let mut parts: Vec<ScenePart> = spec
-            .parts
-            .iter()
-            .map(|p| {
-                let mut mesh = p.shape.as_ref().map(build_shape).unwrap_or_default();
-                for sub in &p.shapes {
-                    mesh.append(
-                        &build_shape(&sub.shape),
-                        mesh::transform(sub.position, sub.rotation_deg),
-                        sub.color,
-                    );
-                }
-                ScenePart {
-                    bounds: mesh.aabb(),
-                    id: p.id.clone(),
-                    name: p.name.clone(),
-                    description: p.description.clone(),
-                    mesh,
-                    rest: mesh::transform(p.position, p.rotation_deg),
-                    color: p.color,
-                    metallic: p.material.metallic,
-                    roughness: p.material.roughness,
-                    finish: p.material.finish,
-                    explode_dir: Vec3::from(p.explode.dir).normalize_or_zero(),
-                    explode_scale: p.explode.scale,
-                    stage: p.explode.stage,
-                    motion: p.motion.clone(),
-                    cutaway: p.cutaway,
-                }
-            })
-            .collect();
+        let mut parts: Vec<ScenePart> = spec.parts.iter().map(ScenePart::from_spec).collect();
         fill_missing_explode_dirs(&mut parts);
         Scene {
             name: spec.name.clone(),
             parts,
             mechanism: spec.mechanism.clone(),
         }
+    }
+
+    /// Gives every part without an explode direction one pointing away from the model's
+    /// centre (call after adding parts).
+    pub fn fill_missing_explode_dirs(&mut self) {
+        fill_missing_explode_dirs(&mut self.parts);
     }
 
     /// True if any part moves when the mechanism runs.
@@ -486,6 +505,7 @@ mod tests {
             shape: Some(Shape::Box { size: [1.0; 3] }),
             position: pos,
             rotation_deg: [0.0; 3],
+            scale: 1.0,
             color: [0.5; 3],
             shapes: vec![],
             material: Default::default(),

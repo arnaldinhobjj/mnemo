@@ -4,6 +4,7 @@
 
 pub mod camera;
 pub mod gltf_load;
+pub mod library;
 pub mod mesh;
 pub mod pick;
 pub mod scene;

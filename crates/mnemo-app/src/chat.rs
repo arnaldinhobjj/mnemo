@@ -111,7 +111,16 @@ pub fn suggestions(app: &App) -> Vec<String> {
         .map(|i| app.scene.parts[i].name.to_lowercase())
         .unwrap_or_else(|| "cylinder head".into());
     vec![
-        format!("How does the {} work?", app.scene.name.to_lowercase()),
+        {
+            // "the inline four-cylinder engine", but "my engine", not "the my engine".
+            let name = app.scene.name.to_lowercase();
+            let starts = |w: &str| name.starts_with(w);
+            if starts("my ") || starts("the ") || starts("a ") || starts("an ") {
+                format!("How does {name} work?")
+            } else {
+                format!("How does the {name} work?")
+            }
+        },
         format!("What does the {part} do?"),
         "Quiz me on the parts of this model".into(),
     ]

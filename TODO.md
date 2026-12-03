@@ -68,6 +68,14 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Gas flow: blue intake and grey exhaust particles moving through the open valves.
 - [ ] Crank-angle scrubber: drag through the 720° cycle with a timing diagram (valve lift curves and strokes per cylinder).
 - [ ] Let the AI drive the run controls with scene commands (`play(motion)`, `set_rpm`, `cutaway(on)`).
+- [x] Skill guide (`3d-model-quality`): the step-by-step process the engine was built with, from research to reusable parts.
+- [x] Parts library (`mnemo-3d/src/library.rs`): one re-centred part per engine family with its home and every cylinder's timing; user parts saved as `*.part.json`; material presets; `PartSpec.scale`; `Motion::translated`.
+- [x] Engine editor tab (`mnemo-app/src/editor.rs`): add parts from the library (in place), move, turn, resize, material and colour, duplicate, repeat along an axis, per-cylinder timing, put back, delete, save to library, save/open designs, load the demo engine, open in the explorer to explode and run. Verified in the app: rebuilt the rotating assembly from library parts and ran it.
+- [ ] Editor: drag parts in the 3D view (move gizmo) instead of only the step buttons; snap to other parts' faces.
+- [ ] Editor: undo and redo.
+- [ ] Editor: type exact numbers for position, rotation and size.
+- [ ] Editor: parametric library parts (bore, stroke, cylinder count) instead of fixed copies of the demo engine's parts.
+- [ ] Editor: let the AI build and change designs with the same commands.
 
 ## Milestone 1 — chat core
 

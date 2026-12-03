@@ -96,85 +96,85 @@ fn bezier(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, steps: usize) -> Vec<Vec3> {
 }
 
 /// Material presets.
-struct Mat {
-    color: [f32; 3],
-    metallic: f32,
-    roughness: f32,
-    finish: Finish,
+pub(crate) struct Mat {
+    pub(crate) color: [f32; 3],
+    pub(crate) metallic: f32,
+    pub(crate) roughness: f32,
+    pub(crate) finish: Finish,
 }
-const CAST_ALUMINIUM: Mat = Mat {
+pub(crate) const CAST_ALUMINIUM: Mat = Mat {
     color: [0.7, 0.71, 0.73],
     metallic: 0.55,
     roughness: 0.6,
     finish: Finish::Cast,
 };
-const MACHINED_ALUMINIUM: Mat = Mat {
+pub(crate) const MACHINED_ALUMINIUM: Mat = Mat {
     color: [0.74, 0.75, 0.77],
     metallic: 0.95,
     roughness: 0.38,
     finish: Finish::Brushed,
 };
-const POLISHED_STEEL: Mat = Mat {
+pub(crate) const POLISHED_STEEL: Mat = Mat {
     color: [0.62, 0.63, 0.65],
     metallic: 1.0,
     roughness: 0.2,
     finish: Finish::Smooth,
 };
-const FORGED_STEEL: Mat = Mat {
+pub(crate) const FORGED_STEEL: Mat = Mat {
     color: [0.5, 0.51, 0.54],
     metallic: 1.0,
     roughness: 0.35,
     finish: Finish::Cast,
 };
-const DARK_STEEL: Mat = Mat {
+pub(crate) const DARK_STEEL: Mat = Mat {
     color: [0.3, 0.31, 0.33],
     metallic: 1.0,
     roughness: 0.38,
     finish: Finish::Brushed,
 };
-const RED_POWDERCOAT: Mat = Mat {
+pub(crate) const RED_POWDERCOAT: Mat = Mat {
     color: [0.62, 0.05, 0.04],
     metallic: 0.1,
     roughness: 0.35,
     finish: Finish::Wrinkle,
 };
-const BLACK_PLASTIC: Mat = Mat {
+pub(crate) const BLACK_PLASTIC: Mat = Mat {
     color: [0.07, 0.07, 0.08],
     metallic: 0.0,
     roughness: 0.5,
     finish: Finish::Moulded,
 };
-const RUBBER: Mat = Mat {
+pub(crate) const RUBBER: Mat = Mat {
     color: [0.035, 0.035, 0.04],
     metallic: 0.0,
     roughness: 0.85,
     finish: Finish::Moulded,
 };
-const BLACK_SATIN: Mat = Mat {
+pub(crate) const BLACK_SATIN: Mat = Mat {
     color: [0.1, 0.1, 0.11],
     metallic: 0.5,
     roughness: 0.45,
     finish: Finish::Smooth,
 };
-const HEAT_TINTED_STEEL: Mat = Mat {
+pub(crate) const HEAT_TINTED_STEEL: Mat = Mat {
     color: [0.52, 0.44, 0.38],
     metallic: 1.0,
     roughness: 0.42,
     finish: Finish::Cast,
 };
-const CERAMIC: Mat = Mat {
+pub(crate) const CERAMIC: Mat = Mat {
     color: [0.93, 0.92, 0.88],
     metallic: 0.0,
     roughness: 0.25,
     finish: Finish::Smooth,
 };
-const BLUE_PAINT: Mat = Mat {
+pub(crate) const BLUE_PAINT: Mat = Mat {
     color: [0.08, 0.22, 0.55],
     metallic: 0.2,
     roughness: 0.35,
     finish: Finish::Smooth,
 };
-const GASKET: Mat = Mat {
+pub(crate) const GASKET: Mat = Mat {
     color: [0.3, 0.32, 0.31],
     metallic: 0.7,
     roughness: 0.4,
@@ -195,6 +195,7 @@ impl PartBuilder {
             shapes: vec![],
             position: [0.0; 3],
             rotation_deg: [0.0; 3],
+            scale: 1.0,
             color: mat.color,
             material: Material {
                 metallic: mat.metallic,

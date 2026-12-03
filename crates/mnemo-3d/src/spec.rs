@@ -144,6 +144,9 @@ pub struct PartSpec {
     /// Euler rotation in degrees, applied X then Y then Z.
     #[serde(default)]
     pub rotation_deg: [f32; 3],
+    /// Uniform size multiplier, applied before the rotation (1 = as modelled).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: f32,
     #[serde(default = "default_color")]
     pub color: [f32; 3],
     #[serde(default)]
@@ -325,6 +328,9 @@ fn one() -> f32 {
 fn four_stroke_cycle() -> f32 {
     720.0
 }
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -358,6 +364,26 @@ fn unit_ok(v: &[f32; 3]) -> bool {
 }
 
 impl Motion {
+    /// The same motion for a part moved by `d` in world space (pivots, crank centres and
+    /// spring bases move with it; directions stay the same).
+    pub fn translated(&self, d: [f32; 3]) -> Motion {
+        let add = |p: [f32; 3]| [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+        let mut m = self.clone();
+        match &mut m {
+            Motion::Rotate { pivot, .. } => *pivot = add(*pivot),
+            Motion::Piston { crank } | Motion::Rod { crank } => crank.centre = add(crank.centre),
+            Motion::Valve { .. } => {}
+            Motion::Spring { base, .. } => *base = add(*base),
+            Motion::Glow { fill, .. } => {
+                if let Some(f) = fill {
+                    f.top = add(f.top);
+                    f.crank.centre = add(f.crank.centre);
+                }
+            }
+        }
+        m
+    }
+
     /// Checks a motion. Returns a short reason on failure.
     pub fn check(&self) -> Result<(), &'static str> {
         let angle_ok = |a: f32| a.is_finite() && a.abs() < 1.0e5;
@@ -568,6 +594,9 @@ impl AssemblySpec {
             if !finite3(&p.position) || !finite3(&p.rotation_deg) || !finite3(&p.explode.dir) {
                 return Err(bad("non-finite number"));
             }
+            if !(p.scale.is_finite() && (0.05..=20.0).contains(&p.scale)) {
+                return Err(bad("scale must be 0.05..=20"));
+            }
             let colour_ok = |c: &[f32; 3]| finite3(c) && c.iter().all(|v| (0.0..=1.0).contains(v));
             if !colour_ok(&p.color) {
                 return Err(bad("color must be 0..=1"));
@@ -644,6 +673,7 @@ mod tests {
             shapes: vec![],
             position: [0.0; 3],
             rotation_deg: [0.0; 3],
+            scale: 1.0,
             color: default_color(),
             material: Material::default(),
             explode: ExplodeSpec::default(),

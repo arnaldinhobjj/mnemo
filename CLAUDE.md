@@ -6,8 +6,9 @@ when you finish or discover work).
 ## Workspace
 
 - `crates/mnemo-3d`: assembly spec, mesh builders, scene, picking, camera, glTF import,
-  templates.
-- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / Part).
+  templates, reusable parts library (`library.rs`).
+- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / Part),
+  engine run panel, captions, sound and the engine editor (`editor.rs`).
 - `crates/mnemo-core`: projects and the activity log. `mnemo-llm`, `mnemo-brain`: stubs.
 - Before finishing: `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
   `cargo test --workspace`.
@@ -21,8 +22,9 @@ writing any code. A skill's rules are mandatory. When unsure whether one applies
 
 Current skills:
 
-- `3d-model-quality`: required for creating or changing any 3D model, template or glTF
-  asset, and for any change to the renderer or its shaders.
+- `3d-model-quality`: required for creating or changing any 3D model, template, library
+  part or glTF asset, and for any change to the renderer, its shaders, the parts library
+  or the engine editor. Has the step-by-step process the engine was built with.
 
 When you work out a repeatable method for a new kind of task, offer to save it as a new
 skill in that folder.
