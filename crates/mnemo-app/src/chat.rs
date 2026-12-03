@@ -15,9 +15,9 @@ use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding,
 use mnemo_core::chat::Speaker;
 use mnemo_core::Depth;
 
-use crate::animations::{self, Animation, Segment};
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
 use crate::{App, Message};
+use mnemo_app::animations::{self, Animation, Segment};
 
 /// A rendered piece of a message: Markdown, or a teaching animation.
 pub enum ReplyBlock {

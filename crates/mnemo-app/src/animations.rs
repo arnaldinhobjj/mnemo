@@ -21,7 +21,7 @@ use iced::mouse;
 use iced::widget::canvas::{self, Frame, Geometry, LineDash, Path, Stroke, Text};
 use iced::{Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme};
 
-use crate::engine_run::Stroke as EngineStroke;
+use crate::stroke::Stroke as EngineStroke;
 
 /// Size of the drawing space every animation is designed in; it is scaled to fit.
 const W: f32 = 320.0;
@@ -76,6 +76,30 @@ impl Animation {
             Animation::CamValve => "How a cam opens a valve",
             Animation::FiringOrder => "Firing order 1-3-4-2",
             Animation::TimingChain => "Timing chain: cams at half speed",
+        }
+    }
+
+    /// What the animation teaches, in one line (for the AI's list of animations).
+    pub fn summary(self) -> &'static str {
+        match self {
+            Animation::FourStroke => {
+                "one cylinder through intake, compression, power and exhaust, with valves, \
+                 spark and gas"
+            }
+            Animation::SliderCrank => {
+                "a crank and connecting rod turning rotation into the piston's up-and-down \
+                 motion, with a graph of piston height against crank angle"
+            }
+            Animation::CamValve => {
+                "a turning cam lobe pressing a bucket and valve open against its spring, with \
+                 a graph of valve lift"
+            }
+            Animation::FiringOrder => {
+                "four cylinders firing in the order 1-3-4-2, each coloured by its stroke"
+            }
+            Animation::TimingChain => {
+                "the timing chain turning the camshaft sprocket at half crank speed"
+            }
         }
     }
 
@@ -178,6 +202,22 @@ impl Animation {
     pub fn diagram(self, t: f32) -> Diagram {
         Diagram { anim: self, t }
     }
+}
+
+/// Instructions for an AI model on how to put an animation in a reply, listing every
+/// animation. Goes in the system prompt so the model can pick one that fits the question.
+pub fn prompt_catalog() -> String {
+    let mut out = String::from(
+        "You can show a short looping animation inside your reply to make a mechanism easier \
+         to understand. Put a fenced block on its own lines, with the language `animation` and \
+         one name inside:\n\n```animation\nfour-stroke\n```\n\n\
+         Use at most two per reply, only where they fit the question, and explain in your text \
+         what to watch for. Available animations:\n",
+    );
+    for a in Animation::ALL {
+        out.push_str(&format!("- `{}`: {}.\n", a.name(), a.summary()));
+    }
+    out
 }
 
 /// A piece of a reply: Markdown text, or an animation asked for by a fenced block.
@@ -322,102 +362,289 @@ const DARK_METAL: Color = Color::from_rgb(0.33, 0.34, 0.37);
 const CASTING: Color = Color::from_rgb(0.84, 0.84, 0.82);
 const SPARK: Color = Color::from_rgb(1.0, 0.82, 0.2);
 
-/// Draws in the 320 × 200 design space, scaled and centred in the canvas.
-struct Pen<'a> {
-    f: &'a mut Frame,
-    s: f32,
-    ox: f32,
-    oy: f32,
+/// How a path is painted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Paint {
+    Fill,
+    /// An outline `width` design units wide, optionally dashed (4 on, 4 off).
+    Stroke {
+        width: f32,
+        dashed: bool,
+    },
 }
 
-impl Pen<'_> {
-    fn pt(&self, x: f32, y: f32) -> Point {
-        Point::new(self.ox + x * self.s, self.oy + y * self.s)
+/// A shape's outline, in design units (the 320 × 200 box, y down).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Geom {
+    Poly {
+        pts: Vec<(f32, f32)>,
+        closed: bool,
+    },
+    Circle {
+        c: (f32, f32),
+        r: f32,
+    },
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+    },
+}
+
+/// One drawing instruction. An animation frame is a list of these, drawn in order, so the
+/// same frame can go to the app's canvas, to an SVG or PNG file, or into a test.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    Path {
+        geom: Geom,
+        paint: Paint,
+        color: Color,
+    },
+    /// Text centred vertically on `at`; centred horizontally too, or starting at `at`.
+    Text {
+        at: (f32, f32),
+        text: String,
+        size: f32,
+        color: Color,
+        centred: bool,
+    },
+}
+
+impl Shape {
+    /// Every point that defines the shape (text gives only its anchor).
+    pub fn points(&self) -> Vec<(f32, f32)> {
+        match self {
+            Shape::Path {
+                geom: Geom::Poly { pts, .. },
+                ..
+            } => pts.clone(),
+            Shape::Path {
+                geom: Geom::Circle { c, r },
+                ..
+            } => {
+                vec![(c.0 - r, c.1 - r), (c.0 + r, c.1 + r)]
+            }
+            Shape::Path {
+                geom: Geom::Rect { x, y, w, h, .. },
+                ..
+            } => {
+                vec![(*x, *y), (x + w, y + h)]
+            }
+            Shape::Text { at, .. } => vec![*at],
+        }
     }
-    fn stroke(&self, w: f32, c: Color) -> Stroke<'static> {
-        Stroke::default()
-            .with_width((w * self.s).max(1.0))
-            .with_color(c)
-            .with_line_cap(canvas::LineCap::Round)
-            .with_line_join(canvas::LineJoin::Round)
+}
+
+/// The size of the design box every animation is drawn in.
+pub const DESIGN_SIZE: (f32, f32) = (W, H);
+
+/// Draws `anim` as it looks `t` seconds into its loop.
+pub fn draw(anim: Animation, t: f32) -> Vec<Shape> {
+    let mut pen = Pen::default();
+    let u = anim.phase(t);
+    match anim {
+        Animation::FourStroke => four_stroke(&mut pen, u * 720.0, t),
+        Animation::SliderCrank => slider_crank(&mut pen, u * 360.0),
+        Animation::CamValve => cam_valve(&mut pen, u * 360.0),
+        Animation::FiringOrder => firing_order(&mut pen, u * 720.0),
+        Animation::TimingChain => timing_chain(&mut pen, u * 4.0 * 2.0 * PI),
+    }
+    pen.shapes
+}
+
+fn svg_colour(c: Color) -> String {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "rgb({},{},{})\" opacity=\"{:.3}",
+        b(c.r),
+        b(c.g),
+        b(c.b),
+        c.a
+    )
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// The shapes as SVG elements in design units (no `<svg>` wrapper), for [`to_svg`] or for
+/// placing several frames on one sheet.
+pub fn svg_elements(shapes: &[Shape]) -> String {
+    let mut out = String::new();
+    for shape in shapes {
+        match shape {
+            Shape::Path { geom, paint, color } => {
+                let paint = match paint {
+                    Paint::Fill => format!("fill=\"{}\"", svg_colour(*color)),
+                    Paint::Stroke { width, dashed } => format!(
+                        "fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\" \
+                         stroke-width=\"{width}\"{} stroke=\"{}\"",
+                        if *dashed {
+                            " stroke-dasharray=\"4 4\""
+                        } else {
+                            ""
+                        },
+                        svg_colour(*color)
+                    ),
+                };
+                let el = match geom {
+                    Geom::Poly { pts, closed } => {
+                        let d: Vec<String> =
+                            pts.iter().map(|(x, y)| format!("{x:.2},{y:.2}")).collect();
+                        let tag = if *closed { "polygon" } else { "polyline" };
+                        format!("<{tag} points=\"{}\" {paint}/>", d.join(" "))
+                    }
+                    Geom::Circle { c, r } => {
+                        format!(
+                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{r:.2}\" {paint}/>",
+                            c.0, c.1
+                        )
+                    }
+                    Geom::Rect { x, y, w, h, radius } => format!(
+                        "<rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{:.2}\" height=\"{:.2}\" \
+                         rx=\"{radius:.2}\" {paint}/>",
+                        w.max(0.0),
+                        h.max(0.0)
+                    ),
+                };
+                out.push_str(&el);
+            }
+            Shape::Text {
+                at,
+                text,
+                size,
+                color,
+                centred,
+            } => {
+                out.push_str(&format!(
+                    "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"sans-serif\" font-size=\"{size}\" \
+                     dominant-baseline=\"central\" text-anchor=\"{}\" fill=\"{}\">{}</text>",
+                    at.0,
+                    at.1,
+                    if *centred { "middle" } else { "start" },
+                    svg_colour(*color),
+                    xml_escape(text)
+                ));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// One frame as a standalone SVG document, `scale` pixels per design unit, on white.
+pub fn to_svg(shapes: &[Shape], scale: f32) -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {W} {H}\">\n\
+         <rect width=\"{W}\" height=\"{H}\" fill=\"white\"/>\n{}</svg>\n",
+        W * scale,
+        H * scale,
+        svg_elements(shapes)
+    )
+}
+
+/// Records drawing calls as [`Shape`]s, in design units.
+#[derive(Default)]
+struct Pen {
+    shapes: Vec<Shape>,
+}
+
+impl Pen {
+    fn path(&mut self, geom: Geom, paint: Paint, color: Color) {
+        self.shapes.push(Shape::Path { geom, paint, color });
     }
     fn line(&mut self, a: (f32, f32), b: (f32, f32), w: f32, c: Color) {
-        let p = Path::line(self.pt(a.0, a.1), self.pt(b.0, b.1));
-        let st = self.stroke(w, c);
-        self.f.stroke(&p, st);
+        self.stroke_poly(&[a, b], w, c, false);
     }
     fn dashed(&mut self, a: (f32, f32), b: (f32, f32), c: Color) {
-        let p = Path::line(self.pt(a.0, a.1), self.pt(b.0, b.1));
-        let mut st = self.stroke(1.0, c);
-        st.line_dash = LineDash {
-            segments: &[4.0, 4.0],
-            offset: 0,
+        let geom = Geom::Poly {
+            pts: vec![a, b],
+            closed: false,
         };
-        self.f.stroke(&p, st);
-    }
-    fn poly(&self, pts: &[(f32, f32)], close: bool) -> Path {
-        Path::new(|b| {
-            for (i, &(x, y)) in pts.iter().enumerate() {
-                if i == 0 {
-                    b.move_to(self.pt(x, y));
-                } else {
-                    b.line_to(self.pt(x, y));
-                }
-            }
-            if close {
-                b.close();
-            }
-        })
+        self.path(
+            geom,
+            Paint::Stroke {
+                width: 1.0,
+                dashed: true,
+            },
+            c,
+        );
     }
     fn fill_poly(&mut self, pts: &[(f32, f32)], c: Color) {
-        let p = self.poly(pts, true);
-        self.f.fill(&p, c);
+        let geom = Geom::Poly {
+            pts: pts.to_vec(),
+            closed: true,
+        };
+        self.path(geom, Paint::Fill, c);
     }
     fn stroke_poly(&mut self, pts: &[(f32, f32)], w: f32, c: Color, close: bool) {
-        let p = self.poly(pts, close);
-        let st = self.stroke(w, c);
-        self.f.stroke(&p, st);
+        let geom = Geom::Poly {
+            pts: pts.to_vec(),
+            closed: close,
+        };
+        self.path(
+            geom,
+            Paint::Stroke {
+                width: w,
+                dashed: false,
+            },
+            c,
+        );
     }
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
-        let p = Path::rectangle(self.pt(x, y), Size::new(w * self.s, h * self.s));
-        self.f.fill(&p, c);
+        self.rrect(x, y, w, h, 0.0, c);
     }
     fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
-        let p = Path::rounded_rectangle(
-            self.pt(x, y),
-            Size::new(w * self.s, h * self.s),
-            (r * self.s).into(),
+        self.path(
+            Geom::Rect {
+                x,
+                y,
+                w,
+                h,
+                radius: r,
+            },
+            Paint::Fill,
+            c,
         );
-        self.f.fill(&p, c);
     }
     fn outline_rect(&mut self, x: f32, y: f32, w: f32, h: f32, lw: f32, c: Color) {
-        let p = Path::rectangle(self.pt(x, y), Size::new(w * self.s, h * self.s));
-        let st = self.stroke(lw, c);
-        self.f.stroke(&p, st);
+        let geom = Geom::Rect {
+            x,
+            y,
+            w,
+            h,
+            radius: 0.0,
+        };
+        self.path(
+            geom,
+            Paint::Stroke {
+                width: lw,
+                dashed: false,
+            },
+            c,
+        );
     }
     fn disc(&mut self, x: f32, y: f32, r: f32, c: Color) {
-        let p = Path::circle(self.pt(x, y), r * self.s);
-        self.f.fill(&p, c);
+        self.path(Geom::Circle { c: (x, y), r }, Paint::Fill, c);
     }
     fn ring(&mut self, x: f32, y: f32, r: f32, w: f32, c: Color) {
-        let p = Path::circle(self.pt(x, y), r * self.s);
-        let st = self.stroke(w, c);
-        self.f.stroke(&p, st);
+        let paint = Paint::Stroke {
+            width: w,
+            dashed: false,
+        };
+        self.path(Geom::Circle { c: (x, y), r }, paint, c);
     }
     fn text(&mut self, x: f32, y: f32, s: &str, size: f32, c: Color, centred: bool) {
-        self.f.fill_text(Text {
-            content: s.to_string(),
-            position: self.pt(x, y),
+        self.shapes.push(Shape::Text {
+            at: (x, y),
+            text: s.to_string(),
+            size,
             color: c,
-            size: Pixels((size * self.s).max(9.0)),
-            font: Font::DEFAULT,
-            align_x: if centred {
-                iced::widget::text::Alignment::Center
-            } else {
-                iced::widget::text::Alignment::Left
-            },
-            align_y: alignment::Vertical::Center,
-            ..Text::default()
+            centred,
         });
     }
     /// A small star burst (the spark or a firing flash).
@@ -445,7 +672,8 @@ impl Pen<'_> {
     }
 }
 
-/// The canvas program for one animation at one moment.
+/// The canvas program for one animation at one moment: draws [`draw`]'s shapes scaled to
+/// fit and centred.
 pub struct Diagram {
     anim: Animation,
     t: f32,
@@ -464,19 +692,70 @@ impl<Message> canvas::Program<Message> for Diagram {
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
         let s = (bounds.width / W).min(bounds.height / H);
-        let mut pen = Pen {
-            ox: (bounds.width - W * s) / 2.0,
-            oy: (bounds.height - H * s) / 2.0,
-            s,
-            f: &mut frame,
-        };
-        let u = self.anim.phase(self.t);
-        match self.anim {
-            Animation::FourStroke => four_stroke(&mut pen, u * 720.0, self.t),
-            Animation::SliderCrank => slider_crank(&mut pen, u * 360.0),
-            Animation::CamValve => cam_valve(&mut pen, u * 360.0),
-            Animation::FiringOrder => firing_order(&mut pen, u * 720.0),
-            Animation::TimingChain => timing_chain(&mut pen, u * 4.0 * 2.0 * PI),
+        let (ox, oy) = ((bounds.width - W * s) / 2.0, (bounds.height - H * s) / 2.0);
+        let pt = |(x, y): (f32, f32)| Point::new(ox + x * s, oy + y * s);
+        for shape in draw(self.anim, self.t) {
+            match shape {
+                Shape::Path { geom, paint, color } => {
+                    let path = match geom {
+                        Geom::Poly { pts, closed } => Path::new(|b| {
+                            for (i, &p) in pts.iter().enumerate() {
+                                if i == 0 {
+                                    b.move_to(pt(p));
+                                } else {
+                                    b.line_to(pt(p));
+                                }
+                            }
+                            if closed {
+                                b.close();
+                            }
+                        }),
+                        Geom::Circle { c, r } => Path::circle(pt(c), r * s),
+                        Geom::Rect { x, y, w, h, radius } => Path::rounded_rectangle(
+                            pt((x, y)),
+                            Size::new(w * s, h * s),
+                            (radius * s).into(),
+                        ),
+                    };
+                    match paint {
+                        Paint::Fill => frame.fill(&path, color),
+                        Paint::Stroke { width, dashed } => {
+                            let mut st = Stroke::default()
+                                .with_width((width * s).max(1.0))
+                                .with_color(color)
+                                .with_line_cap(canvas::LineCap::Round)
+                                .with_line_join(canvas::LineJoin::Round);
+                            if dashed {
+                                st.line_dash = LineDash {
+                                    segments: &[4.0, 4.0],
+                                    offset: 0,
+                                };
+                            }
+                            frame.stroke(&path, st);
+                        }
+                    }
+                }
+                Shape::Text {
+                    at,
+                    text,
+                    size,
+                    color,
+                    centred,
+                } => frame.fill_text(Text {
+                    content: text,
+                    position: pt(at),
+                    color,
+                    size: Pixels((size * s).max(9.0)),
+                    font: Font::DEFAULT,
+                    align_x: if centred {
+                        iced::widget::text::Alignment::Center
+                    } else {
+                        iced::widget::text::Alignment::Left
+                    },
+                    align_y: alignment::Vertical::Center,
+                    ..Text::default()
+                }),
+            }
         }
         vec![frame.into_geometry()]
     }
@@ -484,7 +763,7 @@ impl<Message> canvas::Program<Message> for Diagram {
 
 // ---- four-stroke --------------------------------------------------------------------------
 
-fn four_stroke(p: &mut Pen<'_>, a: f32, t: f32) {
+fn four_stroke(p: &mut Pen, a: f32, t: f32) {
     let (cx, cy, r, l) = (110.0, 168.0, 21.0, 62.0);
     let wrist = cy - slider(a, r, l);
     let piston_top = wrist - 11.0;
@@ -642,7 +921,7 @@ fn four_stroke(p: &mut Pen<'_>, a: f32, t: f32) {
 
 // ---- slider-crank -------------------------------------------------------------------------
 
-fn slider_crank(p: &mut Pen<'_>, a: f32) {
+fn slider_crank(p: &mut Pen, a: f32) {
     let (cx, cy, r, l) = (80.0, 150.0, 26.0, 70.0);
     let wrist = cy - slider(a, r, l);
     let th = a.to_radians();
@@ -696,7 +975,7 @@ fn slider_crank(p: &mut Pen<'_>, a: f32) {
 
 // ---- cam and valve ------------------------------------------------------------------------
 
-fn cam_valve(p: &mut Pen<'_>, deg: f32) {
+fn cam_valve(p: &mut Pen, deg: f32) {
     let (cx, cy, base, lobe) = (80.0, 40.0, 17.0, 11.0);
     let lift = cam_lift(deg);
     let drop = lift * lobe;
@@ -794,7 +1073,7 @@ fn cam_valve(p: &mut Pen<'_>, deg: f32) {
 
 // ---- firing order -------------------------------------------------------------------------
 
-fn firing_order(p: &mut Pen<'_>, a: f32) {
+fn firing_order(p: &mut Pen, a: f32) {
     let xs = [62.0, 127.0, 192.0, 257.0];
     let (cy, r, l) = (180.0, 13.0, 40.0);
     let deck = 66.0;
@@ -848,7 +1127,7 @@ fn firing_order(p: &mut Pen<'_>, a: f32) {
 
 // ---- timing chain -------------------------------------------------------------------------
 
-fn timing_chain(p: &mut Pen<'_>, crank_rad: f32) {
+fn timing_chain(p: &mut Pen, crank_rad: f32) {
     // Math coordinates (y up) for the chain path, flipped when drawn.
     let (cx, c1y, r1): (f32, f32, f32) = (110.0, 165.0, 17.0);
     let (c2y, r2): (f32, f32) = (55.0, 34.0);
@@ -1038,5 +1317,59 @@ mod tests {
             vec![Animation::TimingChain]
         );
         assert!(for_question("Quiz me on the parts").is_empty());
+    }
+
+    #[test]
+    fn every_frame_stays_in_the_design_box() {
+        for a in Animation::ALL {
+            for k in 0..96 {
+                let t = a.period() * k as f32 / 96.0;
+                let shapes = draw(a, t);
+                assert!(!shapes.is_empty());
+                for shape in &shapes {
+                    for (x, y) in shape.points() {
+                        assert!(
+                            (-1.0..=W + 1.0).contains(&x) && (-1.0..=H + 1.0).contains(&y),
+                            "{} at t={t}: point ({x}, {y}) outside the {W}×{H} box",
+                            a.name()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn frames_export_as_valid_svg() {
+        for a in Animation::ALL {
+            let svg = to_svg(&draw(a, a.period() * 0.3), 2.0);
+            resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
+                .unwrap_or_else(|e| panic!("{}: {e}", a.name()));
+        }
+    }
+
+    #[test]
+    fn captions_change_through_the_loop() {
+        for a in Animation::ALL {
+            let captions: std::collections::HashSet<String> = (0..16)
+                .map(|k| a.caption(a.period() * k as f32 / 16.0))
+                .collect();
+            assert!(
+                captions.len() >= 2,
+                "{} has one caption for the whole loop",
+                a.name()
+            );
+        }
+    }
+
+    #[test]
+    fn prompt_catalog_lists_every_animation_and_round_trips() {
+        let catalog = prompt_catalog();
+        for a in Animation::ALL {
+            assert!(catalog.contains(&format!("`{}`", a.name())));
+            // The block format the catalog teaches is what `split` reads.
+            let reply = format!("Look:\n\n```animation\n{}\n```\n", a.name());
+            assert!(split(&reply).contains(&Segment::Animation(a)));
+        }
     }
 }

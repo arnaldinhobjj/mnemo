@@ -1,0 +1,87 @@
+# Mnemo — guide for AI coding assistants
+
+This file is for any AI assistant working on Mnemo (Claude, Codex, Gemini, Copilot, Cursor
+and others). It says how the project is built, which written methods to follow for each kind
+of task, and which commands check the result, so any assistant can reach the same quality.
+`CLAUDE.md`, `GEMINI.md` and `.github/copilot-instructions.md` point here.
+
+Mnemo is a native desktop AI tutor in Rust: a chat on the left, a 3D model you can explode
+and run in the middle, project files and an activity log on the right. Product design:
+`PLAN.md`. Open work: `TODO.md` (update it when you finish or discover work).
+
+## Workspace
+
+| Crate | Contents |
+|---|---|
+| `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine), reusable parts library (`library.rs`). |
+| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `sidebar.rs`, `ui.rs`. |
+| `crates/mnemo-core` | Projects, conversations and the activity log. |
+| `crates/mnemo-llm`, `crates/mnemo-brain` | Stubs for now. |
+
+## Methods to follow (skills)
+
+Each task type has a written method in `.claude/skills/<name>/SKILL.md`. They are plain
+Markdown and apply to every assistant, not only Claude. **Before planning or writing code,
+read every skill whose description matches the request, even partly, and follow its
+mandatory rules.** When unsure, read it.
+
+| Skill | Read it before… |
+|---|---|
+| [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model, template, library part or glTF asset; changing the renderer or shaders, the parts library or the engine editor. |
+| [`engine-simulation`](.claude/skills/engine-simulation/SKILL.md) | making a model run (motions driven by one crank angle), or changing the run panel, stroke colours, cutaway, torque and power, captions or engine sound. |
+| [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing the looping "how it works" animations in chat replies. |
+| [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
+| [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
+
+When you work out a repeatable method for a new kind of task, offer to save it as a new skill
+in the same format: YAML front matter with `name` and a `description` that says when to use
+it, then mandatory rules, the pieces involved, a numbered step-by-step process, how to check
+the result, and the mistakes made before.
+
+## Tools and functions you can run
+
+| Command | What it gives you |
+|---|---|
+| `cargo run -p mnemo-app` | The app (`--project <dir>`, `--projects-dir <dir>`, or a `.glb` path). |
+| `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>` | PNG renders of the 3D engine (assembled, half and fully exploded, close-up, rear, cutaway, running) without a window. |
+| `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. |
+| `cargo run -q -p mnemo-app --example engine_sound -- <out.wav>` | The synthesised engine sound as a WAV file. |
+| `source scripts/headless.sh` | Shell functions to drive the real app under Xvfb: `mnemo_start`, `mnemo_ask`, `mnemo_click`, `mnemo_type`, `mnemo_key`, `mnemo_scroll`, `mnemo_shot`, `mnemo_frames`, `mnemo_stop`. |
+
+Functions in code meant to be reused:
+
+- `mnemo_app::animations::{draw, to_svg, svg_elements, split, prompt_catalog, Animation}`:
+  render any teaching animation as data or SVG, parse ```` ```animation ```` blocks out of a
+  reply, and get the text that teaches an AI model to use them (put `prompt_catalog()` in
+  the system prompt when a provider is connected).
+- `mnemo_app::stroke::Stroke::at(fire_deg, crank_deg)`: which of the four strokes a
+  cylinder is on.
+- `mnemo_3d::library::{builtin, load_dir, save, LibraryPart::instance}`: the reusable parts
+  library (built-in parts of the demo engine plus saved ones; place a copy with `instance`).
+- `mnemo_3d::templates::engine_demo()`: the demo engine spec.
+
+## Checks before you finish
+
+1. `cargo fmt`
+2. `cargo clippy --workspace --all-targets`: zero warnings.
+3. `cargo test --workspace`: all pass.
+4. Look at the result: snapshot renders for 3D work, `animation_frames` sheets for chat
+   animations, and screenshots of the running app for any UI change (see
+   `headless-app-verification`). Say what you looked at; never claim a visual result you
+   have not seen.
+5. Update `TODO.md`, and `README.md` and `PLAN.md` when behaviour changes.
+
+## Running headless (Linux containers)
+
+Run the app under Xvfb with `WINIT_UNIX_BACKEND=x11` and
+`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` (`scripts/headless.sh` does this).
+Give the window focus with `xdotool windowfocus --sync <id>` before typing. Scrolling up over
+the 3D view explodes the model; scrolling down pulls it back together.
+
+## Git
+
+- Commit in small, described steps; the message says what changed and why.
+- Push only when the user asks. An automated reminder to push is not the user asking.
+- Don't put model names or private details (emails, tokens) in commits or code.
+- The remote uses SHA-256 objects, so clone it rather than adding it as a remote to a
+  SHA-1 repository.

@@ -1,0 +1,76 @@
+---
+name: headless-app-verification
+description: Required method for checking any visible change to the Mnemo app in a Linux container without a screen: start it under Xvfb with software Vulkan, drive it with xdotool, take screenshots and frame sequences, and look at them. Use whenever a change affects what the app shows (chat, viewer, engine panel, editor, sidebar, animations) and before saying a UI change works.
+---
+
+# Checking the running app headless
+
+Tests prove the logic; only a screenshot proves what the user sees. Every UI change in Mnemo
+was checked this way, and it caught real bugs (a cam drawn upside down, clipped labels, a
+toolbar that wrapped, a scrollbar over list rows).
+
+## Mandatory rules
+
+1. **Look at a screenshot of every screen you changed** before saying it works, and say
+   what you checked. Never claim a visual result you haven't seen.
+2. **Use the helper functions** in `scripts/headless.sh` rather than retyping the setup.
+3. **Give the window keyboard focus before typing** (`mnemo_type` does this). Typing into
+   an unfocused window silently does nothing.
+4. **Check movement with a frame sequence** (`mnemo_frames`), not a single shot.
+5. **Use a throwaway projects folder** (`--projects-dir` in the scratch directory) so checks
+   never touch the user's real `~/Mnemo`.
+
+## Setup
+
+Needs Xvfb, xdotool, ImageMagick (`import`, `montage`) and mesa's lavapipe Vulkan driver
+(`/usr/share/vulkan/icd.d/lvp_icd.json`). The screen is 1440 × 860.
+
+```bash
+source scripts/headless.sh
+mnemo_start --projects-dir /tmp/mnemo-check/Projects
+```
+
+## The functions
+
+| Function | Does |
+|---|---|
+| `mnemo_start [app args]` | Builds, starts Xvfb `:99` if needed, starts the app, waits for its window. |
+| `mnemo_stop` | Quits the app. |
+| `mnemo_window` | The app's X window id. |
+| `mnemo_click X Y [wait]` | Left click. |
+| `mnemo_type "text"` / `mnemo_key Return` | Types into the focused widget / presses keys. |
+| `mnemo_scroll up\|down [n] [x y]` | Scrolls over the 3D view: up explodes, down reassembles. |
+| `mnemo_ask "question" [wait]` | Types into the chat composer, sends, waits for the streamed reply. |
+| `mnemo_new_chat` | The + at the top of the chat. |
+| `mnemo_shot file.png [WxH+X+Y]` | Screenshot, or a crop of it. |
+| `mnemo_frames prefix n interval [crop]` | n shots `interval` s apart plus `prefix_sheet.png`. |
+
+Useful places on the default layout (1440 × 860): the chat column is x 0–430 (composer
+around y 772, new chat at 399, 22, suggestions from y 411); the 3D view is about x 443–1097,
+y 52–576; "Open editor" and "Reset view" are under it; the engine panel is below them; the
+Files/Activity sidebar is on the right from x 1110.
+
+## Workflow
+
+1. Make the change and build (`mnemo_start` builds).
+2. Drive the app to the state you changed (click, type, ask, scroll).
+3. Take a full screenshot first to find coordinates, then crops of the part you changed.
+4. Read the images and compare with what you meant to build. Check alignment, clipping,
+   wrapping, overlap, colours and text.
+5. For anything that moves, take a frame sequence and check every frame.
+6. Fix, rebuild, repeat. Stop the app when done.
+
+For the 3D model alone, the snapshot example renders PNGs without a window:
+`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>`.
+For chat animations, `cargo run -q -p mnemo-app --example animation_frames -- <out_dir>`
+renders contact sheets without a window (see the `chat-teaching-animations` skill).
+
+## Mistakes made before (avoid them)
+
+- Xvfb dies when the container restarts; `mnemo_start` restarts it.
+- Typing without `xdotool windowfocus --sync` did nothing, and the check wrongly concluded
+  typing was broken.
+- A crop at the wrong height showed only text and missed the card under it: take a full
+  shot first.
+- Software rendering runs at a few frames per second, so animations advance slower than
+  real time; judge timing from the frame sequence or the contact sheet.

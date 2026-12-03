@@ -30,6 +30,10 @@ Headless render check (writes PNGs, works with software Vulkan such as Mesa lava
 cargo run -p mnemo-app --example snapshot -- out/
 ```
 
+## For AI coding assistants
+
+Start with [AGENTS.md](AGENTS.md): the written methods in `.claude/skills/` (3D models, running mechanisms, chat animations, UI conventions, checking the app headless), the tools that render and screenshot results without a screen, and the checks to run before finishing.
+
 ## Not built yet
 
 See [TODO.md](TODO.md). In short: LLM providers (the chat screen is built, it needs a real model behind it), the Brain, memory palace, voice, video, Blender bridge, hand tracking.

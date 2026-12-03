@@ -9,7 +9,6 @@
 //!
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
-mod animations;
 mod chat;
 mod editor;
 mod engine_captions;

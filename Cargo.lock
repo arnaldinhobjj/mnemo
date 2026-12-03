@@ -2369,6 +2369,7 @@ dependencies = [
  "mnemo-core",
  "png 0.17.16",
  "pollster",
+ "resvg",
  "serde_json",
 ]
 

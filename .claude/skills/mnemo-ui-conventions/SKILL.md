@@ -1,0 +1,64 @@
+---
+name: mnemo-ui-conventions
+description: Required conventions for building or changing any part of the Mnemo iced 0.14 user interface (chat column, viewer controls, run panel, editor, sidebar, cards, buttons): the claude.ai-style light palette and style helpers in ui.rs, the message/update/view structure, layout rules and the iced 0.14 API pitfalls already hit. Use whenever a request adds or restyles a screen, panel, button, card or other widget.
+---
+
+# Mnemo UI conventions (iced 0.14)
+
+The app looks and behaves like claude.ai's light theme: warm off-white background, white
+panels with thin warm borders, one terracotta accent, calm grey secondary text. Follow this
+so new screens look like they belong.
+
+## Mandatory rules
+
+1. **Use the palette and style helpers in `crates/mnemo-app/src/ui.rs`.** Never write a
+   colour inline in a view.
+   - Colours: `BG` (page), `SIDEBAR_BG` / `EDITOR_BG` (white panels), `TEXT`, `MUTED`
+     (secondary), `FAINT` (hints), `BORDER`, `GUIDE`, `HOVER`, `SELECTED`, `ACCENT`
+     (terracotta, primary actions), `OK`, `BUSY`, `BAD`, `USER_BUBBLE`.
+   - Button styles: `ui::chip` (small secondary), `ui::pill(active)` (toggles),
+     `ui::round(colour, enabled)` (primary, filled), `ui::row_button(selected)` (list rows),
+     `ui::icon_button`, `ui::file_tab(active)`.
+   - Containers: `ui::editor_panel` (white card with border), `ui::sidebar_panel`,
+     `ui::composer_box`. Inputs: `ui::filter_input`, `ui::quiet_pick`, `ui::quiet_menu`.
+   - Pieces: `ui::icon`, `ui::swatch`, `ui::line`.
+2. **One primary action per area**, in `ACCENT` with white text; everything else is a chip
+   or pill.
+3. **Text sizes:** 15 for chat text, 14 for titles and primary buttons, 13 for labels and
+   captions, 12 for small controls and hints. Titles are semibold
+   (`Font { weight: Weight::Semibold, ..Font::DEFAULT }`).
+4. **Layout that never breaks at 1440 × 860:** no wrapping in toolbars (`wrapping(None)`
+   on button text), right padding beside scrollbars so rows aren't covered, one line per
+   axis in inspectors, long paths shortened in status messages.
+5. **Every new message goes through `Message` in `main.rs`**, handled in `update`. Views are
+   functions `fn view(app: &App) -> Element<'_, Message>` in their own module. Subscriptions
+   (`iced::time::every`, `iced::window::frames()`) run only while needed.
+6. **Check every change in the running app** (`headless-app-verification` skill) and run
+   `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings) and
+   `cargo test --workspace`.
+
+## Structure
+
+- `main.rs`: `App` state, `Message`, `update`, `view`, `subscription`, layout of the three
+  columns (chat on the left, `chat::WIDTH` = 430; viewer and tabs in the middle; sidebar on
+  the right).
+- `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
+  animation cards, composer (Enter sends, Shift+Enter new line), suggestions.
+- `engine_run.rs`, `engine_captions.rs`: run panel and caption card. `editor.rs`: engine
+  editor. `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
+- Library code that examples or tests need without the app lives in `lib.rs` modules
+  (`animations`, `stroke`, `engine_sound`, `renderer`, `viewer`); app-only views stay in the
+  binary.
+
+## iced 0.14 pitfalls already hit
+
+- `Column`/`Row` have no `push_maybe`: use `if let Some(x) = … { col = col.push(x) }`.
+- `Padding` doesn't take `[a, b, c, d]`: use `Padding { top, right, bottom, left }` or
+  `[vertical, horizontal]`.
+- Closures that capture a loop variable for `on_press` or styles need `move`.
+- `canvas` needs the iced `canvas` feature (enabled). Text in a canvas: `canvas::Text` with
+  `align_x: text::Alignment`, `align_y: alignment::Vertical`, `size: Pixels`.
+- `LineDash` borrows its segments: use a `&'static [f32]` such as `&[4.0, 4.0]`.
+- iced's wgpu device allows only two bind groups per pipeline (see `3d-model-quality`).
+- A large enum variant (e.g. `markdown::Content`) inside a `Vec` triggers clippy's
+  `large_enum_variant`: box it.

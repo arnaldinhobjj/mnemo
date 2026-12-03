@@ -1,7 +1,8 @@
 # Mnemo — instructions for Claude
 
 Native macOS AI tutor in Rust. Product design: `PLAN.md`. Open work: `TODO.md` (update it
-when you finish or discover work).
+when you finish or discover work). `AGENTS.md` is the same guide for every AI assistant
+(tools and functions to run, skills index); keep the two in step when either changes.
 
 ## Workspace
 
@@ -26,6 +27,13 @@ Current skills:
 - `3d-model-quality`: required for creating or changing any 3D model, template, library
   part or glTF asset, and for any change to the renderer, its shaders, the parts library
   or the engine editor. Has the step-by-step process the engine was built with.
+- `engine-simulation`: making a model run from one crank angle; the run panel, stroke
+  colours, cutaway, torque and power, captions and engine sound.
+- `chat-teaching-animations`: the looping "how it works" animations in chat replies.
+- `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
+  any screen, panel, card or button.
+- `headless-app-verification`: running and screenshotting the app headless before saying a
+  visible change works (`scripts/headless.sh`).
 
 When you work out a repeatable method for a new kind of task, offer to save it as a new
 skill in that folder.
@@ -38,11 +46,19 @@ Render command (software Vulkan works headless):
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>
 ```
 
+Chat animations, without a window or GPU:
+
+```bash
+cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]
+```
+
 ## Running the app headless (Linux containers)
 
-Run it under Xvfb with `WINIT_UNIX_BACKEND=x11` and the same `VK_ICD_FILENAMES`. Give the
-window focus with `xdotool windowfocus --sync <id>` before typing. Scrolling up (button 4)
-explodes the model; scrolling down (button 5) pulls it back together.
+`source scripts/headless.sh`, then `mnemo_start`, `mnemo_ask`, `mnemo_shot`, `mnemo_frames`
+(see the `headless-app-verification` skill). Underneath: run it under Xvfb with
+`WINIT_UNIX_BACKEND=x11` and the same `VK_ICD_FILENAMES`. Give the window focus with
+`xdotool windowfocus --sync <id>` before typing. Scrolling up (button 4) explodes the model;
+scrolling down (button 5) pulls it back together.
 
 ## Git
 

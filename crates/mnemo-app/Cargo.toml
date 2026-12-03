@@ -16,3 +16,4 @@ cpal = "0.16"
 [dev-dependencies]
 pollster = "0.4"
 png = "0.17"
+resvg = "0.45"
