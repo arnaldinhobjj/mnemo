@@ -518,15 +518,18 @@ A **project** is one topic the user is learning ("How engines work"), stored as 
 
 - **Creating one:** the user names it in the sidebar (or from the main chat: "start a project on engines"). Mnemo creates `~/Mnemo/Projects/<name>/` with `notes/`, `models/`, `media/` and `sources/`, a `mnemo-project.json` metadata file and a starter `notes/README.md`. Names are sanitised and an existing project is never overwritten (`<name> 2`, `<name> 3`…).
 - **What goes in it:** lesson notes (Markdown), 3D models (`*.assembly.json` and `.glb`), generated images and videos, Blender files, and anything the user drops in.
-- **Files sidebar (right side, like a claude.ai project):** shows the project's folder tree, folders first. Folders expand and collapse; each file shows a type icon and its size. The list refreshes every 2 seconds (moving to file-system events, see the to-do list).
-- **Opening a file** opens it in the main area as a tab next to the 3D view: 3D models load into the explorer, text and Markdown show as text, images show as images, and video, audio and PDF get a card with "Open in default app" until in-app players exist (§9).
+- **Files sidebar (right side, styled like claude.ai's file browser):** a "Filter files…" box and a collapse-all button on top, then a tree whose top-level folders are all projects in `~/Mnemo/Projects`. The open project expands to its files (folders first); clicking another project opens it. Rows use chevrons for folders, coloured file-type icons (3D, notes, code, data, image, video, audio, PDF), indent guide lines and a rounded highlight on the file that is showing. Filtering keeps the matching files and the folders that hold them. "+ New project" at the bottom opens the name field. The list refreshes every 2 seconds (moving to file-system events, see the to-do list).
+- **Opening a file** opens it in its own tab above the main area, next to the 3D tab; tabs can be closed and an open file is never opened twice. Under the tabs, a path bar shows "Project / folder / file". 3D models load into the explorer; text, Markdown and code show with line numbers and syntax highlighting (first 3,000 lines); images show as images; video, audio and PDF get a card with "Open in default app" until in-app players exist (§9). Switching project closes the file tabs.
 - **Safety:** only files inside the project folder can be opened from the sidebar (paths are resolved first, so `..` and symlinks cannot escape). Symlinked folders are not followed, and listing stops after 5,000 entries.
 - **The AI uses it too:** when the AI saves notes, builds a model or renders a video, the file appears in the sidebar and the step appears in the Activity panel.
 
 ### 11.2 Activity panel
 
-A second sidebar tab that shows every step Mnemo takes, newest first, so the user can see what the AI is doing and why something is slow or failed.
+A second sidebar tab that shows every step Mnemo takes, so the user can see what the AI is doing and why something is slow or failed. Its layout follows claude.ai's session panel, in three sections:
 
+- **Project:** the open project (with a button that opens its folder in Finder) and the model on screen with its part count.
+- **Steps:** "N steps" with how many are running and failed, a bar split by step kind, and a legend with each kind's colour, count and share (unused kinds greyed). Below it, collapsible groups (Running, Failed, All steps; All steps open by default) list the steps newest first, and a footnote says when the last step happened ("Last step 2 minutes ago").
+- **Outputs:** files Mnemo wrote in this project during the session (for example the saved model); click one to open it.
 - **Each step shows** a status (running, done, failed), its kind (Thinking, Tool, File, 3D, Brain, Voice), a title and how long it took.
 - **Click a step** to expand it: the detail lines (which context a side chat used, which file was written, which Blender command ran) and, for failures, the error.
 - The tab label shows how many steps are running ("Activity (2)").
@@ -638,3 +641,4 @@ Rough scale: an MVP that covers milestones 1–4 is the point where the product'
 | 2026-12-03 | Added stop commands, Standby default, two-question flow for "stop listening", "Be quiet."/"Quiet." (§10.1). |
 | 2026-12-03 | Fast-stop path with under-90 ms target for "Quiet" (§10.2). |
 | 2026-12-03 | Added projects with a Files sidebar and an Activity panel (§11.1, §11.2). |
+| 2026-12-03 | Restyled the Files sidebar and Activity panel after claude.ai: filter, project roots, file tabs with path bar and highlighted text; Activity sections with a kind bar, groups and Outputs. |

@@ -9,29 +9,37 @@
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
 mod sidebar;
+mod ui;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use iced::font::Weight;
+use iced::widget::text::Span;
 use iced::widget::{
-    button, column, container, image, row, rule, scrollable, shader, slider, text, Space,
+    button, column, container, image, rich_text, row, scrollable, shader, slider, span, text,
+    Column, Row,
 };
-use iced::{Element, Font, Length, Subscription, Theme};
+use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Scene};
 use mnemo_app::renderer::fitted_camera;
 use mnemo_app::viewer::{Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::project::{format_size, FileKind, FileNode, Project, ASSEMBLY_SUFFIX};
 
-/// Largest text file shown in the viewer; bigger files are cut off with a note.
+use crate::ui::{icon, FAINT, MUTED, TEXT};
+
+/// Largest text file read into the viewer; bigger files are cut off with a note.
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
+/// Most lines shown (and syntax-highlighted) in the text viewer.
+const MAX_TEXT_LINES: usize = 3_000;
 
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title(App::title)
-        .theme(|_: &App| Theme::Dark)
+        .theme(|_: &App| ui::theme())
         .subscription(App::subscription)
         .window_size((1440.0, 860.0))
         .run()
@@ -42,6 +50,24 @@ pub enum Tab {
     Files,
     Activity,
     Part,
+}
+
+/// The collapsible step lists in the Activity panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Group {
+    Running,
+    Failed,
+    All,
+}
+
+impl Group {
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Running => "Running",
+            Group::Failed => "Failed",
+            Group::All => "All steps",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -56,13 +82,20 @@ pub enum Message {
     SetTab(Tab),
     ToggleSidebar,
     ProjectNameInput(String),
+    ToggleNewProject,
     CreateProject,
-    RefreshFiles,
+    OpenProject(PathBuf),
+    ToggleRoot,
+    FilterInput(String),
+    CollapseAll,
     ToggleDir(PathBuf),
     OpenFile(PathBuf),
-    CloseFile,
+    ShowModel,
+    ActivateTab(usize),
+    CloseTab(usize),
     OpenExternally(PathBuf),
     ToggleActivity(u64),
+    ToggleGroup(Group),
     Tick,
 }
 
@@ -71,11 +104,20 @@ pub struct ChatLine {
     pub text: String,
 }
 
-/// What the main area shows when it is not the 3D explorer.
+/// A run of syntax-highlighted text within one line.
+pub struct Chunk {
+    text: String,
+    color: Option<Color>,
+    font: Option<Font>,
+}
+
+/// A file open in its own tab of the main area (the 3D explorer is the first tab).
 pub enum OpenedFile {
     Text {
         path: PathBuf,
-        body: String,
+        /// Highlighted lines, at most [`MAX_TEXT_LINES`].
+        lines: Vec<Vec<Chunk>>,
+        /// True if the file had more lines or bytes than are shown.
         truncated: bool,
     },
     Image {
@@ -120,14 +162,24 @@ pub struct App {
     // Project + sidebar
     projects_dir: PathBuf,
     project: Option<Project>,
+    /// Every project in `projects_dir`, shown as top-level folders in the Files tree.
+    projects: Vec<Project>,
     tree: Vec<FileNode>,
     expanded: HashSet<PathBuf>,
-    opened: Option<OpenedFile>,
+    root_collapsed: bool,
+    filter: String,
+    /// Open file tabs, and which one is showing (`None` = the 3D explorer).
+    opened: Vec<OpenedFile>,
+    active: Option<usize>,
     new_project_name: String,
+    creating_project: bool,
     tab: Tab,
     sidebar_open: bool,
     activity: ActivityLog,
     expanded_activity: HashSet<u64>,
+    open_groups: HashSet<Group>,
+    /// Files Mnemo wrote this session, listed under Outputs in the Activity panel.
+    outputs: Vec<PathBuf>,
 }
 
 struct Args {
@@ -182,6 +234,38 @@ fn load_model(path: &Path) -> Result<Scene, String> {
     }
 }
 
+/// Splits text into lines and highlights each one for its file type (by extension).
+fn highlight(body: &str, ext: &str) -> Vec<Vec<Chunk>> {
+    use iced::highlighter::{Settings, Stream, Theme as Palette};
+    let mut stream = Stream::new(&Settings {
+        theme: Palette::Base16Eighties,
+        token: ext.to_string(),
+    });
+    body.lines()
+        .take(MAX_TEXT_LINES)
+        .map(|line| {
+            let line = line.replace('\t', "    ");
+            let chunks = stream
+                .highlight_line(&line)
+                .map(|(range, h)| Chunk {
+                    text: line[range].to_string(),
+                    color: h.color(),
+                    font: h.font(),
+                })
+                .collect();
+            stream.commit();
+            chunks
+        })
+        .collect()
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string()
+}
+
 impl App {
     fn new() -> Self {
         let args = parse_args();
@@ -229,15 +313,23 @@ impl App {
             draft: String::new(),
             projects_dir: args.projects_dir.unwrap_or_else(default_projects_dir),
             project: None,
+            projects: Vec::new(),
             tree: Vec::new(),
             expanded: HashSet::new(),
-            opened: None,
+            root_collapsed: false,
+            filter: String::new(),
+            opened: Vec::new(),
+            active: None,
             new_project_name: String::new(),
+            creating_project: false,
             tab: Tab::Files,
             sidebar_open: true,
             activity,
             expanded_activity: HashSet::new(),
+            open_groups: HashSet::from([Group::All]),
+            outputs: Vec::new(),
         };
+        app.projects = Project::list(&app.projects_dir);
         if let Some(dir) = args.project {
             match Project::open(&dir) {
                 Ok(p) => {
@@ -268,8 +360,9 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        // Keeps the file list in step with the disk and running timers ticking.
-        if self.project.is_some() || self.activity.running() > 0 {
+        // Keeps the file list in step with the disk, and running timers and "2 minutes
+        // ago" labels ticking.
+        if self.project.is_some() || self.activity.running() > 0 || self.tab == Tab::Activity {
             iced::time::every(Duration::from_secs(2)).map(|_| Message::Tick)
         } else {
             Subscription::none()
@@ -281,7 +374,13 @@ impl App {
         for folder in ["notes", "models"] {
             self.expanded.insert(project.root.join(folder));
         }
+        // Tabs belong to the project they were opened from.
+        self.opened.clear();
+        self.active = None;
         self.project = Some(project);
+        self.root_collapsed = false;
+        self.creating_project = false;
+        self.filter.clear();
         self.refresh_tree();
         self.tab = Tab::Files;
         self.sidebar_open = true;
@@ -289,6 +388,60 @@ impl App {
 
     fn refresh_tree(&mut self) {
         self.tree = self.project.as_ref().map(Project::tree).unwrap_or_default();
+        self.projects = Project::list(&self.projects_dir);
+        self.outputs.retain(|p| p.exists());
+    }
+
+    /// Top-level folders of the Files tree: every project, including the open one even if
+    /// it lives outside the projects folder.
+    pub fn project_roots(&self) -> Vec<Project> {
+        let mut roots = self.projects.clone();
+        if let Some(p) = &self.project {
+            if !roots.iter().any(|r| r.root == p.root) {
+                roots.push(p.clone());
+            }
+        }
+        roots
+    }
+
+    /// True if `path` is the file in the tab that is showing.
+    pub fn is_active_path(&self, path: &Path) -> bool {
+        match self.active {
+            Some(i) => self.opened.get(i).map(OpenedFile::path) == Some(path),
+            None => self.model_path.as_deref() == Some(path),
+        }
+    }
+
+    /// Outputs that belong to the open project.
+    pub fn visible_outputs(&self) -> Vec<&PathBuf> {
+        match &self.project {
+            Some(p) => self
+                .outputs
+                .iter()
+                .filter(|o| o.starts_with(&p.root))
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    fn open_project(&mut self, dir: PathBuf) {
+        match Project::open(&dir) {
+            Ok(p) => {
+                self.activity.record(
+                    ActivityKind::File,
+                    format!("Open project “{}”", p.meta.name),
+                    vec![format!("Folder: {}", p.root.display())],
+                );
+                self.set_project(p);
+            }
+            Err(e) => {
+                let id = self.activity.start(
+                    ActivityKind::File,
+                    format!("Open project {}", dir.display()),
+                );
+                self.activity.fail(id, e.to_string());
+            }
+        }
     }
 
     fn set_scene(&mut self, scene: Scene, path: Option<PathBuf>) {
@@ -338,6 +491,7 @@ impl App {
                 match saved {
                     Ok(()) => {
                         self.activity.note(id, format!("Saved models/{file}"));
+                        self.outputs.push(spec_path.clone());
                         self.model_path = Some(spec_path);
                     }
                     Err(e) => self
@@ -356,6 +510,11 @@ impl App {
         let Some(project) = &self.project else { return };
         // Only files inside the project can be opened from the sidebar.
         if !project.contains(&path) {
+            return;
+        }
+        // Already open: just switch to its tab.
+        if let Some(i) = self.opened.iter().position(|f| f.path() == path) {
+            self.active = Some(i);
             return;
         }
         let rel = path
@@ -380,19 +539,27 @@ impl App {
                         ),
                     );
                     self.set_scene(scene, Some(path));
-                    self.opened = None;
+                    self.active = None;
                     self.activity.finish(id);
                 }
                 Err(e) => self.activity.fail(id, e),
             },
             FileKind::Text => match std::fs::read(&path) {
                 Ok(bytes) => {
-                    let truncated = bytes.len() > MAX_TEXT_BYTES;
-                    let body = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_TEXT_BYTES)])
-                        .into_owned();
-                    self.opened = Some(OpenedFile::Text {
+                    let body = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_TEXT_BYTES)]);
+                    let ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("txt")
+                        .to_ascii_lowercase();
+                    let lines = highlight(&body, &ext);
+                    let truncated =
+                        bytes.len() > MAX_TEXT_BYTES || body.lines().count() > lines.len();
+                    self.activity
+                        .note(id, format!("{} lines, {}", lines.len(), format_size(size)));
+                    self.push_tab(OpenedFile::Text {
                         path,
-                        body,
+                        lines,
                         truncated,
                     });
                     self.activity.finish(id);
@@ -400,20 +567,53 @@ impl App {
                 Err(e) => self.activity.fail(id, e.to_string()),
             },
             FileKind::Image => {
-                self.opened = Some(OpenedFile::Image {
+                self.push_tab(OpenedFile::Image {
                     handle: image::Handle::from_path(&path),
                     path,
                 });
                 self.activity.finish(id);
             }
             _ => {
-                self.opened = Some(OpenedFile::Other { path, kind, size });
+                self.push_tab(OpenedFile::Other { path, kind, size });
                 self.activity.finish(id);
             }
         }
     }
 
-    fn update(&mut self, message: Message) {
+    fn push_tab(&mut self, file: OpenedFile) {
+        self.opened.push(file);
+        self.active = Some(self.opened.len() - 1);
+    }
+
+    fn close_tab(&mut self, i: usize) {
+        if i >= self.opened.len() {
+            return;
+        }
+        self.opened.remove(i);
+        self.active = match self.active {
+            // Closing the showing tab moves to its left neighbour, or the 3D explorer.
+            Some(a) if a == i => i.checked_sub(1).or(if self.opened.is_empty() {
+                None
+            } else {
+                Some(0)
+            }),
+            Some(a) if a > i => Some(a - 1),
+            other => other,
+        };
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        // Opening the new-project form puts the cursor straight into its name field.
+        let focus_name = matches!(message, Message::ToggleNewProject) && !self.creating_project;
+        self.apply(message);
+        if focus_name {
+            iced::widget::operation::focus(sidebar::NEW_PROJECT_INPUT)
+        } else {
+            Task::none()
+        }
+    }
+
+    fn apply(&mut self, message: Message) {
         match message {
             Message::Viewer(m) => match m {
                 ViewerMessage::Orbit(d) => {
@@ -450,15 +650,30 @@ impl App {
             }
             Message::ToggleSidebar => self.sidebar_open = !self.sidebar_open,
             Message::ProjectNameInput(s) => self.new_project_name = s,
+            Message::ToggleNewProject => {
+                self.creating_project = !self.creating_project;
+                self.tab = Tab::Files;
+                self.sidebar_open = true;
+            }
             Message::CreateProject => self.create_project(),
-            Message::RefreshFiles | Message::Tick => self.refresh_tree(),
+            Message::OpenProject(p) => self.open_project(p),
+            Message::ToggleRoot => self.root_collapsed = !self.root_collapsed,
+            Message::FilterInput(s) => self.filter = s,
+            Message::CollapseAll => self.expanded.clear(),
+            Message::Tick => self.refresh_tree(),
             Message::ToggleDir(p) => {
                 if !self.expanded.remove(&p) {
                     self.expanded.insert(p);
                 }
             }
             Message::OpenFile(p) => self.open_file(p),
-            Message::CloseFile => self.opened = None,
+            Message::ShowModel => self.active = None,
+            Message::ActivateTab(i) => {
+                if i < self.opened.len() {
+                    self.active = Some(i);
+                }
+            }
+            Message::CloseTab(i) => self.close_tab(i),
             Message::OpenExternally(p) => {
                 let opener = if cfg!(target_os = "macos") {
                     "open"
@@ -477,6 +692,11 @@ impl App {
             Message::ToggleActivity(id) => {
                 if !self.expanded_activity.remove(&id) {
                     self.expanded_activity.insert(id);
+                }
+            }
+            Message::ToggleGroup(g) => {
+                if !self.open_groups.remove(&g) {
+                    self.open_groups.insert(g);
                 }
             }
         }
@@ -517,124 +737,210 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let main = column![self.top_bar(), self.main_area()]
-            .spacing(8)
+            .spacing(10)
             .padding(12)
             .width(Length::Fill);
         if self.sidebar_open {
-            row![main, rule::vertical(1), sidebar::view(self)].into()
+            row![
+                main,
+                ui::line(Length::Fixed(1.0), Length::Fill, ui::BORDER),
+                sidebar::view(self)
+            ]
+            .into()
         } else {
             main.into()
         }
     }
 
-    fn top_bar(&self) -> Element<'_, Message> {
-        let title = match &self.project {
-            Some(p) => p.meta.name.clone(),
-            None => "Mnemo".into(),
-        };
-        let model_tab = format!("◆ {}", self.scene.name);
-        let mut bar = row![text(title).size(18), Space::new().width(16)]
-            .spacing(6)
-            .align_y(iced::Alignment::Center);
-        // Open "tabs": the 3D model is always there; an opened file adds a second one.
-        let model_style = if self.opened.is_none() {
-            button::primary
-        } else {
-            button::secondary
-        };
-        bar = bar.push(
-            button(text(model_tab).size(13))
-                .style(model_style)
-                .on_press(Message::CloseFile),
-        );
-        if let Some(f) = &self.opened {
-            let name = f
-                .path()
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("file")
-                .to_string();
-            let icon = FileKind::from_path(f.path()).icon();
-            bar = bar
-                .push(
-                    button(text(format!("{icon} {name}")).size(13))
-                        .style(button::primary)
-                        .on_press(Message::OpenFile(f.path().to_path_buf())),
-                )
-                .push(
-                    button(text("✕").size(13))
-                        .style(button::text)
-                        .on_press(Message::CloseFile),
-                );
+    /// One tab in the strip above the main area, with an optional close button.
+    fn tab<'a>(
+        lead: Element<'a, Message>,
+        label: String,
+        active: bool,
+        on_press: Message,
+        close: Option<Message>,
+    ) -> Element<'a, Message> {
+        let mut content = row![
+            lead,
+            text(label)
+                .size(13)
+                .color(if active { TEXT } else { MUTED })
+                .wrapping(text::Wrapping::None)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if let Some(msg) = close {
+            content = content.push(
+                button(icon(&ui::CLOSE, 13.0, MUTED))
+                    .padding(2)
+                    .style(ui::icon_button)
+                    .on_press(msg),
+            );
         }
-        let toggle_label = if self.sidebar_open {
-            "Hide sidebar"
-        } else {
-            "Show sidebar"
-        };
-        bar.push(Space::new().width(Length::Fill))
-            .push(
-                button(text(toggle_label).size(13))
-                    .style(button::secondary)
-                    .on_press(Message::ToggleSidebar),
-            )
+        button(content)
+            .padding([6, 10])
+            .style(ui::file_tab(active))
+            .on_press(on_press)
             .into()
     }
 
+    fn top_bar(&self) -> Element<'_, Message> {
+        let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
+        tabs = tabs.push(Self::tab(
+            icon(&ui::CUBE, 15.0, ui::file_icon(Path::new("x.glb")).1),
+            self.scene.name.clone(),
+            self.active.is_none(),
+            Message::ShowModel,
+            None,
+        ));
+        for (i, f) in self.opened.iter().enumerate() {
+            let (handle, colour) = ui::file_icon(f.path());
+            tabs = tabs.push(Self::tab(
+                icon(handle, 15.0, colour),
+                file_name(f.path()),
+                self.active == Some(i),
+                Message::ActivateTab(i),
+                Some(Message::CloseTab(i)),
+            ));
+        }
+        let toggle = button(icon(&ui::PANEL, 18.0, MUTED))
+            .padding(6)
+            .style(ui::icon_button)
+            .on_press(Message::ToggleSidebar);
+        row![container(tabs).width(Length::Fill).clip(true), toggle]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+    }
+
+    /// "Project / notes / file.md" above an open file, the file name brightest.
+    fn breadcrumb(&self, path: &Path) -> Element<'_, Message> {
+        let mut parts: Vec<String> = Vec::new();
+        match &self.project {
+            Some(p) => {
+                parts.push(p.meta.name.clone());
+                if let Ok(rel) = path.strip_prefix(&p.root) {
+                    parts.extend(rel.iter().map(|c| c.to_string_lossy().into_owned()));
+                }
+            }
+            None => parts.push(file_name(path)),
+        }
+        let last = parts.len().saturating_sub(1);
+        let mut r = Row::new().spacing(6).align_y(Alignment::Center);
+        for (i, part) in parts.into_iter().enumerate() {
+            if i > 0 {
+                r = r.push(text("/").size(13).color(FAINT));
+            }
+            r = r.push(if i == last {
+                text(part).size(13).color(TEXT).font(Font {
+                    weight: Weight::Medium,
+                    ..Font::DEFAULT
+                })
+            } else {
+                text(part).size(13).color(MUTED)
+            });
+        }
+        container(r).padding([10, 16]).into()
+    }
+
     fn main_area(&self) -> Element<'_, Message> {
-        match &self.opened {
-            None => self.explorer(),
-            Some(OpenedFile::Text {
-                body, truncated, ..
-            }) => {
-                let mut col =
-                    column![text(body.as_str()).font(Font::MONOSPACE).size(13)].spacing(8);
-                if *truncated {
+        let Some(file) = self.active.and_then(|i| self.opened.get(i)) else {
+            return self.explorer();
+        };
+        let body: Element<'_, Message> = match file {
+            OpenedFile::Text {
+                lines, truncated, ..
+            } => {
+                let digits = lines.len().max(1).to_string().len() as f32;
+                let gutter = digits * 8.0 + 8.0;
+                let mut col = Column::new().spacing(3);
+                for (n, line) in lines.iter().enumerate() {
+                    let mut spans: Vec<Span<'_, (), Font>> = line
+                        .iter()
+                        .map(|c| {
+                            span(c.text.as_str())
+                                .color_maybe(c.color)
+                                .font_maybe(c.font)
+                        })
+                        .collect();
+                    if spans.is_empty() {
+                        spans.push(span(" "));
+                    }
                     col = col.push(
-                        text("(File is larger than 1 MB; only the start is shown.)").size(12),
+                        row![
+                            text((n + 1).to_string())
+                                .font(Font::MONOSPACE)
+                                .size(13)
+                                .color(FAINT)
+                                .width(gutter)
+                                .align_x(Alignment::End),
+                            rich_text(spans)
+                                .font(Font::MONOSPACE)
+                                .size(13)
+                                .color(TEXT)
+                                .width(Length::Fill),
+                        ]
+                        .spacing(18),
                     );
                 }
-                container(scrollable(container(col).padding(16).width(Length::Fill)))
-                    .style(container::bordered_box)
-                    .width(Length::Fill)
+                if *truncated {
+                    col = col.push(
+                        text(format!(
+                            "Only the first {} lines (up to 1 MB) are shown.",
+                            lines.len()
+                        ))
+                        .size(12)
+                        .color(MUTED),
+                    );
+                }
+                scrollable(container(col).padding([12, 16]).width(Length::Fill))
                     .height(Length::Fill)
                     .into()
             }
-            Some(OpenedFile::Image { handle, .. }) => {
+            OpenedFile::Image { handle, .. } => {
                 container(image(handle.clone()).content_fit(iced::ContentFit::Contain))
+                    .padding(16)
                     .center(Length::Fill)
-                    .style(container::bordered_box)
                     .into()
             }
-            Some(OpenedFile::Other { path, kind, size }) => {
+            OpenedFile::Other { path, kind, size } => {
                 let what = match kind {
                     FileKind::Video => "Video",
                     FileKind::Audio => "Audio",
                     FileKind::Pdf => "PDF",
                     _ => "File",
                 };
+                let (handle, colour) = ui::file_icon(path);
                 container(
                     column![
-                        text(
-                            path.file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("file")
-                                .to_string()
-                        )
-                        .size(20),
-                        text(format!("{what} · {}", format_size(*size))).size(14),
-                        text("Mnemo can't preview this kind of file yet.").size(14),
-                        button("Open in default app")
+                        icon(handle, 40.0, colour),
+                        text(file_name(path)).size(20),
+                        text(format!("{what} · {}", format_size(*size)))
+                            .size(14)
+                            .color(MUTED),
+                        text("Mnemo can't preview this kind of file yet.")
+                            .size(14)
+                            .color(MUTED),
+                        button(text("Open in default app").size(14))
+                            .padding([7, 14])
                             .on_press(Message::OpenExternally(path.clone())),
                     ]
                     .spacing(10)
-                    .align_x(iced::Alignment::Center),
+                    .align_x(Alignment::Center),
                 )
                 .center(Length::Fill)
-                .style(container::bordered_box)
                 .into()
             }
-        }
+        };
+        container(column![
+            self.breadcrumb(file.path()),
+            ui::line(Length::Fill, Length::Fixed(1.0), ui::BORDER),
+            body
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
     }
 
     fn explorer(&self) -> Element<'_, Message> {

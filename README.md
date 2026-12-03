@@ -7,7 +7,7 @@ Native macOS AI tutor in Rust. Full design: [PLAN.md](PLAN.md).
 | Crate | State |
 |---|---|
 | `mnemo-3d` | Assembly spec + validation, shape builders (lathe, extrude, tubes, gears…), staged explode, ray picking, orbit camera, glTF/GLB import, detailed ~60-part engine template. 29 unit tests. |
-| `mnemo-app` | `iced` window with a `wgpu` viewer (PBR, shadows, MSAA, outlines): drag = orbit, scroll = explode, Cmd/Ctrl+scroll = zoom, click a part for its own side chat (no AI attached yet). Right sidebar with **Files** (project tree; click to open models, text, images) and **Activity** (every step, expandable). |
+| `mnemo-app` | `iced` window with a `wgpu` viewer (PBR, shadows, MSAA, outlines): drag = orbit, scroll = explode, Cmd/Ctrl+scroll = zoom, click a part for its own side chat (no AI attached yet). Right sidebar with **Files** (all projects as a filterable tree; click a file to open it in a tab, with syntax highlighting for text) and **Activity** (project, a breakdown of steps by kind, expandable step lists and the files Mnemo wrote). |
 | `mnemo-core` | Projects (folder per topic, file tree, path containment) and the activity log. 8 unit tests. |
 | `mnemo-llm`, `mnemo-brain` | Stubs with the first real types only. |
 

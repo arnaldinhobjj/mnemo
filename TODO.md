@@ -16,11 +16,12 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Quality setting (SSAO samples, shadow-map size, MSAA) and a GPU timing check on a real Mac.
 - [ ] Exploded view still leaves empty space around the model; fit the camera to the projected bounds instead of the bounding sphere.
 - [ ] Files sidebar: replace the 2-second rescan with file-system events (`notify` crate).
-- [ ] Files sidebar: open-project picker (list `~/Mnemo/Projects`, recent projects), rename, delete to Trash, reveal in Finder, drag files in.
+- [ ] Files sidebar: rename, delete to Trash, reveal a file in Finder, drag files in, recent projects outside `~/Mnemo/Projects`.
 - [ ] Files sidebar: right-click menu (open, rename, reveal, copy path); keyboard navigation.
-- [ ] Opened files: Markdown rendering (not plain text), syntax highlighting, editing and saving notes.
+- [ ] Opened files: rendered Markdown view (it shows highlighted source now), editing and saving notes, tab overflow scrolling.
+- [ ] Theme: a light theme to match claude.ai's light mode, following the macOS appearance setting.
 - [ ] Opened files: in-app video/audio player and PDF viewer (currently "Open in default app").
-- [ ] Activity panel: persist per project, filter by kind, copy details, "running" spinner animation, link a step to the file it wrote.
+- [ ] Activity panel: persist steps and Outputs per project (Outputs only lists this session's files now), filter by clicking a legend kind, copy details, "running" spinner animation, link a step to the file it wrote.
 - [ ] Save the current model as GLB into the project (export, not just the assembly JSON).
 - [ ] Remember explorer camera/explode state per model file.
 
@@ -34,6 +35,7 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Engine exterior detail: ribs, bosses, core plugs, flange nuts, alternator, starter, water pump, accessory belt, timing cover, fuel rail, wiring, hoses, mounts, heat shield.
 - [x] Headless snapshot render check.
 - [x] Projects, Files sidebar, Activity panel (first version).
+- [x] Files sidebar and Activity panel restyled after claude.ai (filter, project roots, icons, guides, file tabs, path bar, syntax highlighting; Activity sections, kind bar, groups, Outputs).
 - [ ] Streamed Markdown rendering inside iced (the other half of the UI spike).
 - [ ] whisper-rs + AVSpeechSynthesizer round trip.
 

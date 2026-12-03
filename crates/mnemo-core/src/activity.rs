@@ -24,6 +24,16 @@ pub enum ActivityKind {
 }
 
 impl ActivityKind {
+    /// Every kind, in the order the Activity panel lists them.
+    pub const ALL: [ActivityKind; 6] = [
+        ActivityKind::File,
+        ActivityKind::Model,
+        ActivityKind::Thinking,
+        ActivityKind::Tool,
+        ActivityKind::Brain,
+        ActivityKind::Voice,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             ActivityKind::Thinking => "Thinking",
@@ -148,6 +158,23 @@ impl ActivityLog {
             .count()
     }
 
+    pub fn failed(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|a| matches!(a.status, Status::Failed(_)))
+            .count()
+    }
+
+    /// How many steps of each kind, in [`ActivityKind::ALL`] order.
+    pub fn count_by_kind(&self) -> [(ActivityKind, usize); 6] {
+        ActivityKind::ALL.map(|k| (k, self.entries.iter().filter(|a| a.kind == k).count()))
+    }
+
+    /// The most recent step.
+    pub fn latest(&self) -> Option<&Activity> {
+        self.entries.last()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -166,6 +193,24 @@ pub fn format_elapsed(d: Duration) -> String {
         format!("{s:.0} s")
     } else {
         format!("{} min {} s", d.as_secs() / 60, d.as_secs() % 60)
+    }
+}
+
+/// "just now", "12 seconds ago", "6 minutes ago", "2 hours ago".
+pub fn format_ago(d: Duration) -> String {
+    let s = d.as_secs();
+    let plural = |n: u64, unit: &str| {
+        if n == 1 {
+            format!("1 {unit} ago")
+        } else {
+            format!("{n} {unit}s ago")
+        }
+    };
+    match s {
+        0..=4 => "just now".into(),
+        5..=59 => plural(s, "second"),
+        60..=3599 => plural(s / 60, "minute"),
+        _ => plural(s / 3600, "hour"),
     }
 }
 
@@ -204,5 +249,24 @@ mod tests {
     fn elapsed_format() {
         assert_eq!(format_elapsed(Duration::from_millis(400)), "0.4 s");
         assert_eq!(format_elapsed(Duration::from_secs(185)), "3 min 5 s");
+        assert_eq!(format_ago(Duration::from_secs(2)), "just now");
+        assert_eq!(format_ago(Duration::from_secs(61)), "1 minute ago");
+        assert_eq!(format_ago(Duration::from_secs(400)), "6 minutes ago");
+        assert_eq!(format_ago(Duration::from_secs(7300)), "2 hours ago");
+    }
+
+    #[test]
+    fn counts_by_kind_and_status() {
+        let mut log = ActivityLog::default();
+        log.record(ActivityKind::File, "a", vec![]);
+        log.record(ActivityKind::File, "b", vec![]);
+        let m = log.start(ActivityKind::Model, "c");
+        log.fail(m, "bad file");
+        let counts = log.count_by_kind();
+        assert_eq!(counts[0], (ActivityKind::File, 2));
+        assert_eq!(counts[1], (ActivityKind::Model, 1));
+        assert_eq!(counts.iter().map(|c| c.1).sum::<usize>(), 3);
+        assert_eq!(log.failed(), 1);
+        assert_eq!(log.latest().unwrap().title, "c");
     }
 }

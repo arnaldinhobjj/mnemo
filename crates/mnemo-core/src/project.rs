@@ -186,6 +186,22 @@ impl Project {
         })
     }
 
+    /// Every project directly inside `dir` (folders holding a project file), sorted by
+    /// name. A missing or unreadable `dir` gives an empty list.
+    pub fn list(dir: &Path) -> Vec<Project> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut projects: Vec<Project> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join(PROJECT_FILE).is_file())
+            .filter_map(|p| Project::open(&p).ok())
+            .collect();
+        projects.sort_by_key(|p| p.meta.name.to_lowercase());
+        projects
+    }
+
     /// The project's files: folders first, then files, each sorted by name. Hidden files
     /// and the project metadata file are left out.
     pub fn tree(&self) -> Vec<FileNode> {
@@ -327,6 +343,20 @@ mod tests {
         assert!(p.contains(&p.root.join("notes").join("README.md")));
         assert!(!p.contains(&p.root.join("..").join("..")));
         std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn lists_only_project_folders() {
+        let parent = scratch("list");
+        Project::create(&parent, "Zebra stripes").unwrap();
+        Project::create(&parent, "atoms").unwrap();
+        std::fs::create_dir(parent.join("not a project")).unwrap();
+        let names: Vec<String> = Project::list(&parent)
+            .into_iter()
+            .map(|p| p.meta.name)
+            .collect();
+        assert_eq!(names, ["atoms", "Zebra stripes"]);
+        assert!(Project::list(&parent.join("missing")).is_empty());
     }
 
     #[test]

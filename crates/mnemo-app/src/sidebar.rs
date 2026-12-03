@@ -1,32 +1,38 @@
-//! The right-hand sidebar: Files (project tree), Activity (what Mnemo is doing) and Part
-//! (the isolated side chat for the selected 3D part).
+//! The right-hand sidebar: Files (the project tree), Activity (what Mnemo is doing) and Part
+//! (the isolated side chat for the selected 3D part). Styled after claude.ai's file browser
+//! and session panel.
 
 use std::time::Instant;
 
+use iced::font::Weight;
 use iced::widget::{
-    button, column, container, row, rule, scrollable, text, text_input, Column, Space,
+    button, column, container, row, scrollable, text, text_input, Column, Row, Space,
 };
-use iced::{Alignment, Color, Element, Length};
-use mnemo_core::activity::{format_elapsed, Activity, Status};
-use mnemo_core::project::{format_size, FileNode, Node};
+use iced::{border, Alignment, Background, Border, Color, Element, Font, Length, Theme};
+use mnemo_core::activity::{format_ago, format_elapsed, Activity, Status};
+use mnemo_core::project::{FileNode, Node, Project};
 
-use crate::{App, Message, Tab};
+use crate::ui::{self, icon, BAD, BORDER, BUSY, FAINT, GUIDE, MUTED, OK, TEXT};
+use crate::{App, Group, Message, Tab};
 
-const WIDTH: f32 = 340.0;
-const MUTED: Color = Color::from_rgb(0.6, 0.62, 0.66);
-const OK: Color = Color::from_rgb(0.45, 0.8, 0.55);
-const BAD: Color = Color::from_rgb(0.95, 0.45, 0.4);
-const BUSY: Color = Color::from_rgb(0.95, 0.75, 0.3);
+const WIDTH: f32 = 330.0;
+/// Height of one tree row, and the width of one indent level (chevron column).
+const ROW_H: f32 = 28.0;
+const INDENT: f32 = 18.0;
+
+/// Widget id of the new-project name field, so opening the form can focus it.
+pub const NEW_PROJECT_INPUT: &str = "new-project-name";
+
+const SEMIBOLD: Font = Font {
+    weight: Weight::Semibold,
+    ..Font::DEFAULT
+};
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let tab_button = |label: String, tab: Tab| {
-        let style = if app.tab == tab {
-            button::primary
-        } else {
-            button::text
-        };
+    let pill = |label: String, tab: Tab| {
         button(text(label).size(13))
-            .style(style)
+            .padding([5, 12])
+            .style(ui::pill(app.tab == tab))
             .on_press(Message::SetTab(tab))
     };
     let running = app.activity.running();
@@ -36,12 +42,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         "Activity".into()
     };
     let mut tabs = row![
-        tab_button("Files".into(), Tab::Files),
-        tab_button(activity_label, Tab::Activity)
+        pill("Files".into(), Tab::Files),
+        pill(activity_label, Tab::Activity)
     ]
     .spacing(4);
     if app.selected.is_some() {
-        tabs = tabs.push(tab_button("Part".into(), Tab::Part));
+        tabs = tabs.push(pill("Part".into(), Tab::Part));
     }
 
     let body = match app.tab {
@@ -49,159 +55,493 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Tab::Activity => activity(app),
         Tab::Part => part_chat(app),
     };
-    container(column![tabs, rule::horizontal(1), body].spacing(10))
+    container(column![tabs, body].spacing(12))
         .padding(12)
         .width(WIDTH)
         .height(Length::Fill)
+        .style(ui::sidebar_panel)
         .into()
+}
+
+fn separator<'a>() -> Element<'a, Message> {
+    ui::line(Length::Fill, Length::Fixed(1.0), BORDER)
 }
 
 // ---------------------------------------------------------------------------------------
 // Files
 
 fn files(app: &App) -> Element<'_, Message> {
-    let create = column![
-        text(if app.project.is_some() {
-            "New project"
-        } else {
-            "Create a project"
-        })
-        .size(15),
-        text("A project keeps the notes, 3D models, videos and sources for one topic together.")
-            .size(12)
-            .color(MUTED),
+    let filter = container(
         row![
-            text_input("Project name, e.g. How engines work", &app.new_project_name)
+            icon(&ui::SEARCH, 15.0, MUTED),
+            text_input("Filter files…", &app.filter)
+                .on_input(Message::FilterInput)
+                .size(14)
+                .padding([6, 0])
+                .style(|t, s| text_input::Style {
+                    background: Background::Color(Color::TRANSPARENT),
+                    border: Border::default(),
+                    ..ui::filter_input(t, s)
+                }),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([0, 10])
+    .style(|_: &Theme| container::Style {
+        background: Some(Background::Color(ui::BG)),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 9.0.into(),
+        },
+        ..container::Style::default()
+    });
+    let collapse = button(icon(&ui::COLLAPSE, 16.0, MUTED))
+        .padding(7)
+        .style(ui::icon_button)
+        .on_press(Message::CollapseAll);
+    let top = row![container(filter).width(Length::Fill), collapse]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+    let roots = app.project_roots();
+    let mut list = Column::new();
+    let needle = app.filter.trim().to_lowercase();
+    for project in &roots {
+        let current = app.project.as_ref().map(|p| &p.root) == Some(&project.root);
+        if !current && !needle.is_empty() && !project.meta.name.to_lowercase().contains(&needle) {
+            continue;
+        }
+        list = push_root(app, list, project, current, &needle);
+    }
+
+    let mut col = column![top].spacing(10).height(Length::Fill);
+    if roots.is_empty() {
+        col = col.push(
+            text("No projects yet. A project keeps the notes, 3D models, videos and sources for one topic together.")
+                .size(13)
+                .color(MUTED),
+        );
+    } else {
+        col = col.push(scrollable(list).height(Length::Fill));
+    }
+    col = col.push(separator());
+    if app.creating_project || roots.is_empty() {
+        col = col.push(new_project_form(app));
+    } else {
+        col = col.push(
+            button(
+                row![
+                    icon(&ui::PLUS, 16.0, MUTED),
+                    text("New project").size(14).color(MUTED)
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([6, 8])
+            .style(ui::row_button(false))
+            .on_press(Message::ToggleNewProject),
+        );
+    }
+    col.into()
+}
+
+fn new_project_form(app: &App) -> Element<'_, Message> {
+    column![
+        text("New project").size(14).font(SEMIBOLD),
+        row![
+            text_input("Name, e.g. How engines work", &app.new_project_name)
+                .id(NEW_PROJECT_INPUT)
                 .on_input(Message::ProjectNameInput)
                 .on_submit(Message::CreateProject)
-                .size(13),
-            button(text("Create").size(13)).on_press_maybe(
-                (!app.new_project_name.trim().is_empty()).then_some(Message::CreateProject)
-            ),
+                .size(13)
+                .padding([7, 10])
+                .style(ui::filter_input),
+            button(text("Create").size(13))
+                .padding([7, 12])
+                .style(button::primary)
+                .on_press_maybe(
+                    (!app.new_project_name.trim().is_empty()).then_some(Message::CreateProject)
+                ),
         ]
-        .spacing(6),
+        .spacing(6)
+        .align_y(Alignment::Center),
         text(format!("Saved in {}", app.projects_dir.display()))
             .size(11)
-            .color(MUTED),
+            .color(FAINT),
     ]
-    .spacing(6);
-
-    let Some(project) = &app.project else {
-        return column![create].into();
-    };
-
-    let header = row![
-        column![
-            text(project.meta.name.clone()).size(16),
-            text(project.root.display().to_string())
-                .size(11)
-                .color(MUTED),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        button(text("↻").size(14))
-            .style(button::text)
-            .on_press(Message::RefreshFiles),
-    ]
-    .align_y(Alignment::Center);
-
-    let mut list = Column::new().spacing(1);
-    if app.tree.is_empty() {
-        list = list.push(text("This project is empty.").size(13).color(MUTED));
-    }
-    for node in &app.tree {
-        list = push_node(app, list, node, 0);
-    }
-
-    column![
-        header,
-        scrollable(list).height(Length::Fill),
-        rule::horizontal(1),
-        create
-    ]
-    .spacing(10)
-    .height(Length::Fill)
+    .spacing(8)
     .into()
+}
+
+/// A project folder at the top of the tree. The open project expands to its files; other
+/// projects open when clicked.
+fn push_root<'a>(
+    app: &'a App,
+    mut list: Column<'a, Message>,
+    project: &Project,
+    current: bool,
+    needle: &str,
+) -> Column<'a, Message> {
+    let open = current && !app.root_collapsed;
+    let chevron = if open {
+        &ui::CHEVRON_DOWN
+    } else {
+        &ui::CHEVRON_RIGHT
+    };
+    let msg = if current {
+        Message::ToggleRoot
+    } else {
+        Message::OpenProject(project.root.clone())
+    };
+    list = list.push(tree_row(
+        0,
+        icon(chevron, 14.0, MUTED),
+        project.meta.name.clone(),
+        false,
+        msg,
+    ));
+    if open {
+        let mut shown = 0;
+        for node in &app.tree {
+            if visible(node, needle) {
+                list = push_node(app, list, node, 1, needle);
+                shown += 1;
+            }
+        }
+        if shown == 0 {
+            let note = if needle.is_empty() {
+                "empty"
+            } else {
+                "no matching files"
+            };
+            list = list.push(note_row(1, note));
+        }
+    }
+    list
+}
+
+/// True if this node, or anything inside it, matches the filter.
+fn visible(node: &FileNode, needle: &str) -> bool {
+    if needle.is_empty() || node.name.to_lowercase().contains(needle) {
+        return true;
+    }
+    match &node.node {
+        Node::Dir { children } => children.iter().any(|c| visible(c, needle)),
+        Node::File { .. } => false,
+    }
 }
 
 fn push_node<'a>(
     app: &'a App,
     mut list: Column<'a, Message>,
     node: &'a FileNode,
-    depth: u16,
+    depth: usize,
+    needle: &str,
 ) -> Column<'a, Message> {
-    let indent = Space::new().width(f32::from(depth) * 14.0);
-    let opened = app.opened.as_ref().map(|f| f.path()) == Some(node.path.as_path())
-        || (app.opened.is_none() && app.model_path.as_deref() == Some(node.path.as_path()));
     match &node.node {
         Node::Dir { children } => {
-            let open = app.expanded.contains(&node.path);
-            let arrow = if open { "▾" } else { "▸" };
-            let label = row![indent, text(format!("{arrow} {}", node.name)).size(13)];
-            list = list.push(
-                button(label)
-                    .style(button::text)
-                    .width(Length::Fill)
-                    .padding([3, 6])
-                    .on_press(Message::ToggleDir(node.path.clone())),
-            );
+            // While filtering, folders open to show their matches.
+            let open = !needle.is_empty() || app.expanded.contains(&node.path);
+            let chevron = if open {
+                &ui::CHEVRON_DOWN
+            } else {
+                &ui::CHEVRON_RIGHT
+            };
+            list = list.push(tree_row(
+                depth,
+                icon(chevron, 14.0, MUTED),
+                node.name.clone(),
+                false,
+                Message::ToggleDir(node.path.clone()),
+            ));
             if open {
                 if children.is_empty() {
-                    list = list.push(row![
-                        Space::new().width(f32::from(depth + 1) * 14.0 + 6.0),
-                        text("empty").size(12).color(MUTED)
-                    ]);
+                    list = list.push(note_row(depth + 1, "empty"));
                 }
-                for child in children {
-                    list = push_node(app, list, child, depth + 1);
+                for child in children.iter().filter(|c| visible(c, needle)) {
+                    list = push_node(app, list, child, depth + 1, needle);
                 }
             }
         }
-        Node::File { kind, size } => {
-            let label = row![
-                indent,
-                text(format!("{} {}", kind.icon(), node.name))
-                    .size(13)
-                    .width(Length::Fill),
-                text(format_size(*size)).size(11).color(MUTED),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center);
-            list = list.push(
-                button(label)
-                    .style(if opened { button::subtle } else { button::text })
-                    .width(Length::Fill)
-                    .padding([3, 6])
-                    .on_press(Message::OpenFile(node.path.clone())),
-            );
+        Node::File { .. } => {
+            let (handle, colour) = ui::file_icon(&node.path);
+            list = list.push(tree_row(
+                depth,
+                icon(handle, 15.0, colour),
+                node.name.clone(),
+                app.is_active_path(&node.path),
+                Message::OpenFile(node.path.clone()),
+            ));
         }
     }
     list
 }
 
+/// Vertical indent guides, one per level above this row.
+fn guides<'a>(mut r: Row<'a, Message>, depth: usize) -> Row<'a, Message> {
+    for _ in 0..depth {
+        r = r.push(
+            container(ui::line(Length::Fixed(1.0), Length::Fill, GUIDE))
+                .width(INDENT)
+                .height(Length::Fill)
+                .align_x(Alignment::Center),
+        );
+    }
+    r
+}
+
+fn tree_row<'a>(
+    depth: usize,
+    lead: Element<'a, Message>,
+    label: String,
+    selected: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
+    let r = guides(Row::new().height(ROW_H).align_y(Alignment::Center), depth)
+        .push(container(lead).width(INDENT).align_x(Alignment::Center))
+        .push(Space::new().width(6))
+        .push(
+            text(label)
+                .size(14)
+                .color(TEXT)
+                .wrapping(text::Wrapping::None),
+        );
+    button(r)
+        .padding([0, 6])
+        .width(Length::Fill)
+        .height(ROW_H)
+        .clip(true)
+        .style(ui::row_button(selected))
+        .on_press(on_press)
+        .into()
+}
+
+fn note_row<'a>(depth: usize, note: &'a str) -> Element<'a, Message> {
+    container(
+        guides(Row::new().height(ROW_H).align_y(Alignment::Center), depth)
+            .push(Space::new().width(INDENT + 6.0))
+            .push(text(note).size(13).color(FAINT)),
+    )
+    .padding([0, 6])
+    .into()
+}
+
 // ---------------------------------------------------------------------------------------
 // Activity
 
+fn section<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
+    column![text(title).size(14).font(SEMIBOLD).color(TEXT), body]
+        .spacing(10)
+        .into()
+}
+
 fn activity(app: &App) -> Element<'_, Message> {
-    if app.activity.is_empty() {
-        return text("Nothing has happened yet.")
+    let content = column![
+        section("Project", project_section(app)),
+        separator(),
+        section("Steps", steps_section(app)),
+        separator(),
+        section("Outputs", outputs_section(app)),
+    ]
+    .spacing(16)
+    .padding(iced::Padding {
+        right: 10.0,
+        ..iced::Padding::ZERO
+    });
+    scrollable(content).height(Length::Fill).into()
+}
+
+fn info_row<'a>(
+    lead: Element<'a, Message>,
+    label: String,
+    trailing: Element<'a, Message>,
+) -> Element<'a, Message> {
+    row![
+        lead,
+        text(label)
+            .size(14)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill),
+        trailing
+    ]
+    .spacing(10)
+    .height(26)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn project_section(app: &App) -> Element<'_, Message> {
+    let project_row = match &app.project {
+        Some(p) => info_row(
+            icon(&ui::FOLDER, 17.0, MUTED),
+            p.meta.name.clone(),
+            button(icon(&ui::EXTERNAL, 15.0, MUTED))
+                .padding(5)
+                .style(ui::icon_button)
+                .on_press(Message::OpenExternally(p.root.clone()))
+                .into(),
+        ),
+        None => info_row(
+            icon(&ui::FOLDER, 17.0, FAINT),
+            "No project open".into(),
+            button(icon(&ui::PLUS, 15.0, MUTED))
+                .padding(5)
+                .style(ui::icon_button)
+                .on_press(Message::ToggleNewProject)
+                .into(),
+        ),
+    };
+    let model_row = info_row(
+        icon(&ui::CUBE, 17.0, MUTED),
+        app.scene.name.clone(),
+        text(format!("{} parts", app.scene.parts.len()))
             .size(13)
             .color(MUTED)
-            .into();
+            .into(),
+    );
+    column![project_row, model_row].spacing(4).into()
+}
+
+fn steps_section(app: &App) -> Element<'_, Message> {
+    let log = &app.activity;
+    let total = log.len();
+    let counts = log.count_by_kind();
+
+    let summary = row![
+        text(if total == 1 {
+            "1 step".to_string()
+        } else {
+            format!("{total} steps")
+        })
+        .size(14),
+        Space::new().width(Length::Fill),
+        text(format!(
+            "{} running · {} failed",
+            log.running(),
+            log.failed()
+        ))
+        .size(13)
+        .color(MUTED),
+    ];
+
+    // The bar: one coloured segment per kind, sized by its share of the steps.
+    let used: Vec<_> = counts.iter().filter(|(_, n)| *n > 0).collect();
+    let mut bar = Row::new().spacing(2).height(6);
+    if used.is_empty() {
+        bar = bar.push(ui::swatch(GUIDE, Length::Fill, 6.0, 3.0.into()));
     }
+    for (i, (kind, n)) in used.iter().enumerate() {
+        let radius = border::Radius {
+            top_left: if i == 0 { 3.0 } else { 0.0 },
+            bottom_left: if i == 0 { 3.0 } else { 0.0 },
+            top_right: if i + 1 == used.len() { 3.0 } else { 0.0 },
+            bottom_right: if i + 1 == used.len() { 3.0 } else { 0.0 },
+        };
+        let portion = u16::try_from(*n).unwrap_or(u16::MAX).max(1);
+        bar = bar.push(ui::swatch(
+            ui::kind_colour(*kind),
+            Length::FillPortion(portion),
+            6.0,
+            radius,
+        ));
+    }
+
+    let mut legend = Column::new().spacing(6);
+    for (kind, n) in counts {
+        let active = n > 0;
+        let colour = if active { ui::kind_colour(kind) } else { GUIDE };
+        let label_colour = if active { TEXT } else { FAINT };
+        let pct = if active {
+            format!("{:.1}%", n as f32 * 100.0 / total.max(1) as f32)
+        } else {
+            "—".into()
+        };
+        legend = legend.push(
+            row![
+                ui::swatch(colour, Length::Fixed(12.0), 12.0, 3.0.into()),
+                text(kind.label())
+                    .size(14)
+                    .color(label_colour)
+                    .width(Length::Fill),
+                text(n.to_string())
+                    .size(13)
+                    .color(if active { MUTED } else { FAINT })
+                    .width(40)
+                    .align_x(Alignment::End),
+                text(pct)
+                    .size(13)
+                    .color(if active { MUTED } else { FAINT })
+                    .width(56)
+                    .align_x(Alignment::End),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    }
+
     let now = Instant::now();
-    let mut list = Column::new().spacing(6);
-    for entry in app.activity.newest_first() {
-        list = list.push(activity_row(app, entry, now));
+    let mut groups = Column::new().spacing(2);
+    for group in [Group::Running, Group::Failed, Group::All] {
+        let entries: Vec<&Activity> = log
+            .newest_first()
+            .filter(|a| match group {
+                Group::Running => a.status == Status::Running,
+                Group::Failed => matches!(a.status, Status::Failed(_)),
+                Group::All => true,
+            })
+            .collect();
+        let open = app.open_groups.contains(&group);
+        let chevron = if open {
+            &ui::CHEVRON_DOWN
+        } else {
+            &ui::CHEVRON_RIGHT
+        };
+        groups = groups.push(
+            button(
+                row![
+                    icon(chevron, 14.0, MUTED),
+                    text(group.label()).size(14).width(Length::Fill),
+                    text(entries.len().to_string()).size(13).color(MUTED),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([5, 4])
+            .style(ui::row_button(false))
+            .on_press(Message::ToggleGroup(group)),
+        );
+        if open {
+            if entries.is_empty() {
+                groups =
+                    groups.push(container(text("None").size(13).color(FAINT)).padding([4, 26]));
+            }
+            for a in entries {
+                groups = groups.push(activity_row(app, a, now));
+            }
+        }
     }
+
+    let footnote = match log.latest() {
+        Some(a) => format!(
+            "Last step {}",
+            format_ago(now.saturating_duration_since(a.started))
+        ),
+        None => "Nothing has happened yet.".into(),
+    };
+
     column![
-        text("Every step Mnemo takes, newest first. Click a step for details.")
-            .size(12)
-            .color(MUTED),
-        scrollable(list).height(Length::Fill),
+        summary,
+        bar,
+        legend,
+        Space::new().height(4),
+        groups,
+        text(footnote).size(12).color(FAINT),
     ]
-    .spacing(8)
-    .height(Length::Fill)
+    .spacing(10)
     .into()
 }
 
@@ -213,44 +553,78 @@ fn activity_row<'a>(app: &'a App, a: &'a Activity, now: Instant) -> Element<'a, 
     };
     let expanded = app.expanded_activity.contains(&a.id);
     let head = row![
-        text(glyph).size(13).color(colour).width(14),
-        text(a.kind.label()).size(11).color(MUTED).width(54),
+        text(glyph).size(12).color(colour).width(14),
         text(a.title.clone()).size(13).width(Length::Fill),
         text(match a.elapsed(now) {
             // Instant steps get no timer; it would only read "0.0 s".
             d if d.as_millis() < 50 && a.status != Status::Running => String::new(),
             d => format_elapsed(d),
         })
-        .size(11)
+        .size(12)
         .color(MUTED),
     ]
-    .spacing(6)
+    .spacing(8)
     .align_y(Alignment::Center);
 
     let mut col = column![head].spacing(4);
     if expanded {
-        let mut details = Column::new().spacing(2);
+        let mut details = Column::new().spacing(3);
+        details = details.push(text(a.kind.label()).size(11).color(ui::kind_colour(a.kind)));
         for line in &a.details {
-            details = details.push(text(format!("• {line}")).size(12).color(MUTED));
+            details = details.push(text(line.clone()).size(12).color(MUTED));
         }
         if let Status::Failed(err) = &a.status {
             details = details.push(text(format!("Error: {err}")).size(12).color(BAD));
         }
-        if a.details.is_empty() && !matches!(a.status, Status::Failed(_)) {
-            details = details.push(text("No further detail.").size(12).color(MUTED));
-        }
-        col = col.push(row![Space::new().width(20), details]);
+        col = col.push(row![Space::new().width(22), details]);
     }
-    button(col)
-        .style(if expanded {
-            button::subtle
-        } else {
-            button::text
-        })
-        .width(Length::Fill)
-        .padding([4, 6])
-        .on_press(Message::ToggleActivity(a.id))
-        .into()
+    container(
+        button(col)
+            .style(ui::row_button(expanded))
+            .width(Length::Fill)
+            .padding([5, 6])
+            .on_press(Message::ToggleActivity(a.id)),
+    )
+    .padding(iced::Padding {
+        left: 18.0,
+        ..iced::Padding::ZERO
+    })
+    .into()
+}
+
+fn outputs_section(app: &App) -> Element<'_, Message> {
+    let outputs = app.visible_outputs();
+    if outputs.is_empty() {
+        return text("Files Mnemo makes in this project (models, notes, videos) show up here.")
+            .size(13)
+            .color(FAINT)
+            .into();
+    }
+    let mut col = Column::new().spacing(2);
+    for path in outputs {
+        let (handle, colour) = ui::file_icon(path);
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        col = col.push(
+            button(
+                row![
+                    icon(handle, 17.0, colour),
+                    text(name).size(14).wrapping(text::Wrapping::None)
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([5, 4])
+            .clip(true)
+            .style(ui::row_button(app.is_active_path(path)))
+            .on_press(Message::OpenFile(path.clone())),
+        );
+    }
+    col.into()
 }
 
 // ---------------------------------------------------------------------------------------
@@ -266,8 +640,9 @@ fn part_chat(app: &App) -> Element<'_, Message> {
     let part = &app.scene.parts[i];
     let header = row![
         text(part.name.clone()).size(20).width(Length::Fill),
-        button(text("Close").size(13))
-            .style(button::secondary)
+        button(icon(&ui::CLOSE, 16.0, MUTED))
+            .padding(6)
+            .style(ui::icon_button)
             .on_press(Message::ClearSelection),
     ]
     .align_y(Alignment::Center);
@@ -284,22 +659,27 @@ fn part_chat(app: &App) -> Element<'_, Message> {
     };
     column![
         header,
-        text(description).size(13),
+        text(description).size(14),
         text(format!(
             "Context for this chat: this part, its neighbours, assembly step {}. Not the main chat.",
             part.stage + 1
         ))
-        .size(11)
-        .color(MUTED),
+        .size(12)
+        .color(FAINT),
         scrollable(lines).height(Length::Fill),
         row![
             text_input(&format!("Ask about the {}…", part.name.to_lowercase()), &app.draft)
                 .on_input(Message::ChatInput)
                 .on_submit(Message::ChatSend)
-                .size(13),
-            button(text("Send").size(13)).on_press(Message::ChatSend),
+                .size(13)
+                .padding([7, 10])
+                .style(ui::filter_input),
+            button(text("Send").size(13))
+                .padding([7, 12])
+                .on_press(Message::ChatSend),
         ]
-        .spacing(6),
+        .spacing(6)
+        .align_y(Alignment::Center),
     ]
     .spacing(10)
     .height(Length::Fill)
