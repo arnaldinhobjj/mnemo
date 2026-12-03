@@ -1,9 +1,11 @@
 //! Making a lesson's explainer video in the background. Each storyboard scene becomes one
 //! clip from the learner's chosen video AI: start every clip, poll them until they finish
-//! (video models take a minute or more), then download each to its file. Progress comes
-//! back over a channel as [`Update`]s, so the window never waits on the network.
+//! (video models take a minute or more), then download each to its file. Once every scene
+//! is there, [`spawn_join`] joins them into one MP4 with ffmpeg. Progress comes back over a
+//! channel as [`News`], so the window never waits on the network or on ffmpeg.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -53,6 +55,25 @@ pub struct Update {
     pub state: SceneState,
 }
 
+/// Where joining a storyboard's scenes into one video stands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum JoinState {
+    Joining,
+    Ready(PathBuf),
+    Failed(String),
+}
+
+/// What a background job reports.
+#[derive(Debug, Clone, PartialEq)]
+pub enum News {
+    Scene(Update),
+    /// Joining a storyboard's scenes into one video finished: the file, or why not.
+    Joined {
+        board: String,
+        result: Result<PathBuf, String>,
+    },
+}
+
 /// The clip request for one scene, in the fixed art style.
 pub fn clip(scene: &plan::Scene) -> Clip {
     Clip {
@@ -80,7 +101,7 @@ pub fn spawn(
     key: String,
     board: &Storyboard,
     scenes: Vec<(usize, PathBuf)>,
-    tx: Sender<Update>,
+    tx: Sender<News>,
 ) {
     let id = board.id();
     let jobs: Vec<(usize, Clip, PathBuf)> = scenes
@@ -95,15 +116,15 @@ fn run(
     key: &str,
     board: &str,
     jobs: Vec<(usize, Clip, PathBuf)>,
-    tx: &Sender<Update>,
+    tx: &Sender<News>,
     every: Duration,
 ) {
     let send = |scene: usize, state: SceneState| {
-        let _ = tx.send(Update {
+        let _ = tx.send(News::Scene(Update {
             board: board.to_string(),
             scene,
             state,
-        });
+        }));
     };
     // Start them all, so the provider makes them side by side.
     let mut pending: Vec<(usize, String, PathBuf)> = Vec::new();
@@ -138,6 +159,119 @@ fn run(
             false
         });
     }
+}
+
+/// The ffmpeg program: `MNEMO_FFMPEG` if set (none if that file doesn't exist), else the first `ffmpeg` on `PATH`, else the
+/// usual Homebrew and MacPorts places (apps started from the Dock don't get the shell's
+/// `PATH` on macOS).
+pub fn ffmpeg() -> Option<PathBuf> {
+    // Set but not a file means "no ffmpeg" (how tests check that path).
+    if let Some(p) = std::env::var_os("MNEMO_FFMPEG").filter(|p| !p.is_empty()) {
+        let p = PathBuf::from(p);
+        return p.is_file().then_some(p);
+    }
+    let on_path = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default();
+    on_path
+        .into_iter()
+        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map(PathBuf::from))
+        .map(|d| {
+            d.join(if cfg!(windows) {
+                "ffmpeg.exe"
+            } else {
+                "ffmpeg"
+            })
+        })
+        .find(|p| p.is_file())
+}
+
+/// What to tell the learner when ffmpeg is missing.
+pub const NO_FFMPEG: &str = "Install ffmpeg to join the scenes into one video \
+(on macOS: brew install ffmpeg). Each scene still plays on its own.";
+
+/// The list file ffmpeg's concat demuxer reads: one `file '…'` line per clip, with single
+/// quotes in paths escaped the way it expects.
+pub fn concat_list(clips: &[PathBuf]) -> String {
+    clips
+        .iter()
+        .map(|c| {
+            format!(
+                "file '{}'\n",
+                c.display().to_string().replace('\'', "'\\''")
+            )
+        })
+        .collect()
+}
+
+/// Joins `clips` in order into `out`. Clips from one provider share their codecs, so the
+/// streams are copied (instant, no quality loss); if that fails, they are re-encoded.
+/// Writes to a temporary file first, so `out` only ever holds a whole video.
+pub fn join(ffmpeg: &Path, clips: &[PathBuf], out: &Path) -> Result<(), String> {
+    if clips.is_empty() {
+        return Err("There are no scenes to join.".into());
+    }
+    if let Some(missing) = clips.iter().find(|c| !c.is_file()) {
+        return Err(format!("{} is missing.", missing.display()));
+    }
+    let list = out.with_extension("txt");
+    let tmp = out.with_extension("part");
+    std::fs::write(&list, concat_list(clips)).map_err(|e| e.to_string())?;
+    let run = |codec: &[&str]| -> Result<(), String> {
+        let o = Command::new(ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+            ])
+            .arg(&list)
+            .args(codec)
+            .args(["-movflags", "+faststart", "-f", "mp4"])
+            .arg(&tmp)
+            .output()
+            .map_err(|e| format!("Couldn't run ffmpeg ({e})."))?;
+        if o.status.success() {
+            Ok(())
+        } else {
+            let err = String::from_utf8_lossy(&o.stderr);
+            Err(format!(
+                "ffmpeg couldn't join the scenes: {}",
+                err.lines().last().unwrap_or("no reason given").trim()
+            ))
+        }
+    };
+    let result = run(&["-c", "copy"]).or_else(|_| {
+        run(&[
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a",
+            "aac", "-b:a", "160k",
+        ])
+    });
+    let _ = std::fs::remove_file(&list);
+    match result {
+        Ok(()) => std::fs::rename(&tmp, out).map_err(|e| e.to_string()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// Joins a storyboard's clips into `out` on a background thread, and reports
+/// [`News::Joined`].
+pub fn spawn_join(board: String, clips: Vec<PathBuf>, out: PathBuf, tx: Sender<News>) {
+    std::thread::spawn(move || {
+        let result = match ffmpeg() {
+            Some(f) => join(&f, &clips, &out).map(|()| out),
+            None => Err(NO_FFMPEG.to_string()),
+        };
+        let _ = tx.send(News::Joined { board, result });
+    });
 }
 
 /// Opens a file or folder in the system's default app (a video player for clips).
@@ -191,9 +325,79 @@ mod tests {
             &tx,
             Duration::from_millis(1),
         );
-        let u = rx.try_recv().unwrap();
+        let News::Scene(u) = rx.try_recv().unwrap() else {
+            panic!("expected scene news");
+        };
         assert_eq!((u.board.as_str(), u.scene), ("b1", 0));
         assert!(matches!(u.state, SceneState::Failed(_)), "{u:?}");
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn concat_lists_escape_quotes() {
+        assert_eq!(
+            concat_list(&[PathBuf::from("/v/a.mp4"), PathBuf::from("/v/it's.mp4")]),
+            "file '/v/a.mp4'\nfile '/v/it'\\''s.mp4'\n"
+        );
+    }
+
+    #[test]
+    fn joins_clips_into_one_video() {
+        let Some(ff) = ffmpeg() else {
+            eprintln!("ffmpeg not installed; skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("mnemo-join-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two 1 s clips with sound, like a provider's (H.264 + AAC), one with a quote in
+        // its name.
+        let clips: Vec<PathBuf> = ["a.mp4", "it's.mp4"].iter().map(|n| dir.join(n)).collect();
+        for c in &clips {
+            let ok = Command::new(&ff)
+                .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+                .arg("testsrc=duration=1:size=320x180:rate=24")
+                .args([
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=duration=1",
+                    "-pix_fmt",
+                    "yuv420p",
+                ])
+                .args(["-c:v", "libx264", "-c:a", "aac", "-shortest"])
+                .arg(c)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+        }
+        let out = dir.join("whole.mp4");
+        join(&ff, &clips, &out).unwrap();
+        assert!(out.is_file());
+        assert!(!dir.join("whole.txt").exists() && !dir.join("whole.part").exists());
+        let probe = Command::new(ff.with_file_name("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&out)
+            .output();
+        if let Ok(p) = probe {
+            let secs: f32 = String::from_utf8_lossy(&p.stdout)
+                .trim()
+                .parse()
+                .unwrap_or(0.0);
+            assert!((1.9..2.2).contains(&secs), "joined length {secs}");
+        }
+        // A missing clip is reported, and nothing is written.
+        let gone = dir.join("gone.mp4");
+        assert!(join(&ff, &[gone], &dir.join("x.mp4")).is_err());
+        assert!(!dir.join("x.mp4").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

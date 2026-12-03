@@ -113,7 +113,12 @@ ready after 3 polls, so take one screenshot ~2 s later (Making…) and one ~8 s 
 Activity and the request body in the log (style text, `negativePrompt`). For Sora, write
 `{"model":"sora-2","automatic":true}` to `Settings/video.json` and the key `sk-test-openai`
 to `Settings/openai.key` (Linux) before starting. A scene whose visual contains `BLOCKME`
-comes back as held by the safety filter. Reopen the chat after a restart: finished clips
+comes back as held by the safety filter. When the last scene lands the scenes are joined
+into `<storyboard id>.mp4` and the card ends in **Play video** (check it with `ffprobe`: the
+mock clips are 2 s each with H.264 + AAC, so three join to about 6 s). To check the no-ffmpeg
+path, start the app with `MNEMO_FFMPEG=/nonexistent/ffmpeg` and press **Join into one
+video** (shown when the clips exist but the joined file doesn't): the card shows how to
+install ffmpeg, with **Try again**. Reopen the chat after a restart: finished clips
 show Ready from disk.
 
 Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a

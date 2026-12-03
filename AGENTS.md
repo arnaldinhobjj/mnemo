@@ -89,7 +89,9 @@ Functions in code meant to be reused:
   read a ```` ```video ```` storyboard, build a scene's full prompt in the fixed style, and
   where its clip goes. `mnemo_llm::video::{start, poll, download, VideoAi}` talk to Veo and
   Sora; `mnemo_app::video_jobs::spawn` runs a storyboard's clips on a background thread and
-  reports `Update`s over a channel.
+  reports `News` over a channel; `video_jobs::{join, spawn_join, ffmpeg}` join clips into
+  one MP4 with ffmpeg (stream copy, re-encode fallback) and find ffmpeg;
+  `mnemo_core::video::video_path` is where the joined video goes.
 - `mnemo_app::notify::{send, command}`: show a system notification through `osascript`
   (macOS) or `notify-send` (Linux) without waiting; `command_for(os, …)` builds each
   system's command for tests.

@@ -33,7 +33,7 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::notify;
-use mnemo_app::video_jobs::{self, SceneState};
+use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation, Speaker};
@@ -168,6 +168,8 @@ pub enum Message {
     /// Make (or retry) the explainer video in this message.
     VideoMake(usize),
     VideoPlay(PathBuf),
+    /// Join the finished scenes of the video in this message into one file (again).
+    VideoJoin(usize),
     /// Open or close the video AI settings in this message's video card.
     VideoConnect(usize),
     VideoPickAi(VideoAi),
@@ -374,8 +376,14 @@ pub struct App {
     video_states: HashMap<(String, usize), SceneState>,
     /// The Activity entry of each storyboard being made.
     video_activity: HashMap<String, u64>,
-    video_tx: mpsc::Sender<video_jobs::Update>,
-    video_rx: mpsc::Receiver<video_jobs::Update>,
+    video_tx: mpsc::Sender<News>,
+    video_rx: mpsc::Receiver<News>,
+    /// For each storyboard being made: every scene's clip, the joined video's file and the
+    /// title, fixed when it started (the learner may switch chats meanwhile).
+    video_files: HashMap<String, (Vec<PathBuf>, PathBuf, String)>,
+    /// Joining each storyboard's scenes into one video, and its Activity entry.
+    video_joins: HashMap<String, JoinState>,
+    video_join_activity: HashMap<String, u64>,
     /// The message whose video card shows the video AI settings.
     video_connect: Option<usize>,
     video_key_draft: String,
@@ -602,6 +610,9 @@ impl App {
             video_activity: HashMap::new(),
             video_tx,
             video_rx,
+            video_files: HashMap::new(),
+            video_joins: HashMap::new(),
+            video_join_activity: HashMap::new(),
             video_connect: None,
             video_key_draft: String::new(),
             video_key_error: None,
@@ -692,7 +703,9 @@ impl App {
             _ => None,
         });
         // News from video jobs; they poll the provider every few seconds themselves.
-        let videos = if self.video_states.values().any(|s| !s.is_done()) {
+        let videos = if self.video_states.values().any(|s| !s.is_done())
+            || self.video_joins.values().any(|j| *j == JoinState::Joining)
+        {
             iced::time::every(Duration::from_millis(500)).map(|_| Message::VideoTick)
         } else {
             Subscription::none()
@@ -1457,6 +1470,12 @@ impl App {
             }
             Message::VideoMake(i) => self.make_video(i),
             Message::VideoPlay(path) => video_jobs::open(&path),
+            Message::VideoJoin(i) => {
+                if let Some(board) = self.board_in(i) {
+                    let (clips, out) = self.video_files_for(&board);
+                    self.start_join(board.id(), board.title.clone(), clips, out);
+                }
+            }
             Message::VideoConnect(i) => {
                 self.video_connect = (self.video_connect != Some(i)).then_some(i);
                 self.video_key_draft.clear();
@@ -1793,19 +1812,65 @@ impl App {
         }
     }
 
-    /// Where a scene's clip goes: `~/Mnemo/Videos/<chat>/<storyboard>-scene<n>.mp4`.
-    fn clip_path(&self, board: &Storyboard, scene: usize) -> PathBuf {
-        let dir = self
-            .projects_dir
+    fn videos_dir(&self) -> PathBuf {
+        self.projects_dir
             .parent()
             .unwrap_or(&self.projects_dir)
-            .join("Videos");
-        mnemo_core::video::clip_path(
-            &dir,
-            self.chat_id.as_deref().unwrap_or("unsaved"),
-            board,
-            scene,
+            .join("Videos")
+    }
+
+    fn video_chat(&self) -> &str {
+        self.chat_id.as_deref().unwrap_or("unsaved")
+    }
+
+    /// Where a scene's clip goes: `~/Mnemo/Videos/<chat>/<storyboard>-scene<n>.mp4`.
+    fn clip_path(&self, board: &Storyboard, scene: usize) -> PathBuf {
+        mnemo_core::video::clip_path(&self.videos_dir(), self.video_chat(), board, scene)
+    }
+
+    /// Every scene's clip and the joined video's file, for the open chat.
+    fn video_files_for(&self, board: &Storyboard) -> (Vec<PathBuf>, PathBuf) {
+        (
+            (0..board.scenes.len())
+                .map(|s| self.clip_path(board, s))
+                .collect(),
+            mnemo_core::video::video_path(&self.videos_dir(), self.video_chat(), board),
         )
+    }
+
+    /// The storyboard in message `i`, if it has one.
+    fn board_in(&self, i: usize) -> Option<Storyboard> {
+        self.conversation
+            .messages
+            .get(i)
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::video_board(&m.text))
+    }
+
+    /// The whole video (scenes joined): being joined or failed this session, else ready if
+    /// its file is there, else `None`.
+    pub fn full_video(&self, board: &Storyboard) -> Option<JoinState> {
+        if let Some(j) = self.video_joins.get(&board.id()) {
+            return Some(j.clone());
+        }
+        let (_, out) = self.video_files_for(board);
+        out.is_file().then_some(JoinState::Ready(out))
+    }
+
+    /// Joins a storyboard's clips into one video in the background (nothing for a
+    /// one-scene video: its clip is the video).
+    fn start_join(&mut self, board: String, title: String, clips: Vec<PathBuf>, out: PathBuf) {
+        if clips.len() < 2 || self.video_joins.get(&board) == Some(&JoinState::Joining) {
+            return;
+        }
+        self.video_joins.insert(board.clone(), JoinState::Joining);
+        let a = self
+            .activity
+            .start(ActivityKind::Tool, format!("Join video “{title}”"));
+        self.activity
+            .note(a, format!("{} scenes into {}", clips.len(), out.display()));
+        self.video_join_activity.insert(board.clone(), a);
+        video_jobs::spawn_join(board, clips, out, self.video_tx.clone());
     }
 
     /// Where a scene's clip stands: from a job this session, else ready if its file is
@@ -1821,13 +1886,7 @@ impl App {
     /// Starts making the video in message `i`: every scene that isn't ready or already
     /// being made. Without a key, opens the card's settings to connect one.
     fn make_video(&mut self, i: usize) {
-        let Some(board) = self
-            .conversation
-            .messages
-            .get(i)
-            .filter(|m| m.speaker == Speaker::Mnemo)
-            .and_then(|m| chat::video_board(&m.text))
-        else {
+        let Some(board) = self.board_in(i) else {
             return;
         };
         let Some((key, _)) = self.video_key.clone() else {
@@ -1865,14 +1924,40 @@ impl App {
                 ai.label()
             ),
         );
+        let (clips, out) = self.video_files_for(&board);
+        self.video_files
+            .insert(id.clone(), (clips, out, board.title.clone()));
+        self.video_joins.remove(&id);
         self.video_activity.insert(id, a);
         video_jobs::spawn(ai, key, &board, todo, self.video_tx.clone());
     }
 
-    /// Takes in what the video jobs reported, and closes each video's Activity entry once
-    /// all its scenes are done.
+    /// Takes in what the video jobs reported, closes each video's Activity entry once all
+    /// its scenes are done, and then joins the scenes into one video.
     fn collect_video_news(&mut self) {
-        while let Ok(u) = self.video_rx.try_recv() {
+        while let Ok(news) = self.video_rx.try_recv() {
+            let u = match news {
+                News::Scene(u) => u,
+                News::Joined { board, result } => {
+                    let a = self.video_join_activity.remove(&board);
+                    let state = match result {
+                        Ok(path) => {
+                            if let Some(a) = a {
+                                self.activity.finish(a);
+                            }
+                            JoinState::Ready(path)
+                        }
+                        Err(e) => {
+                            if let Some(a) = a {
+                                self.activity.fail(a, e.clone());
+                            }
+                            JoinState::Failed(e)
+                        }
+                    };
+                    self.video_joins.insert(board, state);
+                    continue;
+                }
+            };
             if let Some(&a) = self.video_activity.get(&u.board) {
                 match &u.state {
                     SceneState::Ready(p) => self
@@ -1908,6 +1993,11 @@ impl App {
                 .count();
             if bad == 0 {
                 self.activity.finish(a);
+                if let Some((clips, out, title)) = self.video_files.remove(&b) {
+                    if clips.iter().all(|c| c.is_file()) {
+                        self.start_join(b, title, clips, out);
+                    }
+                }
             } else {
                 self.activity.fail(
                     a,

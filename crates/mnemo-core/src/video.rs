@@ -258,9 +258,8 @@ impl Storyboard {
     }
 }
 
-/// Where scene `scene` of a storyboard from chat `chat` is saved:
-/// `<videos_dir>/<chat>/<storyboard id>-scene<n>.mp4`.
-pub fn clip_path(videos_dir: &Path, chat: &str, board: &Storyboard, scene: usize) -> PathBuf {
+/// The folder a chat's clips go in: `<videos_dir>/<chat>`, with the chat id made safe.
+fn chat_dir(videos_dir: &Path, chat: &str) -> PathBuf {
     let safe: String = chat
         .chars()
         .map(|c| {
@@ -271,9 +270,19 @@ pub fn clip_path(videos_dir: &Path, chat: &str, board: &Storyboard, scene: usize
             }
         })
         .collect();
-    videos_dir
-        .join(if safe.is_empty() { "chat".into() } else { safe })
-        .join(format!("{}-scene{}.mp4", board.id(), scene + 1))
+    videos_dir.join(if safe.is_empty() { "chat".into() } else { safe })
+}
+
+/// Where scene `scene` of a storyboard from chat `chat` is saved:
+/// `<videos_dir>/<chat>/<storyboard id>-scene<n>.mp4`.
+pub fn clip_path(videos_dir: &Path, chat: &str, board: &Storyboard, scene: usize) -> PathBuf {
+    chat_dir(videos_dir, chat).join(format!("{}-scene{}.mp4", board.id(), scene + 1))
+}
+
+/// Where the whole video (every scene joined, in order) is saved:
+/// `<videos_dir>/<chat>/<storyboard id>.mp4`.
+pub fn video_path(videos_dir: &Path, chat: &str, board: &Storyboard) -> PathBuf {
+    chat_dir(videos_dir, chat).join(format!("{}.mp4", board.id()))
 }
 
 #[cfg(test)]
@@ -355,6 +364,10 @@ mod tests {
         assert_eq!(
             clip_path(Path::new("/v"), "chat 1/../x", &b, 2),
             Path::new(&format!("/v/chat_1____x/{id}-scene3.mp4"))
+        );
+        assert_eq!(
+            video_path(Path::new("/v"), "c", &b),
+            Path::new(&format!("/v/c/{id}.mp4"))
         );
         b.scenes[0].narration = "changed".into();
         assert_ne!(b.id(), id, "a changed storyboard gets new files");

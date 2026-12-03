@@ -419,9 +419,10 @@ default; Veo 3.1, Veo 3.1 Lite, Sora 2 and Sora 2 Pro selectable), in one fixed 
 "science explainer" look described in words, so no studio, character or logo is copied. The
 narration is spoken in the clip (both models make audio). Jobs run in the background and
 save MP4s under `~/Mnemo/Videos`; the chat card shows each scene's state and plays finished
-clips in the default player. Videos start on their own when a key is set (the learner can
+clips in the default player. Once every scene is there they are joined, in order, into one
+MP4 with ffmpeg (streams copied; re-encoded only if needed), which **Play video** opens. Videos start on their own when a key is set (the learner can
 turn that off in the card's **Video AI** settings, after which **Make video** starts them).
-Next: one joined MP4, an in-app player, a cost estimate before paying, and the local Tier 1
+Next: a bundled ffmpeg (or AVFoundation) so joining needs no install, an in-app player, a cost estimate before paying, and the local Tier 1
 renderer for learners without a video key.
 
 ---

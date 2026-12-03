@@ -21,11 +21,14 @@ OPENAI_KEY = 'sk-test-openai'
 JOBS = {}  # id -> {"polls": n, "blocked": bool}
 
 def make_clip():
-    """A 2-second 1280x720 test pattern, made once."""
-    path = os.path.join(tempfile.gettempdir(), 'mnemo-mock-clip.mp4')
+    """A 2-second 1280x720 test pattern with a tone (H.264 + AAC, like the real clips),
+    made once."""
+    path = os.path.join(tempfile.gettempdir(), 'mnemo-mock-clip-av.mp4')
     if not os.path.exists(path):
-        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
-                        'testsrc=duration=2:size=1280x720:rate=24', '-pix_fmt', 'yuv420p', path],
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y',
+                        '-f', 'lavfi', '-i', 'testsrc=duration=2:size=1280x720:rate=24',
+                        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
+                        '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-c:a', 'aac', '-shortest', path],
                        check=True)
     with open(path, 'rb') as f:
         return f.read()

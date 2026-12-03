@@ -1051,6 +1051,9 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
         }
         col = col.push(container(scene_row).padding([4, 6]));
     }
+    if all_ready && board.scenes.len() > 1 {
+        col = col.push(whole_video_row(app.full_video(board), msg, board));
+    }
     if settings_open {
         col = col.push(video_settings(app));
     } else if app.video_key.is_none() && !all_ready {
@@ -1099,6 +1102,67 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
         .padding(12)
         .width(Length::Fill)
         .style(ui::editor_panel)
+        .into()
+}
+
+/// The bottom of a finished video's card: play the scenes joined into one video, or see
+/// that they are being joined, or why they couldn't be.
+fn whole_video_row<'a>(
+    join: Option<mnemo_app::video_jobs::JoinState>,
+    msg: usize,
+    board: &Storyboard,
+) -> Element<'a, Message> {
+    use mnemo_app::video_jobs::JoinState;
+    let seconds = board.scenes.len() as u32 * video::SCENE_SECONDS;
+    let note = |s: String, c: Color| text(s).size(12).color(c).width(Length::Fill);
+    let r = match join {
+        Some(JoinState::Ready(path)) => row![
+            note(
+                format!(
+                    "All {} scenes as one {seconds} s video.",
+                    board.scenes.len()
+                ),
+                MUTED
+            ),
+            button(
+                row![
+                    icon(&ui::VIDEO, 14.0, Color::WHITE),
+                    text("Play video").size(12).color(Color::WHITE)
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([5, 12])
+            .style(ui::round(ui::ACCENT, true))
+            .on_press(Message::VideoPlay(path)),
+        ],
+        Some(JoinState::Joining) => row![note(
+            format!("Joining the {} scenes into one video…", board.scenes.len()),
+            MUTED
+        )],
+        Some(JoinState::Failed(e)) => row![
+            note(e, ui::BAD),
+            button(text("Try again").size(12))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::VideoJoin(msg)),
+        ],
+        None => row![
+            note("The scenes are separate clips.".into(), MUTED),
+            button(text("Join into one video").size(12))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::VideoJoin(msg)),
+        ],
+    };
+    container(r.spacing(8).align_y(Alignment::Center))
+        .padding(Padding {
+            top: 8.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+        })
+        .width(Length::Fill)
         .into()
 }
 
