@@ -62,11 +62,12 @@ fn blurred_ao(uv: vec2<f32>) -> f32 {
 fn fs(i: VOut) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(hdr, samp, i.uv, 0.0);
 
-    // Background: soft vertical gradient with a gentle vignette (linear values).
-    let top = vec3<f32>(0.05, 0.055, 0.068);
-    let bottom = vec3<f32>(0.012, 0.013, 0.017);
+    // Background: a light, warm studio sweep matching the app's light theme (linear values;
+    // sRGB #f6f5f1 at the top to #e4e2db at the bottom), with a faint vignette.
+    let top = vec3<f32>(0.922, 0.913, 0.879);
+    let bottom = vec3<f32>(0.776, 0.761, 0.708);
     var bg = mix(top, bottom, smoothstep(0.0, 1.0, i.uv.y));
-    let vig = 1.0 - 0.35 * pow(length((i.uv - 0.5) * vec2<f32>(1.2, 1.0)), 2.0);
+    let vig = 1.0 - 0.12 * pow(length((i.uv - 0.5) * vec2<f32>(1.2, 1.0)), 2.0);
     bg *= vig;
 
     let a = scene.a;

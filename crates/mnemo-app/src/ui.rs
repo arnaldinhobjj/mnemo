@@ -11,22 +11,22 @@ use mnemo_core::activity::ActivityKind;
 use mnemo_core::project::FileKind;
 
 // ---------------------------------------------------------------------------------------
-// Palette (warm dark, like claude.ai's dark mode)
+// Palette (claude.ai light: warm off-white chrome, white panels, near-black text)
 
-pub const BG: Color = rgb(0x26, 0x26, 0x24);
-pub const SIDEBAR_BG: Color = rgb(0x1f, 0x1e, 0x1d);
-pub const EDITOR_BG: Color = rgb(0x1c, 0x1b, 0x1a);
-pub const TEXT: Color = rgb(0xec, 0xeb, 0xe6);
-pub const MUTED: Color = rgb(0x9c, 0x9a, 0x92);
-pub const FAINT: Color = rgb(0x6b, 0x6a, 0x65);
-pub const BORDER: Color = rgb(0x3a, 0x39, 0x36);
-pub const GUIDE: Color = rgb(0x3e, 0x3d, 0x39);
-pub const HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.045);
-pub const SELECTED: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.085);
-pub const ACCENT: Color = rgb(0xd9, 0x77, 0x57);
-pub const OK: Color = rgb(0x6b, 0xbf, 0x7a);
-pub const BUSY: Color = rgb(0xe0, 0xb0, 0x50);
-pub const BAD: Color = rgb(0xe5, 0x67, 0x5e);
+pub const BG: Color = rgb(0xfa, 0xf9, 0xf5);
+pub const SIDEBAR_BG: Color = rgb(0xff, 0xff, 0xff);
+pub const EDITOR_BG: Color = rgb(0xff, 0xff, 0xff);
+pub const TEXT: Color = rgb(0x1f, 0x1e, 0x1d);
+pub const MUTED: Color = rgb(0x73, 0x72, 0x6c);
+pub const FAINT: Color = rgb(0xa3, 0xa1, 0x9a);
+pub const BORDER: Color = rgb(0xe5, 0xe3, 0xda);
+pub const GUIDE: Color = rgb(0xe3, 0xe1, 0xd8);
+pub const HOVER: Color = Color::from_rgba(0.12, 0.12, 0.11, 0.045);
+pub const SELECTED: Color = Color::from_rgba(0.12, 0.12, 0.11, 0.085);
+pub const ACCENT: Color = rgb(0xc9, 0x64, 0x42);
+pub const OK: Color = rgb(0x3d, 0x9a, 0x5b);
+pub const BUSY: Color = rgb(0xc9, 0x8a, 0x12);
+pub const BAD: Color = rgb(0xc9, 0x47, 0x3d);
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
@@ -154,15 +154,15 @@ pub fn file_icon(path: &Path) -> (&'static LazyLock<svg::Handle>, Color) {
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     match FileKind::from_path(path) {
-        FileKind::Model3d => (&CUBE, rgb(0xa7, 0x8b, 0xfa)),
-        FileKind::Image => (&IMAGE, rgb(0x5c, 0xc4, 0x97)),
-        FileKind::Video => (&VIDEO, rgb(0xf0, 0x71, 0x78)),
-        FileKind::Audio => (&AUDIO, rgb(0xc7, 0x92, 0xea)),
-        FileKind::Pdf => (&DOC, rgb(0xef, 0x53, 0x50)),
+        FileKind::Model3d => (&CUBE, rgb(0x7c, 0x5c, 0xe0)),
+        FileKind::Image => (&IMAGE, rgb(0x2e, 0x9e, 0x6b)),
+        FileKind::Video => (&VIDEO, rgb(0xd9, 0x48, 0x5a)),
+        FileKind::Audio => (&AUDIO, rgb(0x9b, 0x59, 0xd0)),
+        FileKind::Pdf => (&DOC, rgb(0xd9, 0x3a, 0x35)),
         FileKind::Text => match ext.as_str() {
-            "rs" | "py" | "js" | "ts" | "html" | "css" | "wgsl" => (&CODE, rgb(0xe8, 0x92, 0x5a)),
-            "json" | "toml" | "yaml" | "yml" | "csv" => (&BRACES, rgb(0xd8, 0xb7, 0x5a)),
-            _ => (&DOC, rgb(0x6a, 0xa9, 0xff)),
+            "rs" | "py" | "js" | "ts" | "html" | "css" | "wgsl" => (&CODE, rgb(0xd9, 0x70, 0x1f)),
+            "json" | "toml" | "yaml" | "yml" | "csv" => (&BRACES, rgb(0xb8, 0x8a, 0x12)),
+            _ => (&DOC, rgb(0x3b, 0x7d, 0xd8)),
         },
         FileKind::Other => (&FILE, MUTED),
     }

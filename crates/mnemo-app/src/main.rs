@@ -238,7 +238,7 @@ fn load_model(path: &Path) -> Result<Scene, String> {
 fn highlight(body: &str, ext: &str) -> Vec<Vec<Chunk>> {
     use iced::highlighter::{Settings, Stream, Theme as Palette};
     let mut stream = Stream::new(&Settings {
-        theme: Palette::Base16Eighties,
+        theme: Palette::InspiredGitHub,
         token: ext.to_string(),
     });
     body.lines()

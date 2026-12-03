@@ -219,14 +219,15 @@ fn fs_main(i: VOut) -> FOut {
     let v = normalize(g.eye.xyz - i.world);
 
     if (p.params.x > 2.5) {
-        // Ground: a dark studio floor that catches shadows, with a faint grid, fading out.
+        // Ground: a light studio floor that catches shadows, with a faint grid, fading out.
+        // Its HDR value is chosen so that after tone mapping it meets the light background.
         let d = length(i.world.xz - g.ground.xz) / g.ground.w;
         let fade = 1.0 - smoothstep(0.35, 1.0, d);
         let sh = shadow_factor(i.world, vec3<f32>(0.0, 1.0, 0.0));
         let cell = g.ground.w * 0.08;
         let gp = abs(fract(i.world.xz / cell - 0.5) - 0.5) / fwidth(i.world.xz / cell);
         let line = 1.0 - min(min(gp.x, gp.y), 1.0);
-        let base = vec3<f32>(0.05, 0.055, 0.065) * (0.35 + 0.65 * sh) + vec3<f32>(0.012, 0.014, 0.018) * line;
+        let base = vec3<f32>(1.32, 1.29, 1.2) * (0.5 + 0.5 * sh) - vec3<f32>(0.1, 0.1, 0.095) * line;
         let a = fade * 0.92;
         o.color = vec4<f32>(base * a, a);
         o.mask = vec4<f32>(0.0);

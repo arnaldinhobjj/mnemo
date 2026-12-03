@@ -5,7 +5,9 @@ Working list of everything still to build or check. Sections follow the mileston
 
 ## Now (open items from the current work)
 
-- [ ] Push the repository: needs a GitHub repo to push to (none exists yet).
+- [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
+- [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.
+- [x] 3D model quality guide saved as the `3d-model-quality` skill; `CLAUDE.md` points to the skills folder.
 - [x] Scroll-to-explode verified in the app (the earlier failed check scrolled the wrong direction).
 - [x] Typing in the part chat verified (the earlier failed check never gave the window keyboard focus).
 - [ ] Scroll step is coarse (12% per mouse-wheel notch); tune for a Mac trackpad's pixel deltas.
@@ -19,7 +21,11 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Files sidebar: rename, delete to Trash, reveal a file in Finder, drag files in, recent projects outside `~/Mnemo/Projects`.
 - [ ] Files sidebar: right-click menu (open, rename, reveal, copy path); keyboard navigation.
 - [ ] Opened files: rendered Markdown view (it shows highlighted source now), editing and saving notes, tab overflow scrolling.
-- [ ] Theme: a light theme to match claude.ai's light mode, following the macOS appearance setting.
+- [ ] Theme: add the dark theme back as an option and follow the macOS appearance setting (light is the only theme now).
+- [ ] Theme: the selection tint makes the red valve cover look pink on the light background; use only the outline, or a subtler tint.
+- [ ] Theme: the "Reset view" button and explode slider are filled orange; make them quieter like claude.ai's secondary buttons.
+- [ ] 3D viewer: the light floor's contact shadow is faint under the model in the rear view; strengthen it a little.
+- [ ] Code view: Rust names (modules, types) are not coloured by the current grammar; try a richer syntax set.
 - [ ] Opened files: in-app video/audio player and PDF viewer (currently "Open in default app").
 - [ ] Activity panel: persist steps and Outputs per project (Outputs only lists this session's files now), filter by clicking a legend kind, copy details, "running" spinner animation, link a step to the file it wrote.
 - [ ] Save the current model as GLB into the project (export, not just the assembly JSON).
