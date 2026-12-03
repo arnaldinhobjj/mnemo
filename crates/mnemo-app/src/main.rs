@@ -14,11 +14,13 @@ mod editor;
 mod engine_captions;
 mod engine_run;
 mod sidebar;
+mod tutor;
 mod ui;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use iced::font::Weight;
@@ -34,6 +36,8 @@ use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation, Speaker};
 use mnemo_core::chat_store::{self, ChatSummary, SavedChat};
 use mnemo_core::Depth;
+use mnemo_llm::anthropic;
+use mnemo_llm::keys::{self, KeyStore};
 
 use crate::chat::ModelChoice;
 use crate::editor::{Editor, EditorMsg};
@@ -141,6 +145,11 @@ pub enum Message {
     ChatSuggest(String),
     ChatStop,
     ChatNew,
+    /// Show or hide the Connect Claude card (API key).
+    ToggleConnect,
+    KeyInput(String),
+    KeySave,
+    KeyForget,
     /// Show or hide the list of past chats.
     ToggleHistory,
     OpenChat(String),
@@ -168,12 +177,21 @@ pub enum Message {
     LinkClicked(markdown::Uri),
 }
 
-/// A reply streaming into the main chat, word by word.
+/// A reply streaming into the main chat.
 struct Stream {
-    chunks: Vec<String>,
-    next: usize,
+    source: StreamSource,
     /// The Activity step for this reply.
     activity: u64,
+}
+
+enum StreamSource {
+    /// The built-in reply shown while no AI is connected, word by word.
+    Placeholder { chunks: Vec<String>, next: usize },
+    /// Claude, answering on a worker thread. Setting `cancel` stops it.
+    Claude {
+        events: mpsc::Receiver<anthropic::Event>,
+        cancel: Arc<AtomicBool>,
+    },
 }
 
 pub struct ChatLine {
@@ -303,6 +321,12 @@ pub struct App {
     composer: text_editor::Content,
     depth: Depth,
     model: ModelChoice,
+    /// Where the Anthropic API key is kept, and the key in use.
+    keys: KeyStore,
+    api_key: Option<(String, keys::Source)>,
+    connect_open: bool,
+    key_draft: String,
+    key_error: Option<String>,
     stream: Option<Stream>,
 }
 
@@ -335,6 +359,14 @@ fn parts_dir(projects_dir: &Path) -> PathBuf {
 }
 
 /// Where past chats are saved: `Chats` next to the projects folder (`~/Mnemo/Chats`).
+/// Where app settings live (`~/Mnemo/Settings`; on macOS the API key is in the Keychain).
+fn settings_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir
+        .parent()
+        .unwrap_or(projects_dir)
+        .join("Settings")
+}
+
 fn chats_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Chats")
 }
@@ -496,10 +528,17 @@ impl App {
             composer: text_editor::Content::new(),
             depth: Depth::default(),
             model: ModelChoice::default(),
+            keys: KeyStore::new(PathBuf::new()),
+            api_key: None,
+            connect_open: false,
+            key_draft: String::new(),
+            key_error: None,
             stream: None,
         };
         app.projects = Project::list(&app.projects_dir);
         app.chats_dir = chats_dir(&app.projects_dir);
+        app.keys = KeyStore::new(settings_dir(&app.projects_dir));
+        app.api_key = app.keys.get();
         app.chat_history = chat_store::list(&app.chats_dir);
         if let Some(dir) = args.project {
             match Project::open(&dir) {
@@ -846,6 +885,8 @@ impl App {
         let focus_search = matches!(message, Message::ToggleHistory) && !self.history_open;
         let focus_rename = matches!(message, Message::RenameStart(_));
         let focus_edit = matches!(message, Message::EditMessage(_));
+        let focus_key = (matches!(message, Message::ToggleConnect) && !self.connect_open)
+            || matches!(message, Message::KeyForget);
         let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
             || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
@@ -855,6 +896,8 @@ impl App {
             iced::widget::operation::focus(chat::RENAME)
         } else if focus_edit {
             iced::widget::operation::focus(chat::EDIT)
+        } else if focus_key {
+            iced::widget::operation::focus(chat::KEY)
         } else if focus_name {
             iced::widget::operation::focus(sidebar::NEW_PROJECT_INPUT)
         } else if focus_composer {
@@ -1192,6 +1235,42 @@ impl App {
             }
             Message::SetDepth(d) => self.depth = d,
             Message::SetModel(m) => self.model = m,
+            Message::ToggleConnect => {
+                self.connect_open = !self.connect_open;
+                self.key_draft.clear();
+                self.key_error = None;
+            }
+            Message::KeyInput(k) => {
+                self.key_draft = k;
+                self.key_error = None;
+            }
+            Message::KeySave => match self.keys.save(&self.key_draft) {
+                Ok(()) => {
+                    self.key_draft.clear();
+                    self.key_error = None;
+                    self.api_key = self.keys.get();
+                    self.connect_open = false;
+                    self.activity.record(
+                        ActivityKind::Tool,
+                        "Connect Claude with an API key",
+                        vec![],
+                    );
+                }
+                Err(e) => self.key_error = Some(e),
+            },
+            Message::KeyForget => {
+                match self.keys.forget() {
+                    Ok(()) => {
+                        self.activity.record(
+                            ActivityKind::Tool,
+                            "Remove the saved API key",
+                            vec![],
+                        );
+                    }
+                    Err(e) => self.key_error = Some(e),
+                }
+                self.api_key = self.keys.get();
+            }
             Message::StreamTick => self.stream_step(),
             Message::LinkClicked(uri) => {
                 // Only web links; anything else in a reply is ignored.
@@ -1226,18 +1305,11 @@ impl App {
             .any(|k| !self.anim_clocks.get(k).is_some_and(|c| c.paused))
     }
 
-    /// Sends a question to the main chat and starts streaming the reply.
+    /// Sends a question to the main chat and starts streaming the reply: from Claude when a
+    /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
-        let selected = self.selected.map(|i| self.scene.parts[i].name.clone());
-        let reply = chat::placeholder_reply(&chat::ReplyContext {
-            question: &question,
-            depth: self.depth,
-            model: self.model,
-            scene: &self.scene.name,
-            parts: self.scene.parts.len(),
-            selected: selected.as_deref(),
-            project: self.project.as_ref().map(|p| p.meta.name.as_str()),
-        });
+        let selected = self.selected.map(|i| &self.scene.parts[i]);
+        let selected_name = selected.map(|p| p.name.clone());
 
         let mut title: String = question.split_whitespace().collect::<Vec<_>>().join(" ");
         if title.chars().count() > 40 {
@@ -1254,13 +1326,83 @@ impl App {
                 "Context: {} ({} parts){}",
                 self.scene.name,
                 self.scene.parts.len(),
-                selected
+                selected_name
+                    .as_ref()
                     .map(|p| format!(", {p} selected"))
                     .unwrap_or_default()
             ),
         );
-        self.activity
-            .note(id, "No AI provider connected: placeholder reply");
+
+        let claude = match (self.model.claude(), &self.api_key) {
+            (Some(model), Some((key, _))) => Some((model, key.clone())),
+            _ => None,
+        };
+        let source = if let Some((model, key)) = claude {
+            // Everything said so far, then the new question.
+            let mut turns: Vec<anthropic::Turn> = self
+                .conversation
+                .messages
+                .iter()
+                .map(|m| anthropic::Turn {
+                    role: match m.speaker {
+                        Speaker::User => anthropic::Role::User,
+                        Speaker::Mnemo => anthropic::Role::Assistant,
+                    },
+                    text: match m.speaker {
+                        Speaker::User => m.text.clone(),
+                        Speaker::Mnemo => chat::model_text(&m.text).to_string(),
+                    },
+                })
+                .collect();
+            turns.push(anthropic::Turn {
+                role: anthropic::Role::User,
+                text: question.clone(),
+            });
+            let request = anthropic::Request {
+                model,
+                system: tutor::system_prompt(),
+                context: tutor::context(&tutor::Context {
+                    depth: self.depth,
+                    scene: &self.scene.name,
+                    parts: self.scene.parts.iter().map(|p| p.name.as_str()).collect(),
+                    selected: selected.map(|p| (p.name.as_str(), p.description.as_str())),
+                    project: self.project.as_ref().map(|p| p.meta.name.as_str()),
+                }),
+                turns,
+                effort: tutor::effort(self.depth),
+                max_tokens: 64_000,
+            };
+            let config = anthropic::Config::new(key);
+            let cancel = Arc::new(AtomicBool::new(false));
+            let (tx, rx) = mpsc::channel();
+            let stop = cancel.clone();
+            std::thread::spawn(move || {
+                anthropic::stream(&config, &request, &stop, |event| {
+                    let _ = tx.send(event);
+                });
+            });
+            StreamSource::Claude { events: rx, cancel }
+        } else {
+            let reason = if self.model.claude().is_none() {
+                "Local models aren't connected yet: placeholder reply"
+            } else {
+                "No API key: placeholder reply"
+            };
+            self.activity.note(id, reason);
+            let reply = chat::placeholder_reply(&chat::ReplyContext {
+                question: &question,
+                depth: self.depth,
+                model: self.model,
+                scene: &self.scene.name,
+                parts: self.scene.parts.len(),
+                selected: selected_name.as_deref(),
+                project: self.project.as_ref().map(|p| p.meta.name.as_str()),
+            });
+            StreamSource::Placeholder {
+                chunks: word_chunks(&reply).into_iter().map(String::from).collect(),
+                next: 0,
+            }
+        };
 
         // User messages show as plain bubbles, so they need no blocks.
         self.conversation.push_user(question);
@@ -1268,32 +1410,112 @@ impl App {
         self.conversation.start_reply();
         self.chat_blocks.push(Vec::new());
         self.stream = Some(Stream {
-            chunks: word_chunks(&reply).into_iter().map(String::from).collect(),
-            next: 0,
+            source,
             activity: id,
         });
         self.history_open = false;
         self.save_chat();
     }
 
-    /// Streams the next word of the reply in progress.
+    /// Adds text to the reply in progress and re-renders it (an animation block only
+    /// appears once it is closed).
+    fn append_reply(&mut self, chunk: &str) {
+        self.conversation.append(chunk);
+        if let (Some(blocks), Some(m)) = (
+            self.chat_blocks.last_mut(),
+            self.conversation.messages.last(),
+        ) {
+            *blocks = chat::blocks(&m.text);
+        }
+    }
+
+    /// Moves the reply in progress along: the next placeholder word, or whatever Claude
+    /// has sent since the last tick.
     fn stream_step(&mut self) {
         let Some(stream) = &mut self.stream else {
             return;
         };
-        if let Some(chunk) = stream.chunks.get(stream.next) {
-            self.conversation.append(chunk);
-            // Re-split the whole reply: an animation block only appears once it is closed.
-            if let (Some(blocks), Some(m)) = (
-                self.chat_blocks.last_mut(),
-                self.conversation.messages.last(),
-            ) {
-                *blocks = chat::blocks(&m.text);
+        let activity = stream.activity;
+        match &mut stream.source {
+            StreamSource::Placeholder { chunks, next } => {
+                let chunk = chunks.get(*next).cloned();
+                *next += 1;
+                let finished = *next >= chunks.len();
+                if let Some(chunk) = chunk {
+                    self.append_reply(&chunk);
+                }
+                if finished {
+                    self.end_stream(false);
+                }
             }
-            stream.next += 1;
-        }
-        if stream.next >= stream.chunks.len() {
-            self.end_stream(false);
+            StreamSource::Claude { events, .. } => {
+                let mut batch = Vec::new();
+                let mut gone = false;
+                loop {
+                    match events.try_recv() {
+                        Ok(e) => batch.push(e),
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            gone = true;
+                            break;
+                        }
+                    }
+                }
+                let mut text = String::new();
+                let mut end: Option<Result<String, String>> = None;
+                for e in batch {
+                    match e {
+                        anthropic::Event::Started { model } => {
+                            self.activity.note(activity, format!("Answered by {model}"));
+                        }
+                        anthropic::Event::Text(t) => text.push_str(&t),
+                        anthropic::Event::FellBack { from, to } => {
+                            self.activity
+                                .note(activity, format!("{from} declined; {to} answered instead"));
+                        }
+                        anthropic::Event::Done { stop_reason } => end = Some(Ok(stop_reason)),
+                        anthropic::Event::Failed(m) => end = Some(Err(m)),
+                    }
+                }
+                if !text.is_empty() {
+                    self.append_reply(&text);
+                }
+                if end.is_none() && gone {
+                    end = Some(Err("The reply stopped unexpectedly.".into()));
+                }
+                match end {
+                    None => {}
+                    Some(Ok(reason)) => {
+                        match reason.as_str() {
+                            "refusal" => self.append_reply(
+                                "\n\n*Claude declined to answer this one. Try asking it another way.*",
+                            ),
+                            "max_tokens" => {
+                                self.append_reply("\n\n*The answer hit the length limit.*")
+                            }
+                            _ => {}
+                        }
+                        self.end_stream(false);
+                    }
+                    Some(Err(message)) => {
+                        let started = self
+                            .conversation
+                            .messages
+                            .last()
+                            .is_some_and(|m| !m.text.is_empty());
+                        self.append_reply(&format!(
+                            "{}{}{message}",
+                            if started { "\n\n" } else { "" },
+                            chat::FAILED
+                        ));
+                        if let Some(s) = self.stream.take() {
+                            self.conversation.end_reply(false);
+                            self.activity.fail(s.activity, message);
+                            self.save_chat();
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1302,6 +1524,9 @@ impl App {
         let Some(stream) = self.stream.take() else {
             return;
         };
+        if let StreamSource::Claude { cancel, .. } = &stream.source {
+            cancel.store(true, Ordering::Relaxed);
+        }
         self.conversation.end_reply(stopped);
         if stopped {
             self.activity.note(stream.activity, "Stopped by the user");

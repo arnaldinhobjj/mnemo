@@ -7,9 +7,10 @@ Native macOS AI tutor in Rust. Full design: [PLAN.md](PLAN.md).
 | Crate | State |
 |---|---|
 | `mnemo-3d` | Assembly spec + validation, shape builders (lathe, extrude, tubes, gears…), staged explode, ray picking, orbit camera, glTF/GLB import, motion (crank-driven parts: slider-crank pistons and rods, cam-timed valves, gear ratios, combustion glow) and a detailed 65-part DOHC inline-four engine template built from real dimensions, and the reusable parts library the editor uses. 45 unit tests. |
-| `mnemo-app` | `iced` window in a light theme like claude.ai's. It opens on the **chat**, filling the window next to the **Activity** panel; every conversation is saved, and the **Chats** button lists past ones to search, reopen, rename or delete. Hover any of your messages and press **Edit** to change it and ask again from there. The **3D** button opens the 3D workspace beside the chat. The chat has streamed Markdown replies with inline **teaching animations** such as the four-stroke cycle, a cam opening a valve and the firing order, depth and model pickers, stop, new chat; replies are placeholders until an AI provider is connected. In the 3D workspace, a `wgpu` viewer (PBR, shadows, MSAA, outlines): drag = orbit, scroll = explode, Cmd/Ctrl+scroll = zoom, click a part for its own side chat (no AI attached yet). Under it, **run the engine**: Run/Pause, engine speed, throttle, slow motion, a cutaway that slices the block and head open, pistons coloured by stroke, combustion glow, approximate torque and power, **captions** that follow a chosen cylinder through each stroke and outline the part involved, and a synthesised **engine sound** (real pitch, or one pop per firing in slow motion). The **Open editor** button under the view opens an **Engine editor** tab (hidden until then, closable) that builds engines from a reusable **parts library** (every part of the demo engine plus your own saved parts): add parts in place, move, turn, resize, re-colour, repeat them per cylinder, save designs, and open them in the explorer to explode and run. Right sidebar with **Files** (all projects as a filterable tree; click a file to open it in a tab, with syntax highlighting for text) and **Activity** (project, a breakdown of steps by kind, expandable step lists and the files Mnemo wrote). |
+| `mnemo-app` | `iced` window in a light theme like claude.ai's. It opens on the **chat**, filling the window next to the **Activity** panel; every conversation is saved, and the **Chats** button lists past ones to search, reopen, rename or delete. Hover any of your messages and press **Edit** to change it and ask again from there. The **3D** button opens the 3D workspace beside the chat. The chat has streamed Markdown replies with inline **teaching animations** such as the four-stroke cycle, a cam opening a valve and the firing order, depth and model pickers, stop, new chat. Replies come from **Claude** once you press **Connect Claude** under the message box and paste an Anthropic API key (kept in the macOS Keychain); they teach at the chosen depth, use the 3D model and the selected part as context, show animations where they help, and end lessons with a **memory palace** and a check question. Without a key, replies are placeholders. In the 3D workspace, a `wgpu` viewer (PBR, shadows, MSAA, outlines): drag = orbit, scroll = explode, Cmd/Ctrl+scroll = zoom, click a part for its own side chat (no AI attached yet). Under it, **run the engine**: Run/Pause, engine speed, throttle, slow motion, a cutaway that slices the block and head open, pistons coloured by stroke, combustion glow, approximate torque and power, **captions** that follow a chosen cylinder through each stroke and outline the part involved, and a synthesised **engine sound** (real pitch, or one pop per firing in slow motion). The **Open editor** button under the view opens an **Engine editor** tab (hidden until then, closable) that builds engines from a reusable **parts library** (every part of the demo engine plus your own saved parts): add parts in place, move, turn, resize, re-colour, repeat them per cylinder, save designs, and open them in the explorer to explode and run. Right sidebar with **Files** (all projects as a filterable tree; click a file to open it in a tab, with syntax highlighting for text) and **Activity** (project, a breakdown of steps by kind, expandable step lists and the files Mnemo wrote). |
 | `mnemo-core` | Projects (folder per topic, file tree, path containment) and the activity log. 8 unit tests. |
-| `mnemo-llm`, `mnemo-brain` | Stubs with the first real types only. |
+| `mnemo-llm` | Claude through Anthropic's Messages API (streamed over SSE), and where the API key is kept (macOS Keychain). |
+| `mnemo-brain` | Stub with the first real types only. |
 
 ## Run
 
@@ -20,6 +21,11 @@ cargo run -p mnemo-app -- --project ~/Mnemo/Projects/"How engines work"
 cargo run -p mnemo-app -- --projects-dir /some/folder   # where new projects go (default ~/Mnemo/Projects)
 cargo test --workspace
 ```
+
+**Real answers:** press **Connect Claude** under the message box and paste an Anthropic API
+key (create one at console.anthropic.com, under API keys). Or set `ANTHROPIC_API_KEY` before
+starting the app. Pick Opus, Sonnet or Haiku 5.5 in the composer; the depth picker also sets
+how hard Claude thinks. Each reply uses your API account.
 
 On Linux, building needs the ALSA headers for audio (`sudo apt-get install libasound2-dev`).
 To hear the engine sound without the app: `cargo run -p mnemo-app --example engine_sound -- engine.wav`.
@@ -36,5 +42,5 @@ Start with [AGENTS.md](AGENTS.md): the written methods in `.claude/skills/` (3D 
 
 ## Not built yet
 
-See [TODO.md](TODO.md). In short: LLM providers (the chat screen is built, it needs a real model behind it), the Brain, memory palace, voice, video, Blender bridge, hand tracking.
+See [TODO.md](TODO.md). In short: more LLM providers (Claude is connected; OpenAI and local models are next), the Brain, memory palace, voice, video, Blender bridge, hand tracking.
 Not yet run on macOS/Metal; everything so far was verified on Linux with software Vulkan.

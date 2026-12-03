@@ -16,7 +16,8 @@ and run in the middle, project files and an activity log on the right. Product d
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine), reusable parts library (`library.rs`). |
 | `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `sidebar.rs`, `ui.rs`. |
 | `crates/mnemo-core` | Projects, conversations and the activity log. |
-| `crates/mnemo-llm`, `crates/mnemo-brain` | Stubs for now. |
+| `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread) and the API key store (`keys.rs`). |
+| `crates/mnemo-brain` | Stub for now. |
 
 ## Methods to follow (skills)
 
@@ -49,6 +50,7 @@ the result, and the mistakes made before.
 | `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>` | PNG renders of the 3D engine (assembled, half and fully exploded, close-up, rear, cutaway, running) without a window. |
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. |
 | `cargo run -q -p mnemo-app --example engine_sound -- <out.wav>` | The synthesised engine sound as a WAV file. |
+| `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API: start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. |
 | `source scripts/headless.sh` | Shell functions to drive the real app under Xvfb: `mnemo_start`, `mnemo_ask`, `mnemo_click`, `mnemo_type`, `mnemo_key`, `mnemo_scroll`, `mnemo_shot`, `mnemo_frames`, `mnemo_stop`. |
 
 Functions in code meant to be reused:

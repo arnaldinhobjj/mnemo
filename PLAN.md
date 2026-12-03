@@ -518,7 +518,16 @@ mic ──► 5 s rolling buffer (RAM only) ──► energy gate ──► VAD 
   `cam-valve`, `firing-order` or `timing-chain`). Each is a looping 2D vector diagram drawn
   with iced's `canvas` (`animations.rs`), with a caption that says what is happening at that
   moment and Pause/Play and Restart controls. A block still streaming in stays hidden until
-  it closes. The AI's system prompt will list the names so it can choose one for the topic.
+  it closes. Claude's system prompt lists the names (`prompt_catalog()`) so it can choose one
+  for the topic.
+- **Claude connected (built):** replies stream from Anthropic's Messages API
+  (`mnemo-llm::anthropic`). The system prompt (`tutor.rs`) says how to teach: at the chosen
+  depth, analogy first, then the mechanism step by step, the 3D model's part names, a check
+  question at the end of a lesson, and a short **memory palace** (3–7 stops in a familiar
+  place, one vivid image per idea) whenever there is something to remember, or on request.
+  The current context (depth, 3D model and parts, the selected part's description, the open
+  project) goes in a second system block after the cached one. The depth also sets the
+  effort. The key is pasted into **Connect Claude** and kept in the macOS Keychain.
 - Slash commands: `/teach`, `/quiz`, `/review`, `/walk`, `/brain`, `/video`, `/3d`.
 - Conversations are saved (built: one JSON file per chat in `~/Mnemo/Chats`, listed under the
   **Chats** button, searched by title and message text, reopened, renamed or deleted from

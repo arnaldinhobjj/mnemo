@@ -11,7 +11,8 @@ when you finish or discover work). `AGENTS.md` is the same guide for every AI as
 - `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / Part),
   engine run panel, captions, sound, the engine editor (`editor.rs`) and the chat's
   teaching animations (`animations.rs`).
-- `crates/mnemo-core`: projects and the activity log. `mnemo-llm`, `mnemo-brain`: stubs.
+- `crates/mnemo-core`: projects, chats and the activity log. `mnemo-llm`: Claude (Messages
+  API over SSE) and the API key store. `mnemo-brain`: stub.
 - Before finishing: `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
   `cargo test --workspace`.
 

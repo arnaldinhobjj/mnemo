@@ -1,4 +1,8 @@
-//! Provider abstraction for multiple AI backends. (Stub for Milestone 0.)
+//! AI providers. Claude (Anthropic's Messages API) is connected; other providers and the
+//! role router (PLAN.md §4) come later.
+
+pub mod anthropic;
+pub mod keys;
 
 use serde::{Deserialize, Serialize};
 

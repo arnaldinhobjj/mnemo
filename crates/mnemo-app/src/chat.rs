@@ -54,18 +54,30 @@ pub const COMPOSER: &str = "chat-composer";
 pub const SEARCH: &str = "chat-search";
 pub const RENAME: &str = "chat-rename";
 pub const EDIT: &str = "chat-edit";
+pub const KEY: &str = "chat-api-key";
 
 /// The model the next reply is meant to use (shown in the composer's model picker).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModelChoice {
-    ClaudeOpus,
     #[default]
+    ClaudeOpus,
     ClaudeSonnet,
     ClaudeHaiku,
     Local,
 }
 
 impl ModelChoice {
+    /// The Claude model behind this choice (`None` for a local model).
+    pub fn claude(self) -> Option<mnemo_llm::anthropic::Model> {
+        use mnemo_llm::anthropic::Model;
+        match self {
+            ModelChoice::ClaudeOpus => Some(Model::Opus),
+            ModelChoice::ClaudeSonnet => Some(Model::Sonnet),
+            ModelChoice::ClaudeHaiku => Some(Model::Haiku),
+            ModelChoice::Local => None,
+        }
+    }
+
     pub const ALL: [ModelChoice; 4] = [
         ModelChoice::ClaudeOpus,
         ModelChoice::ClaudeSonnet,
@@ -82,6 +94,22 @@ impl std::fmt::Display for ModelChoice {
             ModelChoice::ClaudeHaiku => "Claude Haiku 5.5",
             ModelChoice::Local => "Local model (Ollama)",
         })
+    }
+}
+
+/// Starts the note added to a reply that failed.
+pub const FAILED: &str = "**Couldn't get a reply.** ";
+const PLACEHOLDER: &str = "**No AI is connected yet**";
+
+/// The part of a saved reply that the model wrote, to send back as history: placeholder
+/// replies and failure notes are the app's own words, so they are left out.
+pub fn model_text(reply: &str) -> &str {
+    if reply.starts_with(PLACEHOLDER) || reply.starts_with(FAILED) {
+        return "";
+    }
+    match reply.find(&format!("\n\n{FAILED}")) {
+        Some(i) => &reply[..i],
+        None => reply,
     }
 }
 
@@ -138,14 +166,15 @@ pub fn placeholder_reply(c: &ReplyContext<'_>) -> String {
         )
     };
     format!(
-        "**No AI is connected yet**, so this is a placeholder reply. It streams in and \
+        "{PLACEHOLDER}, so this is a placeholder reply. It streams in and \
          renders Markdown the same way real answers will.\n\n\
          With a provider connected, Mnemo would answer *“{q}”* at the **{depth}** depth \
          ({goal}) using **{model}**, drawing on:\n\n\
          - the 3D model: *{scene}* ({parts} parts){selection}\n\
          - {project}\n\
          - what you already know, from the Brain\n\n\
-         Connecting Anthropic, OpenAI or a local model is the next step on the to-do list.\
+         To get real answers, press **Connect Claude** under the message box and paste an \
+         Anthropic API key. Local models come later.\
          {animations}",
         depth = c.depth,
         goal = c.depth.goal(),
@@ -278,21 +307,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         container(body).height(Length::Fill),
         reading(
             app,
-            container(composer(app)).padding(Padding {
+            container(column![connect_card(app), composer(app)].spacing(8)).padding(Padding {
                 top: 6.0,
                 right: 16.0,
                 bottom: 4.0,
                 left: 16.0
             })
         ),
-        container(
-            text("No AI connected yet · replies are placeholders")
-                .size(11)
-                .color(FAINT)
-        )
-        .width(Length::Fill)
-        .align_x(Alignment::Center)
-        .padding([0, 0]),
+        container(footer(app))
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
         Space::new().height(8),
     ]
     .width(if wide(app) {
@@ -302,6 +326,138 @@ pub fn view(app: &App) -> Element<'_, Message> {
     })
     .height(Length::Fill)
     .into()
+}
+
+/// The line under the composer: which AI answers, with a link to connect or manage it.
+fn footer(app: &App) -> Element<'_, Message> {
+    let link = |label: &'static str| {
+        button(text(label).size(11).color(ui::ACCENT))
+            .padding([0, 2])
+            .style(ui::icon_button)
+            .on_press(Message::ToggleConnect)
+    };
+    let note = |s: String| text(s).size(11).color(FAINT);
+    let line = match (&app.api_key, app.model.claude()) {
+        (_, None) => row![note(
+            "Local models aren't connected yet · replies are placeholders".into()
+        )],
+        (Some(_), Some(_)) => row![
+            note(format!(
+                "{} · Claude can make mistakes, so check important facts ·",
+                app.model
+            )),
+            link("API key"),
+        ],
+        (None, Some(_)) => row![
+            note("No AI connected · replies are placeholders ·".into()),
+            link("Connect Claude"),
+        ],
+    };
+    line.spacing(4).align_y(Alignment::Center).into()
+}
+
+/// Above the composer when open: paste an Anthropic API key, or see and remove the one in
+/// use.
+fn connect_card(app: &App) -> Element<'_, Message> {
+    use mnemo_llm::keys::{masked, Source};
+    if !app.connect_open {
+        return Space::new().height(0).into();
+    }
+    let title = |s: &'static str| {
+        text(s).size(14).font(Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        })
+    };
+    let close = button(icon(&ui::CLOSE, 15.0, MUTED))
+        .padding(4)
+        .style(ui::icon_button)
+        .on_press(Message::ToggleConnect);
+    let mut body = Column::new().spacing(8);
+    match &app.api_key {
+        Some((key, source)) => {
+            body = body.push(
+                row![
+                    title("Claude is connected"),
+                    Space::new().width(Length::Fill),
+                    close
+                ]
+                .align_y(Alignment::Center),
+            );
+            let saved_where = if cfg!(target_os = "macos") {
+                "saved in your Keychain"
+            } else {
+                "saved in Mnemo's settings folder"
+            };
+            body = body.push(
+                text(match source {
+                    Source::Environment => format!(
+                        "Using the key in ANTHROPIC_API_KEY ({}). Unset it to use a saved key.",
+                        masked(key)
+                    ),
+                    Source::Saved => format!("Using the key {} ({saved_where}).", masked(key)),
+                })
+                .size(13)
+                .color(MUTED),
+            );
+            if *source == Source::Saved {
+                body = body.push(
+                    button(text("Remove key").size(12))
+                        .padding([5, 10])
+                        .style(ui::chip)
+                        .on_press(Message::KeyForget),
+                );
+            }
+        }
+        None => {
+            body = body.push(
+                row![
+                    title("Connect Claude"),
+                    Space::new().width(Length::Fill),
+                    close
+                ]
+                .align_y(Alignment::Center),
+            );
+            body = body.push(
+                text(
+                    "Paste an Anthropic API key to get real answers. Create one at \
+                     console.anthropic.com, under API keys. It stays on this computer \
+                     (in the Keychain on macOS) and is only sent to Anthropic.",
+                )
+                .size(13)
+                .color(MUTED),
+            );
+            let mut save = button(text("Save").size(12).color(Color::WHITE))
+                .padding([6, 14])
+                .style(ui::round(ui::ACCENT, !app.key_draft.trim().is_empty()));
+            if !app.key_draft.trim().is_empty() {
+                save = save.on_press(Message::KeySave);
+            }
+            body = body.push(
+                row![
+                    text_input("sk-ant-…", &app.key_draft)
+                        .id(KEY)
+                        .secure(true)
+                        .on_input(Message::KeyInput)
+                        .on_submit(Message::KeySave)
+                        .padding([8, 10])
+                        .size(14)
+                        .style(ui::filter_input),
+                    save,
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+    }
+    if let Some(e) = &app.key_error {
+        body = body.push(text(e.clone()).size(12).color(ui::BAD));
+    }
+    container(body)
+        .padding([12, 14])
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
 }
 
 /// The list of past chats: search, open, rename (pencil) or delete (asks once more).
@@ -757,6 +913,17 @@ fn composer(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_notes_are_not_sent_back_as_history() {
+        assert_eq!(model_text("A cam pushes."), "A cam pushes.");
+        assert_eq!(model_text(&format!("{FAILED}The key was rejected.")), "");
+        assert_eq!(
+            model_text(&format!("A cam pu\n\n{FAILED}The connection dropped.")),
+            "A cam pu"
+        );
+        assert_eq!(model_text(&format!("{PLACEHOLDER}, so this is…")), "");
+    }
 
     #[test]
     fn placeholder_says_no_ai_and_echoes_context() {

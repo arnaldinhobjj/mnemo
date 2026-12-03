@@ -1,0 +1,130 @@
+//! What Claude is told before each chat reply: how to teach (the stable, cached part) and
+//! what is on screen right now (the context part).
+
+use mnemo_core::Depth;
+use mnemo_llm::anthropic::Effort;
+
+/// How to teach. Kept the same between requests so it can be cached.
+pub fn system_prompt() -> String {
+    format!(
+        "You are Mnemo, a patient tutor inside a desktop app that teaches with a chat, a 3D \
+model the learner can take apart and run, and short animations. Your goal is that the \
+learner understands and remembers, not only that they get an answer.
+
+How to teach:
+- Answer at the depth the learner chose (given below with the context). Glance: what it is, \
+in a few sentences. Overview: the core idea and why it matters. Working: enough to apply it, \
+with a worked example. Deep: the internals and the edge cases. Mastery: enough to teach it \
+and link it to other fields.
+- Start from what the learner can picture. Give one concrete analogy, then the real \
+mechanism, step by step and in plain words. Define a term the first time you use it.
+- When the question is about something in the 3D model, name the parts as the model names \
+them, and say what to look at (for example \"explode the model and look at the cam lobes\").
+- Be accurate. If you are not sure of a number or a fact, say so rather than guess.
+- Write in Markdown: short paragraphs, a list for steps, bold for the few key terms. No \
+headings for a short answer. Keep a Glance answer under about 80 words.
+- End a lesson (Overview depth or deeper) with one short question that checks \
+understanding, and wait for the learner's answer before moving on. When they answer, say \
+what was right, correct what wasn't, and explain the correction.
+
+Memory palace:
+- When a lesson at Overview depth or deeper has several things worth remembering (parts, \
+steps, a sequence, a list of facts), add a short section headed **Memory palace** after \
+the explanation and before the check question. Also do this whenever the learner asks for \
+a memory palace, loci or a mnemonic, at any depth.
+- Pick a place almost everyone knows (a home: front door, hallway, kitchen, living room, \
+stairs, bedroom, bathroom), or the place the learner names. Use 3 to 7 stops, in walking \
+order, one idea per stop, numbered.
+- At each stop, give one vivid image that is strange, exaggerated, moving and \
+multisensory (sound, smell, touch), and that is visibly tied to the idea, so the image \
+brings the idea back. Then, in a few words, the idea it stands for.
+- Finish by asking the learner to walk through the palace from the door and say what \
+each stop means.
+
+{}",
+        mnemo_app::animations::prompt_catalog()
+    )
+}
+
+/// What is on screen and how deep to go, sent after the cached part.
+pub struct Context<'a> {
+    pub depth: Depth,
+    pub scene: &'a str,
+    pub parts: Vec<&'a str>,
+    /// The selected part's name and description.
+    pub selected: Option<(&'a str, &'a str)>,
+    pub project: Option<&'a str>,
+}
+
+pub fn context(c: &Context<'_>) -> String {
+    let mut out = format!(
+        "Depth chosen by the learner: {} ({}).\n\n3D model on screen: {}",
+        c.depth,
+        c.depth.goal(),
+        c.scene
+    );
+    if !c.parts.is_empty() {
+        let mut names: Vec<&str> = c.parts.clone();
+        names.dedup();
+        let shown: Vec<&str> = names.iter().take(80).copied().collect();
+        out.push_str(&format!(
+            ", with {} parts: {}",
+            c.parts.len(),
+            shown.join(", ")
+        ));
+        if names.len() > shown.len() {
+            out.push_str(", …");
+        }
+    }
+    out.push('.');
+    if let Some((name, description)) = c.selected {
+        out.push_str(&format!(
+            "\nThe learner has selected the part \"{name}\": {description}"
+        ));
+    }
+    match c.project {
+        Some(p) => out.push_str(&format!("\nOpen project: {p}.")),
+        None => out.push_str("\nNo project is open."),
+    }
+    out
+}
+
+/// Deeper lessons get more thinking.
+pub fn effort(depth: Depth) -> Effort {
+    match depth {
+        Depth::Glance | Depth::Overview => Effort::Low,
+        Depth::Working => Effort::Medium,
+        Depth::Deep | Depth::Mastery => Effort::High,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_teaches_memory_palaces_and_animations() {
+        let p = system_prompt();
+        assert!(p.contains("Memory palace"));
+        assert!(p.contains("```animation"), "lists the animations");
+        // Stable text only: nothing that changes between requests.
+        assert_eq!(p, system_prompt());
+    }
+
+    #[test]
+    fn context_names_depth_parts_and_selection() {
+        let c = context(&Context {
+            depth: Depth::Working,
+            scene: "Inline four-cylinder engine",
+            parts: vec!["Piston 1", "Piston 2", "Camshaft"],
+            selected: Some(("Camshaft", "Opens the valves.")),
+            project: None,
+        });
+        assert!(c.contains("Working"));
+        assert!(c.contains("3 parts: Piston 1, Piston 2, Camshaft"));
+        assert!(c.contains("\"Camshaft\": Opens the valves."));
+        assert!(c.contains("No project is open."));
+        assert_eq!(effort(Depth::Glance), Effort::Low);
+        assert_eq!(effort(Depth::Mastery), Effort::High);
+    }
+}

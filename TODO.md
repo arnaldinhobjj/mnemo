@@ -10,8 +10,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Main chat screen like claude.ai's: left column with title, new chat, suggestions, streamed Markdown replies, composer (Enter sends, Shift+Enter new line), depth and model pickers, stop; each reply logged in Activity. Replies are placeholders until a provider is connected.
 - [x] Teaching animations in chat replies (`animations.rs`, iced `canvas`): four-stroke cycle, crank and connecting rod (with a piston-height plot), cam opening a valve (with a lift plot), firing order 1-3-4-2 and the timing chain at half speed. Asked for with an ```` ```animation ```` block; live captions, Pause/Play, Restart. Placeholder replies pick up to two by keywords in the question.
 - [x] Guides so any AI assistant can reproduce this work: `AGENTS.md` (plus `GEMINI.md`, `.github/copilot-instructions.md`), generic skills (any subject; the engine is only a worked example): `mechanism-simulation`, `chat-teaching-animations`, `mnemo-ui-conventions`, `headless-app-verification`; tools `animation_frames` example (PNG/SVG without a window), `scripts/headless.sh` functions; `animations::prompt_catalog()` for the AI's system prompt.
-- [ ] Animations: put `animations::prompt_catalog()` in the provider's system prompt; more of them (gearbox, differential, lubrication, cooling, ignition timing); scrub bar; link an animation to the 3D view (highlight the same part); pause when scrolled out of view.
-- [ ] Chat: connect a real provider so replies are real answers (see Milestone 1).
+- [x] `animations::prompt_catalog()` is in Claude's system prompt, so real replies can show animations.
+- [ ] Animations: more of them (gearbox, differential, lubrication, cooling, ignition timing); scrub bar; link an animation to the 3D view (highlight the same part); pause when scrolled out of view.
+- [x] Chat: real answers from Claude (Opus, Sonnet or Haiku 5.5), streamed, with the tutor system prompt (depth, 3D context, selected part, animations catalogue, memory palaces). See Milestone 1.
 - [x] 3D model quality guide saved as the `3d-model-quality` skill; `CLAUDE.md` points to the skills folder.
 - [x] Scroll-to-explode verified in the app (the earlier failed check scrolled the wrong direction).
 - [x] Typing in the part chat verified (the earlier failed check never gave the window keyboard focus).
@@ -89,9 +90,10 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Edit an earlier message (hover a message, Edit; Enter sends, Esc cancels): it replaces that message, drops the replies after it and asks again, like claude.ai. Logged in Activity.
 - [ ] Past chats: group by project or date, per-project folders.
 - [ ] Editing a message: keep the replaced branch so the user can flip between versions (claude.ai's ‹ 1/2 ›).
-- [ ] Keychain storage for API keys (`security-framework`); never written to the database or config files.
+- [x] API key: **Connect Claude** under the composer (paste a key; masked; remove). Saved in the macOS Keychain (`keyring`), elsewhere in `~/Mnemo/Settings/anthropic.key` (mode 600); `ANTHROPIC_API_KEY` wins when set. Never written to chats or logs.
+- [x] Anthropic adapter (`mnemo_llm::anthropic`): raw HTTP + SSE (no official Rust SDK), API version `2026-10-21`, prompt caching on the system prompt, effort from the depth (Glance/Overview low, Working medium, Deep/Mastery high), adaptive thinking, server-side refusal fallbacks on Opus and Sonnet, Stop cancels, clear errors (bad key, rate limit, overloaded, dropped connection). Placeholder and failure notes are not sent back as history. Tested against a local server (`scripts/mock_claude.py`).
+- [ ] Anthropic adapter: retries with backoff on 429/529; show "Thinking…" while the model thinks before the first words; token and cost per reply in Activity.
 - [ ] `Provider` trait in `mnemo-llm` (models, stream, embed) with capability metadata (context window, vision, tools, JSON, price).
-- [ ] Anthropic adapter with SSE streaming, cancellation (the Stop button), retries with backoff and rate limiting.
 - [ ] OpenAI and OpenAI-compatible adapter (covers OpenRouter, Groq, LM Studio, vLLM).
 - [ ] Ollama and `llama.cpp` server adapter for local models.
 - [ ] Google Gemini adapter.

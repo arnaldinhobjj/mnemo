@@ -58,6 +58,21 @@ In the chat layout's list of past chats the first row is at y ≈ 128, with its 
 at x ≈ 871 and bin at x ≈ 903. Controls that appear on hover (such as a message's Edit
 button) need `xdotool mousemove` onto the element first, then a short wait.
 
+## Checking AI replies without a key
+
+`scripts/mock_claude.py` stands in for Anthropic's API. Start it, then start the app pointed
+at it, and connect with the test key:
+
+```bash
+python3 scripts/mock_claude.py 8765 /tmp/mnemo-check/requests.log &
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8765; unset ANTHROPIC_API_KEY
+mnemo_start --projects-dir /tmp/mnemo-check/Projects
+```
+
+Click **Connect Claude** in the footer under the composer (chat layout: about 676, 844),
+type `sk-ant-test-key-1234`, press Return, then `mnemo_ask`. Any other key gets a 401, which
+checks the error path. Read the log to check the headers and body the app sent.
+
 ## Workflow
 
 1. Make the change and build (`mnemo_start` builds).
