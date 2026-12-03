@@ -54,7 +54,11 @@ so new screens look like they belong.
   state. To frame one part instead of the whole scene, set `Viewer::frame_part`;
   to glide there, set `Viewer::camera_move`. Camera animations run on
   `iced::window::frames()` subscribed only while they are under way, and take their
-  progress from elapsed time (not frame counts) so slow renderers finish on time. `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
+  progress from elapsed time (not frame counts) so slow renderers finish on time.
+- Counts on buttons and tabs use `ui::count_badge(n)` (accent pill, "99+" past 99), shown
+  only when n > 0; explain them with an iced `tooltip` styled `ui::tooltip_box`. A count
+  that changes with the clock needs a slow `iced::time::every` subscription (only while
+  something can change) so it redraws while the app is idle. `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
 - Library code that examples or tests need without the app lives in `lib.rs` modules
   (`animations`, `stroke`, `engine_sound`, `renderer`, `viewer`); app-only views stay in the
   binary.

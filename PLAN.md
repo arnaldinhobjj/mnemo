@@ -194,8 +194,11 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   into another house or floor, starting from its overview), easing in and out and rising
   and stepping back mid-way so it reads as walking over. Each object is framed through its
   room's open front on a diagonal that passes between the side objects; back rooms are
-  seen from above. Next: a true first-person path, due counts outside the palace (chat
-  button, notification), and misses fed to the Brain.
+  seen from above.
+- **Built (due badge):** the chat's Palace button and the Memory palace tab carry a small
+  accent badge with the number of objects due (tooltip: "N objects due for review"),
+  refreshed every minute while objects are waiting to come due. Next: a true first-person
+  path, a macOS notification for due reviews, and misses fed to the Brain.
 
 Quality risks: weak mnemonics are the main failure. Mitigation: a mnemonic-quality rubric in the Planner prompt, a "regenerate this image" control, and letting the user rewrite any locus.
 

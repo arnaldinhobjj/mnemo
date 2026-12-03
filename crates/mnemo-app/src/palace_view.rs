@@ -562,6 +562,18 @@ impl PalaceView {
         self.part_of(house, item)
     }
 
+    /// How many objects are due for review now, in every house (the badge on the Palace
+    /// button and tab).
+    pub fn due_now(&self) -> usize {
+        self.palace.due(now_secs(), None, usize::MAX).len()
+    }
+
+    /// Whether an object will come due later (so the badge needs refreshing as time
+    /// passes).
+    pub fn due_later(&self) -> bool {
+        self.palace.next_due(now_secs()).is_some()
+    }
+
     /// Objects due for review now, in house `h` or in all of them.
     fn due(&self, house: Option<usize>) -> Vec<Stop> {
         self.palace.due(now_secs(), house, REVIEW_LIMIT)

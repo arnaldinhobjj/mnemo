@@ -97,6 +97,10 @@ every house shown, **Review N due** is the accent button at the right of the con
 due labels in the house card, the stop line naming the house when a review crosses houses,
 and the `due` / `streak` values afterwards.
 
+The due badge sits on the chat's Palace button (it widens the button: Palace is then about
+915, 22 in the chat layout) and on the Memory palace tab; hover the button with two
+`xdotool mousemove` calls and wait ~2 s for its tooltip.
+
 Camera glides between stops: click the grade button with no wait (`mnemo_click x y 0`), then
 `mnemo_frames prefix 8 0.2 655x735+443+52` and read the sheet: the first frames still show
 the old stop, the middle ones a step back, the last ones the new object. Then take a full

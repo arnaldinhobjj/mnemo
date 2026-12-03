@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use iced::widget::{button, container, svg, text_input};
+use iced::widget::{button, container, svg, text, text_input};
 use iced::{border, Background, Border, Color, Element, Length, Theme};
 use mnemo_core::activity::ActivityKind;
 use mnemo_core::project::FileKind;
@@ -325,6 +325,34 @@ pub fn line<'a, M: 'a>(width: Length, height: Length, colour: Color) -> Element<
             ..container::Style::default()
         })
         .into()
+}
+
+/// A small accent pill with a count, e.g. objects due for review on the Palace button.
+/// Shows "99+" beyond 99.
+pub fn count_badge<'a, M: 'a>(n: usize) -> Element<'a, M> {
+    let label = if n > 99 {
+        "99+".to_string()
+    } else {
+        n.to_string()
+    };
+    container(text(label).size(11).color(Color::WHITE))
+        .padding([0, 6])
+        .style(|_: &Theme| container::Style {
+            background: Some(Background::Color(ACCENT)),
+            border: border::rounded(8),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// The box behind a hover tooltip.
+pub fn tooltip_box(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(TEXT)),
+        text_color: Some(Color::WHITE),
+        border: border::rounded(6),
+        ..container::Style::default()
+    }
 }
 
 /// claude.ai's beige bubble behind the user's own messages.

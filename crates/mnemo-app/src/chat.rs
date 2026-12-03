@@ -9,7 +9,7 @@ use iced::font::{Family, Weight};
 use iced::keyboard::{self, key};
 use iced::widget::{
     button, canvas, column, container, markdown, mouse_area, pick_list, row, scrollable, text,
-    text_editor, text_input, Column, Space,
+    text_editor, text_input, tooltip, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::chat::Speaker;
@@ -295,17 +295,40 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .style(ui::toggle_chip(app.history_open))
     .on_press(Message::ToggleHistory);
     let palace_on = app.workspace_open && app.palace_shown && app.active.is_none();
-    let palace_button = button(
-        row![
-            icon(&ui::HOUSE, 15.0, if palace_on { TEXT } else { MUTED }),
-            text("Palace").size(13),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([5, 10])
-    .style(ui::toggle_chip(palace_on))
-    .on_press(Message::ShowPalace);
+    let due = app.palace.due_now();
+    let mut palace_label = row![
+        icon(&ui::HOUSE, 15.0, if palace_on { TEXT } else { MUTED }),
+        text("Palace").size(13),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if due > 0 {
+        palace_label = palace_label.push(ui::count_badge(due));
+    }
+    let palace_button: Element<'_, Message> = button(palace_label)
+        .padding([5, 10])
+        .style(ui::toggle_chip(palace_on))
+        .on_press(Message::ShowPalace)
+        .into();
+    let palace_button: Element<'_, Message> = if due > 0 {
+        tooltip(
+            palace_button,
+            container(
+                text(format!(
+                    "{due} object{} due for review",
+                    if due == 1 { "" } else { "s" }
+                ))
+                .size(12),
+            )
+            .padding([4, 8])
+            .style(ui::tooltip_box),
+            tooltip::Position::Bottom,
+        )
+        .gap(4)
+        .into()
+    } else {
+        palace_button
+    };
     let workspace_button = button(text("3D").size(13).font(Font {
         weight: Weight::Semibold,
         ..Font::DEFAULT

@@ -106,6 +106,8 @@ pub enum Message {
     AnimFrame(iced::time::Instant),
     /// Every screen refresh while the palace camera glides between walk stops.
     PalaceFrame(iced::time::Instant),
+    /// A minute passed: redraw so the due-for-review badge counts objects that came due.
+    PalaceDueTick,
     AnimToggle(usize, usize),
     AnimRestart(usize, usize),
     SetRpm(f32),
@@ -620,7 +622,13 @@ impl App {
         } else {
             Subscription::none()
         };
-        Subscription::batch([tick, stream, engine, anims, palace])
+        // Objects come due as time passes: redraw now and then so the due badge keeps up.
+        let due = if self.palace.due_later() {
+            iced::time::every(Duration::from_secs(60)).map(|_| Message::PalaceDueTick)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([tick, stream, engine, anims, palace, due])
     }
 
     fn set_project(&mut self, project: Project) {
@@ -991,6 +999,7 @@ impl App {
                 self.sync_engine(false);
             }
             Message::PalaceFrame(now) => self.palace.frame(now),
+            Message::PalaceDueTick => {}
             Message::AnimFrame(now) => {
                 let dt = self
                     .anim_last
@@ -1889,6 +1898,7 @@ impl App {
         active: bool,
         on_press: Message,
         close: Option<Message>,
+        badge: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let mut content = row![
             lead,
@@ -1899,6 +1909,9 @@ impl App {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
+        if let Some(b) = badge {
+            content = content.push(b);
+        }
         if let Some(msg) = close {
             content = content.push(
                 button(icon(&ui::CLOSE, 13.0, MUTED))
@@ -1930,6 +1943,7 @@ impl App {
             self.active.is_none() && !self.editor_shown && !self.palace_shown,
             Message::ShowModel,
             None,
+            None,
         ));
         tabs = tabs.push(Self::tab(
             icon(&ui::HOUSE, 15.0, ui::ACCENT),
@@ -1937,6 +1951,10 @@ impl App {
             self.active.is_none() && self.palace_shown,
             Message::ShowPalace,
             None,
+            match self.palace.due_now() {
+                0 => None,
+                n => Some(ui::count_badge(n)),
+            },
         ));
         if self.editor_open {
             tabs = tabs.push(Self::tab(
@@ -1945,6 +1963,7 @@ impl App {
                 self.active.is_none() && self.editor_shown && !self.palace_shown,
                 Message::ShowEditor,
                 Some(Message::CloseEditor),
+                None,
             ));
         }
         for (i, f) in self.opened.iter().enumerate() {
@@ -1955,6 +1974,7 @@ impl App {
                 self.active == Some(i),
                 Message::ActivateTab(i),
                 Some(Message::CloseTab(i)),
+                None,
             ));
         }
         let toggle = button(icon(&ui::PANEL, 18.0, MUTED))
