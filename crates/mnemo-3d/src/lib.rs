@@ -14,4 +14,4 @@ pub use camera::OrbitCamera;
 pub use mesh::Mesh;
 pub use pick::{Aabb, Ray};
 pub use scene::{Scene, ScenePart};
-pub use spec::{AssemblySpec, PartSpec, Shape, SpecError};
+pub use spec::{AssemblySpec, Finish, PartSpec, Shape, SpecError};

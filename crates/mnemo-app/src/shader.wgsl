@@ -1,11 +1,13 @@
 // Scene shading: physically based (GGX) metal/paint materials, a shadowed key light,
-// fill and rim lights, a procedural studio environment for reflections, and a ground plane.
-// Output is linear HDR plus a selection mask; composite.wgsl tone-maps and draws outlines.
+// fill and rim lights, a procedural studio environment for reflections, procedural surface
+// finishes (cast grain, brushed streaks, wrinkle paint, moulded plastic) and a ground plane.
+// Outputs: linear HDR colour, a selection mask, and view-space normal + depth for the AO pass.
 
 const PI: f32 = 3.14159265;
 
 struct Globals {
     view_proj: mat4x4<f32>,
+    view: mat4x4<f32>,
     light_vp: mat4x4<f32>,
     eye: vec4<f32>,
     key_dir: vec4<f32>,   // xyz = direction towards the key light
@@ -19,19 +21,21 @@ struct Part {
     n2: vec4<f32>,
     color: vec4<f32>,
     params: vec4<f32>, // x: 0 normal / 1 hovered / 2 selected / 3 ground, y: dim, z: metallic, w: roughness
+    extra: vec4<f32>,  // x: finish (0 smooth, 1 cast, 2 brushed, 3 wrinkle, 4 moulded)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
-@group(1) @binding(0) var<uniform> p: Part;
 // The shadow map shares group 0 with the globals: iced's device allows only two bind groups.
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
+@group(1) @binding(0) var<uniform> p: Part;
 
 struct VOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
+    @location(3) local: vec3<f32>,
 };
 
 @vertex
@@ -42,6 +46,7 @@ fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
     o.world = w.xyz;
     o.normal = p.n0.xyz * normal.x + p.n1.xyz * normal.y + p.n2.xyz * normal.z;
     o.color = color;
+    o.local = pos;
     return o;
 }
 
@@ -49,6 +54,78 @@ fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
 fn vs_shadow(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
     return g.light_vp * (p.model * vec4<f32>(pos, 1.0));
 }
+
+// ---- noise -------------------------------------------------------------------------------
+
+fn hash3(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.1031);
+    q += dot(q, q.zyx + 31.32);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn vnoise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(mix(hash3(i), hash3(i + vec3<f32>(1.0, 0.0, 0.0)), u.x),
+                mix(hash3(i + vec3<f32>(0.0, 1.0, 0.0)), hash3(i + vec3<f32>(1.0, 1.0, 0.0)), u.x), u.y);
+    let b = mix(mix(hash3(i + vec3<f32>(0.0, 0.0, 1.0)), hash3(i + vec3<f32>(1.0, 0.0, 1.0)), u.x),
+                mix(hash3(i + vec3<f32>(0.0, 1.0, 1.0)), hash3(i + vec3<f32>(1.0, 1.0, 1.0)), u.x), u.y);
+    return mix(a, b, u.z);
+}
+
+fn fbm(p: vec3<f32>) -> f32 {
+    return vnoise(p) * 0.55 + vnoise(p * 2.07 + 17.1) * 0.3 + vnoise(p * 4.13 + 41.7) * 0.15;
+}
+
+struct Surface {
+    n: vec3<f32>,
+    albedo_mul: f32,
+    rough_add: f32,
+};
+
+// Height field for each finish, in the part's local space (stable while parts move).
+fn finish_height(kind: f32, q: vec3<f32>) -> f32 {
+    if (kind < 1.5) {
+        return fbm(q * 2.6);                                   // cast: fine sand grain
+    } else if (kind < 2.5) {
+        return vnoise(q * vec3<f32>(0.25, 14.0, 14.0)) * 0.7   // brushed: streaks along X
+             + vnoise(q * vec3<f32>(0.5, 40.0, 40.0)) * 0.3;
+    } else if (kind < 3.5) {
+        let w = fbm(q * 3.2);                                   // wrinkle paint: ridged
+        return 1.0 - abs(w * 2.0 - 1.0);
+    }
+    return fbm(q * 5.0);                                        // moulded: soft
+}
+
+fn finish_surface(kind: f32, local: vec3<f32>, n: vec3<f32>) -> Surface {
+    var s: Surface;
+    s.n = n;
+    s.albedo_mul = 1.0;
+    s.rough_add = 0.0;
+    if (kind < 0.5) {
+        return s;
+    }
+    var amp = 0.0;
+    var e = 0.0;
+    if (kind < 1.5) { amp = 0.4; e = 0.05; s.rough_add = 0.06; }
+    else if (kind < 2.5) { amp = 0.22; e = 0.02; s.rough_add = 0.04; }
+    else if (kind < 3.5) { amp = 0.9; e = 0.035; s.rough_add = 0.12; }
+    else { amp = 0.25; e = 0.03; s.rough_add = 0.05; }
+    let h0 = finish_height(kind, local);
+    let gx = (finish_height(kind, local + vec3<f32>(e, 0.0, 0.0)) - h0) / e;
+    let gy = (finish_height(kind, local + vec3<f32>(0.0, e, 0.0)) - h0) / e;
+    let gz = (finish_height(kind, local + vec3<f32>(0.0, 0.0, e)) - h0) / e;
+    // Local gradient to world with the normal matrix, then project onto the surface plane.
+    let gw = p.n0.xyz * gx + p.n1.xyz * gy + p.n2.xyz * gz;
+    let gt = gw - n * dot(gw, n);
+    s.n = normalize(n - gt * amp * 0.02);
+    s.albedo_mul = 0.93 + 0.14 * h0;
+    s.rough_add += (h0 - 0.5) * 0.08;
+    return s;
+}
+
+// ---- lighting ----------------------------------------------------------------------------
 
 fn shadow_factor(world: vec3<f32>, n: vec3<f32>) -> f32 {
     // Offset along the normal to avoid acne on surfaces facing the light at grazing angles.
@@ -127,7 +204,14 @@ fn direct_light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, f0: v
 struct FOut {
     @location(0) color: vec4<f32>,
     @location(1) mask: vec4<f32>,
+    @location(2) nd: vec4<f32>,
 };
+
+fn view_nd(world: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let vn = normalize((g.view * vec4<f32>(n, 0.0)).xyz);
+    let vz = -(g.view * vec4<f32>(world, 1.0)).z;
+    return vec4<f32>(vn, vz);
+}
 
 @fragment
 fn fs_main(i: VOut) -> FOut {
@@ -146,6 +230,7 @@ fn fs_main(i: VOut) -> FOut {
         let a = fade * 0.92;
         o.color = vec4<f32>(base * a, a);
         o.mask = vec4<f32>(0.0);
+        o.nd = view_nd(i.world, vec3<f32>(0.0, 1.0, 0.0));
         return o;
     }
 
@@ -153,13 +238,15 @@ fn fs_main(i: VOut) -> FOut {
     if (dot(n, v) < 0.0) {
         n = -n; // two-sided
     }
+    let surf = finish_surface(p.extra.x, i.local, n);
+    n = surf.n;
     var base = p.color.rgb;
     if (i.color.a > 0.5) {
         base = i.color.rgb;
     }
-    base = pow(base, vec3<f32>(2.2)); // authored colours are sRGB
+    base = pow(base, vec3<f32>(2.2)) * surf.albedo_mul; // authored colours are sRGB
     let metal = p.params.z;
-    let rough = clamp(p.params.w, 0.04, 1.0);
+    let rough = clamp(p.params.w + surf.rough_add, 0.04, 1.0);
     let f0 = mix(vec3<f32>(0.04), base, metal);
     let nv = max(dot(n, v), 1e-4);
 
@@ -189,5 +276,6 @@ fn fs_main(i: VOut) -> FOut {
 
     o.color = vec4<f32>(c, 1.0);
     o.mask = vec4<f32>(select(0.0, select(0.5, 1.0, p.params.x > 1.5), p.params.x > 0.5), 0.0, 0.0, 1.0);
+    o.nd = view_nd(i.world, n);
     return o;
 }

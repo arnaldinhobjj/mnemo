@@ -1,13 +1,17 @@
-// Final pass: studio background, filmic tone mapping of the HDR scene, and selection outlines.
+// Final pass: studio background, depth-aware blurred ambient occlusion, filmic tone mapping of
+// the HDR scene, and selection outlines.
 
 struct Params {
-    texel: vec4<f32>, // xy = 1 / size, z = 1 if the target is sRGB, w = unused
+    texel: vec4<f32>, // xy = 1 / size, z = 1 if the target is sRGB, w = AO radius
+    proj: vec4<f32>,
 };
 
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var mask: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var<uniform> u: Params;
+@group(0) @binding(4) var ao_tex: texture_2d<f32>;
+@group(0) @binding(5) var nd_tex: texture_2d<f32>;
 
 struct VOut {
     @builtin(position) pos: vec4<f32>,
@@ -32,6 +36,28 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// 5x5 blur that only averages pixels at a similar depth, so AO does not bleed across edges.
+fn blurred_ao(uv: vec2<f32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(ao_tex));
+    let px = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2<i32>(0), size - 1);
+    let d0 = textureLoad(nd_tex, px, 0).w;
+    if (d0 <= 0.0) {
+        return 1.0;
+    }
+    var sum = 0.0;
+    var wsum = 0.0;
+    for (var y = -2; y <= 2; y++) {
+        for (var x = -2; x <= 2; x++) {
+            let q = clamp(px + vec2<i32>(x, y), vec2<i32>(0), size - 1);
+            let d = textureLoad(nd_tex, q, 0).w;
+            let w = select(0.0, exp(-abs(d - d0) / max(u.texel.w * 0.3, 1e-4)), d > 0.0);
+            sum += textureLoad(ao_tex, q, 0).r * w;
+            wsum += w;
+        }
+    }
+    return select(1.0, sum / wsum, wsum > 1e-4);
+}
+
 @fragment
 fn fs(i: VOut) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(hdr, samp, i.uv, 0.0);
@@ -44,7 +70,8 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     bg *= vig;
 
     let a = scene.a;
-    let lit = aces(scene.rgb / max(a, 1e-4) * 0.9);
+    let ao = blurred_ao(i.uv);
+    let lit = aces(scene.rgb / max(a, 1e-4) * 0.9 * ao);
     var c = mix(bg, lit, a);
 
     // Outline: draw where a neighbour is selected/hovered but this pixel is not.

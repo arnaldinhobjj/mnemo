@@ -213,7 +213,8 @@ impl shader::Primitive for ScenePrimitive {
         let (w, h) = (bounds.width * scale, bounds.height * scale);
         pipeline.viewport = (bounds.x * scale, bounds.y * scale, w, h);
         let frame = Frame {
-            view_proj: self.camera.view_proj(w.max(1.0) / h.max(1.0)),
+            view: self.camera.view(),
+            proj: self.camera.projection(w.max(1.0) / h.max(1.0)),
             eye: self.camera.eye(),
             parts: &self.parts,
             viewport_size: (w.round() as u32, h.round() as u32),

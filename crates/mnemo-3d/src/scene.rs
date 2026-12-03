@@ -20,6 +20,7 @@ pub struct ScenePart {
     pub color: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
+    pub finish: crate::spec::Finish,
     /// Unit direction the part travels when exploded.
     pub explode_dir: Vec3,
     /// Multiplier on the travel distance (0 = the part stays put).
@@ -106,6 +107,7 @@ impl Scene {
                     color: p.color,
                     metallic: p.material.metallic,
                     roughness: p.material.roughness,
+                    finish: p.material.finish,
                     explode_dir: Vec3::from(p.explode.dir).normalize_or_zero(),
                     explode_scale: p.explode.scale,
                     stage: p.explode.stage,

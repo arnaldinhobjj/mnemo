@@ -59,6 +59,38 @@ pub struct Material {
     /// 0 = mirror, 1 = fully matte.
     #[serde(default = "default_roughness")]
     pub roughness: f32,
+    /// Surface texture the renderer adds procedurally (no image textures needed).
+    #[serde(default)]
+    pub finish: Finish,
+}
+
+/// Procedural surface finish, so large surfaces do not look like flat plastic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Finish {
+    /// Perfectly smooth (paint, polished metal, glass).
+    #[default]
+    Smooth,
+    /// Sand-cast metal: fine, even grain.
+    Cast,
+    /// Brushed or turned metal: fine streaks.
+    Brushed,
+    /// Wrinkle/crinkle paint, as on valve covers.
+    Wrinkle,
+    /// Moulded plastic or rubber: very soft texture.
+    Moulded,
+}
+
+impl Finish {
+    pub fn code(self) -> f32 {
+        match self {
+            Finish::Smooth => 0.0,
+            Finish::Cast => 1.0,
+            Finish::Brushed => 2.0,
+            Finish::Wrinkle => 3.0,
+            Finish::Moulded => 4.0,
+        }
+    }
 }
 
 impl Default for Material {
@@ -66,6 +98,7 @@ impl Default for Material {
         Self {
             metallic: 0.0,
             roughness: default_roughness(),
+            finish: Finish::Smooth,
         }
     }
 }

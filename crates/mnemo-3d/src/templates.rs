@@ -7,7 +7,9 @@
 use glam::{Vec2, Vec3};
 
 use crate::mesh::{circle_outline, convex_hull, gear_outline, rounded_rect};
-use crate::spec::{AssemblySpec, ExplodeSpec, Material, PartSpec, Shape, SubShape};
+use crate::spec::{AssemblySpec, ExplodeSpec, Finish, Material, PartSpec, Shape, SubShape};
+
+mod detail;
 
 // ---------------------------------------------------------------------------------------------
 // Small builders
@@ -100,71 +102,85 @@ struct Mat {
     color: [f32; 3],
     metallic: f32,
     roughness: f32,
+    finish: Finish,
 }
 const CAST_ALUMINIUM: Mat = Mat {
     color: [0.7, 0.71, 0.73],
     metallic: 0.55,
     roughness: 0.6,
+    finish: Finish::Cast,
 };
 const MACHINED_ALUMINIUM: Mat = Mat {
     color: [0.74, 0.75, 0.77],
     metallic: 0.95,
     roughness: 0.38,
+    finish: Finish::Brushed,
 };
 const POLISHED_STEEL: Mat = Mat {
     color: [0.62, 0.63, 0.65],
     metallic: 1.0,
     roughness: 0.2,
+    finish: Finish::Smooth,
 };
 const FORGED_STEEL: Mat = Mat {
     color: [0.5, 0.51, 0.54],
     metallic: 1.0,
     roughness: 0.35,
+    finish: Finish::Cast,
 };
 const DARK_STEEL: Mat = Mat {
     color: [0.3, 0.31, 0.33],
     metallic: 1.0,
     roughness: 0.38,
+    finish: Finish::Brushed,
 };
 const RED_POWDERCOAT: Mat = Mat {
     color: [0.62, 0.05, 0.04],
     metallic: 0.1,
     roughness: 0.35,
+    finish: Finish::Wrinkle,
 };
 const BLACK_PLASTIC: Mat = Mat {
     color: [0.07, 0.07, 0.08],
     metallic: 0.0,
     roughness: 0.5,
+    finish: Finish::Moulded,
 };
 const RUBBER: Mat = Mat {
     color: [0.035, 0.035, 0.04],
     metallic: 0.0,
     roughness: 0.85,
+    finish: Finish::Moulded,
 };
 const BLACK_SATIN: Mat = Mat {
     color: [0.1, 0.1, 0.11],
     metallic: 0.5,
     roughness: 0.45,
+    finish: Finish::Smooth,
 };
 const HEAT_TINTED_STEEL: Mat = Mat {
     color: [0.52, 0.44, 0.38],
     metallic: 1.0,
     roughness: 0.42,
+    finish: Finish::Cast,
 };
 const CERAMIC: Mat = Mat {
     color: [0.93, 0.92, 0.88],
     metallic: 0.0,
     roughness: 0.25,
+    finish: Finish::Smooth,
 };
 const BLUE_PAINT: Mat = Mat {
     color: [0.08, 0.22, 0.55],
     metallic: 0.2,
     roughness: 0.35,
+    finish: Finish::Smooth,
 };
 const GASKET: Mat = Mat {
     color: [0.3, 0.32, 0.31],
     metallic: 0.7,
     roughness: 0.4,
+    finish: Finish::Brushed,
 };
 
 const STEEL_TINT: [f32; 3] = [0.6, 0.61, 0.63];
@@ -186,6 +202,7 @@ impl PartBuilder {
             material: Material {
                 metallic: mat.metallic,
                 roughness: mat.roughness,
+                finish: mat.finish,
             },
             explode: ExplodeSpec::default(),
         })
@@ -280,6 +297,14 @@ pub fn engine_demo() -> AssemblySpec {
     parts.push(exhaust_manifold());
     parts.push(oil_filter());
     parts.push(dipstick());
+    detail::add_to(&mut parts, "block", detail::block_extras());
+    detail::add_to(&mut parts, "head", detail::head_extras());
+    detail::add_to(&mut parts, "valve_cover", detail::valve_cover_extras());
+    detail::add_to(&mut parts, "intake", detail::intake_extras());
+    detail::add_to(&mut parts, "exhaust", detail::exhaust_extras());
+    detail::add_to(&mut parts, "oil_pan", detail::oil_pan_extras());
+    detail::add_to(&mut parts, "oil_filter", detail::oil_filter_extras());
+    parts.extend(detail::accessories());
     AssemblySpec {
         name: "Inline four-cylinder engine".into(),
         parts,

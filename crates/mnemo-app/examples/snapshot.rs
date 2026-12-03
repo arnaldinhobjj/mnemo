@@ -40,16 +40,20 @@ fn main() {
 
     let distance = scene.default_explode_distance();
 
-    for (name, t, selected) in [
-        ("assembled", 0.0f32, None),
-        ("half", 0.5, None),
-        ("exploded", 1.0, Some(1usize)),
+    // (name, explode, selected part, yaw, pitch, zoom)
+    for (name, t, selected, yaw, pitch, zoom) in [
+        ("assembled", 0.0f32, None, 0.7f32, 0.35f32, 1.0f32),
+        ("half", 0.5, None, 0.7, 0.35, 1.0),
+        ("exploded", 1.0, Some(1usize), 0.7, 0.35, 1.0),
+        ("closeup", 0.0, None, 0.95, 0.3, 0.55),
+        ("rear", 0.0, None, -2.3, 0.3, 1.0),
     ] {
         let draws = frame_parts(&scene, t, distance, None, selected);
-        let cam = fitted_camera(&scene, t, distance, 0.7, 0.35, 1.0);
+        let cam = fitted_camera(&scene, t, distance, yaw, pitch, zoom);
         let st = staging(&scene, t, distance);
         let frame = Frame {
-            view_proj: cam.view_proj(W as f32 / H as f32),
+            view: cam.view(),
+            proj: cam.projection(W as f32 / H as f32),
             eye: cam.eye(),
             parts: &draws,
             viewport_size: (W, H),

@@ -4,10 +4,15 @@
 //!
 //! Frame structure:
 //! 1. Shadow pass: depth from the key light into a 2048² shadow map.
-//! 2. Scene pass (4× MSAA): ground + parts with GGX shading into an HDR target, plus a
-//!    selection mask, both resolved to single-sample textures.
-//! 3. Composite pass: background, ACES tone mapping and selection outlines, drawn into the
-//!    caller's target inside the given viewport (so it coexists with the rest of the UI).
+//! 2. Scene pass (4× MSAA): ground + parts with GGX shading and procedural surface finishes
+//!    into an HDR target, plus a selection mask and a view-space normal/depth buffer, all
+//!    resolved to single-sample textures.
+//! 3. Ambient-occlusion pass: screen-space AO from the normal/depth buffer, so creases,
+//!    joints and contact points darken the way they do in real light.
+//! 4. Composite pass: background, blurred AO, ACES tone mapping and selection outlines,
+//!    drawn into the caller's target inside the given viewport.
+//!
+//! Only two bind groups are used per pipeline: iced creates its device with that limit.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -18,6 +23,8 @@ use mnemo_3d::Scene;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+const ND_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 const SAMPLES: u32 = 4;
 const SHADOW_SIZE: u32 = 2048;
 
@@ -33,6 +40,7 @@ struct Vertex {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
     view_proj: [[f32; 4]; 4],
+    view: [[f32; 4]; 4],
     light_vp: [[f32; 4]; 4],
     eye: [f32; 4],
     key_dir: [f32; 4],
@@ -48,12 +56,17 @@ struct PartUniform {
     n2: [f32; 4],
     color: [f32; 4],
     params: [f32; 4],
+    /// x = surface finish code, y = detail scale (1 = template units)
+    extra: [f32; 4],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct CompositeParams {
+struct PostParams {
+    /// xy = 1 / size, z = 1 if the output is sRGB, w = AO radius (view units)
     texel: [f32; 4],
+    /// x = proj[0][0], y = proj[1][1], z = AO strength, w = unused
+    proj: [f32; 4],
 }
 
 /// How a part is highlighted.
@@ -71,18 +84,21 @@ pub struct PartDraw {
     pub color: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
+    /// `mnemo_3d::Finish::code()`.
+    pub finish: f32,
     pub highlight: Highlight,
     /// 0 = normal, 1 = fully faded back.
     pub dim: f32,
 }
 
 pub struct Frame<'a> {
-    pub view_proj: Mat4,
+    pub view: Mat4,
+    pub proj: Mat4,
     pub eye: Vec3,
     pub parts: &'a [PartDraw],
     /// Size in pixels of the area being drawn.
     pub viewport_size: (u32, u32),
-    /// Bounding sphere of the visible model (used to fit the shadow map and the floor).
+    /// Bounding sphere of the visible model (used to fit the shadow map, floor and AO).
     pub scene_centre: Vec3,
     pub scene_radius: f32,
     /// Height of the floor.
@@ -99,15 +115,20 @@ struct Targets {
     size: (u32, u32),
     hdr_msaa: wgpu::TextureView,
     mask_msaa: wgpu::TextureView,
+    nd_msaa: wgpu::TextureView,
     depth_msaa: wgpu::TextureView,
     hdr: wgpu::TextureView,
     mask: wgpu::TextureView,
+    nd: wgpu::TextureView,
+    ao: wgpu::TextureView,
+    ao_bg: wgpu::BindGroup,
     composite_bg: wgpu::BindGroup,
 }
 
 pub struct SceneRenderer {
     scene_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    ao_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
     globals_buf: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
@@ -117,9 +138,10 @@ pub struct SceneRenderer {
     part_stride: u64,
     part_capacity: usize,
     shadow_view: wgpu::TextureView,
-    shadow_bg: wgpu::BindGroup,
+    scene_globals_bg: wgpu::BindGroup,
+    ao_layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
-    composite_buf: wgpu::Buffer,
+    post_buf: wgpu::Buffer,
     linear_sampler: wgpu::Sampler,
     ground_vb: wgpu::Buffer,
     ground_ib: wgpu::Buffer,
@@ -159,6 +181,15 @@ fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::Bi
     }
 }
 
+fn sampler_entry(binding: u32, ty: wgpu::SamplerBindingType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(ty),
+        count: None,
+    }
+}
+
 fn texture(
     device: &wgpu::Device,
     label: &str,
@@ -189,17 +220,69 @@ fn texture(
         .create_view(&Default::default())
 }
 
+fn view_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    }
+}
+
+fn fullscreen_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(
+            &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[layout],
+                push_constant_ranges: &[],
+            }),
+        ),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
 impl SceneRenderer {
     pub fn new(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mnemo scene shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
+        let ao_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mnemo ao shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("ao.wgsl").into()),
+        });
         let composite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mnemo composite shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into()),
         });
 
+        // Group 0 for the shadow pass: globals only.
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals layout"),
             entries: &[uniform_entry(0, false, None)],
@@ -219,26 +302,24 @@ impl SceneRenderer {
                 entries: &[
                     uniform_entry(0, false, None),
                     texture_entry(1, wgpu::TextureSampleType::Depth),
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                        count: None,
-                    },
+                    sampler_entry(2, wgpu::SamplerBindingType::Comparison),
                 ],
             });
+        let unfiltered = wgpu::TextureSampleType::Float { filterable: false };
+        let filtered = wgpu::TextureSampleType::Float { filterable: true };
+        let ao_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ao layout"),
+            entries: &[texture_entry(0, unfiltered), uniform_entry(1, false, None)],
+        });
         let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("composite layout"),
             entries: &[
-                texture_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
-                texture_entry(1, wgpu::TextureSampleType::Float { filterable: true }),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                texture_entry(0, filtered),
+                texture_entry(1, filtered),
+                sampler_entry(2, wgpu::SamplerBindingType::Filtering),
                 uniform_entry(3, false, None),
+                texture_entry(4, unfiltered),
+                texture_entry(5, unfiltered),
             ],
         });
 
@@ -258,6 +339,13 @@ impl SceneRenderer {
             topology: wgpu::PrimitiveTopology::TriangleList,
             cull_mode: None, // two-sided: imported glTF winding is not always trustworthy
             ..Default::default()
+        };
+        let target = |format| {
+            Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })
         };
 
         let scene_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -279,18 +367,7 @@ impl SceneRenderer {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                    Some(wgpu::ColorTargetState {
-                        format: MASK_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                ],
+                targets: &[target(HDR_FORMAT), target(MASK_FORMAT), target(ND_FORMAT)],
             }),
             primitive,
             depth_stencil: Some(depth_state(Default::default())),
@@ -329,37 +406,15 @@ impl SceneRenderer {
             cache: None,
         });
 
-        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("composite pipeline"),
-            layout: Some(
-                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("composite layout"),
-                    bind_group_layouts: &[&composite_layout],
-                    push_constant_ranges: &[],
-                }),
-            ),
-            vertex: wgpu::VertexState {
-                module: &composite_shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &composite_shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: output_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
+        let ao_pipeline =
+            fullscreen_pipeline(device, "ao pipeline", &ao_layout, &ao_shader, AO_FORMAT);
+        let composite_pipeline = fullscreen_pipeline(
+            device,
+            "composite pipeline",
+            &composite_layout,
+            &composite_shader,
+            output_format,
+        );
 
         let globals_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
@@ -395,7 +450,7 @@ impl SceneRenderer {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let scene_globals_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scene globals bg"),
             layout: &scene_globals_layout,
             entries: &[
@@ -403,10 +458,7 @@ impl SceneRenderer {
                     binding: 0,
                     resource: globals_buf.as_entire_binding(),
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&shadow_view),
-                },
+                view_entry(1, &shadow_view),
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&shadow_sampler),
@@ -414,9 +466,9 @@ impl SceneRenderer {
             ],
         });
 
-        let composite_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("composite params"),
-            size: std::mem::size_of::<CompositeParams>() as u64,
+        let post_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("post params"),
+            size: std::mem::size_of::<PostParams>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -452,6 +504,7 @@ impl SceneRenderer {
         Self {
             scene_pipeline,
             shadow_pipeline,
+            ao_pipeline,
             composite_pipeline,
             globals_buf,
             globals_bg,
@@ -461,9 +514,10 @@ impl SceneRenderer {
             part_stride,
             part_capacity: 128,
             shadow_view,
-            shadow_bg,
+            scene_globals_bg,
+            ao_layout,
             composite_layout,
-            composite_buf,
+            post_buf,
             linear_sampler,
             ground_vb,
             ground_ib,
@@ -541,7 +595,8 @@ impl SceneRenderer {
             Mat4::orthographic_rh(-r, r, -r, r, 0.01, r * 4.0) * Mat4::look_at_rh(light_eye, c, up);
         let ground_radius = r * 2.6;
         let globals = Globals {
-            view_proj: frame.view_proj.to_cols_array_2d(),
+            view_proj: (frame.proj * frame.view).to_cols_array_2d(),
+            view: frame.view.to_cols_array_2d(),
             light_vp: light_vp.to_cols_array_2d(),
             eye: frame.eye.extend(1.0).into(),
             key_dir: key_dir.extend(0.0).into(),
@@ -564,20 +619,25 @@ impl SceneRenderer {
         }
         let stride = self.part_stride as usize;
         let mut bytes = vec![0u8; (n + 1) * stride];
-        let write =
-            |bytes: &mut [u8], slot: usize, model: Mat4, color: [f32; 3], params: [f32; 4]| {
-                let nm = model.inverse().transpose();
-                let u = PartUniform {
-                    model: model.to_cols_array_2d(),
-                    n0: nm.x_axis.truncate().extend(0.0).into(),
-                    n1: nm.y_axis.truncate().extend(0.0).into(),
-                    n2: nm.z_axis.truncate().extend(0.0).into(),
-                    color: [color[0], color[1], color[2], 1.0],
-                    params,
-                };
-                bytes[slot * stride..slot * stride + std::mem::size_of::<PartUniform>()]
-                    .copy_from_slice(bytemuck::bytes_of(&u));
+        let write = |bytes: &mut [u8],
+                     slot: usize,
+                     model: Mat4,
+                     color: [f32; 3],
+                     params: [f32; 4],
+                     extra: [f32; 4]| {
+            let nm = model.inverse().transpose();
+            let u = PartUniform {
+                model: model.to_cols_array_2d(),
+                n0: nm.x_axis.truncate().extend(0.0).into(),
+                n1: nm.y_axis.truncate().extend(0.0).into(),
+                n2: nm.z_axis.truncate().extend(0.0).into(),
+                color: [color[0], color[1], color[2], 1.0],
+                params,
+                extra,
             };
+            bytes[slot * stride..slot * stride + std::mem::size_of::<PartUniform>()]
+                .copy_from_slice(bytemuck::bytes_of(&u));
+        };
         for (i, p) in frame.parts.iter().take(n).enumerate() {
             let h = match p.highlight {
                 Highlight::None => 0.0,
@@ -590,59 +650,85 @@ impl SceneRenderer {
                 p.model,
                 p.color,
                 [h, p.dim.clamp(0.0, 1.0), p.metallic, p.roughness],
+                [p.finish, 1.0, 0.0, 0.0],
             );
         }
         let ground_model = Mat4::from_translation(Vec3::new(c.x, frame.ground_y, c.z))
             * Mat4::from_scale(Vec3::new(ground_radius, 1.0, ground_radius));
-        write(&mut bytes, n, ground_model, [0.0; 3], [3.0, 0.0, 0.0, 1.0]);
+        write(
+            &mut bytes,
+            n,
+            ground_model,
+            [0.0; 3],
+            [3.0, 0.0, 0.0, 1.0],
+            [0.0; 4],
+        );
         queue.write_buffer(&self.part_buf, 0, &bytes);
         self.frame_parts = n;
 
         let size = (frame.viewport_size.0.max(1), frame.viewport_size.1.max(1));
         if self.targets.as_ref().map(|t| t.size) != Some(size) {
-            let hdr = texture(device, "hdr", size, HDR_FORMAT, 1, true);
-            let mask = texture(device, "mask", size, MASK_FORMAT, 1, true);
-            let composite_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("composite bg"),
-                layout: &self.composite_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&hdr),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&mask),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: self.composite_buf.as_entire_binding(),
-                    },
-                ],
-            });
-            self.targets = Some(Targets {
-                size,
-                hdr_msaa: texture(device, "hdr msaa", size, HDR_FORMAT, SAMPLES, false),
-                mask_msaa: texture(device, "mask msaa", size, MASK_FORMAT, SAMPLES, false),
-                depth_msaa: texture(device, "depth msaa", size, DEPTH_FORMAT, SAMPLES, false),
-                hdr,
-                mask,
-                composite_bg,
-            });
+            self.targets = Some(self.make_targets(device, size));
         }
-        let params = CompositeParams {
+        let params = PostParams {
             texel: [
                 1.0 / size.0 as f32,
                 1.0 / size.1 as f32,
                 if self.output_srgb { 1.0 } else { 0.0 },
-                0.0,
+                r * 0.06,
             ],
+            proj: [frame.proj.x_axis.x, frame.proj.y_axis.y, 1.0, 0.0],
         };
-        queue.write_buffer(&self.composite_buf, 0, bytemuck::bytes_of(&params));
+        queue.write_buffer(&self.post_buf, 0, bytemuck::bytes_of(&params));
+    }
+
+    fn make_targets(&self, device: &wgpu::Device, size: (u32, u32)) -> Targets {
+        let hdr = texture(device, "hdr", size, HDR_FORMAT, 1, true);
+        let mask = texture(device, "mask", size, MASK_FORMAT, 1, true);
+        let nd = texture(device, "normal depth", size, ND_FORMAT, 1, true);
+        let ao = texture(device, "ao", size, AO_FORMAT, 1, true);
+        let ao_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ao bg"),
+            layout: &self.ao_layout,
+            entries: &[
+                view_entry(0, &nd),
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.post_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let composite_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("composite bg"),
+            layout: &self.composite_layout,
+            entries: &[
+                view_entry(0, &hdr),
+                view_entry(1, &mask),
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.post_buf.as_entire_binding(),
+                },
+                view_entry(4, &ao),
+                view_entry(5, &nd),
+            ],
+        });
+        Targets {
+            size,
+            hdr_msaa: texture(device, "hdr msaa", size, HDR_FORMAT, SAMPLES, false),
+            mask_msaa: texture(device, "mask msaa", size, MASK_FORMAT, SAMPLES, false),
+            nd_msaa: texture(device, "nd msaa", size, ND_FORMAT, SAMPLES, false),
+            depth_msaa: texture(device, "depth msaa", size, DEPTH_FORMAT, SAMPLES, false),
+            hdr,
+            mask,
+            nd,
+            ao,
+            ao_bg,
+            composite_bg,
+        }
     }
 
     /// Draws into `target`. `viewport` is (x, y, w, h) in target pixels; `scissor` clips it.
@@ -695,29 +781,25 @@ impl SceneRenderer {
             }
         }
 
-        // 2. Scene into the multisampled HDR + mask targets, resolved for compositing.
+        // 2. Scene into the multisampled targets, resolved for the post passes.
         {
+            let colour = |view, resolve| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: Some(resolve),
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene pass"),
                 color_attachments: &[
-                    Some(wgpu::RenderPassColorAttachment {
-                        view: &t.hdr_msaa,
-                        resolve_target: Some(&t.hdr),
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Discard,
-                        },
-                    }),
-                    Some(wgpu::RenderPassColorAttachment {
-                        view: &t.mask_msaa,
-                        resolve_target: Some(&t.mask),
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Discard,
-                        },
-                    }),
+                    colour(&t.hdr_msaa, &t.hdr),
+                    colour(&t.mask_msaa, &t.mask),
+                    colour(&t.nd_msaa, &t.nd),
                 ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &t.depth_msaa,
@@ -731,7 +813,7 @@ impl SceneRenderer {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.scene_pipeline);
-            pass.set_bind_group(0, &self.shadow_bg, &[]);
+            pass.set_bind_group(0, &self.scene_globals_bg, &[]);
             // Ground first.
             pass.set_bind_group(1, &self.part_bg, &[slot(n)]);
             pass.set_vertex_buffer(0, self.ground_vb.slice(..));
@@ -750,7 +832,29 @@ impl SceneRenderer {
             }
         }
 
-        // 3. Composite into the caller's target.
+        // 3. Ambient occlusion.
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ao pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &t.ao,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.ao_pipeline);
+            pass.set_bind_group(0, &t.ao_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        // 4. Composite into the caller's target.
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("composite pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -818,6 +922,7 @@ pub fn frame_parts(
                 color: p.color,
                 metallic: p.metallic,
                 roughness: p.roughness,
+                finish: p.finish.code(),
                 highlight: if selected == Some(i) {
                     Highlight::Selected
                 } else if hovered == Some(i) {
@@ -826,7 +931,7 @@ pub fn frame_parts(
                     Highlight::None
                 },
                 dim: if selected.is_some() && selected != Some(i) {
-                    0.45
+                    0.6
                 } else {
                     0.0
                 },

@@ -11,6 +11,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Scroll step is coarse (12% per mouse-wheel notch); tune for a Mac trackpad's pixel deltas.
 - [ ] Run the app on macOS / Metal for the first time (everything so far ran on Linux with software Vulkan).
 - [ ] Selection dimming of other parts is weak in exploded views; tune.
+- [ ] Engine detail still missing: lettering/decals on the valve cover, hose clamps with screws, cable ties, a dipstick tube bracket, and the intake air box/hose.
+- [ ] Bake per-vertex ambient occlusion at load time as well, so tight creases stay dark on low-end GPUs where SSAO may be turned off.
+- [ ] Quality setting (SSAO samples, shadow-map size, MSAA) and a GPU timing check on a real Mac.
 - [ ] Exploded view still leaves empty space around the model; fit the camera to the projected bounds instead of the bounding sphere.
 - [ ] Files sidebar: replace the 2-second rescan with file-system events (`notify` crate).
 - [ ] Files sidebar: open-project picker (list `~/Mnemo/Projects`, recent projects), rename, delete to Trash, reveal in Finder, drag files in.
@@ -27,6 +30,8 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] 3D explorer: assembly spec, shape builders, staged explode, picking, orbit camera, glTF import.
 - [x] Detailed ~60-part inline-4 engine template.
 - [x] Renderer: PBR materials, shadows, floor, 4× MSAA, tone mapping, selection outlines, auto-fit camera.
+- [x] Renderer: screen-space ambient occlusion and procedural surface finishes (cast, brushed, wrinkle, moulded).
+- [x] Engine exterior detail: ribs, bosses, core plugs, flange nuts, alternator, starter, water pump, accessory belt, timing cover, fuel rail, wiring, hoses, mounts, heat shield.
 - [x] Headless snapshot render check.
 - [x] Projects, Files sidebar, Activity panel (first version).
 - [ ] Streamed Markdown rendering inside iced (the other half of the UI spike).

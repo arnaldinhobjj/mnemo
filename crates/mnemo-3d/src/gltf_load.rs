@@ -124,6 +124,7 @@ fn visit(
                 color: colour,
                 metallic,
                 roughness,
+                finish: crate::spec::Finish::Smooth,
                 explode_dir: Vec3::Y,
                 explode_scale: 1.0,
                 stage: 0,
