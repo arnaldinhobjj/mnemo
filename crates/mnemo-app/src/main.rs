@@ -106,6 +106,7 @@ pub enum Message {
     ClearSelection,
     // Engine editor
     ShowEditor,
+    CloseEditor,
     Editor(EditorMsg),
     ChatInput(String),
     ChatSend,
@@ -215,6 +216,8 @@ pub struct App {
     editor: Option<Editor>,
     /// The editor is showing (when no file tab is active).
     editor_shown: bool,
+    /// The editor's tab is in the tab strip. It is hidden until "Open editor" is pressed.
+    editor_open: bool,
     /// Side-chat threads keyed by part id. Deliberately a separate store from any
     /// main-chat history: nothing here is ever sent to or read from the main chat.
     part_chats: HashMap<String, Vec<ChatLine>>,
@@ -387,6 +390,7 @@ impl App {
             sound: EngineSound::new(),
             editor: None,
             editor_shown: false,
+            editor_open: false,
             scene: Arc::new(scene),
             scene_key: viewer::next_scene_key(),
             model_path: None,
@@ -883,9 +887,15 @@ impl App {
                 self.active = None;
                 self.editor_shown = false;
             }
+            Message::CloseEditor => {
+                // The design is kept; opening the editor again brings it back.
+                self.editor_open = false;
+                self.editor_shown = false;
+            }
             Message::ShowEditor => {
                 self.active = None;
                 self.editor_shown = true;
+                self.editor_open = true;
                 if self.editor.is_none() {
                     let designs = self.project.as_ref().map_or_else(
                         || designs_dir(&self.projects_dir),
@@ -1182,13 +1192,15 @@ impl App {
             Message::ShowModel,
             None,
         ));
-        tabs = tabs.push(Self::tab(
-            icon(&ui::CUBE, 15.0, ui::ACCENT),
-            "Engine editor".into(),
-            self.active.is_none() && self.editor_shown,
-            Message::ShowEditor,
-            None,
-        ));
+        if self.editor_open {
+            tabs = tabs.push(Self::tab(
+                icon(&ui::CUBE, 15.0, ui::ACCENT),
+                "Engine editor".into(),
+                self.active.is_none() && self.editor_shown,
+                Message::ShowEditor,
+                Some(Message::CloseEditor),
+            ));
+        }
         for (i, f) in self.opened.iter().enumerate() {
             let (handle, colour) = ui::file_icon(f.path());
             tabs = tabs.push(Self::tab(
@@ -1376,6 +1388,7 @@ impl App {
             slider(0.0..=1.0, self.explode, Message::SetExplode).step(0.001f32),
             text(format!("{:>3.0}%", self.explode * 100.0)).width(48),
             button("Reset view").on_press(Message::ResetView),
+            button("Open editor").on_press(Message::ShowEditor),
         ]
         .spacing(12)
         .align_y(iced::Alignment::Center);
