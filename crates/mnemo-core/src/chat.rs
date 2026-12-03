@@ -88,6 +88,11 @@ impl Conversation {
         }
     }
 
+    /// Drops message `index` and everything after it, to edit that message and ask again.
+    pub fn truncate(&mut self, index: usize) {
+        self.messages.truncate(index);
+    }
+
     pub fn is_streaming(&self) -> bool {
         self.messages.last().is_some_and(|m| m.streaming)
     }
@@ -164,5 +169,21 @@ mod tests {
         assert_eq!(chunks.concat(), text);
         assert_eq!(chunks[0], "**Bold** ");
         assert!(word_chunks("").is_empty());
+    }
+
+    #[test]
+    fn truncate_drops_the_message_and_what_follows() {
+        let mut c = Conversation::default();
+        c.push_user("one");
+        c.start_reply();
+        c.append("reply");
+        c.end_reply(false);
+        c.push_user("two");
+        c.truncate(2);
+        assert_eq!(c.messages.len(), 2);
+        c.truncate(0);
+        assert!(c.is_empty());
+        c.truncate(5);
+        assert!(c.is_empty());
     }
 }

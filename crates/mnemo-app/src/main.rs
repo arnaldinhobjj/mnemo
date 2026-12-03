@@ -147,6 +147,19 @@ pub enum Message {
     /// First press asks for confirmation; the second deletes.
     DeleteChat(String),
     CancelDelete,
+    /// Filter past chats by title and message text.
+    ChatSearch(String),
+    RenameStart(String),
+    RenameInput(String),
+    RenameSubmit,
+    RenameCancel,
+    /// Hovering over a message (shows its Edit button).
+    HoverMessage(Option<usize>),
+    /// Edit one of the user's earlier messages, then ask again from there.
+    EditMessage(usize),
+    EditAction(text_editor::Action),
+    EditSubmit,
+    EditCancel,
     /// Show or hide the 3D workspace (viewer, editor and file tabs).
     ToggleWorkspace,
     SetDepth(Depth),
@@ -271,6 +284,15 @@ pub struct App {
     history_open: bool,
     /// Chat waiting for a second press to be deleted.
     confirm_delete: Option<String>,
+    /// The open chat's own title, if the user renamed it.
+    chat_title: Option<String>,
+    /// Search text for the list of past chats.
+    chat_search: String,
+    /// Chat being renamed in the list, and the title typed so far.
+    renaming: Option<(String, String)>,
+    /// Message under the mouse, and the user message being edited with its draft.
+    hovered_message: Option<usize>,
+    editing: Option<(usize, text_editor::Content)>,
     conversation: Conversation,
     /// Parsed blocks (Markdown and animations) for each message, in step with
     /// `conversation.messages`.
@@ -462,6 +484,11 @@ impl App {
             chat_history: Vec::new(),
             history_open: false,
             confirm_delete: None,
+            chat_title: None,
+            chat_search: String::new(),
+            renaming: None,
+            hovered_message: None,
+            editing: None,
             conversation: Conversation::default(),
             chat_blocks: Vec::new(),
             anim_clocks: HashMap::new(),
@@ -816,10 +843,19 @@ impl App {
         // Opening the new-project form puts the cursor straight into its name field.
         let focus_name = matches!(message, Message::ToggleNewProject) && !self.creating_project;
         // New chats and opening the chat put the cursor in the composer.
+        let focus_search = matches!(message, Message::ToggleHistory) && !self.history_open;
+        let focus_rename = matches!(message, Message::RenameStart(_));
+        let focus_edit = matches!(message, Message::EditMessage(_));
         let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
             || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
-        if focus_name {
+        if focus_search {
+            iced::widget::operation::focus(chat::SEARCH)
+        } else if focus_rename {
+            iced::widget::operation::focus(chat::RENAME)
+        } else if focus_edit {
+            iced::widget::operation::focus(chat::EDIT)
+        } else if focus_name {
             iced::widget::operation::focus(sidebar::NEW_PROJECT_INPUT)
         } else if focus_composer {
             iced::widget::operation::focus(chat::COMPOSER)
@@ -1068,6 +1104,7 @@ impl App {
             Message::ToggleHistory => {
                 self.history_open = !self.history_open;
                 self.confirm_delete = None;
+                self.renaming = None;
                 if self.history_open {
                     self.chat_history = chat_store::list(&self.chats_dir);
                 }
@@ -1081,6 +1118,54 @@ impl App {
                 }
             }
             Message::CancelDelete => self.confirm_delete = None,
+            Message::ChatSearch(q) => self.chat_search = q,
+            Message::RenameStart(id) => {
+                let current = self
+                    .chat_history
+                    .iter()
+                    .find(|c| c.id == id)
+                    .map(|c| c.title.clone())
+                    .unwrap_or_default();
+                self.confirm_delete = None;
+                self.renaming = Some((id, current));
+            }
+            Message::RenameInput(t) => {
+                if let Some((_, draft)) = &mut self.renaming {
+                    *draft = t;
+                }
+            }
+            Message::RenameSubmit => {
+                if let Some((id, draft)) = self.renaming.take() {
+                    self.rename_chat(&id, &draft);
+                }
+            }
+            Message::RenameCancel => self.renaming = None,
+            Message::HoverMessage(i) => self.hovered_message = i,
+            Message::EditMessage(i) => {
+                let text = self
+                    .conversation
+                    .messages
+                    .get(i)
+                    .filter(|m| m.speaker == Speaker::User)
+                    .map(|m| m.text.clone());
+                if let Some(text) = text {
+                    self.editing = Some((i, text_editor::Content::with_text(&text)));
+                }
+            }
+            Message::EditAction(action) => {
+                if let Some((_, content)) = &mut self.editing {
+                    content.perform(action);
+                }
+            }
+            Message::EditCancel => self.editing = None,
+            Message::EditSubmit => {
+                if let Some((i, content)) = self.editing.take() {
+                    let text = content.text().trim().to_string();
+                    if !text.is_empty() {
+                        self.resend_from(i, text);
+                    }
+                }
+            }
             Message::ToggleWorkspace => {
                 self.workspace_open = !self.workspace_open;
                 if !self.workspace_open {
@@ -1098,6 +1183,8 @@ impl App {
                 self.history_open = false;
                 self.confirm_delete = None;
                 self.chat_id = None;
+                self.chat_title = None;
+                self.editing = None;
                 self.conversation = Conversation::default();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
@@ -1243,6 +1330,7 @@ impl App {
             created: self.chat_created,
             updated: 0,
             project: self.project.as_ref().map(|p| p.meta.name.clone()),
+            title: self.chat_title.clone(),
             conversation: self.conversation.clone(),
         };
         match chat_store::save(&self.chats_dir, &mut saved) {
@@ -1279,6 +1367,8 @@ impl App {
                     })
                     .collect();
                 self.conversation = saved.conversation;
+                self.chat_title = saved.title;
+                self.editing = None;
                 self.chat_id = Some(saved.id);
                 self.chat_created = saved.created;
                 self.anim_clocks.clear();
@@ -1289,6 +1379,58 @@ impl App {
                 self.chat_history = chat_store::list(&self.chats_dir);
             }
         }
+    }
+
+    fn rename_chat(&mut self, id: &str, draft: &str) {
+        let title = chat_store::clean_title(draft);
+        match chat_store::rename(&self.chats_dir, id, title.clone()) {
+            Ok(()) => {
+                if self.chat_id.as_deref() == Some(id) {
+                    self.chat_title = title.clone();
+                }
+                self.activity.record(
+                    ActivityKind::File,
+                    match &title {
+                        Some(t) => format!("Rename chat to “{t}”"),
+                        None => "Reset a chat's title to its first question".into(),
+                    },
+                    vec![],
+                );
+            }
+            Err(e) => {
+                let a = self.activity.start(ActivityKind::File, "Rename chat");
+                self.activity.fail(a, e.to_string());
+            }
+        }
+        self.chat_history = chat_store::list(&self.chats_dir);
+    }
+
+    /// Replaces user message `i` with `text`, drops everything after it and asks again,
+    /// like editing a message on claude.ai.
+    fn resend_from(&mut self, i: usize, text: String) {
+        if self
+            .conversation
+            .messages
+            .get(i)
+            .is_none_or(|m| m.speaker != Speaker::User)
+        {
+            return;
+        }
+        self.end_stream(true);
+        let dropped = self.conversation.messages.len() - i;
+        self.activity.record(
+            ActivityKind::Thinking,
+            format!("Edit message {} and ask again", i / 2 + 1),
+            vec![format!(
+                "{dropped} message{} replaced",
+                if dropped == 1 { "" } else { "s" }
+            )],
+        );
+        self.conversation.truncate(i);
+        self.chat_blocks.truncate(i);
+        self.anim_clocks.retain(|(m, _), _| *m < i);
+        self.hovered_message = None;
+        self.ask(text);
     }
 
     fn delete_chat(&mut self, id: &str) {
@@ -1306,6 +1448,8 @@ impl App {
                     // The open chat was deleted: start a fresh one.
                     self.end_stream(true);
                     self.chat_id = None;
+                    self.chat_title = None;
+                    self.editing = None;
                     self.conversation = Conversation::default();
                     self.chat_blocks.clear();
                     self.anim_clocks.clear();

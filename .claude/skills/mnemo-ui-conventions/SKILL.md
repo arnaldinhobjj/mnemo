@@ -17,7 +17,7 @@ so new screens look like they belong.
      (secondary), `FAINT` (hints), `BORDER`, `GUIDE`, `HOVER`, `SELECTED`, `ACCENT`
      (terracotta, primary actions), `OK`, `BUSY`, `BAD`, `USER_BUBBLE`.
    - Button styles: `ui::chip` (small secondary), `ui::pill(active)` (toggles),
-     `ui::round(colour, enabled)` (primary, filled), `ui::row_button(selected)` (list rows),
+     `ui::round(colour, enabled)` (primary, filled), `ui::row_button(selected)` (list rows), `ui::toggle_chip(active)` (header toggles),
      `ui::icon_button`, `ui::file_tab(active)`.
    - Containers: `ui::editor_panel` (white card with border), `ui::sidebar_panel`,
      `ui::composer_box`. Inputs: `ui::filter_input`, `ui::quiet_pick`, `ui::quiet_menu`.
@@ -62,5 +62,9 @@ so new screens look like they belong.
   `align_x: text::Alignment`, `align_y: alignment::Vertical`, `size: Pixels`.
 - `LineDash` borrows its segments: use a `&'static [f32]` such as `&[4.0, 4.0]`.
 - iced's wgpu device allows only two bind groups per pipeline (see `3d-model-quality`).
+- Hover-only controls: wrap the element in `mouse_area(...).on_enter(..).on_exit(..)` and
+  keep a `Space` of the same height when hidden, so the layout doesn't jump.
+- Focusing an input after a message: give it an id (`text_input(..).id(ID)`,
+  `text_editor(..).id(ID)`) and return `iced::widget::operation::focus(ID)` from `update`.
 - A large enum variant (e.g. `markdown::Content`) inside a `Vec` triggers clippy's
   `large_enum_variant`: box it.

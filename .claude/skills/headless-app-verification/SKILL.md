@@ -42,7 +42,7 @@ mnemo_start --projects-dir /tmp/mnemo-check/Projects
 | `mnemo_scroll up\|down [n] [x y]` | Scrolls over the 3D view: up explodes, down reassembles. |
 | `mnemo_ask "question" [wait]` | Types into the chat composer, sends, waits for the streamed reply. |
 | `mnemo_new_chat` | The + at the top of the chat. |
-| `mnemo_chats` | Shows or hides the list of past chats. |
+| `mnemo_chats` | Shows or hides the list of past chats (its search box takes focus, so `mnemo_type` searches). |
 | `mnemo_3d` | Opens or closes the 3D workspace (closed at start). |
 | `mnemo_shot file.png [WxH+X+Y]` | Screenshot, or a crop of it. |
 | `mnemo_frames prefix n interval [crop]` | n shots `interval` s apart plus `prefix_sheet.png`. |
@@ -54,6 +54,9 @@ y 411) next to the Files/Activity sidebar from x 1110, opened on Activity. After
 Chats 289, 22; 3D 356, 22; new chat 399, 22); the 3D view is about x 443–1097, y 52–576;
 "Open editor" and "Reset view" are under it; the engine panel is below them. The helper
 functions track the layout in `MNEMO_LAYOUT`; take a full screenshot first if unsure.
+In the chat layout's list of past chats the first row is at y ≈ 128, with its rename pencil
+at x ≈ 871 and bin at x ≈ 903. Controls that appear on hover (such as a message's Edit
+button) need `xdotool mousemove` onto the element first, then a short wait.
 
 ## Workflow
 
@@ -77,5 +80,7 @@ renders contact sheets without a window (see the `chat-teaching-animations` skil
   typing was broken.
 - A crop at the wrong height showed only text and missed the card under it: take a full
   shot first.
+- Running `xdotool` from a fresh shell without `source scripts/headless.sh` (or
+  `DISPLAY=:99`) fails with "Can't open display".
 - Software rendering runs at a few frames per second, so animations advance slower than
   real time; judge timing from the frame sequence or the contact sheet.

@@ -521,8 +521,11 @@ mic ──► 5 s rolling buffer (RAM only) ──► energy gate ──► VAD 
   it closes. The AI's system prompt will list the names so it can choose one for the topic.
 - Slash commands: `/teach`, `/quiz`, `/review`, `/walk`, `/brain`, `/video`, `/3d`.
 - Conversations are saved (built: one JSON file per chat in `~/Mnemo/Chats`, listed under the
-  **Chats** button, reopened or deleted from there) and every lesson is linked to the Brain
+  **Chats** button, searched by title and message text, reopened, renamed or deleted from
+  there) and every lesson is linked to the Brain
   concepts it produced (not built yet).
+- **Editing a message (built):** hover one of your messages and press Edit; sending the
+  edited text replaces it, drops the replies after it and asks again, as on claude.ai.
 - **Layout (built):** the app opens on the chat, filling the window at reading width, next
   to the Activity panel. The **3D** button in the chat header opens the 3D workspace
   (viewer, run panel, editor, file tabs) and narrows the chat to a column beside it.

@@ -8,8 +8,8 @@
 use iced::font::{Family, Weight};
 use iced::keyboard::{self, key};
 use iced::widget::{
-    button, canvas, column, container, markdown, pick_list, row, scrollable, text, text_editor,
-    Column, Space,
+    button, canvas, column, container, markdown, mouse_area, pick_list, row, scrollable, text,
+    text_editor, text_input, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::chat::Speaker;
@@ -50,6 +50,10 @@ pub const READING_WIDTH: f32 = 760.0;
 
 /// Widget id of the composer, so new chats and suggestions can focus it.
 pub const COMPOSER: &str = "chat-composer";
+/// Ids of the past-chats search box, the rename box and the message edit box.
+pub const SEARCH: &str = "chat-search";
+pub const RENAME: &str = "chat-rename";
+pub const EDIT: &str = "chat-edit";
 
 /// The model the next reply is meant to use (shown in the composer's model picker).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -229,7 +233,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         text(if app.history_open {
             "Past chats".to_string()
         } else {
-            app.conversation.title()
+            app.chat_title
+                .clone()
+                .unwrap_or_else(|| app.conversation.title())
         })
         .size(14)
         .font(Font {
@@ -298,15 +304,35 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-/// The list of past chats: open one, or delete it (asks once more before deleting).
+/// The list of past chats: search, open, rename (pencil) or delete (asks once more).
 fn history(app: &App) -> Element<'_, Message> {
+    use mnemo_core::chat_store::Match;
     let now = mnemo_core::chat_store::now_secs();
+    let search = text_input("Search chats", &app.chat_search)
+        .id(SEARCH)
+        .on_input(Message::ChatSearch)
+        .padding([8, 12])
+        .size(14)
+        .style(ui::filter_input);
     let mut list = Column::new().spacing(2).padding(Padding {
         top: 12.0,
         right: 18.0,
         bottom: 12.0,
         left: 12.0,
     });
+    list = list.push(
+        container(
+            row![icon(&ui::SEARCH, 15.0, FAINT), search]
+                .spacing(8)
+                .align_y(Alignment::Center),
+        )
+        .padding(Padding {
+            top: 0.0,
+            right: 0.0,
+            bottom: 8.0,
+            left: 6.0,
+        }),
+    );
     if app.chat_history.is_empty() {
         list = list.push(
             container(
@@ -319,8 +345,41 @@ fn history(app: &App) -> Element<'_, Message> {
             .padding([8, 6]),
         );
     }
+    let mut shown = 0;
     for c in &app.chat_history {
+        let Some(found) = c.search(&app.chat_search) else {
+            continue;
+        };
+        shown += 1;
         let current = app.chat_id.as_deref() == Some(c.id.as_str());
+
+        if let Some((id, draft)) = &app.renaming {
+            if *id == c.id {
+                list = list.push(
+                    row![
+                        text_input("Chat title", draft)
+                            .id(RENAME)
+                            .on_input(Message::RenameInput)
+                            .on_submit(Message::RenameSubmit)
+                            .padding([8, 10])
+                            .size(14)
+                            .style(ui::filter_input),
+                        button(text("Save").size(12).color(Color::WHITE))
+                            .padding([5, 10])
+                            .style(ui::round(ui::ACCENT, true))
+                            .on_press(Message::RenameSubmit),
+                        button(text("Cancel").size(12))
+                            .padding([5, 10])
+                            .style(ui::chip)
+                            .on_press(Message::RenameCancel),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                );
+                continue;
+            }
+        }
+
         let ago = mnemo_core::activity::format_ago(std::time::Duration::from_secs(
             now.saturating_sub(c.updated),
         ));
@@ -332,20 +391,25 @@ fn history(app: &App) -> Element<'_, Message> {
         if let Some(p) = &c.project {
             meta.push_str(&format!(" · {p}"));
         }
-        let open = button(
-            column![
-                text(c.title.clone())
-                    .size(14)
-                    .color(TEXT)
+        let mut lines = column![text(c.title.clone())
+            .size(14)
+            .color(TEXT)
+            .wrapping(text::Wrapping::None)]
+        .spacing(2);
+        if let Match::Message(snippet) = found {
+            lines = lines.push(
+                text(snippet)
+                    .size(12)
+                    .color(MUTED)
                     .wrapping(text::Wrapping::None),
-                text(meta).size(12).color(FAINT),
-            ]
-            .spacing(2),
-        )
-        .width(Length::Fill)
-        .padding([7, 10])
-        .style(ui::row_button(current))
-        .on_press(Message::OpenChat(c.id.clone()));
+            );
+        }
+        lines = lines.push(text(meta).size(12).color(FAINT));
+        let open = button(lines)
+            .width(Length::Fill)
+            .padding([7, 10])
+            .style(ui::row_button(current))
+            .on_press(Message::OpenChat(c.id.clone()));
         let confirming = app.confirm_delete.as_deref() == Some(c.id.as_str());
         let mut row = row![open].spacing(4).align_y(Alignment::Center);
         if confirming {
@@ -363,14 +427,31 @@ fn history(app: &App) -> Element<'_, Message> {
                         .on_press(Message::CancelDelete),
                 );
         } else {
-            row = row.push(
-                button(icon(&ui::TRASH, 15.0, FAINT))
-                    .padding(6)
-                    .style(ui::icon_button)
-                    .on_press(Message::DeleteChat(c.id.clone())),
-            );
+            row = row
+                .push(
+                    button(icon(&ui::PENCIL, 15.0, FAINT))
+                        .padding(6)
+                        .style(ui::icon_button)
+                        .on_press(Message::RenameStart(c.id.clone())),
+                )
+                .push(
+                    button(icon(&ui::TRASH, 15.0, FAINT))
+                        .padding(6)
+                        .style(ui::icon_button)
+                        .on_press(Message::DeleteChat(c.id.clone())),
+                );
         }
         list = list.push(row);
+    }
+    if shown == 0 && !app.chat_history.is_empty() {
+        list = list.push(
+            container(
+                text(format!("No chats match “{}”.", app.chat_search.trim()))
+                    .size(14)
+                    .color(MUTED),
+            )
+            .padding([8, 6]),
+        );
     }
     scrollable(reading(app, list)).height(Length::Fill).into()
 }
@@ -434,23 +515,49 @@ fn messages(app: &App) -> Element<'_, Message> {
     for (i, m) in app.conversation.messages.iter().enumerate() {
         match m.speaker {
             Speaker::User => {
+                if let Some((e, content)) = &app.editing {
+                    if *e == i {
+                        col = col.push(edit_box(content));
+                        continue;
+                    }
+                }
+                let bubble = row![
+                    Space::new().width(Length::Fill),
+                    container(text(m.text.clone()).size(15))
+                        .padding([10, 14])
+                        .max_width(WIDTH * 0.78)
+                        .style(|_: &Theme| container::Style {
+                            background: Some(Background::Color(ui::USER_BUBBLE)),
+                            border: Border {
+                                radius: 14.0.into(),
+                                ..Border::default()
+                            },
+                            text_color: Some(TEXT),
+                            ..container::Style::default()
+                        }),
+                ]
+                .width(Length::Fill);
+                // Under the bubble: an Edit button while the mouse is over the message
+                // (the space is kept so the chat doesn't jump).
+                let tools: Element<'_, Message> = if app.hovered_message == Some(i) {
+                    button(
+                        row![icon(&ui::PENCIL, 13.0, MUTED), text("Edit").size(12)]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                    )
+                    .padding([3, 8])
+                    .style(ui::icon_button)
+                    .on_press(Message::EditMessage(i))
+                    .into()
+                } else {
+                    Space::new().height(23).into()
+                };
                 col = col.push(
-                    row![
-                        Space::new().width(Length::Fill),
-                        container(text(m.text.clone()).size(15))
-                            .padding([10, 14])
-                            .max_width(WIDTH * 0.78)
-                            .style(|_: &Theme| container::Style {
-                                background: Some(Background::Color(ui::USER_BUBBLE)),
-                                border: Border {
-                                    radius: 14.0.into(),
-                                    ..Border::default()
-                                },
-                                text_color: Some(TEXT),
-                                ..container::Style::default()
-                            }),
-                    ]
-                    .width(Length::Fill),
+                    mouse_area(
+                        column![bubble, row![Space::new().width(Length::Fill), tools]].spacing(2),
+                    )
+                    .on_enter(Message::HoverMessage(Some(i)))
+                    .on_exit(Message::HoverMessage(None)),
                 );
             }
             Speaker::Mnemo => {
@@ -483,6 +590,64 @@ fn messages(app: &App) -> Element<'_, Message> {
         .anchor_bottom()
         .height(Length::Fill)
         .into()
+}
+
+/// Editing an earlier message: the text in a box, with Cancel and Send. Sending replaces
+/// the message and everything after it, then asks again.
+fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
+    let editor = text_editor(content)
+        .id(EDIT)
+        .on_action(Message::EditAction)
+        .key_binding(|press| {
+            if matches!(press.key, keyboard::Key::Named(key::Named::Escape)) {
+                return Some(text_editor::Binding::Custom(Message::EditCancel));
+            }
+            composer_keys(press).map(|b| match b {
+                text_editor::Binding::Custom(Message::ChatSubmit) => {
+                    text_editor::Binding::Custom(Message::EditSubmit)
+                }
+                other => other,
+            })
+        })
+        .size(15)
+        .padding(4)
+        .height(Length::Shrink)
+        .style(|_: &Theme, _| text_editor::Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border::default(),
+            placeholder: FAINT,
+            value: TEXT,
+            selection: Color {
+                a: 0.35,
+                ..ui::ACCENT
+            },
+        });
+    container(
+        column![
+            editor,
+            row![
+                text("Sending replaces this message and the replies after it.")
+                    .size(12)
+                    .color(FAINT)
+                    .width(Length::Fill),
+                button(text("Cancel").size(12))
+                    .padding([5, 10])
+                    .style(ui::chip)
+                    .on_press(Message::EditCancel),
+                button(text("Send").size(12).color(Color::WHITE))
+                    .padding([5, 12])
+                    .style(ui::round(ui::ACCENT, true))
+                    .on_press(Message::EditSubmit),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8),
+    )
+    .padding([10, 12])
+    .width(Length::Fill)
+    .style(ui::composer_box)
+    .into()
 }
 
 /// A teaching animation inside a reply: title, controls, drawing and a live caption.
