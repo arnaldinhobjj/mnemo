@@ -10,13 +10,20 @@
 //!
 //! **Spaced repetition**: each answer sets when the object is next due (see
 //! `mnemo_core::palace`). "Review due" walks only the due objects, across every house, in
-//! walking order, moving from house to house as it goes. The house card shows when each
+//! walking order, moving from house to house as it goes.
+//!
+//! **Moving between stops**: the camera glides from one stop to the next ([`Glide`]) rather
+//! than cutting, easing out and in, and rising and stepping back a little mid-way so the
+//! move reads as walking over to the next object. Entering another house or floor glides in
+//! from an overview of it. The house card shows when each
 //! object is due, and the bottom bar how many are due now.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use iced::font::Weight;
+use iced::time::Instant;
 use iced::widget::{
     button, column, container, markdown, mouse_area, row, scrollable, shader, slider, text,
     text_input, Space, Stack,
@@ -24,7 +31,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length, Padding, Point};
 use mnemo_3d::templates::{self, PalaceHouse, PalaceObject, PalacePick};
 use mnemo_3d::{Pose, Scene};
-use mnemo_app::viewer::{next_scene_key, Viewer, ViewerMessage};
+use mnemo_app::viewer::{next_scene_key, CameraMove, Viewer, ViewerMessage};
 use mnemo_core::chat_store::now_secs;
 use mnemo_core::palace::{Item, Object, Palace, Placed, REVIEW_LIMIT};
 
@@ -102,6 +109,76 @@ impl Walk {
     }
 }
 
+/// The camera's angle and zoom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct View {
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+}
+
+/// Time to glide to the next stop in the same room or floor, and into another house or
+/// floor (a longer way to go).
+const GLIDE_NEAR: Duration = Duration::from_millis(1300);
+const GLIDE_FAR: Duration = Duration::from_millis(1900);
+/// How far the camera rises (radians of pitch) and steps back (distance times 1 + this)
+/// at the middle of a glide.
+const GLIDE_LIFT: f32 = 0.3;
+const GLIDE_STEP_BACK: f32 = 0.45;
+
+/// A camera move between two stops of a walk.
+struct Glide {
+    /// What the camera framed when the move began: a part of the current scene, or the
+    /// whole scene (after the scene was rebuilt for another house or floor).
+    from_part: Option<usize>,
+    from: View,
+    to: View,
+    start: Instant,
+    length: Duration,
+    /// Eased progress, 0 → 1, as of the last frame.
+    e: f32,
+}
+
+impl Glide {
+    /// Eased progress at `now` (smootherstep: starts and stops gently).
+    fn progress(&self, now: Instant) -> f32 {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32()
+            / self.length.as_secs_f32().max(1e-3))
+        .clamp(0.0, 1.0);
+        t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+    }
+
+    /// What the viewer needs to draw the move as of the last frame.
+    fn camera_move(&self) -> CameraMove {
+        let arc = (std::f32::consts::PI * self.e).sin();
+        CameraMove {
+            from_part: self.from_part,
+            from: (self.from.yaw, self.from.pitch, self.from.zoom),
+            to: (self.to.yaw, self.to.pitch, self.to.zoom),
+            w: 1.0 - self.e,
+            step_back: 1.0 + GLIDE_STEP_BACK * arc,
+        }
+    }
+
+    /// The camera angles at eased progress `e` (the zoom is only used once it ends).
+    fn view_at(&self, e: f32) -> View {
+        let arc = (std::f32::consts::PI * e).sin();
+        // Turn the short way round.
+        let mut dyaw = (self.to.yaw - self.from.yaw) % std::f32::consts::TAU;
+        if dyaw > std::f32::consts::PI {
+            dyaw -= std::f32::consts::TAU;
+        } else if dyaw < -std::f32::consts::PI {
+            dyaw += std::f32::consts::TAU;
+        }
+        View {
+            yaw: self.from.yaw + dyaw * e,
+            pitch: (self.from.pitch + (self.to.pitch - self.from.pitch) * e + GLIDE_LIFT * arc)
+                .min(1.35),
+            zoom: self.from.zoom + (self.to.zoom - self.from.zoom) * e,
+        }
+    }
+}
+
 /// How a finished walk went, for the Activity panel.
 pub struct WalkReport {
     /// "Walked the Physics house", "Reviewed 5 due objects"…
@@ -143,6 +220,10 @@ pub struct PalaceView {
     pub walk: Option<Walk>,
     /// The house and floor the walk's scene was built for (floors above are left off).
     walk_floor: Option<(usize, usize)>,
+    /// The camera moving to the walk's current stop.
+    glide: Option<Glide>,
+    /// The part the walk camera frames, and the scene (key) it belongs to.
+    framed: Option<(u64, usize)>,
     pub error: Option<String>,
 }
 
@@ -230,6 +311,8 @@ impl PalaceView {
             focus: None,
             walk: None,
             walk_floor: None,
+            glide: None,
+            framed: None,
             error,
         };
         v.rebuild();
@@ -400,11 +483,66 @@ impl PalaceView {
             self.focus = Some(house);
             self.rebuild();
         }
-        (self.yaw, self.pitch) = templates::item_view(item);
-        self.zoom = 2.4;
+        // Start from where the camera is now: the previous stop if it is still in this
+        // scene, otherwise an overview of the (new) scene.
+        let from_part = self
+            .framed
+            .filter(|&(key, _)| key == self.key)
+            .map(|(_, part)| part);
+        let from = View {
+            yaw: self.yaw,
+            pitch: self.pitch,
+            zoom: self.zoom,
+        };
+        let (yaw, pitch) = templates::item_view(item);
+        let to = View {
+            yaw,
+            pitch,
+            zoom: 2.4,
+        };
+        self.framed = self.part_of(house, item).map(|p| (self.key, p));
+        self.glide = Some(Glide {
+            from_part,
+            from,
+            to,
+            start: Instant::now(),
+            length: if from_part.is_some() {
+                GLIDE_NEAR
+            } else {
+                GLIDE_FAR
+            },
+            e: 0.0,
+        });
+    }
+
+    /// Moves a glide on to `now`; called every frame while one is under way.
+    pub fn frame(&mut self, now: Instant) {
+        let Some(g) = &mut self.glide else {
+            return;
+        };
+        g.e = g.progress(now);
+        let v = g.view_at(g.e);
+        if g.e >= 1.0 {
+            self.glide = None;
+        }
+        (self.yaw, self.pitch, self.zoom) = (v.yaw, v.pitch, v.zoom);
+    }
+
+    /// Jumps to the end of a glide (when the learner takes the camera mid-way).
+    fn finish_glide(&mut self) {
+        if let Some(g) = self.glide.take() {
+            (self.yaw, self.pitch, self.zoom) = (g.to.yaw, g.to.pitch, g.to.zoom);
+        }
+    }
+
+    /// A camera move is under way (the app then asks for a frame every refresh).
+    pub fn gliding(&self) -> bool {
+        self.glide.is_some()
     }
 
     fn end_walk(&mut self) {
+        self.glide = None;
+        self.framed = None;
         if let Some(w) = self.walk.take() {
             // A review across houses ends with every house in view again.
             if w.order.iter().any(|&(h, _)| h != w.order[0].0) {
@@ -445,6 +583,13 @@ impl PalaceView {
             }
         }
         match msg {
+            PalaceMsg::Viewer(ViewerMessage::Orbit(_) | ViewerMessage::ZoomBy(_))
+                if self.glide.is_some() =>
+            {
+                // Taking the camera mid-glide: arrive first, then turn from there.
+                self.finish_glide();
+                return self.update(msg);
+            }
             PalaceMsg::Viewer(m) => match m {
                 ViewerMessage::Orbit(d) => {
                     self.yaw -= d.x * 0.008;
@@ -1136,6 +1281,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         tints: vec![],
         track_pointer: true,
         frame_part: walk_part,
+        camera_move: p.glide.as_ref().map(Glide::camera_move),
     })
     .width(Length::Fill)
     .height(Length::Fill);

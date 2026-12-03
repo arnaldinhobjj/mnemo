@@ -51,7 +51,10 @@ so new screens look like they belong.
   `Message::Palace`, its own camera and scene, cards over the 3D view). Its `update`
   returns an `Option<WalkReport>` when a recall walk ends, and `main.rs` logs it in
   Activity: a sub-view hands results up as a return value rather than reaching into app
-  state. To frame one part instead of the whole scene, set `Viewer::frame_part`. `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
+  state. To frame one part instead of the whole scene, set `Viewer::frame_part`;
+  to glide there, set `Viewer::camera_move`. Camera animations run on
+  `iced::window::frames()` subscribed only while they are under way, and take their
+  progress from elapsed time (not frame counts) so slow renderers finish on time. `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
 - Library code that examples or tests need without the app lives in `lib.rs` modules
   (`animations`, `stroke`, `engine_sound`, `renderer`, `viewer`); app-only views stay in the
   binary.

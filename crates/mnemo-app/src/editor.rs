@@ -844,6 +844,7 @@ impl Editor {
                 tints: Vec::new(),
                 track_pointer: false,
                 frame_part: None,
+                camera_move: None,
             })
             .width(Length::Fill)
             .height(Length::Fill);

@@ -97,6 +97,11 @@ every house shown, **Review N due** is the accent button at the right of the con
 due labels in the house card, the stop line naming the house when a review crosses houses,
 and the `due` / `streak` values afterwards.
 
+Camera glides between stops: click the grade button with no wait (`mnemo_click x y 0`), then
+`mnemo_frames prefix 8 0.2 655x735+443+52` and read the sheet: the first frames still show
+the old stop, the middle ones a step back, the last ones the new object. Then take a full
+shot of each stop a few seconds after grading to check nothing hides the outlined object.
+
 ## Workflow
 
 1. Make the change and build (`mnemo_start` builds).

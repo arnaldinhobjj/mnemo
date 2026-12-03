@@ -71,7 +71,10 @@ Functions in code meant to be reused:
   recall walk); `item_view(i)` is a camera (yaw, pitch) that sees object `i` with the roof
   off, and `item_floor` / `items_through_floor` let a walk leave the floors above off.
 - `mnemo_app::renderer::fitted_camera_on(scene, Some(part), …)`: frame one part instead of
-  the whole scene (set `Viewer::frame_part`).
+  the whole scene (set `Viewer::frame_part`). To glide between framings, set
+  `Viewer::camera_move` (`viewer::CameraMove`: start part and angles, end angles, how much
+  of the start is left, a step-back factor); both ends are fitted once and blended with
+  `renderer::blend_cameras`. Drive it from `iced::window::frames()` and wall-clock time.
 - `mnemo_core::palace::{Palace, parse_block}`: load, add to (one house per topic, same
   title replaces) and save the palace; read the JSON a reply puts in a ```` ```palace ````
   block. `Palace::record_recall(house, item, remembered)` keeps walk results in the

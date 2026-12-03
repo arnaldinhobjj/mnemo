@@ -104,6 +104,8 @@ pub enum Message {
     EngineFrame(iced::time::Instant),
     // Teaching animations in chat replies, by (message, block)
     AnimFrame(iced::time::Instant),
+    /// Every screen refresh while the palace camera glides between walk stops.
+    PalaceFrame(iced::time::Instant),
     AnimToggle(usize, usize),
     AnimRestart(usize, usize),
     SetRpm(f32),
@@ -613,7 +615,12 @@ impl App {
         } else {
             Subscription::none()
         };
-        Subscription::batch([tick, stream, engine, anims])
+        let palace = if self.palace.gliding() {
+            iced::window::frames().map(Message::PalaceFrame)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([tick, stream, engine, anims, palace])
     }
 
     fn set_project(&mut self, project: Project) {
@@ -983,6 +990,7 @@ impl App {
                 self.engine.step(deg);
                 self.sync_engine(false);
             }
+            Message::PalaceFrame(now) => self.palace.frame(now),
             Message::AnimFrame(now) => {
                 let dt = self
                     .anim_last
@@ -2122,6 +2130,7 @@ impl App {
             tints: engine_run::tints(&self.scene, &self.engine),
             track_pointer: false,
             frame_part: None,
+            camera_move: None,
         })
         .width(Length::Fill)
         .height(Length::Fill);

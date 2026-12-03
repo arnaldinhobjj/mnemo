@@ -10,7 +10,8 @@ use iced::{keyboard, wgpu, Event, Rectangle};
 use mnemo_3d::{OrbitCamera, Pose, Scene};
 
 use crate::renderer::{
-    fitted_camera, fitted_camera_on, frame_parts, staging, Frame, PartDraw, SceneRenderer, Staging,
+    blend_cameras, fitted_camera, fitted_camera_on, frame_parts, staging, Frame, PartDraw,
+    SceneRenderer, Staging,
 };
 
 /// A fresh key for [`Viewer::scene_key`]. Every viewer shares one GPU cache, so keys must be
@@ -57,6 +58,25 @@ pub struct Viewer {
     pub track_pointer: bool,
     /// Frame this part instead of the whole scene (`zoom` > 1 shows what is around it).
     pub frame_part: Option<usize>,
+    /// A camera move under way from another framing to this one (`frame_part` at the
+    /// move's end angles). `yaw` and `pitch` above are the move's current angles.
+    pub camera_move: Option<CameraMove>,
+}
+
+/// A glide from one framing to another. Both ends are framed once, at their own angles,
+/// and the camera blends between them, so the distance doesn't jump about as the angle
+/// changes mid-way.
+#[derive(Debug, Clone, Copy)]
+pub struct CameraMove {
+    /// What the move started from: a part, or the whole scene.
+    pub from_part: Option<usize>,
+    /// (yaw, pitch, zoom) at the start and at the end.
+    pub from: (f32, f32, f32),
+    pub to: (f32, f32, f32),
+    /// How much of the start is still mixed in: 1 at the start, 0 on arrival.
+    pub w: f32,
+    /// Distance multiplier at this moment (> 1 steps back mid-way).
+    pub step_back: f32,
 }
 
 /// The cutaway plane: removes the intake half (z > 0) of parts marked as cutaway.
@@ -74,27 +94,40 @@ pub struct ViewerState {
 impl Viewer {
     /// The camera for a view of this size (the fit depends on its aspect ratio).
     pub fn camera(&self, bounds: Rectangle) -> OrbitCamera {
-        if let Some(part) = self.frame_part {
-            return fitted_camera_on(
+        let Some(m) = self.camera_move else {
+            return self.framed(self.frame_part, (self.yaw, self.pitch, self.zoom), bounds);
+        };
+        let from = self.framed(m.from_part, m.from, bounds);
+        let to = self.framed(self.frame_part, m.to, bounds);
+        let mut cam = blend_cameras(&from, &to, m.w);
+        cam.yaw = self.yaw;
+        cam.pitch = self.pitch;
+        cam.distance *= m.step_back;
+        cam
+    }
+
+    /// The camera framing `part`, or the whole scene, at (yaw, pitch, zoom).
+    fn framed(
+        &self,
+        part: Option<usize>,
+        (yaw, pitch, zoom): (f32, f32, f32),
+        bounds: Rectangle,
+    ) -> OrbitCamera {
+        let aspect = bounds.width.max(1.0) / bounds.height.max(1.0);
+        let (explode, distance) = (self.pose.explode, self.pose.distance);
+        match part {
+            Some(part) => fitted_camera_on(
                 &self.scene,
                 part,
-                self.pose.explode,
-                self.pose.distance,
-                self.yaw,
-                self.pitch,
-                self.zoom,
-                bounds.width.max(1.0) / bounds.height.max(1.0),
-            );
+                explode,
+                distance,
+                yaw,
+                pitch,
+                zoom,
+                aspect,
+            ),
+            None => fitted_camera(&self.scene, explode, distance, yaw, pitch, zoom, aspect),
         }
-        fitted_camera(
-            &self.scene,
-            self.pose.explode,
-            self.pose.distance,
-            self.yaw,
-            self.pitch,
-            self.zoom,
-            bounds.width.max(1.0) / bounds.height.max(1.0),
-        )
     }
 
     fn pick_at(&self, bounds: Rectangle, pos_in_bounds: iced::Point) -> Option<usize> {

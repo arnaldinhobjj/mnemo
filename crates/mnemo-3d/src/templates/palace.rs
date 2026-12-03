@@ -1861,18 +1861,19 @@ pub fn items_through_floor(f: usize) -> usize {
 }
 
 /// A camera angle (yaw, pitch in radians) that sees item `i` with the roof off and no
-/// floor above. Rooms are open at the front and right, so front rooms are seen from the
-/// front (side-wall objects from the side they face) and back rooms, walled in by their
-/// neighbours, from high above.
+/// floor above. The camera looks in through the room's open front, along a diagonal that
+/// passes between the two objects standing by the side walls (seen from the side, one side
+/// object hides the other; seen straight on, they hide the back-wall objects). Back rooms,
+/// walled in by the rooms in front, are looked down into from high above.
 pub fn item_view(i: usize) -> (f32, f32) {
-    let facing = item_facing(i);
-    let yaw = if facing > 0.5 { facing - 0.4 } else { 0.45 };
+    let yaw = match i % ITEMS_PER_ROOM {
+        0 => 0.45,
+        1 => -0.45,
+        2 => 0.6,
+        _ => -0.6,
+    };
     let (_, _, row) = room_cell(i / ITEMS_PER_ROOM);
-    if row == 0 {
-        (yaw, 0.4)
-    } else {
-        (yaw, 1.15)
-    }
+    (yaw, if row == 0 { 0.5 } else { 1.15 })
 }
 
 /// Builds the whole palace scene. Returns the spec and, for each part, what it stands for.

@@ -355,7 +355,11 @@ object is furniture + a covering + a thing on top, chosen by name. The method:
 - Framing one part inside an enclosed model (a room of the palace, a part deep in a
   machine) from a fixed angle: parts in front, and floors or covers above, hid it. Leave
   off what is above the part, choose the camera angle from where the part sits (the
-  palace's `item_view`), and check a part at the back and one on an upper level.
+  palace's `item_view`), and check a part at the back and one on an upper level. Look in
+  through an open side on a line that passes between neighbours: straight-on and side
+  views each put another object in the way. Check every slot, not one.
+- Re-fitting the camera to a part at every in-between angle of a camera move made it swoop
+  in mid-way (a flat part looks smaller from above). Fit both ends once and blend.
 - The first exploded view was a clump: inner parts never left their housing and the camera
   fitted a sphere. Explode inner parts out of their housings, test the separation, and fit
   the camera to the projected boxes.

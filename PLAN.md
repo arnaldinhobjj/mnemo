@@ -189,9 +189,13 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   puts it back to the start and makes it due at once). **Review N due** walks only what is
   due, across houses, in walking order, capped at 20 stops (new and missed objects, then the
   longest overdue, are kept first). The house card shows when each object is next due and
-  the palace's bottom bar how many are due. Next: an animated first-person path between
-  stops, due counts outside the palace (chat button, notification), and misses fed to the
-  Brain.
+  the palace's bottom bar how many are due.
+- **Built (moving between stops):** the camera glides from stop to stop (about 1.3 s; 1.9 s
+  into another house or floor, starting from its overview), easing in and out and rising
+  and stepping back mid-way so it reads as walking over. Each object is framed through its
+  room's open front on a diagonal that passes between the side objects; back rooms are
+  seen from above. Next: a true first-person path, due counts outside the palace (chat
+  button, notification), and misses fed to the Brain.
 
 Quality risks: weak mnemonics are the main failure. Mitigation: a mnemonic-quality rubric in the Planner prompt, a "regenerate this image" control, and letting the user rewrite any locus.
 

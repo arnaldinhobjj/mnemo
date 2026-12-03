@@ -1039,6 +1039,23 @@ pub fn fitted_camera_on(
     )
 }
 
+/// A camera part-way from `from` to `to`: `w` of `from` (1) down to none of it (0). The
+/// target moves in a straight line and the distance changes in proportion, so the view
+/// glides rather than swinging; angles and field of view are taken from `to`.
+pub fn blend_cameras(
+    from: &mnemo_3d::OrbitCamera,
+    to: &mnemo_3d::OrbitCamera,
+    w: f32,
+) -> mnemo_3d::OrbitCamera {
+    let w = w.clamp(0.0, 1.0);
+    let mut cam = *to;
+    cam.target = to.target.lerp(from.target, w);
+    // Distances can differ tenfold (a house, then one chair in it): blend them evenly in
+    // scale so neither end of the move rushes.
+    cam.distance = (to.distance.ln() * (1.0 - w) + from.distance.max(1e-4).ln() * w).exp();
+    cam
+}
+
 #[allow(clippy::too_many_arguments)]
 fn fit_camera(
     scene: &Scene,
