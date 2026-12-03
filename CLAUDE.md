@@ -12,35 +12,22 @@ when you finish or discover work).
 - Before finishing: `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
   `cargo test --workspace`.
 
-## 3D models: required quality bar
+## Skills: check them on every request
 
-Any request to create or change a 3D model or template, or the renderer, must follow
-`docs/3d-model-quality.md`. The rules below are mandatory, not suggestions:
+Project skills live in `.claude/skills/<name>/SKILL.md`. At the start of **every** request,
+list `.claude/skills/` and read the `description` of each skill. If a request could fall
+under a skill, even partly, read that whole `SKILL.md` and follow it before planning or
+writing any code. A skill's rules are mandatory. When unsure whether one applies, read it.
 
-1. **Research the real object first** and list its real parts, connections and
-   proportions before writing code.
-2. **Fix units and axes** in the template's module comment, and derive positions from
-   named constants rather than repeated literals.
-3. **Build in layers:** primary forms → secondary forms (lips, ribs, bosses, flanges) →
-   accessories as separate selectable parts → small hardware (bolts, nuts, sensors,
-   connectors, clamps) → surface finish. No large flat face without features.
-4. **Never ship plain boxes and cylinders as final shapes.** Use rounded boxes, stepped
-   lathe profiles, extrusions with holes, tubes along curves, gears and tori.
-5. **Every part** gets a real name, a plain-language educational description, a material
-   preset with a `Finish`, and an explode direction, stage and scale that follow how it
-   really comes apart.
-6. **Use contrast:** several distinct materials plus at least one painted accent and
-   colour-coded service parts. No all-grey models.
-7. **Keep parts from intersecting:** write down the space each neighbour occupies before
-   placing a new part.
-8. **Verify visually after every layer** with the snapshot example (assembled, half,
-   exploded, close-up and rear views), and look at every image. Then run the app once and
-   hover and click new parts. Never claim quality you have not seen in a render.
-9. **Renderer changes must keep** PBR shading, shadows, SSAO, procedural finishes, MSAA,
-   tone mapping, outlines and auto-framing, and must stay within two bind groups per
-   pipeline (iced's limit).
-10. **Keep template tests passing,** and raise the detail floor (part and triangle counts)
-    when a model grows.
+Current skills:
+
+- `3d-model-quality`: required for creating or changing any 3D model, template or glTF
+  asset, and for any change to the renderer or its shaders.
+
+When you work out a repeatable method for a new kind of task, offer to save it as a new
+skill in that folder.
+
+## Rendering snapshots
 
 Render command (software Vulkan works headless):
 

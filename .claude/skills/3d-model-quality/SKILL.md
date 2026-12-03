@@ -1,3 +1,8 @@
+---
+name: 3d-model-quality
+description: Required method and quality bar for creating or changing any 3D model, assembly template or glTF asset in Mnemo, and for any change to the wgpu renderer or its shaders. Use whenever a request asks to build, add detail to, fix, restyle or explode a 3D model, or touches renderer.rs, shader.wgsl, ao.wgsl or composite.wgsl.
+---
+
 # Building high-quality 3D models in Mnemo
 
 How to take a request like "make a 3D model of X" to the quality of the engine template
@@ -5,6 +10,35 @@ How to take a request like "make a 3D model of X" to the quality of the engine t
 model, how to add detail in layers, how to choose materials, what the renderer does, and how
 to check the result. Follow it for new templates, for changes to existing ones and for any
 work on the renderer.
+
+## Mandatory rules
+
+These are required, not suggestions. The sections below explain each one.
+
+1. **Research the real object first** and list its real parts, connections and
+   proportions before writing code.
+2. **Fix units and axes** in the template's module comment, and derive positions from
+   named constants rather than repeated literals.
+3. **Build in layers:** primary forms → secondary forms (lips, ribs, bosses, flanges) →
+   accessories as separate selectable parts → small hardware (bolts, nuts, sensors,
+   connectors, clamps) → surface finish. No large flat face without features.
+4. **Never ship plain boxes and cylinders as final shapes.** Use rounded boxes, stepped
+   lathe profiles, extrusions with holes, tubes along curves, gears and tori.
+5. **Every part** gets a real name, a plain-language educational description, a material
+   preset with a `Finish`, and an explode direction, stage and scale that follow how it
+   really comes apart.
+6. **Use contrast:** several distinct materials plus at least one painted accent and
+   colour-coded service parts. No all-grey models.
+7. **Keep parts from intersecting:** write down the space each neighbour occupies before
+   placing a new part.
+8. **Verify visually after every layer** with the snapshot example (assembled, half,
+   exploded, close-up and rear views), and look at every image. Then run the app once and
+   hover and click new parts. Never claim quality you have not seen in a render.
+9. **Renderer changes must keep** PBR shading, shadows, SSAO, procedural finishes, MSAA,
+   tone mapping, outlines and auto-framing, and must stay within two bind groups per
+   pipeline (iced's limit).
+10. **Keep template tests passing,** and raise the detail floor (part and triangle counts)
+    when a model grows.
 
 The core lesson: **a model looks low quality for two separate reasons, and both must be
 fixed.** One is *geometry*: too few parts, big plain surfaces and no small features. The
