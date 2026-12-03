@@ -1,0 +1,873 @@
+//! wgpu renderer for `mnemo_3d::Scene`. It knows nothing about iced: it takes a device, an
+//! output format and per-frame data, so the same code runs inside the app window and in the
+//! headless snapshot example (which is how it is checked without a display).
+//!
+//! Frame structure:
+//! 1. Shadow pass: depth from the key light into a 2048² shadow map.
+//! 2. Scene pass (4× MSAA): ground + parts with GGX shading into an HDR target, plus a
+//!    selection mask, both resolved to single-sample textures.
+//! 3. Composite pass: background, ACES tone mapping and selection outlines, drawn into the
+//!    caller's target inside the given viewport (so it coexists with the rest of the UI).
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3};
+use iced::wgpu;
+use iced::wgpu::util::DeviceExt;
+use mnemo_3d::Scene;
+
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+const SAMPLES: u32 = 4;
+const SHADOW_SIZE: u32 = 2048;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Vertex {
+    pos: [f32; 3],
+    normal: [f32; 3],
+    color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Globals {
+    view_proj: [[f32; 4]; 4],
+    light_vp: [[f32; 4]; 4],
+    eye: [f32; 4],
+    key_dir: [f32; 4],
+    ground: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PartUniform {
+    model: [[f32; 4]; 4],
+    n0: [f32; 4],
+    n1: [f32; 4],
+    n2: [f32; 4],
+    color: [f32; 4],
+    params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct CompositeParams {
+    texel: [f32; 4],
+}
+
+/// How a part is highlighted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Highlight {
+    #[default]
+    None,
+    Hovered,
+    Selected,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PartDraw {
+    pub model: Mat4,
+    pub color: [f32; 3],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub highlight: Highlight,
+    /// 0 = normal, 1 = fully faded back.
+    pub dim: f32,
+}
+
+pub struct Frame<'a> {
+    pub view_proj: Mat4,
+    pub eye: Vec3,
+    pub parts: &'a [PartDraw],
+    /// Size in pixels of the area being drawn.
+    pub viewport_size: (u32, u32),
+    /// Bounding sphere of the visible model (used to fit the shadow map and the floor).
+    pub scene_centre: Vec3,
+    pub scene_radius: f32,
+    /// Height of the floor.
+    pub ground_y: f32,
+}
+
+struct DrawRange {
+    first_index: u32,
+    index_count: u32,
+    base_vertex: i32,
+}
+
+struct Targets {
+    size: (u32, u32),
+    hdr_msaa: wgpu::TextureView,
+    mask_msaa: wgpu::TextureView,
+    depth_msaa: wgpu::TextureView,
+    hdr: wgpu::TextureView,
+    mask: wgpu::TextureView,
+    composite_bg: wgpu::BindGroup,
+}
+
+pub struct SceneRenderer {
+    scene_pipeline: wgpu::RenderPipeline,
+    shadow_pipeline: wgpu::RenderPipeline,
+    composite_pipeline: wgpu::RenderPipeline,
+    globals_buf: wgpu::Buffer,
+    globals_bg: wgpu::BindGroup,
+    part_layout: wgpu::BindGroupLayout,
+    part_buf: wgpu::Buffer,
+    part_bg: wgpu::BindGroup,
+    part_stride: u64,
+    part_capacity: usize,
+    shadow_view: wgpu::TextureView,
+    shadow_bg: wgpu::BindGroup,
+    composite_layout: wgpu::BindGroupLayout,
+    composite_buf: wgpu::Buffer,
+    linear_sampler: wgpu::Sampler,
+    ground_vb: wgpu::Buffer,
+    ground_ib: wgpu::Buffer,
+    vertex_buf: Option<wgpu::Buffer>,
+    index_buf: Option<wgpu::Buffer>,
+    draws: Vec<DrawRange>,
+    scene_key: Option<u64>,
+    targets: Option<Targets>,
+    output_srgb: bool,
+    part_count: usize,
+    frame_parts: usize,
+}
+
+fn uniform_entry(binding: u32, dynamic: bool, min: Option<u64>) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: dynamic,
+            min_binding_size: min.and_then(wgpu::BufferSize::new),
+        },
+        count: None,
+    }
+}
+
+fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn texture(
+    device: &wgpu::Device,
+    label: &str,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    samples: u32,
+    sampled: bool,
+) -> wgpu::TextureView {
+    let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+    if sampled {
+        usage |= wgpu::TextureUsages::TEXTURE_BINDING;
+    }
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+impl SceneRenderer {
+    pub fn new(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mnemo scene shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+        let composite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mnemo composite shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into()),
+        });
+
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals layout"),
+            entries: &[uniform_entry(0, false, None)],
+        });
+        let part_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("part layout"),
+            entries: &[uniform_entry(
+                0,
+                true,
+                Some(std::mem::size_of::<PartUniform>() as u64),
+            )],
+        });
+        // Group 0 for the scene pass: globals + the shadow map it samples.
+        let scene_globals_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("scene globals layout"),
+                entries: &[
+                    uniform_entry(0, false, None),
+                    texture_entry(1, wgpu::TextureSampleType::Depth),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                        count: None,
+                    },
+                ],
+            });
+        let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("composite layout"),
+            entries: &[
+                texture_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
+                texture_entry(1, wgpu::TextureSampleType::Float { filterable: true }),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                uniform_entry(3, false, None),
+            ],
+        });
+
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
+        };
+        let depth_state = |bias: wgpu::DepthBiasState| wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: true,
+            depth_compare: wgpu::CompareFunction::Less,
+            stencil: Default::default(),
+            bias,
+        };
+        let primitive = wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None, // two-sided: imported glTF winding is not always trustworthy
+            ..Default::default()
+        };
+
+        let scene_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scene pipeline"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("scene layout"),
+                    bind_group_layouts: &[&scene_globals_layout, &part_layout],
+                    push_constant_ranges: &[],
+                }),
+            ),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: std::slice::from_ref(&vertex_layout),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: MASK_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive,
+            depth_stencil: Some(depth_state(Default::default())),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            multiview: None,
+            cache: None,
+        });
+
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow pipeline"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("shadow layout"),
+                    bind_group_layouts: &[&globals_layout, &part_layout],
+                    push_constant_ranges: &[],
+                }),
+            ),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_shadow"),
+                compilation_options: Default::default(),
+                buffers: std::slice::from_ref(&vertex_layout),
+            },
+            fragment: None,
+            primitive,
+            depth_stencil: Some(depth_state(wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
+            })),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("composite pipeline"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("composite layout"),
+                    bind_group_layouts: &[&composite_layout],
+                    push_constant_ranges: &[],
+                }),
+            ),
+            vertex: wgpu::VertexState {
+                module: &composite_shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &composite_shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: output_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let globals_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals bg"),
+            layout: &globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals_buf.as_entire_binding(),
+            }],
+        });
+
+        let align = device.limits().min_uniform_buffer_offset_alignment as u64;
+        let part_stride = (std::mem::size_of::<PartUniform>() as u64).div_ceil(align) * align;
+        let (part_buf, part_bg) = make_part_buffer(device, &part_layout, part_stride, 128);
+
+        let shadow_view = texture(
+            device,
+            "shadow map",
+            (SHADOW_SIZE, SHADOW_SIZE),
+            DEPTH_FORMAT,
+            1,
+            true,
+        );
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene globals bg"),
+            layout: &scene_globals_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+
+        let composite_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("composite params"),
+            size: std::mem::size_of::<CompositeParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("composite sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+
+        // Unit ground quad in XZ; scaled and placed by its model matrix every frame.
+        let ground: Vec<Vertex> = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+            .iter()
+            .map(|[x, z]| Vertex {
+                pos: [*x, 0.0, *z],
+                normal: [0.0, 1.0, 0.0],
+                color: [0.0; 4],
+            })
+            .collect();
+        let ground_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ground vertices"),
+            contents: bytemuck::cast_slice(&ground),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let ground_ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ground indices"),
+            contents: bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        Self {
+            scene_pipeline,
+            shadow_pipeline,
+            composite_pipeline,
+            globals_buf,
+            globals_bg,
+            part_layout,
+            part_buf,
+            part_bg,
+            part_stride,
+            part_capacity: 128,
+            shadow_view,
+            shadow_bg,
+            composite_layout,
+            composite_buf,
+            linear_sampler,
+            ground_vb,
+            ground_ib,
+            vertex_buf: None,
+            index_buf: None,
+            draws: Vec::new(),
+            scene_key: None,
+            targets: None,
+            output_srgb: output_format.is_srgb(),
+            part_count: 0,
+            frame_parts: 0,
+        }
+    }
+
+    pub fn scene_key(&self) -> Option<u64> {
+        self.scene_key
+    }
+
+    /// Uploads the scene's geometry. Call again only when the scene itself changes.
+    pub fn set_scene(&mut self, device: &wgpu::Device, scene: &Scene, key: u64) {
+        let mut vertices: Vec<Vertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        self.draws.clear();
+        for part in &scene.parts {
+            let base_vertex = vertices.len() as i32;
+            let first_index = indices.len() as u32;
+            let m = &part.mesh;
+            vertices.extend((0..m.positions.len()).map(|i| Vertex {
+                pos: m.positions[i],
+                normal: m.normals[i],
+                color: m.colors.get(i).copied().unwrap_or([0.0; 4]),
+            }));
+            indices.extend_from_slice(&m.indices);
+            self.draws.push(DrawRange {
+                first_index,
+                index_count: m.indices.len() as u32,
+                base_vertex,
+            });
+        }
+        let make = |label, contents: &[u8], usage| {
+            (!contents.is_empty()).then(|| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents,
+                    usage,
+                })
+            })
+        };
+        self.vertex_buf = make(
+            "scene vertices",
+            bytemuck::cast_slice(&vertices),
+            wgpu::BufferUsages::VERTEX,
+        );
+        self.index_buf = make(
+            "scene indices",
+            bytemuck::cast_slice(&indices),
+            wgpu::BufferUsages::INDEX,
+        );
+        self.part_count = scene.parts.len();
+        self.scene_key = Some(key);
+    }
+
+    /// Uploads per-frame uniforms and (re)creates offscreen targets for the viewport size.
+    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame) {
+        let key_dir = Vec3::new(0.45, 0.85, 0.35).normalize();
+        let r = frame.scene_radius.max(1e-3);
+        let c = frame.scene_centre;
+        let light_eye = c + key_dir * r * 2.0;
+        let up = if key_dir.y.abs() > 0.99 {
+            Vec3::Z
+        } else {
+            Vec3::Y
+        };
+        let light_vp =
+            Mat4::orthographic_rh(-r, r, -r, r, 0.01, r * 4.0) * Mat4::look_at_rh(light_eye, c, up);
+        let ground_radius = r * 2.6;
+        let globals = Globals {
+            view_proj: frame.view_proj.to_cols_array_2d(),
+            light_vp: light_vp.to_cols_array_2d(),
+            eye: frame.eye.extend(1.0).into(),
+            key_dir: key_dir.extend(0.0).into(),
+            ground: [c.x, frame.ground_y, c.z, ground_radius],
+        };
+        queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
+
+        // One uniform slot per part, plus one for the ground.
+        let n = frame.parts.len().min(self.part_count);
+        if n + 1 > self.part_capacity {
+            self.part_capacity = (n + 1).next_power_of_two();
+            let (buf, bg) = make_part_buffer(
+                device,
+                &self.part_layout,
+                self.part_stride,
+                self.part_capacity,
+            );
+            self.part_buf = buf;
+            self.part_bg = bg;
+        }
+        let stride = self.part_stride as usize;
+        let mut bytes = vec![0u8; (n + 1) * stride];
+        let write =
+            |bytes: &mut [u8], slot: usize, model: Mat4, color: [f32; 3], params: [f32; 4]| {
+                let nm = model.inverse().transpose();
+                let u = PartUniform {
+                    model: model.to_cols_array_2d(),
+                    n0: nm.x_axis.truncate().extend(0.0).into(),
+                    n1: nm.y_axis.truncate().extend(0.0).into(),
+                    n2: nm.z_axis.truncate().extend(0.0).into(),
+                    color: [color[0], color[1], color[2], 1.0],
+                    params,
+                };
+                bytes[slot * stride..slot * stride + std::mem::size_of::<PartUniform>()]
+                    .copy_from_slice(bytemuck::bytes_of(&u));
+            };
+        for (i, p) in frame.parts.iter().take(n).enumerate() {
+            let h = match p.highlight {
+                Highlight::None => 0.0,
+                Highlight::Hovered => 1.0,
+                Highlight::Selected => 2.0,
+            };
+            write(
+                &mut bytes,
+                i,
+                p.model,
+                p.color,
+                [h, p.dim.clamp(0.0, 1.0), p.metallic, p.roughness],
+            );
+        }
+        let ground_model = Mat4::from_translation(Vec3::new(c.x, frame.ground_y, c.z))
+            * Mat4::from_scale(Vec3::new(ground_radius, 1.0, ground_radius));
+        write(&mut bytes, n, ground_model, [0.0; 3], [3.0, 0.0, 0.0, 1.0]);
+        queue.write_buffer(&self.part_buf, 0, &bytes);
+        self.frame_parts = n;
+
+        let size = (frame.viewport_size.0.max(1), frame.viewport_size.1.max(1));
+        if self.targets.as_ref().map(|t| t.size) != Some(size) {
+            let hdr = texture(device, "hdr", size, HDR_FORMAT, 1, true);
+            let mask = texture(device, "mask", size, MASK_FORMAT, 1, true);
+            let composite_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("composite bg"),
+                layout: &self.composite_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&hdr),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&mask),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: self.composite_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            self.targets = Some(Targets {
+                size,
+                hdr_msaa: texture(device, "hdr msaa", size, HDR_FORMAT, SAMPLES, false),
+                mask_msaa: texture(device, "mask msaa", size, MASK_FORMAT, SAMPLES, false),
+                depth_msaa: texture(device, "depth msaa", size, DEPTH_FORMAT, SAMPLES, false),
+                hdr,
+                mask,
+                composite_bg,
+            });
+        }
+        let params = CompositeParams {
+            texel: [
+                1.0 / size.0 as f32,
+                1.0 / size.1 as f32,
+                if self.output_srgb { 1.0 } else { 0.0 },
+                0.0,
+            ],
+        };
+        queue.write_buffer(&self.composite_buf, 0, bytemuck::bytes_of(&params));
+    }
+
+    /// Draws into `target`. `viewport` is (x, y, w, h) in target pixels; `scissor` clips it.
+    /// With `clear = None` the target's existing pixels outside the viewport are untouched.
+    pub fn render(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        viewport: (f32, f32, f32, f32),
+        scissor: (u32, u32, u32, u32),
+        clear: Option<wgpu::Color>,
+    ) {
+        let (Some(t), Some(vb), Some(ib)) = (&self.targets, &self.vertex_buf, &self.index_buf)
+        else {
+            return;
+        };
+        if scissor.2 == 0 || scissor.3 == 0 || viewport.2 < 1.0 || viewport.3 < 1.0 {
+            return;
+        }
+        let n = self.frame_parts.min(self.draws.len());
+        let slot = |i: usize| (i as u64 * self.part_stride) as u32;
+
+        // 1. Shadow map.
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, &self.globals_bg, &[]);
+            pass.set_vertex_buffer(0, vb.slice(..));
+            pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            for (i, d) in self.draws.iter().enumerate().take(n) {
+                pass.set_bind_group(1, &self.part_bg, &[slot(i)]);
+                pass.draw_indexed(
+                    d.first_index..d.first_index + d.index_count,
+                    d.base_vertex,
+                    0..1,
+                );
+            }
+        }
+
+        // 2. Scene into the multisampled HDR + mask targets, resolved for compositing.
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene pass"),
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &t.hdr_msaa,
+                        resolve_target: Some(&t.hdr),
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Discard,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &t.mask_msaa,
+                        resolve_target: Some(&t.mask),
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Discard,
+                        },
+                    }),
+                ],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &t.depth_msaa,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.scene_pipeline);
+            pass.set_bind_group(0, &self.shadow_bg, &[]);
+            // Ground first.
+            pass.set_bind_group(1, &self.part_bg, &[slot(n)]);
+            pass.set_vertex_buffer(0, self.ground_vb.slice(..));
+            pass.set_index_buffer(self.ground_ib.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..6, 0, 0..1);
+            // Parts.
+            pass.set_vertex_buffer(0, vb.slice(..));
+            pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            for (i, d) in self.draws.iter().enumerate().take(n) {
+                pass.set_bind_group(1, &self.part_bg, &[slot(i)]);
+                pass.draw_indexed(
+                    d.first_index..d.first_index + d.index_count,
+                    d.base_vertex,
+                    0..1,
+                );
+            }
+        }
+
+        // 3. Composite into the caller's target.
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("composite pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_viewport(viewport.0, viewport.1, viewport.2, viewport.3, 0.0, 1.0);
+        pass.set_scissor_rect(scissor.0, scissor.1, scissor.2, scissor.3);
+        pass.set_pipeline(&self.composite_pipeline);
+        pass.set_bind_group(0, &t.composite_bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+fn make_part_buffer(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    stride: u64,
+    capacity: usize,
+) -> (wgpu::Buffer, wgpu::BindGroup) {
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("part uniforms"),
+        size: stride * capacity as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("part bg"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &buf,
+                offset: 0,
+                size: wgpu::BufferSize::new(std::mem::size_of::<PartUniform>() as u64),
+            }),
+        }],
+    });
+    (buf, bg)
+}
+
+/// Everything the renderer needs from a scene for one frame. Shared by the app and the
+/// snapshot tool so both frame and light the model the same way.
+pub fn frame_parts(
+    scene: &Scene,
+    explode: f32,
+    distance: f32,
+    hovered: Option<usize>,
+    selected: Option<usize>,
+) -> Vec<PartDraw> {
+    (0..scene.parts.len())
+        .map(|i| {
+            let p = &scene.parts[i];
+            PartDraw {
+                model: scene.part_matrix(i, explode, distance),
+                color: p.color,
+                metallic: p.metallic,
+                roughness: p.roughness,
+                highlight: if selected == Some(i) {
+                    Highlight::Selected
+                } else if hovered == Some(i) {
+                    Highlight::Hovered
+                } else {
+                    Highlight::None
+                },
+                dim: if selected.is_some() && selected != Some(i) {
+                    0.45
+                } else {
+                    0.0
+                },
+            }
+        })
+        .collect()
+}
+
+/// Where the light, shadow map and floor should sit for the scene at an explode amount.
+#[derive(Debug, Clone, Copy)]
+pub struct Staging {
+    pub centre: Vec3,
+    pub radius: f32,
+    pub ground_y: f32,
+}
+
+pub fn staging(scene: &Scene, explode: f32, distance: f32) -> Staging {
+    let now = scene.bounds_at(explode, distance);
+    // The floor stays put while exploding: it sits under the fully exploded model.
+    let full = scene.bounds_at(1.0, distance).union(&scene.bounds());
+    Staging {
+        centre: now.center(),
+        radius: now.radius(),
+        ground_y: full.min.y - full.radius() * 0.04,
+    }
+}
+
+/// Camera that keeps the model (at its current explode amount) in view. `zoom` multiplies
+/// the fitted distance so the user's zoom survives exploding.
+pub fn fitted_camera(
+    scene: &Scene,
+    explode: f32,
+    distance: f32,
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+) -> mnemo_3d::OrbitCamera {
+    let b = scene.bounds_at(explode, distance);
+    let mut cam = mnemo_3d::OrbitCamera::framing(b.center(), b.radius() * 0.72);
+    cam.yaw = yaw;
+    cam.pitch = pitch;
+    cam.zoom(zoom);
+    cam
+}

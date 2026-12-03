@@ -1,0 +1,16 @@
+[package]
+name = "mnemo-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mnemo-3d = { path = "../mnemo-3d" }
+mnemo-core = { path = "../mnemo-core" }
+iced = { version = "0.14", features = ["wgpu", "advanced"] }
+glam.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+pollster = "0.4"
+png = "0.17"
