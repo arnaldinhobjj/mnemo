@@ -12,8 +12,13 @@ when you finish or discover work). `AGENTS.md` is the same guide for every AI as
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
   (`palace_view.rs`) and the chat's teaching animations (`animations.rs`).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
-  review reminders.
-  `mnemo-llm`: Claude (Messages API over SSE) and the API key store. `mnemo-brain`: stub.
+  review reminders, and explainer video storyboards (`video.rs`).
+  `mnemo-llm`: Claude (Messages API over SSE), the Veo and Sora video APIs, and the
+  per-provider API key store. `mnemo-brain`: stub.
+- Explainer videos: `video_jobs.rs` (background clips) and the video card in `chat.rs`.
+  Test them only against `scripts/mock_claude.py` (see the `headless-app-verification`
+  skill); real clips cost the user money. Describe the art style in words, never by a
+  studio's name.
 - Before finishing: `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
   `cargo test --workspace`.
 

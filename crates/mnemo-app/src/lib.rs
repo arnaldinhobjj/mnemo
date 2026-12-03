@@ -5,4 +5,5 @@ pub mod engine_sound;
 pub mod notify;
 pub mod renderer;
 pub mod stroke;
+pub mod video_jobs;
 pub mod viewer;

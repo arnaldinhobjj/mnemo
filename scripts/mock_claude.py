@@ -1,14 +1,34 @@
-"""A stand-in for the Anthropic Messages API, for checking the chat without a real key.
+"""A stand-in for the Anthropic Messages API and the two video APIs (Gemini's Veo and
+OpenAI's Sora), for checking the chat and explainer videos without real keys or cost.
 
 Run:  python3 scripts/mock_claude.py 8765 /tmp/requests.log
 Then start the app with ANTHROPIC_BASE_URL=http://127.0.0.1:8765 and connect with the key
 sk-ant-test-key-1234 (any other key gets a 401, to check the error path). Every request is
 appended to the log file as JSON (path, headers, body) so you can check what the app sent.
-The reply streams slowly (SSE, like the real API) and includes an animation block and a
-memory palace.
+The reply streams slowly (SSE, like the real API) and includes an animation block, a
+memory palace and an explainer video storyboard.
+
+Videos: also set GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765 (Veo; key test-gemini-key)
+and/or OPENAI_BASE_URL=http://127.0.0.1:8765/v1 (Sora; key sk-test-openai), and
+MNEMO_VIDEO_POLL_MS=1000 so the app polls quickly. Each clip is "made" after 3 polls and is
+a short ffmpeg test pattern. A prompt containing BLOCKME comes back held by the safety filter.
 """
-import json, sys, time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import json, os, subprocess, sys, tempfile, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+GEMINI_KEY = 'test-gemini-key'
+OPENAI_KEY = 'sk-test-openai'
+JOBS = {}  # id -> {"polls": n, "blocked": bool}
+
+def make_clip():
+    """A 2-second 1280x720 test pattern, made once."""
+    path = os.path.join(tempfile.gettempdir(), 'mnemo-mock-clip.mp4')
+    if not os.path.exists(path):
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+                        'testsrc=duration=2:size=1280x720:rate=24', '-pix_fmt', 'yuv420p', path],
+                       check=True)
+    with open(path, 'rb') as f:
+        return f.read()
 
 REPLY = """Think of a **camshaft** as a row of little bumps on a spinning rod. Each bump, a **lobe**, pushes a valve open as it comes round, then lets the spring close it.
 
@@ -36,13 +56,92 @@ cam-valve
 
 Walk it back from the door: what does each stop mean?
 
-Quick check: why does the camshaft turn at half the crank's speed?"""
+Quick check: why does the camshaft turn at half the crank's speed?
+
+```video
+{"subject": "Design and Technology", "title": "How a camshaft opens valves", "scenes": [
+ {"visual": "A long rod with egg-shaped bumps spins slowly in a dark blue space; a small round valve character bobs down each time a bump passes under it", "narration": "A camshaft is a spinning rod with bumps called lobes, and each lobe pushes a valve open."},
+ {"visual": "Close up: a coiled spring squeezes as the valve opens, then springs back and pulls the valve up against a round seat with a soft glow", "narration": "Once the lobe passes, the valve spring snaps the valve shut and seals the cylinder."},
+ {"visual": "A big gear and a gear twice its size turn together on a chain; the small gear turns twice for every turn of the big one", "narration": "The camshaft turns at half the crank's speed, so each valve opens once every two turns."}
+]}
+```"""
 
 class H(BaseHTTPRequestHandler):
+    def log(self, body=None):
+        with open(sys.argv[2], 'a') as log:
+            log.write(json.dumps({"method": self.command, "path": self.path,
+                                  "headers": dict(self.headers), "body": body}) + "\n")
+
+    def json(self, code, value):
+        data = json.dumps(value).encode()
+        self.send_response(code); self.send_header('content-type', 'application/json')
+        self.send_header('content-length', str(len(data))); self.end_headers()
+        self.wfile.write(data)
+
+    def video_key_ok(self):
+        if self.path.startswith('/v1beta/'):
+            if self.headers.get('x-goog-api-key') == GEMINI_KEY:
+                return True
+            self.json(400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}})
+        else:
+            if self.headers.get('authorization') == f'Bearer {OPENAI_KEY}':
+                return True
+            self.json(401, {"error": {"message": "Incorrect API key provided.", "type": "invalid_request_error"}})
+        return False
+
+    def do_GET(self):
+        self.log()
+        if not self.video_key_ok():
+            return
+        path = self.path.split('?')[0]
+        if path.endswith(':download') or path.endswith('/content'):
+            data = make_clip()
+            self.send_response(200); self.send_header('content-type', 'video/mp4')
+            self.send_header('content-length', str(len(data))); self.end_headers()
+            self.wfile.write(data)
+            return
+        job_id = path.rsplit('/', 1)[-1]
+        job = JOBS.get(job_id)
+        if job is None:
+            self.json(404, {"error": {"message": "No such job."}})
+            return
+        job['polls'] += 1
+        done = job['polls'] >= 3
+        if path.startswith('/v1beta/'):
+            op = {"name": f"models/x/operations/{job_id}", "done": done}
+            if done:
+                port = self.server.server_address[1]
+                r = {"@type": "type.googleapis.com/google.ai.generativelanguage.v1beta.PredictLongRunningResponse"}
+                if job['blocked']:
+                    r["generateVideoResponse"] = {"raiMediaFilteredCount": 1, "raiMediaFilteredReasons": ["The prompt was flagged by the mock filter."]}
+                else:
+                    r["generateVideoResponse"] = {"generatedSamples": [{"video": {"uri": f"http://127.0.0.1:{port}/v1beta/files/{job_id}:download?alt=media"}}]}
+                op["response"] = r
+            self.json(200, op)
+        else:
+            v = {"id": job_id, "object": "video", "progress": min(100, job['polls'] * 34)}
+            if not done:
+                v["status"] = "in_progress"
+            elif job['blocked']:
+                v["status"] = "failed"; v["error"] = {"code": "moderation_blocked", "message": "Flagged by the mock filter."}
+            else:
+                v["status"] = "completed"
+            self.json(200, v)
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['content-length'])))
-        with open(sys.argv[2], 'a') as log:
-            log.write(json.dumps({"path": self.path, "headers": dict(self.headers), "body": body}) + "\n")
+        self.log(body)
+        if self.path.startswith('/v1beta/') or self.path.startswith('/v1/videos'):
+            if not self.video_key_ok():
+                return
+            prompt = body['instances'][0]['prompt'] if 'instances' in body else body['prompt']
+            job_id = f"job{len(JOBS) + 1}"
+            JOBS[job_id] = {"polls": 0, "blocked": 'BLOCKME' in prompt}
+            if self.path.startswith('/v1beta/'):
+                self.json(200, {"name": f"models/x/operations/{job_id}"})
+            else:
+                self.json(200, {"id": job_id, "object": "video", "status": "queued", "progress": 0})
+            return
         if self.headers.get('x-api-key') != 'sk-ant-test-key-1234':
             self.send_response(401); self.send_header('content-type','application/json'); self.end_headers()
             self.wfile.write(b'{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}')
@@ -63,4 +162,4 @@ class H(BaseHTTPRequestHandler):
         ev({"type":"message_stop"})
     def log_message(self, *a): pass
 
-HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()

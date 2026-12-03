@@ -1,8 +1,11 @@
-//! Where the Anthropic API key lives.
+//! Where API keys live: one per service (Anthropic for Claude, Google for Gemini's Veo
+//! video model, OpenAI for Sora).
 //!
-//! Looked up in this order: the `ANTHROPIC_API_KEY` environment variable, then the key saved
-//! from the app. On macOS a saved key goes in the login Keychain (service `Mnemo`, account
-//! `anthropic`); on other systems in `<dir>/anthropic.key`, readable only by the user.
+//! Looked up in this order: the service's environment variable (`ANTHROPIC_API_KEY`,
+//! `GEMINI_API_KEY` or `GOOGLE_API_KEY`, `OPENAI_API_KEY`), then the key saved from the
+//! app. On macOS a saved key goes in the login Keychain (service `Mnemo`, account named
+//! after the service, e.g. `anthropic`); on other systems in `<dir>/<service>.key`, readable
+//! only by the user.
 
 use std::path::{Path, PathBuf};
 
@@ -13,39 +16,84 @@ pub enum Source {
     Saved,
 }
 
+/// A service with its own API key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Service {
+    Anthropic,
+    /// Google's Gemini API (Veo video).
+    Gemini,
+    /// OpenAI's API (Sora video).
+    OpenAi,
+}
+
+impl Service {
+    /// Keychain account and key file name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Service::Anthropic => "anthropic",
+            Service::Gemini => "gemini",
+            Service::OpenAi => "openai",
+        }
+    }
+
+    /// Environment variables checked first, in order.
+    pub fn env_vars(self) -> &'static [&'static str] {
+        match self {
+            Service::Anthropic => &["ANTHROPIC_API_KEY"],
+            Service::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            Service::OpenAi => &["OPENAI_API_KEY"],
+        }
+    }
+}
+
 pub struct KeyStore {
     /// Folder for the key file on systems without the macOS Keychain.
     dir: PathBuf,
+    service: Service,
 }
 
 impl KeyStore {
+    /// The Anthropic key (Claude).
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        KeyStore { dir: dir.into() }
+        Self::for_service(dir, Service::Anthropic)
+    }
+
+    pub fn for_service(dir: impl Into<PathBuf>, service: Service) -> Self {
+        KeyStore {
+            dir: dir.into(),
+            service,
+        }
+    }
+
+    pub fn service(&self) -> Service {
+        self.service
     }
 
     /// The key to use, if there is one.
     pub fn get(&self) -> Option<(String, Source)> {
-        if let Some(k) = std::env::var("ANTHROPIC_API_KEY")
-            .ok()
-            .map(|k| k.trim().to_string())
-            .filter(|k| !k.is_empty())
-        {
-            return Some((k, Source::Environment));
+        for var in self.service.env_vars() {
+            if let Some(k) = std::env::var(var)
+                .ok()
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+            {
+                return Some((k, Source::Environment));
+            }
         }
         self.load().map(|k| (k, Source::Saved))
     }
 
     pub fn save(&self, key: &str) -> Result<(), String> {
         let key = clean(key).ok_or("That doesn't look like an API key.")?;
-        imp::save(&self.dir, &key)
+        imp::save(&self.dir, self.service.name(), &key)
     }
 
     pub fn forget(&self) -> Result<(), String> {
-        imp::forget(&self.dir)
+        imp::forget(&self.dir, self.service.name())
     }
 
     fn load(&self) -> Option<String> {
-        imp::load(&self.dir).and_then(|k| clean(&k))
+        imp::load(&self.dir, self.service.name()).and_then(|k| clean(&k))
     }
 }
 
@@ -73,20 +121,20 @@ pub fn masked(key: &str) -> String {
 mod imp {
     use super::*;
 
-    fn entry() -> Result<keyring::Entry, String> {
-        keyring::Entry::new("Mnemo", "anthropic").map_err(|e| e.to_string())
+    fn entry(name: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new("Mnemo", name).map_err(|e| e.to_string())
     }
 
-    pub fn save(_: &Path, key: &str) -> Result<(), String> {
-        entry()?.set_password(key).map_err(|e| e.to_string())
+    pub fn save(_: &Path, name: &str, key: &str) -> Result<(), String> {
+        entry(name)?.set_password(key).map_err(|e| e.to_string())
     }
 
-    pub fn load(_: &Path) -> Option<String> {
-        entry().ok()?.get_password().ok()
+    pub fn load(_: &Path, name: &str) -> Option<String> {
+        entry(name).ok()?.get_password().ok()
     }
 
-    pub fn forget(_: &Path) -> Result<(), String> {
-        match entry()?.delete_credential() {
+    pub fn forget(_: &Path, name: &str) -> Result<(), String> {
+        match entry(name)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),
         }
@@ -97,13 +145,13 @@ mod imp {
 mod imp {
     use super::*;
 
-    fn file(dir: &Path) -> PathBuf {
-        dir.join("anthropic.key")
+    fn file(dir: &Path, name: &str) -> PathBuf {
+        dir.join(format!("{name}.key"))
     }
 
-    pub fn save(dir: &Path, key: &str) -> Result<(), String> {
+    pub fn save(dir: &Path, name: &str, key: &str) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let path = file(dir);
+        let path = file(dir, name);
         let tmp = path.with_extension("tmp");
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -120,12 +168,12 @@ mod imp {
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
 
-    pub fn load(dir: &Path) -> Option<String> {
-        std::fs::read_to_string(file(dir)).ok()
+    pub fn load(dir: &Path, name: &str) -> Option<String> {
+        std::fs::read_to_string(file(dir, name)).ok()
     }
 
-    pub fn forget(dir: &Path) -> Result<(), String> {
-        match std::fs::remove_file(file(dir)) {
+    pub fn forget(dir: &Path, name: &str) -> Result<(), String> {
+        match std::fs::remove_file(file(dir, name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         }
@@ -161,6 +209,13 @@ mod tests {
         store.forget().unwrap();
         store.forget().unwrap();
         assert_eq!(store.load(), None);
+        // Each service keeps its own key.
+        let gemini = KeyStore::for_service(&dir, Service::Gemini);
+        gemini.save("AIza-test-key").unwrap();
+        assert!(dir.join("gemini.key").exists());
+        assert_eq!(gemini.load().as_deref(), Some("AIza-test-key"));
+        assert_eq!(store.load(), None);
+        gemini.forget().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

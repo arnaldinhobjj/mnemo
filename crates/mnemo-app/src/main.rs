@@ -33,14 +33,17 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::notify;
+use mnemo_app::video_jobs::{self, SceneState};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation, Speaker};
 use mnemo_core::chat_store::{self, ChatSummary, SavedChat};
 use mnemo_core::reminders::Reminders;
+use mnemo_core::video::{Storyboard, VideoSettings};
 use mnemo_core::Depth;
 use mnemo_llm::anthropic;
 use mnemo_llm::keys::{self, KeyStore};
+use mnemo_llm::video::VideoAi;
 
 use crate::chat::ModelChoice;
 use crate::editor::{Editor, EditorMsg};
@@ -162,6 +165,18 @@ pub enum Message {
     KeyInput(String),
     KeySave,
     KeyForget,
+    /// Make (or retry) the explainer video in this message.
+    VideoMake(usize),
+    VideoPlay(PathBuf),
+    /// Open or close the video AI settings in this message's video card.
+    VideoConnect(usize),
+    VideoPickAi(VideoAi),
+    VideoKeyInput(String),
+    VideoKeySave,
+    VideoKeyForget,
+    VideoAuto(bool),
+    /// Collect news from the background video jobs.
+    VideoTick,
     /// Show or hide the list of past chats.
     ToggleHistory,
     OpenChat(String),
@@ -352,6 +367,19 @@ pub struct App {
     key_draft: String,
     key_error: Option<String>,
     stream: Option<Stream>,
+    /// Explainer videos: the chosen video AI, its key, and every clip's state by
+    /// (storyboard id, scene). Jobs report back over `video_rx`.
+    video_settings: VideoSettings,
+    video_key: Option<(String, keys::Source)>,
+    video_states: HashMap<(String, usize), SceneState>,
+    /// The Activity entry of each storyboard being made.
+    video_activity: HashMap<String, u64>,
+    video_tx: mpsc::Sender<video_jobs::Update>,
+    video_rx: mpsc::Receiver<video_jobs::Update>,
+    /// The message whose video card shows the video AI settings.
+    video_connect: Option<usize>,
+    video_key_draft: String,
+    video_key_error: Option<String>,
 }
 
 struct Args {
@@ -501,6 +529,7 @@ impl App {
             )],
         );
 
+        let (video_tx, video_rx) = mpsc::channel();
         let mut app = Self {
             distance: scene.default_explode_distance(),
             engine: EngineRun::new(scene.mechanism.as_ref()),
@@ -567,6 +596,15 @@ impl App {
             key_draft: String::new(),
             key_error: None,
             stream: None,
+            video_settings: VideoSettings::default(),
+            video_key: None,
+            video_states: HashMap::new(),
+            video_activity: HashMap::new(),
+            video_tx,
+            video_rx,
+            video_connect: None,
+            video_key_draft: String::new(),
+            video_key_error: None,
         };
         app.projects = Project::list(&app.projects_dir);
         app.chats_dir = chats_dir(&app.projects_dir);
@@ -574,6 +612,8 @@ impl App {
         app.reminders = Reminders::load(&palace_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
+        app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
+        app.video_key = app.video_keys().get();
         app.chat_history = chat_store::list(&app.chats_dir);
         if let Some(dir) = args.project {
             match Project::open(&dir) {
@@ -651,7 +691,13 @@ impl App {
             }
             _ => None,
         });
-        Subscription::batch([tick, stream, engine, anims, palace, due, focus])
+        // News from video jobs; they poll the provider every few seconds themselves.
+        let videos = if self.video_states.values().any(|s| !s.is_done()) {
+            iced::time::every(Duration::from_millis(500)).map(|_| Message::VideoTick)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([tick, stream, engine, anims, palace, due, focus, videos])
     }
 
     /// Review reminders are switched on (the palace's bell).
@@ -986,6 +1032,8 @@ impl App {
                     | PalaceMsg::WalkGrade(_)
             )
         );
+        let focus_video_key = matches!(message, Message::VideoConnect(i) if self.video_connect != Some(i))
+            || matches!(message, Message::VideoKeyForget | Message::VideoPickAi(_));
         let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
             || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
@@ -997,6 +1045,8 @@ impl App {
             iced::widget::operation::focus(chat::EDIT)
         } else if focus_key {
             iced::widget::operation::focus(chat::KEY)
+        } else if focus_video_key {
+            iced::widget::operation::focus(chat::VIDEO_KEY)
         } else if focus_name {
             iced::widget::operation::focus(sidebar::NEW_PROJECT_INPUT)
         } else if focus_walk && self.palace.walk.is_some() {
@@ -1364,6 +1414,7 @@ impl App {
                 self.conversation = Conversation::default();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
+                self.video_connect = None;
                 self.composer = text_editor::Content::new();
             }
             Message::SetDepth(d) => self.depth = d,
@@ -1404,6 +1455,54 @@ impl App {
                 }
                 self.api_key = self.keys.get();
             }
+            Message::VideoMake(i) => self.make_video(i),
+            Message::VideoPlay(path) => video_jobs::open(&path),
+            Message::VideoConnect(i) => {
+                self.video_connect = (self.video_connect != Some(i)).then_some(i);
+                self.video_key_draft.clear();
+                self.video_key_error = None;
+            }
+            Message::VideoPickAi(ai) => {
+                self.video_settings.model = ai.key().to_string();
+                self.video_key = self.video_keys().get();
+                self.video_key_draft.clear();
+                self.video_key_error = None;
+                self.save_video_settings();
+            }
+            Message::VideoKeyInput(k) => {
+                self.video_key_draft = k;
+                self.video_key_error = None;
+            }
+            Message::VideoKeySave => match self.video_keys().save(&self.video_key_draft) {
+                Ok(()) => {
+                    self.video_key_draft.clear();
+                    self.video_key = self.video_keys().get();
+                    let i = self.video_connect.take();
+                    self.activity.record(
+                        ActivityKind::Tool,
+                        format!("Connect {} for videos", self.video_ai().label()),
+                        vec![],
+                    );
+                    // Make the video the learner was looking at.
+                    if let Some(i) = i {
+                        if self.video_settings.automatic {
+                            self.make_video(i);
+                        }
+                    }
+                }
+                Err(e) => self.video_key_error = Some(e),
+            },
+            Message::VideoKeyForget => {
+                if let Err(e) = self.video_keys().forget() {
+                    self.video_key_error = Some(e);
+                }
+                self.video_key = self.video_keys().get();
+            }
+            Message::VideoAuto(on) => {
+                self.video_settings.automatic = on;
+                self.save_video_settings();
+            }
+            Message::VideoTick => self.collect_video_news(),
             Message::StreamTick => self.stream_step(),
             Message::LinkClicked(uri) => {
                 // Only web links; anything else in a reply is ignored.
@@ -1668,6 +1767,154 @@ impl App {
         }
         self.activity.finish(stream.activity);
         self.save_chat();
+        if !stopped && self.video_settings.automatic && self.video_key.is_some() {
+            if let Some(i) = self.conversation.messages.len().checked_sub(1) {
+                self.make_video(i);
+            }
+        }
+    }
+
+    /// Which video AI makes the videos (Gemini's Veo unless the learner chose another).
+    pub fn video_ai(&self) -> VideoAi {
+        VideoAi::from_key(&self.video_settings.model).unwrap_or_default()
+    }
+
+    /// Where the chosen video AI's key is kept.
+    fn video_keys(&self) -> KeyStore {
+        KeyStore::for_service(settings_dir(&self.projects_dir), self.video_ai().service())
+    }
+
+    fn save_video_settings(&mut self) {
+        if let Err(e) = self.video_settings.save(&settings_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::File, "Save video settings");
+            self.activity.fail(id, e.to_string());
+        }
+    }
+
+    /// Where a scene's clip goes: `~/Mnemo/Videos/<chat>/<storyboard>-scene<n>.mp4`.
+    fn clip_path(&self, board: &Storyboard, scene: usize) -> PathBuf {
+        let dir = self
+            .projects_dir
+            .parent()
+            .unwrap_or(&self.projects_dir)
+            .join("Videos");
+        mnemo_core::video::clip_path(
+            &dir,
+            self.chat_id.as_deref().unwrap_or("unsaved"),
+            board,
+            scene,
+        )
+    }
+
+    /// Where a scene's clip stands: from a job this session, else ready if its file is
+    /// there, else not started (`None`).
+    pub fn scene_state(&self, board: &Storyboard, scene: usize) -> Option<SceneState> {
+        if let Some(s) = self.video_states.get(&(board.id(), scene)) {
+            return Some(s.clone());
+        }
+        let path = self.clip_path(board, scene);
+        path.is_file().then_some(SceneState::Ready(path))
+    }
+
+    /// Starts making the video in message `i`: every scene that isn't ready or already
+    /// being made. Without a key, opens the card's settings to connect one.
+    fn make_video(&mut self, i: usize) {
+        let Some(board) = self
+            .conversation
+            .messages
+            .get(i)
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::video_board(&m.text))
+        else {
+            return;
+        };
+        let Some((key, _)) = self.video_key.clone() else {
+            self.video_connect = Some(i);
+            return;
+        };
+        let id = board.id();
+        let todo: Vec<(usize, PathBuf)> = (0..board.scenes.len())
+            .filter(|&s| {
+                !matches!(
+                    self.scene_state(&board, s),
+                    Some(SceneState::Ready(_) | SceneState::Waiting | SceneState::Making(_))
+                )
+            })
+            .map(|s| (s, self.clip_path(&board, s)))
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        let ai = self.video_ai();
+        for (s, _) in &todo {
+            self.video_states
+                .insert((id.clone(), *s), SceneState::Waiting);
+        }
+        let a = self
+            .activity
+            .start(ActivityKind::Tool, format!("Make video “{}”", board.title));
+        self.activity.note(
+            a,
+            format!(
+                "{} · {} scene{} · {}",
+                board.subject,
+                todo.len(),
+                if todo.len() == 1 { "" } else { "s" },
+                ai.label()
+            ),
+        );
+        self.video_activity.insert(id, a);
+        video_jobs::spawn(ai, key, &board, todo, self.video_tx.clone());
+    }
+
+    /// Takes in what the video jobs reported, and closes each video's Activity entry once
+    /// all its scenes are done.
+    fn collect_video_news(&mut self) {
+        while let Ok(u) = self.video_rx.try_recv() {
+            if let Some(&a) = self.video_activity.get(&u.board) {
+                match &u.state {
+                    SceneState::Ready(p) => self
+                        .activity
+                        .note(a, format!("Scene {} saved to {}", u.scene + 1, p.display())),
+                    SceneState::Blocked(_) | SceneState::Failed(_) => self
+                        .activity
+                        .note(a, format!("Scene {}: {}", u.scene + 1, u.state.label())),
+                    _ => {}
+                }
+            }
+            self.video_states.insert((u.board, u.scene), u.state);
+        }
+        let finished: Vec<String> = self
+            .video_activity
+            .keys()
+            .filter(|b| {
+                self.video_states
+                    .iter()
+                    .filter(|((id, _), _)| id == *b)
+                    .all(|(_, s)| s.is_done())
+            })
+            .cloned()
+            .collect();
+        for b in finished {
+            let Some(a) = self.video_activity.remove(&b) else {
+                continue;
+            };
+            let bad = self
+                .video_states
+                .iter()
+                .filter(|((id, _), s)| *id == b && !s.is_ready())
+                .count();
+            if bad == 0 {
+                self.activity.finish(a);
+            } else {
+                self.activity.fail(
+                    a,
+                    format!("{bad} scene{} not made", if bad == 1 { "" } else { "s" }),
+                );
+            }
+        }
     }
 
     /// Puts the objects a finished reply asked for (its ```` ```palace ```` blocks) in the
@@ -1799,6 +2046,7 @@ impl App {
                 self.chat_id = Some(saved.id);
                 self.chat_created = saved.created;
                 self.anim_clocks.clear();
+                self.video_connect = None;
             }
             Err(e) => {
                 let a = self.activity.start(ActivityKind::File, "Open chat");
@@ -1880,6 +2128,7 @@ impl App {
                     self.conversation = Conversation::default();
                     self.chat_blocks.clear();
                     self.anim_clocks.clear();
+                    self.video_connect = None;
                 }
             }
             Err(e) => {

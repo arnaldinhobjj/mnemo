@@ -65,10 +65,34 @@ sits on top, or null): {}.
 - The app shows the block as a card listing the stored objects; do not mention the block \
 or the JSON in your text.
 
+Explainer videos:
+- When a lesson at Overview depth or deeper teaches one of these school subjects, the app \
+makes a short animated explainer video for it: {}. Never for English Language or English \
+Literature. For those lessons, end the reply (after the check question) with a fenced \
+block with the language `video` holding JSON, and nothing else in it:
+```video
+{{\"subject\": \"Biology\", \"title\": \"How a cell divides\", \"scenes\": [{{\"visual\": \"A round \
+teal cell floats in a dark blue space; its DNA coils into X-shaped chromosomes that line \
+up across the middle\", \"narration\": \"Before a cell splits, it copies every chromosome \
+and lines the copies up.\"}}]}}
+```
+- `subject`: exactly one of the subjects above. `title`: the idea in a few words. \
+`scenes`: 1 to {} scenes, about {} seconds each, in teaching order, building one idea.
+- `visual`: one or two sentences of what is seen and how it moves, as simple shapes, \
+objects, diagrams-without-words and small cute characters. No written words, numbers, \
+labels or logos on screen, and no real or famous people. The app adds the art style \
+itself, so do not describe it.
+- `narration`: one or two short spoken sentences (under 25 words) said over that scene.
+- The app shows the block as a video card; do not mention the block or the JSON in your \
+text.
+
 {}",
         list(templates::BASES),
         list(templates::COVERINGS),
         list(templates::TOPPERS),
+        list(mnemo_core::video::SUBJECTS),
+        mnemo_core::video::MAX_SCENES,
+        mnemo_core::video::SCENE_SECONDS,
         mnemo_app::animations::prompt_catalog()
     )
 }
@@ -140,6 +164,12 @@ mod tests {
         assert!(p.contains("```animation"), "lists the animations");
         assert!(p.contains("```palace"), "asks for the palace block");
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
+        assert!(p.contains("```video"), "asks for the video block");
+        assert!(p.contains("Health and Social Care") && p.contains("Never for English"));
+        // The example block in the prompt is one the app accepts.
+        let start = p.find("```video\n").unwrap() + 9;
+        let end = start + p[start..].find("\n```").unwrap();
+        assert!(mnemo_core::video::parse_block(&p[start..end]).is_some());
         // Stable text only: nothing that changes between requests.
         assert_eq!(p, system_prompt());
     }

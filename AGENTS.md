@@ -14,9 +14,9 @@ and run in the middle, project files and an activity log on the right. Product d
 | Crate | Contents |
 |---|---|
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine; the memory palace's houses and objects in `templates/palace.rs`), reusable parts library (`library.rs`). |
-| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
-| `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`) and the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser). |
-| `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread) and the API key store (`keys.rs`). |
+| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
+| `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`), the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser) and explainer video plans (`video.rs`: the subjects that get videos, the ```` ```video ```` storyboard parser, the art style and negative prompt, `video.json` settings, clip paths). |
+| `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video APIs (`video.rs`: Gemini Veo and OpenAI Sora start, poll, download) and the per-provider API key store (`keys.rs`, `Service`). |
 | `crates/mnemo-brain` | Stub for now. |
 
 ## Methods to follow (skills)
@@ -50,7 +50,7 @@ the result, and the mistakes made before.
 | `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>` | PNG renders of the 3D engine (assembled, half and fully exploded, close-up, rear, cutaway, running) without a window. Add `palace` for a sample memory palace (four houses of different sizes) or `object` for every palace object on a grid. |
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. |
 | `cargo run -q -p mnemo-app --example engine_sound -- <out.wav>` | The synthesised engine sound as a WAV file. |
-| `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API: start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. |
+| `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API and the Veo and Sora video APIs: start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. For videos also set `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` (key `test-gemini-key`), `OPENAI_BASE_URL=http://127.0.0.1:8765/v1` (key `sk-test-openai`) and `MNEMO_VIDEO_POLL_MS=1000`; clips are ffmpeg test patterns. |
 | `source scripts/headless.sh` | Shell functions to drive the real app under Xvfb: `mnemo_start`, `mnemo_ask`, `mnemo_palace`, `mnemo_click`, `mnemo_type`, `mnemo_key`, `mnemo_scroll`, `mnemo_shot`, `mnemo_frames`, `mnemo_stop`. |
 
 Functions in code meant to be reused:
@@ -84,6 +84,12 @@ Functions in code meant to be reused:
 - `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule
   (`should_send(due, focused, now)`: on, something due, Mnemo not in front, none in the last
   20 hours) and wording (`message`).
+- `mnemo_core::video::{video_subject, parse_block, Storyboard, Scene::prompt, STYLE,
+  NEGATIVE, VideoSettings, clip_path}`: whether a subject gets videos (never English),
+  read a ```` ```video ```` storyboard, build a scene's full prompt in the fixed style, and
+  where its clip goes. `mnemo_llm::video::{start, poll, download, VideoAi}` talk to Veo and
+  Sora; `mnemo_app::video_jobs::spawn` runs a storyboard's clips on a background thread and
+  reports `Update`s over a channel.
 - `mnemo_app::notify::{send, command}`: show a system notification through `osascript`
   (macOS) or `notify-send` (Linux) without waiting; `command_for(os, …)` builds each
   system's command for tests.
@@ -98,6 +104,14 @@ Functions in code meant to be reused:
    `headless-app-verification`). Say what you looked at; never claim a visual result you
    have not seen.
 5. Update `TODO.md`, and `README.md` and `PLAN.md` when behaviour changes.
+
+## Paid APIs (videos)
+
+Explainer videos (`video_jobs.rs`, the video card in `chat.rs`) call Gemini's Veo or
+OpenAI's Sora, which charge the user per clip. Test them only against
+`scripts/mock_claude.py` (see the `headless-app-verification` skill). Describe the art style
+in words, never by a studio's name, and keep English Language and English Literature off
+the list of subjects that get videos.
 
 ## Running headless (Linux containers)
 

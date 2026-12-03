@@ -20,6 +20,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Palace reviews: a due-count badge on the chat's **Palace** button (with a "N objects due for review" tooltip) and on the **Memory palace** tab; it updates once a minute as objects come due and disappears when nothing is due.
 - [x] Palace reviews: a system notification when objects are due ("Time to walk your memory palace · N objects are due for review"), sent while Mnemo is open but not in front, at most about once a day (`mnemo_core::reminders`, `reminders.json` beside the palace), logged in Activity. macOS uses `osascript`, Linux `notify-send`. A bell in the palace controls turns it off and on.
 - [ ] Reminders while Mnemo is closed (a launch agent, or `UNUserNotificationCenter` scheduling once the app is bundled), a chosen time of day, and clicking the notification to open the review. Under `osascript` macOS shows them as coming from Script Editor until the app is bundled.
+- [x] Explainer videos: when Claude teaches a school subject (Maths, the sciences, History, Geography, PE, Art, Music, Computing/CS/IT, RE, MFL, DT, Drama, Philosophy, Sociology, Psychology, Economics, Business, Politics, Food Tech, Media, Citizenship, Environmental Science, Statistics, Accounting, Photography, Health and Social Care, PSHE; never English Language or Literature) at Overview depth or deeper, its reply ends with a ```` ```video ```` storyboard (up to 3 scenes, each a visual and a narration). The chat shows a video card; each scene is made as an 8 s clip by the learner's chosen video AI (default Gemini Veo 3.1 Fast; also Veo 3.1, Veo 3.1 Lite, Sora 2, Sora 2 Pro) in one flat-vector explainer style described in words (no studio named), with a negative prompt against text, logos and photorealism. Background jobs poll every 10 s and save to `~/Mnemo/Videos/<chat>/<storyboard id>-scene<n>.mp4`; **Play** opens a clip in the default player; progress and failures in Activity (Tool). Per-provider keys (Keychain on macOS), **Video AI** settings in the card (provider, key, "make videos automatically"), `Settings/video.json`. Tested only against `scripts/mock_claude.py`, not the real APIs.
+- [ ] Videos: join the scenes into one MP4 (ffmpeg concat) and play it in the app; a cost estimate per provider before the first paid clip; cancel a running video; retry with backoff on 429/5xx; check the real Veo and Sora APIs with real keys (only the mock has been used).
+- [ ] Videos: keep a consistent character and palette across scenes (Veo reference images / Sora remix), and let the learner turn the narration off.
 - [ ] Palace reviews: "I half remembered it" as a third grade.
 - [ ] Palace walk: feed misses to the Brain once it exists; optionally let Claude grade a typed answer.
 - [ ] Palace: edit an item (title, lesson, object pieces), move it to another house, rename a house, choose a house style.
@@ -176,8 +179,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Script and storyboard from a lesson (Illustrator role).
 - [ ] Local explainer renderer on `wgpu` (diagrams, images, text animation), TTS narration.
 - [ ] Encode with bundled `ffmpeg` or AVFoundation; MP4 export saved to `media/`.
-- [ ] Optional generative-video adapters (user's own keys) with a cost estimate before any paid call.
-- [ ] In-app video player; background jobs with progress in Activity.
+- [x] Generative-video adapters with the user's own keys: Gemini Veo 3.1 (Fast, standard, Lite) and OpenAI Sora 2 (and Pro) in `mnemo_llm::video`; background jobs with progress in Activity (see "Now").
+- [ ] Cost estimate before any paid call.
+- [ ] In-app video player.
 
 ## Milestone 7 / 7b / 7c — 3D
 

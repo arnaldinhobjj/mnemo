@@ -14,6 +14,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::chat::Speaker;
 use mnemo_core::palace::{self, Lesson};
+use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
@@ -26,6 +27,8 @@ pub enum ReplyBlock {
     Markdown(Box<markdown::Content>),
     Animation(Animation),
     Palace(Lesson),
+    /// A lesson's explainer video (its storyboard; the clips are made in the background).
+    Video(Storyboard),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -33,10 +36,21 @@ pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
     let mut out = Vec::new();
     for piece in split_palace(reply) {
         match piece {
-            Ok(text) => out.extend(animations::split(text).into_iter().map(|seg| match seg {
-                Segment::Text(t) => ReplyBlock::Markdown(Box::new(markdown::Content::parse(t))),
-                Segment::Animation(a) => ReplyBlock::Animation(a),
-            })),
+            Ok(text) => {
+                for piece in split_fence(text, VIDEO_FENCE, video::parse_block) {
+                    match piece {
+                        Ok(text) => {
+                            out.extend(animations::split(text).into_iter().map(|seg| match seg {
+                                Segment::Text(t) => {
+                                    ReplyBlock::Markdown(Box::new(markdown::Content::parse(t)))
+                                }
+                                Segment::Animation(a) => ReplyBlock::Animation(a),
+                            }))
+                        }
+                        Err(board) => out.push(ReplyBlock::Video(board)),
+                    }
+                }
+            }
             Err(lesson) => out.push(ReplyBlock::Palace(lesson)),
         }
     }
@@ -44,14 +58,25 @@ pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
 }
 
 const PALACE_FENCE: &str = "```palace";
+const VIDEO_FENCE: &str = "```video";
 
 /// Splits reply text at its ```` ```palace ```` blocks: text pieces, and the lessons the
 /// blocks hold. A block still streaming in is hidden; one that isn't valid is dropped.
 fn split_palace(reply: &str) -> Vec<Result<&str, Lesson>> {
+    split_fence(reply, PALACE_FENCE, palace::parse_block)
+}
+
+/// Splits reply text at its `fence` blocks: text pieces, and what `parse` makes of each
+/// block's body.
+fn split_fence<'a, T>(
+    reply: &'a str,
+    fence: &str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Vec<Result<&'a str, T>> {
     let mut out = Vec::new();
     let mut rest = reply;
     loop {
-        let Some(start) = animations::find_fence(rest, PALACE_FENCE) else {
+        let Some(start) = animations::find_fence(rest, fence) else {
             if !rest.trim().is_empty() {
                 out.push(Ok(rest));
             }
@@ -60,12 +85,12 @@ fn split_palace(reply: &str) -> Vec<Result<&str, Lesson>> {
         if !rest[..start].trim().is_empty() {
             out.push(Ok(&rest[..start]));
         }
-        let body = start + PALACE_FENCE.len();
+        let body = start + fence.len();
         let Some(close) = rest.get(body..).and_then(|b| b.find("\n```")) else {
             return out;
         };
-        if let Some(lesson) = palace::parse_block(&rest[body..body + close]) {
-            out.push(Err(lesson));
+        if let Some(found) = parse(&rest[body..body + close]) {
+            out.push(Err(found));
         }
         rest = &rest[body + close + 4..];
     }
@@ -77,6 +102,15 @@ pub fn palace_lessons(reply: &str) -> Vec<Lesson> {
         .into_iter()
         .filter_map(Result::err)
         .collect()
+}
+
+/// The explainer video a finished reply asks for, if any.
+pub fn video_board(reply: &str) -> Option<Storyboard> {
+    split_palace(reply)
+        .into_iter()
+        .filter_map(Result::ok)
+        .flat_map(|t| split_fence(t, VIDEO_FENCE, video::parse_block))
+        .find_map(Result::err)
 }
 
 /// Playback of one animation in the chat.
@@ -98,6 +132,7 @@ pub const SEARCH: &str = "chat-search";
 pub const RENAME: &str = "chat-rename";
 pub const EDIT: &str = "chat-edit";
 pub const KEY: &str = "chat-api-key";
+pub const VIDEO_KEY: &str = "chat-video-key";
 
 /// The model the next reply is meant to use (shown in the composer's model picker).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -813,6 +848,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                                 animation_card(*a, clock, i, b)
                             }
                             ReplyBlock::Palace(lesson) => palace_card(lesson),
+                            ReplyBlock::Video(board) => video_card(app, i, board),
                         });
                     }
                 }
@@ -934,6 +970,247 @@ fn palace_card(lesson: &Lesson) -> Element<'_, Message> {
         .into()
 }
 
+/// A lesson's explainer video: its scenes with where each clip stands, Play for finished
+/// ones, and the button that starts it or connects a video AI first.
+fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a, Message> {
+    use mnemo_app::video_jobs::SceneState;
+    let ai = app.video_ai();
+    let states: Vec<Option<SceneState>> = (0..board.scenes.len())
+        .map(|s| app.scene_state(board, s))
+        .collect();
+    let started = states.iter().any(Option::is_some);
+    let running = states.iter().flatten().any(|s| !s.is_done());
+    let all_ready = states
+        .iter()
+        .all(|s| s.as_ref().is_some_and(SceneState::is_ready));
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let settings_open = app.video_connect == Some(msg);
+    let mut col = column![row![
+        icon(&ui::VIDEO, 16.0, ui::ACCENT),
+        text(format!("Explainer video · {}", board.title))
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+        button(text("Video AI").size(12))
+            .padding([3, 10])
+            .style(ui::toggle_chip(settings_open))
+            .on_press(Message::VideoConnect(msg)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(6);
+    col = col.push(
+        text(format!(
+            "{} · {} × {} s scenes · {}",
+            board.subject,
+            board.scenes.len(),
+            video::SCENE_SECONDS,
+            ai.label()
+        ))
+        .size(12)
+        .color(MUTED),
+    );
+    for (s, (scene, state)) in board.scenes.iter().zip(&states).enumerate() {
+        let line = if scene.narration.trim().is_empty() {
+            &scene.visual
+        } else {
+            &scene.narration
+        };
+        let mut lines = column![text(line).size(13).color(TEXT)].spacing(1);
+        if let Some(state) = state {
+            let colour = match state {
+                SceneState::Ready(_) => ui::OK,
+                SceneState::Blocked(_) | SceneState::Failed(_) => ui::BAD,
+                _ => MUTED,
+            };
+            lines = lines.push(text(state.label()).size(12).color(colour));
+        }
+        let mut scene_row = row![
+            text(format!("{}", s + 1))
+                .size(12)
+                .color(FAINT)
+                .width(Length::Fixed(14.0)),
+            lines.width(Length::Fill),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        if let Some(SceneState::Ready(path)) = state {
+            scene_row = scene_row.push(
+                button(
+                    row![icon(&ui::VIDEO, 13.0, TEXT), text("Play").size(12)]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                )
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::VideoPlay(path.clone())),
+            );
+        }
+        col = col.push(container(scene_row).padding([4, 6]));
+    }
+    if settings_open {
+        col = col.push(video_settings(app));
+    } else if app.video_key.is_none() && !all_ready {
+        col = col.push(
+            row![
+                text(format!(
+                    "Connect {} to make this video.",
+                    ai.label().split(" · ").next().unwrap_or("a video AI")
+                ))
+                .size(12)
+                .color(MUTED)
+                .width(Length::Fill),
+                button(text("Connect").size(12).color(Color::WHITE))
+                    .padding([5, 12])
+                    .style(ui::round(ui::ACCENT, true))
+                    .on_press(Message::VideoConnect(msg)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    } else if !running && !all_ready {
+        col = col.push(
+            row![
+                text(format!(
+                    "Uses your {} credit: about {} s of video.",
+                    ai.label().split(" · ").next().unwrap_or("provider"),
+                    board.scenes.len() as u32 * video::SCENE_SECONDS
+                ))
+                .size(12)
+                .color(FAINT)
+                .width(Length::Fill),
+                button(
+                    text(if started { "Try again" } else { "Make video" })
+                        .size(12)
+                        .color(Color::WHITE)
+                )
+                .padding([5, 12])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::VideoMake(msg)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// Inside a video card: which video AI makes the videos, its API key, and whether videos
+/// start on their own.
+fn video_settings(app: &App) -> Element<'_, Message> {
+    use mnemo_llm::keys::{masked, Source};
+    use mnemo_llm::video::VideoAi;
+    let ai = app.video_ai();
+    let mut body = column![row![
+        text("Made with").size(12).color(MUTED),
+        pick_list(VideoAi::ALL, Some(ai), Message::VideoPickAi)
+            .text_size(12)
+            .padding([4, 8]),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(8);
+    match &app.video_key {
+        Some((key, source)) => {
+            let mut r = row![text(match source {
+                Source::Environment =>
+                    format!("Using the key in the environment ({}).", masked(key)),
+                Source::Saved => format!("Using the saved key {}.", masked(key)),
+            })
+            .size(12)
+            .color(MUTED)
+            .width(Length::Fill)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            if *source == Source::Saved {
+                r = r.push(
+                    button(text("Remove key").size(12))
+                        .padding([3, 10])
+                        .style(ui::chip)
+                        .on_press(Message::VideoKeyForget),
+                );
+            }
+            body = body.push(r);
+        }
+        None => {
+            body = body.push(
+                text(format!(
+                    "Paste an API key for {}. It stays on this computer (in the Keychain on \
+                     macOS) and is only sent to {}. Making videos is charged by the provider.",
+                    ai.label(),
+                    ai.label().split(" · ").next().unwrap_or("the provider")
+                ))
+                .size(12)
+                .color(MUTED),
+            );
+            let ready = !app.video_key_draft.trim().is_empty();
+            let mut save = button(text("Save").size(12).color(Color::WHITE))
+                .padding([6, 14])
+                .style(ui::round(ui::ACCENT, ready));
+            if ready {
+                save = save.on_press(Message::VideoKeySave);
+            }
+            body = body.push(
+                row![
+                    text_input("API key", &app.video_key_draft)
+                        .id(VIDEO_KEY)
+                        .secure(true)
+                        .on_input(Message::VideoKeyInput)
+                        .on_submit(Message::VideoKeySave)
+                        .padding([7, 10])
+                        .size(13)
+                        .style(ui::filter_input),
+                    save,
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+            body = body.push(
+                button(
+                    row![
+                        text("Get a key").size(12).color(ui::ACCENT),
+                        icon(&ui::EXTERNAL, 12.0, ui::ACCENT)
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([2, 4])
+                .style(ui::icon_button)
+                .on_press(Message::LinkClicked(ai.key_page().to_string())),
+            );
+        }
+    }
+    if let Some(e) = &app.video_key_error {
+        body = body.push(text(e.clone()).size(12).color(ui::BAD));
+    }
+    let auto = app.video_settings.automatic;
+    body = body.push(
+        button(
+            text(if auto {
+                "Make videos automatically: on"
+            } else {
+                "Make videos automatically: off"
+            })
+            .size(12),
+        )
+        .padding([3, 10])
+        .style(ui::toggle_chip(auto))
+        .on_press(Message::VideoAuto(!auto)),
+    );
+    container(body)
+        .padding([10, 12])
+        .width(Length::Fill)
+        .style(ui::composer_box)
+        .into()
+}
+
 fn animation_card(
     a: Animation,
     clock: AnimClock,
@@ -1052,6 +1329,7 @@ mod tests {
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Palace(_) => "palace",
+                ReplyBlock::Video(_) => "video",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -1064,6 +1342,37 @@ mod tests {
         assert!(palace_lessons(partial).is_empty());
         // A broken block is dropped.
         assert!(palace_lessons("```palace\nnot json\n```").is_empty());
+    }
+
+    #[test]
+    fn video_blocks_become_cards_but_not_for_english() {
+        let video = "```video\n{\"subject\": \"Physics\", \"title\": \"Why the sky is blue\", \
+                     \"scenes\": [{\"visual\": \"Sunlight hits air\", \"narration\": \"Blue \
+                     scatters most.\"}]}\n```";
+        let palace = "```palace\n{\"topic\": \"Physics\", \"items\": [{\"title\": \"Blue sky\", \
+                      \"base\": \"bed\"}]}\n```";
+        let reply = format!("Light scatters.\n\n{palace}\n\nWhy?\n\n{video}");
+        let kinds: Vec<&str> = blocks(&reply)
+            .iter()
+            .map(|b| match b {
+                ReplyBlock::Markdown(_) => "md",
+                ReplyBlock::Animation(_) => "anim",
+                ReplyBlock::Palace(_) => "palace",
+                ReplyBlock::Video(_) => "video",
+            })
+            .collect();
+        assert_eq!(kinds, ["md", "palace", "md", "video"]);
+        let board = video_board(&reply).unwrap();
+        assert_eq!(board.title, "Why the sky is blue");
+        // Half-streamed: hidden, and no video yet.
+        let partial = &reply[..reply.len() - 20];
+        assert!(video_board(partial).is_none());
+        assert!(!blocks(partial)
+            .iter()
+            .any(|b| matches!(b, ReplyBlock::Video(_))));
+        // English gets no video, even if a block slips through.
+        let english = reply.replace("\"Physics\", \"title", "\"English Literature\", \"title");
+        assert!(video_board(&english).is_none());
     }
 
     #[test]

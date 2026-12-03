@@ -3,6 +3,7 @@
 
 pub mod anthropic;
 pub mod keys;
+pub mod video;
 
 use serde::{Deserialize, Serialize};
 

@@ -411,7 +411,18 @@ Two-tier pipeline so video always works, even without paid APIs:
 3. **Tier 2, generative video (optional, built-in adapters using the user's own API keys)**: send scene prompts to Veo/Runway/Luma/Kling-style APIs for cinematic clips and composite them in the same timeline.
 4. **Output**: in-app player, saved to the lesson, exportable as MP4. Jobs run in the background with progress and cost estimate shown before starting.
 
-Video is generated on demand (a "Make a video" button) at deeper levels, not automatically for every lesson, to control cost and time.
+**Built (generative explainer videos):** lessons in school subjects (every subject except
+English Language and English Literature; list in `mnemo_core::video::SUBJECTS`) at Overview
+depth or deeper end with a ```` ```video ```` storyboard of up to three scenes. Each scene
+becomes one 8-second clip from the learner's chosen video AI (Gemini's Veo 3.1 Fast by
+default; Veo 3.1, Veo 3.1 Lite, Sora 2 and Sora 2 Pro selectable), in one fixed flat-vector
+"science explainer" look described in words, so no studio, character or logo is copied. The
+narration is spoken in the clip (both models make audio). Jobs run in the background and
+save MP4s under `~/Mnemo/Videos`; the chat card shows each scene's state and plays finished
+clips in the default player. Videos start on their own when a key is set (the learner can
+turn that off in the card's **Video AI** settings, after which **Make video** starts them).
+Next: one joined MP4, an in-app player, a cost estimate before paying, and the local Tier 1
+renderer for learners without a video key.
 
 ---
 

@@ -45,7 +45,8 @@ so new screens look like they belong.
   to `chat::WIDTH` = 430 and the 3D workspace (viewer, run panel, editor, file tabs) sits
   in the middle. A new screen goes in one of these places, not a new top-level column.
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
-  animation cards, composer (Enter sends, Shift+Enter new line), suggestions.
+  animation, palace and video cards (a card's settings open inside it, like the video card's
+  **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.
 - `engine_run.rs`, `engine_captions.rs`: run panel and caption card. `editor.rs`: engine
   editor. `palace_view.rs`: the memory palace (its own `PalaceMsg` wrapped in
   `Message::Palace`, its own camera and scene, cards over the 3D view). Its `update`
