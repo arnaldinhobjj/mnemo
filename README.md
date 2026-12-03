@@ -32,7 +32,7 @@ cargo run -p mnemo-app --example snapshot -- out/
 
 ## For AI coding assistants
 
-Start with [AGENTS.md](AGENTS.md): the written methods in `.claude/skills/` (3D models, running mechanisms, chat animations, UI conventions, checking the app headless), the tools that render and screenshot results without a screen, and the checks to run before finishing.
+Start with [AGENTS.md](AGENTS.md): the written methods in `.claude/skills/` (3D models of any subject, making them move, chat animations, UI conventions, checking the app headless), the tools that render and screenshot results without a screen, and the checks to run before finishing.
 
 ## Not built yet
 

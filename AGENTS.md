@@ -27,11 +27,14 @@ mandatory rules.** When unsure, read it.
 
 | Skill | Read it before… |
 |---|---|
-| [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model, template, library part or glTF asset; changing the renderer or shaders, the parts library or the engine editor. |
-| [`engine-simulation`](.claude/skills/engine-simulation/SKILL.md) | making a model run (motions driven by one crank angle), or changing the run panel, stroke colours, cutaway, torque and power, captions or engine sound. |
-| [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing the looping "how it works" animations in chat replies. |
+| [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
+| [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
+| [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
+
+The skills are written for any subject; the demo engine appears in them only as a worked
+example.
 
 When you work out a repeatable method for a new kind of task, offer to save it as a new skill
 in the same format: YAML front matter with `name` and a `description` that says when to use

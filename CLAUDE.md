@@ -24,16 +24,19 @@ writing any code. A skill's rules are mandatory. When unsure whether one applies
 
 Current skills:
 
-- `3d-model-quality`: required for creating or changing any 3D model, template, library
-  part or glTF asset, and for any change to the renderer, its shaders, the parts library
-  or the engine editor. Has the step-by-step process the engine was built with.
-- `engine-simulation`: making a model run from one crank angle; the run panel, stroke
-  colours, cutaway, torque and power, captions and engine sound.
-- `chat-teaching-animations`: the looping "how it works" animations in chat replies.
+- `3d-model-quality`: required for creating or changing any 3D model on any subject, its
+  library parts or glTF assets, and for any change to the renderer, its shaders, the parts
+  library or the assembly editor. Step-by-step process, with the engine as a worked example.
+- `mechanism-simulation`: making any model move from one driver value (engine, gearbox,
+  clock, pump, heart…), and the controls, captions, phase colours and sound that explain it.
+- `chat-teaching-animations`: looping "how it works" animations in chat replies, on any
+  subject.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
   any screen, panel, card or button.
 - `headless-app-verification`: running and screenshotting the app headless before saying a
   visible change works (`scripts/headless.sh`).
+
+The skills are generic; the demo engine appears in them only as a worked example.
 
 When you work out a repeatable method for a new kind of task, offer to save it as a new
 skill in that folder.
