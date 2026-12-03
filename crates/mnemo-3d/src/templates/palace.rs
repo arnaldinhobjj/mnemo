@@ -1849,6 +1849,32 @@ pub fn item_facing(i: usize) -> f32 {
     slot(i).1.to_radians()
 }
 
+/// Which floor item `i` is on (0 = ground).
+pub fn item_floor(i: usize) -> usize {
+    room_cell(i / ITEMS_PER_ROOM).0
+}
+
+/// Most objects a house holds up to and including floor `f`: a walk drops the floors above
+/// the one it is on, so nothing hangs over the room being looked into.
+pub fn items_through_floor(f: usize) -> usize {
+    (f + 1) * ROOMS_PER_FLOOR * ITEMS_PER_ROOM
+}
+
+/// A camera angle (yaw, pitch in radians) that sees item `i` with the roof off and no
+/// floor above. Rooms are open at the front and right, so front rooms are seen from the
+/// front (side-wall objects from the side they face) and back rooms, walled in by their
+/// neighbours, from high above.
+pub fn item_view(i: usize) -> (f32, f32) {
+    let facing = item_facing(i);
+    let yaw = if facing > 0.5 { facing - 0.4 } else { 0.45 };
+    let (_, _, row) = room_cell(i / ITEMS_PER_ROOM);
+    if row == 0 {
+        (yaw, 0.4)
+    } else {
+        (yaw, 1.15)
+    }
+}
+
 /// Builds the whole palace scene. Returns the spec and, for each part, what it stands for.
 /// With no houses, an empty lot with a sign is returned so the scene is never empty.
 pub fn palace(houses: &[PalaceHouse]) -> (AssemblySpec, Vec<PalacePick>) {
@@ -2112,6 +2138,12 @@ mod tests {
         assert_eq!(rooms_for(5), 2);
         assert_eq!(rooms_for(17), 5);
         assert_eq!(room_cell(4), (1, 0, 0), "the fifth room starts a new floor");
+        assert_eq!((item_floor(15), item_floor(16)), (0, 1));
+        assert_eq!(items_through_floor(0), 16);
+        assert!(
+            item_view(12).1 > item_view(0).1,
+            "back rooms are seen from above"
+        );
         let objects: Vec<PalaceObject> = (0..17)
             .map(|i| {
                 object(

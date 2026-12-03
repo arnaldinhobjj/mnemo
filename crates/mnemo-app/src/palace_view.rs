@@ -7,6 +7,11 @@
 //! roof off and the titles hidden. At each object the learner says (or types) what it stands
 //! for, reveals the answer and the lesson, and marks whether they remembered it. Results are
 //! kept per item; the missed ones can be walked again straight away.
+//!
+//! **Spaced repetition**: each answer sets when the object is next due (see
+//! `mnemo_core::palace`). "Review due" walks only the due objects, across every house, in
+//! walking order, moving from house to house as it goes. The house card shows when each
+//! object is due, and the bottom bar how many are due now.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,7 +25,8 @@ use iced::{Alignment, Element, Font, Length, Padding, Point};
 use mnemo_3d::templates::{self, PalaceHouse, PalaceObject, PalacePick};
 use mnemo_3d::{Pose, Scene};
 use mnemo_app::viewer::{next_scene_key, Viewer, ViewerMessage};
-use mnemo_core::palace::{Item, Object, Palace, Placed};
+use mnemo_core::chat_store::now_secs;
+use mnemo_core::palace::{Item, Object, Palace, Placed, REVIEW_LIMIT};
 
 use crate::ui::{self, icon, FAINT, MUTED, TEXT};
 use crate::{App, Message};
@@ -43,6 +49,8 @@ pub enum PalaceMsg {
     OverCard(bool),
     /// Walk through house `h` and recall what each object stands for.
     StartWalk(usize),
+    /// Walk through the objects due for review: in house `h`, or in every house.
+    StartReview(Option<usize>),
     /// Walk again through the stops missed in the walk just finished.
     WalkMissed,
     WalkInput(String),
@@ -59,21 +67,25 @@ pub enum PalaceMsg {
 /// Widget id of the answer box on a walk, so each stop can focus it.
 pub const WALK_INPUT: &str = "palace-walk-answer";
 
-/// A walk through one house.
+/// A stop on a walk: (house, item).
+type Stop = (usize, usize);
+
+/// A walk through the palace, one object at a time.
 pub struct Walk {
-    house: usize,
-    /// Item indices in walking order.
-    order: Vec<usize>,
+    /// "Walking the Physics house", "Reviewing what's due"…
+    title: String,
+    /// Stops in walking order.
+    order: Vec<Stop>,
     step: usize,
     answer: String,
     /// The lesson, once the answer is shown at this stop.
     revealed: Option<Box<markdown::Content>>,
-    /// (item, remembered) for each stop answered so far.
-    results: Vec<(usize, bool)>,
+    /// (stop, remembered) for each stop answered so far.
+    results: Vec<(Stop, bool)>,
 }
 
 impl Walk {
-    fn current(&self) -> Option<usize> {
+    fn current(&self) -> Option<Stop> {
         self.order.get(self.step).copied()
     }
 
@@ -81,7 +93,7 @@ impl Walk {
         self.step >= self.order.len()
     }
 
-    fn missed(&self) -> Vec<usize> {
+    fn missed(&self) -> Vec<Stop> {
         self.results
             .iter()
             .filter(|(_, ok)| !ok)
@@ -92,7 +104,8 @@ impl Walk {
 
 /// How a finished walk went, for the Activity panel.
 pub struct WalkReport {
-    pub topic: String,
+    /// "Walked the Physics house", "Reviewed 5 due objects"…
+    pub title: String,
     pub remembered: usize,
     pub total: usize,
     pub missed: Vec<String>,
@@ -128,6 +141,8 @@ pub struct PalaceView {
     /// Showing only this house, close up (after clicking it).
     focus: Option<usize>,
     pub walk: Option<Walk>,
+    /// The house and floor the walk's scene was built for (floors above are left off).
+    walk_floor: Option<(usize, usize)>,
     pub error: Option<String>,
 }
 
@@ -214,6 +229,7 @@ impl PalaceView {
             over_card: false,
             focus: None,
             walk: None,
+            walk_floor: None,
             error,
         };
         v.rebuild();
@@ -222,11 +238,22 @@ impl PalaceView {
 
     /// Rebuilds the 3D palace after the stored one changed.
     fn rebuild(&mut self) {
-        let all = houses(&self.palace);
+        let mut all = houses(&self.palace);
         self.focus = self.focus.filter(|&h| h < all.len());
+        self.walk_floor = None;
         let (spec, picks) = match self.focus {
             Some(h) => {
-                // On a walk the roof comes off so every room can be seen into.
+                // On a walk the roof and the floors above the stop come off, so its room
+                // can be seen into.
+                if let Some((sh, si)) = self.walk.as_ref().and_then(Walk::current) {
+                    if sh == h {
+                        let floor = templates::item_floor(si);
+                        all[h]
+                            .objects
+                            .truncate(templates::items_through_floor(floor));
+                        self.walk_floor = Some((h, floor));
+                    }
+                }
                 let (spec, picks) = templates::palace_with_roofs(&all[h..=h], self.walk.is_none());
                 // Picks name house 0 of the one-house scene; point them at house h.
                 let picks = picks
@@ -335,20 +362,20 @@ impl PalaceView {
         self.confirm_remove = false;
     }
 
-    /// Starts a walk through `house` over the items in `order`.
-    fn start_walk(&mut self, house: usize, order: Vec<usize>) {
-        let Some(h) = self.palace.houses.get(house) else {
+    /// Starts a walk over `order`'s stops.
+    fn start_walk(&mut self, title: String, order: Vec<Stop>) {
+        let order: Vec<Stop> = order
+            .into_iter()
+            .filter(|&(h, i)| self.palace.houses.get(h).is_some_and(|h| i < h.items.len()))
+            .collect();
+        let Some(&(first, _)) = order.first() else {
             return;
         };
-        let order: Vec<usize> = order.into_iter().filter(|&i| i < h.items.len()).collect();
-        if order.is_empty() {
-            return;
-        }
         self.open = None;
         self.over_card = false;
         self.explode = 0.0;
         self.walk = Some(Walk {
-            house,
+            title,
             order,
             step: 0,
             answer: String::new(),
@@ -356,26 +383,33 @@ impl PalaceView {
             results: Vec::new(),
         });
         // Rebuild even if this house was already shown: the roof comes off.
-        self.focus = Some(house);
+        self.focus = Some(first);
         self.rebuild();
         self.aim();
     }
 
-    /// Points the camera at the current stop, from a side the rooms are open on.
+    /// Points the camera at the current stop, from a side the rooms are open on, moving to
+    /// its house first when the walk crosses into another one.
     fn aim(&mut self) {
-        let Some(item) = self.walk.as_ref().and_then(Walk::current) else {
+        let Some((house, item)) = self.walk.as_ref().and_then(Walk::current) else {
             return;
         };
-        let facing = templates::item_facing(item);
-        // Objects against the left wall face +X and are seen from the right; the rest are
-        // seen from the open front, a little to the right.
-        self.yaw = if facing > 0.5 { facing - 0.4 } else { 0.45 };
-        self.pitch = 0.4;
+        if self.focus != Some(house)
+            || self.walk_floor != Some((house, templates::item_floor(item)))
+        {
+            self.focus = Some(house);
+            self.rebuild();
+        }
+        (self.yaw, self.pitch) = templates::item_view(item);
         self.zoom = 2.4;
     }
 
     fn end_walk(&mut self) {
-        if self.walk.take().is_some() {
+        if let Some(w) = self.walk.take() {
+            // A review across houses ends with every house in view again.
+            if w.order.iter().any(|&(h, _)| h != w.order[0].0) {
+                self.focus = None;
+            }
             self.yaw = YAW;
             self.pitch = PITCH;
             self.zoom = 1.0;
@@ -386,8 +420,13 @@ impl PalaceView {
 
     /// The part the walk is stopped at.
     fn walk_part(&self) -> Option<usize> {
-        let w = self.walk.as_ref()?;
-        self.part_of(w.house, w.current()?)
+        let (house, item) = self.walk.as_ref()?.current()?;
+        self.part_of(house, item)
+    }
+
+    /// Objects due for review now, in house `h` or in all of them.
+    fn due(&self, house: Option<usize>) -> Vec<Stop> {
+        self.palace.due(now_secs(), house, REVIEW_LIMIT)
     }
 
     pub fn update(&mut self, msg: PalaceMsg) -> Option<WalkReport> {
@@ -476,12 +515,24 @@ impl PalaceView {
                 self.add(&topic, vec![item]);
             }
             PalaceMsg::StartWalk(h) => {
-                let n = self.palace.houses.get(h).map_or(0, |h| h.items.len());
-                self.start_walk(h, (0..n).collect());
+                if let Some(house) = self.palace.houses.get(h) {
+                    let title = format!("Walking the {} house", house.topic);
+                    let order = (0..house.items.len()).map(|i| (h, i)).collect();
+                    self.start_walk(title, order);
+                }
+            }
+            PalaceMsg::StartReview(h) => {
+                let title = match h.and_then(|h| self.palace.houses.get(h)) {
+                    Some(house) => format!("Reviewing the {} house", house.topic),
+                    None => "Reviewing what's due".to_string(),
+                };
+                let order = self.due(h);
+                self.start_walk(title, order);
             }
             PalaceMsg::WalkMissed => {
                 if let Some(w) = self.walk.take() {
-                    self.start_walk(w.house, w.missed());
+                    let missed = w.missed();
+                    self.start_walk(format!("{} · missed ones", w.title), missed);
                 }
             }
             PalaceMsg::WalkInput(t) => {
@@ -490,8 +541,8 @@ impl PalaceView {
                 }
             }
             PalaceMsg::WalkReveal => {
-                let w = self.walk.as_ref()?;
-                let i = self.palace.houses.get(w.house)?.items.get(w.current()?)?;
+                let (h, i) = self.walk.as_ref()?.current()?;
+                let i = self.palace.houses.get(h)?.items.get(i)?;
                 let body = if i.content.trim().is_empty() {
                     "*No lesson was stored with this object.*".to_string()
                 } else {
@@ -503,14 +554,14 @@ impl PalaceView {
             }
             PalaceMsg::WalkGrade(ok) => {
                 let w = self.walk.as_mut()?;
-                let item = w.current()?;
+                let stop = w.current()?;
                 w.revealed.as_ref()?;
-                w.results.push((item, ok));
+                w.results.push((stop, ok));
                 w.step += 1;
                 w.answer.clear();
                 w.revealed = None;
-                let (house, finished) = (w.house, w.finished());
-                self.palace.record_recall(house, item, ok);
+                let finished = w.finished();
+                self.palace.record_recall(stop.0, stop.1, ok);
                 self.save();
                 if finished {
                     return self.report();
@@ -528,15 +579,23 @@ impl PalaceView {
 
     fn report(&self) -> Option<WalkReport> {
         let w = self.walk.as_ref()?;
-        let house = self.palace.houses.get(w.house)?;
+        let title = match w.title.strip_prefix("Walking") {
+            Some(rest) => format!("Walked{rest}"),
+            None => format!(
+                "Reviewed {} object{}",
+                w.results.len(),
+                if w.results.len() == 1 { "" } else { "s" }
+            ),
+        };
         Some(WalkReport {
-            topic: house.topic.clone(),
+            title,
             remembered: w.results.iter().filter(|(_, ok)| *ok).count(),
             total: w.results.len(),
             missed: w
                 .missed()
                 .into_iter()
-                .filter_map(|i| house.items.get(i).map(|i| i.title.clone()))
+                .filter_map(|(h, i)| self.palace.houses.get(h)?.items.get(i))
+                .map(|i| i.title.clone())
                 .collect(),
         })
     }
@@ -679,20 +738,28 @@ impl PalaceView {
             Open::House(h) => {
                 let house = self.palace.houses.get(*h)?;
                 let style = templates::STYLES[house.style % templates::STYLES.len()];
+                let now = now_secs();
                 let mut list = column![].spacing(2);
                 for (i, item) in house.items.iter().enumerate() {
                     let r = item.recall;
-                    let mut title =
+                    let title =
                         row![text(&item.title).size(13).color(TEXT).width(Length::Fill)].spacing(6);
+                    let mut sub = row![text(&item.image).size(12).color(MUTED).width(Length::Fill)]
+                        .spacing(6);
                     if !r.is_new() {
-                        title = title.push(
+                        sub = sub.push(
                             text(format!("{}/{} recalled", r.remembered, r.tries))
                                 .size(11)
                                 .color(if r.last_ok { ui::OK } else { ui::BAD }),
                         );
                     }
+                    let title = title.push(
+                        text(due_label(r.due, r.is_new(), now))
+                            .size(11)
+                            .color(if r.is_due(now) { ui::ACCENT } else { FAINT }),
+                    );
                     list = list.push(
-                        button(column![title, text(&item.image).size(12).color(MUTED)].spacing(1))
+                        button(column![title, sub].spacing(1))
                             .width(Length::Fill)
                             .padding([5, 8])
                             .style(ui::row_button(false))
@@ -721,9 +788,13 @@ impl PalaceView {
                     ))
                     .size(12)
                     .color(FAINT),
-                    walk_button(*h),
+                    house_walk_buttons(*h, self.due(Some(*h)).len()),
                     ui::line(Length::Fill, Length::Fixed(1.0), ui::BORDER),
-                    scrollable(list).height(Length::Shrink),
+                    scrollable(container(list).padding(Padding {
+                        right: 12.0,
+                        ..Padding::ZERO
+                    }))
+                    .height(Length::Shrink),
                 ]
                 .spacing(8)
                 .into()
@@ -735,7 +806,6 @@ impl PalaceView {
     /// The walk's card: the question at a stop, the answer once shown, and the result at
     /// the end.
     fn walk_card<'a>(&'a self, w: &'a Walk) -> Option<Element<'a, Message>> {
-        let house = self.palace.houses.get(w.house)?;
         let semibold = Font {
             weight: Weight::Semibold,
             ..Font::DEFAULT
@@ -745,10 +815,7 @@ impl PalaceView {
             .style(ui::icon_button)
             .on_press(Message::Palace(PalaceMsg::EndWalk));
         let header = row![
-            text(format!("Walking the {} house", house.topic))
-                .size(13)
-                .color(MUTED)
-                .width(Length::Fill),
+            text(&w.title).size(13).color(MUTED).width(Length::Fill),
             close
         ]
         .align_y(Alignment::Center);
@@ -780,17 +847,12 @@ impl PalaceView {
                 .size(14),
             ]
             .spacing(8);
-            if missed.is_empty() {
-                col = col.push(
-                    text("Every one. Walk it again in a few days to keep it.")
-                        .size(13)
-                        .color(MUTED),
-                );
-            } else {
+            col = col.push(text(self.next_review_text()).size(13).color(MUTED));
+            if !missed.is_empty() {
                 col = col.push(text("Missed:").size(13).color(MUTED));
                 let mut list = column![].spacing(2);
-                for i in &missed {
-                    let Some(it) = house.items.get(*i) else {
+                for &(h, i) in &missed {
+                    let Some(it) = self.palace.houses.get(h).and_then(|h| h.items.get(i)) else {
                         continue;
                     };
                     list = list.push(
@@ -804,10 +866,16 @@ impl PalaceView {
                         .width(Length::Fill)
                         .padding([5, 8])
                         .style(ui::row_button(false))
-                        .on_press(Message::Palace(PalaceMsg::WalkOpen(w.house, *i))),
+                        .on_press(Message::Palace(PalaceMsg::WalkOpen(h, i))),
                     );
                 }
-                col = col.push(scrollable(list).height(Length::Shrink));
+                col = col.push(
+                    scrollable(container(list).padding(Padding {
+                        right: 12.0,
+                        ..Padding::ZERO
+                    }))
+                    .height(Length::Shrink),
+                );
             }
             let mut buttons = row![].spacing(8).align_y(Alignment::Center);
             if !missed.is_empty() {
@@ -817,11 +885,20 @@ impl PalaceView {
             return Some(side_card(col.push(buttons).into()));
         };
 
+        let (h, item) = item;
+        let house = self.palace.houses.get(h)?;
         let it = house.items.get(item)?;
+        // A review crosses houses, so say which one this stop is in.
+        let many_houses = w.order.iter().any(|&(x, _)| x != h);
         let progress = text(format!(
-            "Stop {} of {} · room {}",
+            "Stop {} of {} · {}room {}",
             w.step + 1,
             w.order.len(),
+            if many_houses {
+                format!("{} house, ", house.topic)
+            } else {
+                String::new()
+            },
             item / 4 + 1
         ))
         .size(12)
@@ -889,6 +966,26 @@ impl PalaceView {
         Some(side_card(col.into()))
     }
 
+    /// What comes next on the review schedule, after a walk.
+    fn next_review_text(&self) -> String {
+        let now = now_secs();
+        let due = self.palace.due(now, None, usize::MAX).len();
+        if due > 0 {
+            return format!(
+                "{due} object{} still due: missed ones come back until you remember them.",
+                if due == 1 { " is" } else { "s are" }
+            );
+        }
+        match self.palace.next_due(now) {
+            Some(t) => format!(
+                "Nothing else is due. The next review is {}; each one you remember comes \
+                 back later than the last.",
+                when(t, now)
+            ),
+            None => "Nothing else is due.".to_string(),
+        }
+    }
+
     fn empty_state(&self) -> Element<'_, Message> {
         container(
             container(
@@ -921,20 +1018,70 @@ impl PalaceView {
     }
 }
 
-/// "Walk & recall" for house `h`.
-fn walk_button<'a>(h: usize) -> Element<'a, Message> {
-    button(
-        row![
-            icon(&ui::HOUSE, 14.0, iced::Color::WHITE),
-            text("Walk & recall").size(13).color(iced::Color::WHITE)
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
+/// A walk button: the accent one when `primary`, a chip otherwise.
+fn walk_button<'a>(label: String, msg: PalaceMsg, primary: bool) -> Element<'a, Message> {
+    let fg = if primary { iced::Color::WHITE } else { TEXT };
+    let b = button(
+        row![icon(&ui::HOUSE, 14.0, fg), text(label).size(13).color(fg)]
+            .spacing(6)
+            .align_y(Alignment::Center),
     )
     .padding([6, 12])
-    .style(ui::round(ui::ACCENT, true))
-    .on_press(Message::Palace(PalaceMsg::StartWalk(h)))
+    .on_press(Message::Palace(msg));
+    if primary {
+        b.style(ui::round(ui::ACCENT, true)).into()
+    } else {
+        b.style(ui::chip).into()
+    }
+}
+
+/// "Review N due" (when any are) and "Walk & recall" for house `h`.
+fn house_walk_buttons<'a>(h: usize, due: usize) -> Element<'a, Message> {
+    let mut r = row![].spacing(8).align_y(Alignment::Center);
+    if due > 0 {
+        r = r.push(walk_button(
+            format!("Review {due} due"),
+            PalaceMsg::StartReview(Some(h)),
+            true,
+        ));
+    }
+    r.push(walk_button(
+        "Walk & recall".into(),
+        PalaceMsg::StartWalk(h),
+        due == 0,
+    ))
     .into()
+}
+
+/// "in 3 days", "tomorrow", "now"… for a time `t` relative to `now`.
+fn when(t: u64, now: u64) -> String {
+    const HOUR: u64 = 60 * 60;
+    const DAY: u64 = 24 * HOUR;
+    let d = t.saturating_sub(now);
+    match d {
+        0 => "now".into(),
+        _ if d < HOUR => "within the hour".into(),
+        _ if d < DAY => format!(
+            "in {} hour{}",
+            d / HOUR,
+            if d / HOUR == 1 { "" } else { "s" }
+        ),
+        _ if d < 2 * DAY => "tomorrow".into(),
+        _ if d < 14 * DAY => format!("in {} days", d / DAY),
+        _ if d < 60 * DAY => format!("in {} weeks", d / (7 * DAY)),
+        _ => format!("in {} months", d / (30 * DAY)),
+    }
+}
+
+/// When an object is next due, for its row in the house card.
+fn due_label(due: u64, new: bool, now: u64) -> String {
+    if new {
+        "new · due".into()
+    } else if due <= now {
+        "due now".into()
+    } else {
+        format!("due {}", when(due, now))
+    }
 }
 
 /// A card on the right of the 3D view. Clicks on it stay on it instead of reaching the
@@ -1010,14 +1157,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let n_items = p.palace.item_count();
     if let Some(w) = &p.walk {
         // On a walk: where you are, and the way out.
-        let topic = p
-            .palace
-            .houses
-            .get(w.house)
-            .map_or("", |h| h.topic.as_str());
         let status = text(format!(
-            "Walking the {topic} house · {} of {} answered · drag to look around • \
-             Cmd/Ctrl+scroll to zoom",
+            "{} · {} of {} answered · drag to look around • Cmd/Ctrl+scroll to zoom",
+            w.title,
             w.results.len(),
             w.order.len()
         ))
@@ -1039,14 +1181,23 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .spacing(8)
         .into();
     }
+    let due_all = p.due(None);
+    let due_text = |n: usize| {
+        if n == 0 {
+            String::new()
+        } else {
+            format!(" · {n} due")
+        }
+    };
     let summary = if let (None, Some(h)) = (&p.error, p.focus.and_then(|h| p.palace.houses.get(h)))
     {
         text(format!(
-            "{} house · {} idea{} · drag to walk around • scroll to lift the roof • \
-             Cmd/Ctrl+scroll to zoom",
+            "{} house · {} idea{}{} · drag to turn • scroll lifts the roof • \
+             Cmd/Ctrl+scroll zooms",
             h.topic,
             h.items.len(),
             if h.items.len() == 1 { "" } else { "s" },
+            due_text(p.due(p.focus).len()),
         ))
         .size(13)
         .color(MUTED)
@@ -1054,12 +1205,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         text(e.clone()).size(13).color(ui::BAD)
     } else {
         text(format!(
-            "{} house{} · {} idea{} · drag to walk around • scroll to lift the roofs • \
-             Cmd/Ctrl+scroll to zoom",
+            "{} house{} · {} idea{}{} · drag to turn • scroll lifts the roofs • \
+             Cmd/Ctrl+scroll zooms",
             p.palace.houses.len(),
             if p.palace.houses.len() == 1 { "" } else { "s" },
             n_items,
             if n_items == 1 { "" } else { "s" },
+            due_text(due_all.len()),
         ))
         .size(13)
         .color(MUTED)
@@ -1083,7 +1235,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .or((p.palace.houses.len() == 1).then_some(0))
         .filter(|_| p.walk.is_none());
     if let Some(h) = single {
-        controls = controls.push(walk_button(h));
+        controls = controls.push(house_walk_buttons(h, p.due(Some(h)).len()));
+    } else if !due_all.is_empty() {
+        // Every house on screen: review what is due across all of them.
+        controls = controls.push(walk_button(
+            format!("Review {} due", due_all.len()),
+            PalaceMsg::StartReview(None),
+            true,
+        ));
     }
     if p.focus.is_some() && p.walk.is_none() {
         controls = controls.push(
@@ -1100,4 +1259,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
     ]
     .spacing(8)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn due_times_read_naturally() {
+        let (h, d) = (3600, 86400);
+        assert_eq!(when(100, 100), "now");
+        assert_eq!(when(100 + 5 * h, 100), "in 5 hours");
+        assert_eq!(when(100 + d + h, 100), "tomorrow");
+        assert_eq!(when(100 + 3 * d + h, 100), "in 3 days");
+        assert_eq!(when(100 + 30 * d, 100), "in 4 weeks");
+        assert_eq!(when(100 + 120 * d, 100), "in 4 months");
+        assert_eq!(due_label(0, true, 100), "new · due");
+        assert_eq!(due_label(50, false, 100), "due now");
+    }
 }

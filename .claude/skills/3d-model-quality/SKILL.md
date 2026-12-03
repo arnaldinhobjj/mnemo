@@ -352,6 +352,10 @@ object is furniture + a covering + a thing on top, chosen by name. The method:
   and extrusions are centred on the origin; a lathe runs from its first profile point's
   height to its last. Write outlines for extrusions along X in (z, y) using `zy()`.
 - Adding a render target or bind group without checking iced's device limits.
+- Framing one part inside an enclosed model (a room of the palace, a part deep in a
+  machine) from a fixed angle: parts in front, and floors or covers above, hid it. Leave
+  off what is above the part, choose the camera angle from where the part sits (the
+  palace's `item_view`), and check a part at the back and one on an upper level.
 - The first exploded view was a clump: inner parts never left their housing and the camera
   fitted a sphere. Explode inner parts out of their housings, test the separation, and fit
   the camera to the projected boxes.

@@ -183,8 +183,15 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   and lesson, and marks it remembered or missed. The walk ends with the score and the
   missed objects (each opens its lesson) and offers to walk only the missed ones. Every
   answer is saved on the item (tries, remembered, last time, last result), the house card
-  shows "x/y recalled" per object, and the walk is logged in Activity. Next: an animated
-  first-person path between stops, a spaced-repetition order, and misses fed to the Brain.
+  shows "x/y recalled" per object, and the walk is logged in Activity.
+- **Built (spaced repetition):** every answer moves the object along a Leitner-style ladder
+  (next review after 1, 3, 7, 14, 30, 60, then every 120 days in a row remembered; a miss
+  puts it back to the start and makes it due at once). **Review N due** walks only what is
+  due, across houses, in walking order, capped at 20 stops (new and missed objects, then the
+  longest overdue, are kept first). The house card shows when each object is next due and
+  the palace's bottom bar how many are due. Next: an animated first-person path between
+  stops, due counts outside the palace (chat button, notification), and misses fed to the
+  Brain.
 
 Quality risks: weak mnemonics are the main failure. Mitigation: a mnemonic-quality rubric in the Planner prompt, a "regenerate this image" control, and letting the user rewrite any locus.
 

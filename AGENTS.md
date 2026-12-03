@@ -68,13 +68,16 @@ Functions in code meant to be reused:
   build the memory palace scene from houses of objects (each object = furniture + covering +
   thing on top, chosen by name; unknown names fall back), with a map from part to item or
   house for hover and click. `palace_with_roofs(houses, false)` leaves the roofs off (the
-  recall walk); `item_facing(i)` is the yaw an object faces, to aim a camera at it.
+  recall walk); `item_view(i)` is a camera (yaw, pitch) that sees object `i` with the roof
+  off, and `item_floor` / `items_through_floor` let a walk leave the floors above off.
 - `mnemo_app::renderer::fitted_camera_on(scene, Some(part), …)`: frame one part instead of
   the whole scene (set `Viewer::frame_part`).
 - `mnemo_core::palace::{Palace, parse_block}`: load, add to (one house per topic, same
   title replaces) and save the palace; read the JSON a reply puts in a ```` ```palace ````
   block. `Palace::record_recall(house, item, remembered)` keeps walk results in the
-  item's `Recall` (tries, remembered, last, last_ok).
+  item's `Recall` (tries, remembered, last, last_ok, and the spaced-repetition `streak` and
+  `due`); `Palace::due(now, house, limit)` lists the due items in walking order and
+  `next_due(now)` says when the next one comes due.
 
 ## Checks before you finish
 

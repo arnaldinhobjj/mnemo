@@ -90,6 +90,13 @@ view (about 930, 833 in the workspace). The answer box has focus: `mnemo_type`, 
 (830, 215) / (957, 215); "End walk" at about (1055, 834). Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.
 
+Spaced repetition: seed `recall` on some items (`{"tries":1,"remembered":1,"last":<now>,
+"last_ok":true,"streak":1,"due":<now + days>}`) so only part of the palace is due. With
+every house shown, **Review N due** is the accent button at the right of the controls
+(about 1028, 833); a focused house shows **Review N due** then **Walk & recall**. Check the
+due labels in the house card, the stop line naming the house when a review crosses houses,
+and the `due` / `streak` values afterwards.
+
 ## Workflow
 
 1. Make the change and build (`mnemo_start` builds).

@@ -2,6 +2,10 @@
 //! they learned. Each object keeps the lesson it stands for, so clicking it in the 3D palace
 //! brings the lesson back.
 //!
+//! **Spaced repetition**: every walk answer moves an item along a Leitner-style ladder.
+//! Remembering it pushes its next review further out ([`INTERVAL_DAYS`]); missing it puts it
+//! back to the start, due again at once. [`Palace::due`] lists what is due, in walking order.
+//!
 //! Stored as one JSON file (`palace.json`), written atomically. Items arrive from chat
 //! replies as a fenced ```` ```palace ```` block (see [`parse_block`]).
 
@@ -47,6 +51,15 @@ pub struct Item {
     pub recall: Recall,
 }
 
+/// Days until the next review after 1, 2, 3… remembered answers in a row; the last one
+/// repeats.
+pub const INTERVAL_DAYS: [u64; 7] = [1, 3, 7, 14, 30, 60, 120];
+
+const DAY: u64 = 24 * 60 * 60;
+
+/// Most objects one review walk visits, so a long break doesn't turn into an hour's walk.
+pub const REVIEW_LIMIT: usize = 20;
+
 /// Recall results for one item, from walks through the palace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Recall {
@@ -58,6 +71,12 @@ pub struct Recall {
     pub last: u64,
     /// Whether they remembered it that last time.
     pub last_ok: bool,
+    /// Answers remembered in a row (the step on the review ladder).
+    #[serde(default)]
+    pub streak: u32,
+    /// When the next review is due (seconds since the epoch); 0 means now.
+    #[serde(default)]
+    pub due: u64,
 }
 
 impl Recall {
@@ -67,11 +86,29 @@ impl Recall {
 
     pub fn record(&mut self, remembered: bool, now: u64) {
         self.tries += 1;
-        if remembered {
-            self.remembered += 1;
-        }
         self.last = now;
         self.last_ok = remembered;
+        if remembered {
+            self.remembered += 1;
+            self.streak += 1;
+            let step = (self.streak as usize - 1).min(INTERVAL_DAYS.len() - 1);
+            self.due = now + INTERVAL_DAYS[step] * DAY;
+        } else {
+            self.streak = 0;
+            self.due = now;
+        }
+    }
+
+    /// Due for review at `now`. Items never asked are due, as are ones saved before review
+    /// dates existed.
+    pub fn is_due(&self, now: u64) -> bool {
+        self.due <= now
+    }
+
+    /// How overdue it is, for choosing what to review first when there is too much.
+    /// Never-asked and missed items rank first.
+    fn urgency(&self, now: u64) -> (bool, u64) {
+        (self.is_new() || !self.last_ok, now.saturating_sub(self.due))
     }
 }
 
@@ -188,6 +225,43 @@ impl Palace {
                 }
             }
         }
+    }
+
+    /// The items due at `now`, in walking order (house by house, room by room). When more
+    /// than `limit` are due, the most urgent are kept: never asked or last missed first,
+    /// then the longest overdue.
+    pub fn due(&self, now: u64, house: Option<usize>, limit: usize) -> Vec<(usize, usize)> {
+        let mut due: Vec<(usize, usize)> = self
+            .houses
+            .iter()
+            .enumerate()
+            .filter(|(h, _)| house.is_none_or(|x| x == *h))
+            .flat_map(|(h, house)| {
+                house
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| i.recall.is_due(now))
+                    .map(move |(i, _)| (h, i))
+            })
+            .collect();
+        if due.len() > limit {
+            let urgency = |&(h, i): &(usize, usize)| self.houses[h].items[i].recall.urgency(now);
+            due.sort_by_key(|x| std::cmp::Reverse(urgency(x)));
+            due.truncate(limit);
+            due.sort();
+        }
+        due
+    }
+
+    /// When the next item comes due after `now`, if any is waiting.
+    pub fn next_due(&self, now: u64) -> Option<u64> {
+        self.houses
+            .iter()
+            .flat_map(|h| &h.items)
+            .map(|i| i.recall.due)
+            .filter(|&d| d > now)
+            .min()
     }
 
     /// Records one recall answer for an item. Returns false if there is no such item.
@@ -342,6 +416,60 @@ mod tests {
         // Items saved before recall existed still load.
         let old: Item = serde_json::from_str(r#"{"title":"x","object":{"base":"bed"}}"#).unwrap();
         assert!(old.recall.is_new());
+    }
+
+    #[test]
+    fn reviews_space_out_and_misses_come_back() {
+        let mut r = Recall::default();
+        let t = 1_000_000;
+        assert!(r.is_due(t), "a new item is due");
+        r.record(true, t);
+        assert_eq!(r.due, t + DAY);
+        assert!(!r.is_due(t + DAY - 1) && r.is_due(t + DAY));
+        r.record(true, t + DAY);
+        assert_eq!(r.due, t + DAY + 3 * DAY);
+        for _ in 0..20 {
+            r.record(true, t);
+        }
+        assert_eq!(r.due, t + 120 * DAY, "the last interval repeats");
+        r.record(false, t);
+        assert_eq!((r.streak, r.due), (0, t), "a miss is due again at once");
+        // Records saved before review dates existed are due.
+        let old: Recall =
+            serde_json::from_str(r#"{"tries":3,"remembered":3,"last":5,"last_ok":true}"#).unwrap();
+        assert!(old.is_due(t));
+    }
+
+    #[test]
+    fn due_items_come_in_walking_order() {
+        let mut p = Palace::default();
+        for t in ["a", "b", "c"] {
+            p.add("Physics", item(t));
+        }
+        p.add("Biology", item("d"));
+        let now = now_secs();
+        assert_eq!(p.due(now, None, 99), vec![(0, 0), (0, 1), (0, 2), (1, 0)]);
+        p.record_recall(0, 1, true);
+        assert_eq!(p.due(now, None, 99), vec![(0, 0), (0, 2), (1, 0)]);
+        assert_eq!(p.due(now, Some(1), 99), vec![(1, 0)]);
+        assert_eq!(p.next_due(now), Some(p.houses[0].items[1].recall.due));
+        // Over the limit: the most urgent stay, still in walking order.
+        p.houses[0].items[0].recall = Recall {
+            tries: 1,
+            remembered: 1,
+            last_ok: true,
+            streak: 1,
+            due: now - 10,
+            ..Default::default()
+        };
+        p.houses[0].items[2].recall = Recall {
+            tries: 1,
+            last_ok: true,
+            streak: 1,
+            due: now - 100,
+            ..Default::default()
+        };
+        assert_eq!(p.due(now, None, 2), vec![(0, 2), (1, 0)]);
     }
 
     #[test]

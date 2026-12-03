@@ -909,7 +909,10 @@ impl App {
         let focus_walk = matches!(
             message,
             Message::Palace(
-                PalaceMsg::StartWalk(_) | PalaceMsg::WalkMissed | PalaceMsg::WalkGrade(_)
+                PalaceMsg::StartWalk(_)
+                    | PalaceMsg::StartReview(_)
+                    | PalaceMsg::WalkMissed
+                    | PalaceMsg::WalkGrade(_)
             )
         );
         let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
@@ -1083,11 +1086,8 @@ impl App {
                     if !r.missed.is_empty() {
                         lines.push(format!("Missed: {}", r.missed.join(", ")));
                     }
-                    self.activity.record(
-                        ActivityKind::Brain,
-                        format!("Walked the {} house", r.topic),
-                        lines,
-                    );
+                    self.activity
+                        .record(ActivityKind::Brain, r.title.clone(), lines);
                 }
             }
             Message::OpenPalaceItem(topic, title) => {
