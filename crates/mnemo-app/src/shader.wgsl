@@ -12,6 +12,7 @@ struct Globals {
     eye: vec4<f32>,
     key_dir: vec4<f32>,   // xyz = direction towards the key light
     ground: vec4<f32>,    // xyz = centre of the ground disc, w = radius
+    cut: vec4<f32>,       // cutaway plane: xyz = normal (zero = off), w = offset
 };
 
 struct Part {
@@ -21,7 +22,7 @@ struct Part {
     n2: vec4<f32>,
     color: vec4<f32>,
     params: vec4<f32>, // x: 0 normal / 1 hovered / 2 selected / 3 ground, y: dim, z: metallic, w: roughness
-    extra: vec4<f32>,  // x: finish (0 smooth, 1 cast, 2 brushed, 3 wrinkle, 4 moulded)
+    extra: vec4<f32>,  // x: finish (0 smooth, 1 cast, 2 brushed, 3 wrinkle, 4 moulded), y: detail scale, z: cutaway, w: emissive
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -50,9 +51,30 @@ fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
     return o;
 }
 
+struct ShadowOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) world: vec3<f32>,
+};
+
 @vertex
-fn vs_shadow(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
-    return g.light_vp * (p.model * vec4<f32>(pos, 1.0));
+fn vs_shadow(@location(0) pos: vec3<f32>) -> ShadowOut {
+    var o: ShadowOut;
+    let w = p.model * vec4<f32>(pos, 1.0);
+    o.pos = g.light_vp * w;
+    o.world = w.xyz;
+    return o;
+}
+
+// True where the cutaway plane removes this part's material.
+fn cut_away(world: vec3<f32>) -> bool {
+    return p.extra.z > 0.5 && dot(g.cut.xyz, g.cut.xyz) > 0.5 && dot(world, g.cut.xyz) > g.cut.w;
+}
+
+@fragment
+fn fs_shadow(i: ShadowOut) {
+    if (cut_away(i.world)) {
+        discard;
+    }
 }
 
 // ---- noise -------------------------------------------------------------------------------
@@ -214,7 +236,7 @@ fn view_nd(world: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
 }
 
 @fragment
-fn fs_main(i: VOut) -> FOut {
+fn fs_main(i: VOut, @builtin(front_facing) front: bool) -> FOut {
     var o: FOut;
     let v = normalize(g.eye.xyz - i.world);
 
@@ -235,19 +257,40 @@ fn fs_main(i: VOut) -> FOut {
         return o;
     }
 
+    if (cut_away(i.world)) {
+        discard;
+    }
+    // Looking into a sliced part we see the inside of its walls (back faces): paint them
+    // as a flat section face lying in the cut plane, like a technical cutaway drawing.
+    let section = p.extra.z > 0.5 && dot(g.cut.xyz, g.cut.xyz) > 0.5 && !front;
+
     var n = normalize(i.normal);
     if (dot(n, v) < 0.0) {
         n = -n; // two-sided
     }
-    let surf = finish_surface(p.extra.x, i.local, n);
+    var surf = finish_surface(p.extra.x, i.local, n);
+    if (section) {
+        surf.n = normalize(g.cut.xyz);
+        surf.albedo_mul = 1.0;
+        surf.rough_add = 0.0;
+    }
     n = surf.n;
     var base = p.color.rgb;
     if (i.color.a > 0.5) {
         base = i.color.rgb;
     }
+    var metal = p.params.z;
+    var rough_in = p.params.w;
+    if (section) {
+        // Section faces: a warm red, matte, with fine 45° hatching.
+        let q = dot(i.world, vec3<f32>(0.7071, 0.7071, 0.0)) + dot(i.world, vec3<f32>(0.0, 0.0, 0.7071));
+        let hatch = smoothstep(0.42, 0.5, abs(fract(q * 1.2) - 0.5));
+        base = mix(vec3<f32>(0.86, 0.33, 0.24), vec3<f32>(0.66, 0.2, 0.15), hatch);
+        metal = 0.0;
+        rough_in = 0.7;
+    }
     base = pow(base, vec3<f32>(2.2)) * surf.albedo_mul; // authored colours are sRGB
-    let metal = p.params.z;
-    let rough = clamp(p.params.w + surf.rough_add, 0.04, 1.0);
+    let rough = clamp(rough_in + surf.rough_add, 0.04, 1.0);
     let f0 = mix(vec3<f32>(0.04), base, metal);
     let nv = max(dot(n, v), 1e-4);
 
@@ -271,6 +314,12 @@ fn fs_main(i: VOut) -> FOut {
         c = mix(c, c * vec3<f32>(0.75, 0.9, 1.25) + vec3<f32>(0.0, 0.03, 0.08), 0.6);
     } else if (p.params.x > 0.5) {
         c = c * 1.06 + vec3<f32>(0.012, 0.009, 0.0);
+    }
+    // Combustion glow: hot gas is self-lit, white-yellow at the core fading to orange.
+    let e = p.extra.w;
+    if (e > 0.0) {
+        let hot = mix(vec3<f32>(3.2, 0.75, 0.08), vec3<f32>(5.0, 2.4, 0.45), e * e);
+        c = mix(c, hot * (0.35 + 0.65 * e), min(e * 1.6, 1.0));
     }
     // Fade other parts back when something is selected.
     c = mix(c, c * 0.25 + vec3<f32>(0.01, 0.012, 0.016), p.params.y);

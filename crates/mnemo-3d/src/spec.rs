@@ -12,6 +12,118 @@ pub const MAX_SUBSHAPES: usize = 256;
 pub struct AssemblySpec {
     pub name: String,
     pub parts: Vec<PartSpec>,
+    /// Facts about the mechanism the parts' motions belong to (an engine's cycle, bore and
+    /// stroke…), used for run controls and readouts. `None` for models that do not move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mechanism: Option<Mechanism>,
+}
+
+/// A crank-driven mechanism such as a four-stroke engine. Every [`Motion`] is a function of
+/// the crank angle in degrees; the cycle repeats every `cycle_deg`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Mechanism {
+    /// Crank degrees per working cycle: 720 for a four-stroke engine.
+    #[serde(default = "four_stroke_cycle")]
+    pub cycle_deg: f32,
+    /// Crank angle at which each cylinder fires (top dead centre, start of its power
+    /// stroke), cylinder 1 first.
+    #[serde(default)]
+    pub firing_deg: Vec<f32>,
+    #[serde(default)]
+    pub bore_mm: f32,
+    #[serde(default)]
+    pub stroke_mm: f32,
+    #[serde(default)]
+    pub compression_ratio: f32,
+    #[serde(default)]
+    pub idle_rpm: f32,
+    #[serde(default)]
+    pub redline_rpm: f32,
+}
+
+impl Mechanism {
+    /// Swept volume of all cylinders in cubic centimetres.
+    pub fn displacement_cc(&self) -> f32 {
+        let r = self.bore_mm / 20.0;
+        std::f32::consts::PI * r * r * (self.stroke_mm / 10.0) * self.firing_deg.len() as f32
+    }
+}
+
+/// How a part moves while the mechanism runs. All angles are crank degrees, and parts are
+/// modelled in their crank-angle-0 position (rotating parts, pistons and rods) or at rest
+/// (valves closed, springs at installed length, glows hidden).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Motion {
+    /// Turns about `axis` through `pivot`, `ratio` turns per crank turn (crankshaft 1,
+    /// camshafts 0.5, a pulley driven by a belt its own ratio).
+    Rotate {
+        axis: [f32; 3],
+        pivot: [f32; 3],
+        #[serde(default = "one")]
+        ratio: f32,
+    },
+    /// The piston of a slider-crank: slides along the crank's `slide` direction.
+    Piston { crank: Crank },
+    /// The connecting rod of a slider-crank: its big end follows the crank pin, its small
+    /// end follows the piston.
+    Rod { crank: Crank },
+    /// A cam-driven poppet valve: moves `lift` along `dir` (the opening direction) in a
+    /// smooth bump centred on `peak_deg`, lasting `duration_deg`.
+    Valve {
+        dir: [f32; 3],
+        lift: f32,
+        peak_deg: f32,
+        duration_deg: f32,
+    },
+    /// A valve spring: squashed towards `base` along `dir` by the same lift as its valve.
+    Spring {
+        dir: [f32; 3],
+        base: [f32; 3],
+        length: f32,
+        lift: f32,
+        peak_deg: f32,
+        duration_deg: f32,
+    },
+    /// Combustion glow: visible only from `start_deg` for `duration_deg`, brightest at the
+    /// start and fading as the gas expands.
+    Glow {
+        start_deg: f32,
+        duration_deg: f32,
+        /// Stretch the glow down to follow a piston as it falls (see [`GlowFill`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<GlowFill>,
+    },
+}
+
+/// A glow that fills a cylinder above its piston. The glow is modelled with the piston at
+/// top dead centre, `height` tall below `top`; as the piston falls it stretches along the
+/// slide so its bottom stays on the crown.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GlowFill {
+    pub crank: Crank,
+    /// The fixed top of the glow (the roof of the combustion chamber).
+    pub top: [f32; 3],
+    /// Height of the glow at top dead centre.
+    pub height: f32,
+}
+
+/// One throw of a crankshaft driving a piston through a connecting rod.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Crank {
+    /// Crankshaft axis (positive rotation follows the right-hand rule).
+    pub axis: [f32; 3],
+    /// A point on the crankshaft axis in line with this cylinder.
+    pub centre: [f32; 3],
+    /// Direction from the crankshaft towards the cylinder.
+    pub slide: [f32; 3],
+    /// Half the stroke.
+    pub radius: f32,
+    /// Centre-to-centre length of the connecting rod.
+    pub rod_length: f32,
+    /// Angle of this throw at crank angle 0 (0 = crank pin pointing at the cylinder).
+    #[serde(default)]
+    pub phase_deg: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,6 +150,13 @@ pub struct PartSpec {
     pub material: Material,
     #[serde(default)]
     pub explode: ExplodeSpec,
+    /// How the part moves while the mechanism runs; `None` for parts that stay still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<Motion>,
+    /// A housing (block, head, covers) that the cutaway view slices open so the moving
+    /// parts inside can be seen.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cutaway: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -203,6 +322,12 @@ fn default_sides() -> u32 {
 fn one() -> f32 {
     1.0
 }
+fn four_stroke_cycle() -> f32 {
+    720.0
+}
+fn is_false(b: &bool) -> bool {
+    !*b
+}
 
 #[derive(Debug, Error, PartialEq)]
 pub enum SpecError {
@@ -216,6 +341,8 @@ pub enum SpecError {
     EmptyName(String),
     #[error("part `{0}`: {1}")]
     BadValue(String, &'static str),
+    #[error("mechanism: {0}")]
+    BadMechanism(&'static str),
 }
 
 fn finite3(a: &[f32; 3]) -> bool {
@@ -224,6 +351,81 @@ fn finite3(a: &[f32; 3]) -> bool {
 
 fn size_ok(v: f32) -> bool {
     v.is_finite() && v > 0.0 && v < 1.0e4
+}
+
+fn unit_ok(v: &[f32; 3]) -> bool {
+    finite3(v) && v.iter().map(|c| c * c).sum::<f32>() > 1e-6
+}
+
+impl Motion {
+    /// Checks a motion. Returns a short reason on failure.
+    pub fn check(&self) -> Result<(), &'static str> {
+        let angle_ok = |a: f32| a.is_finite() && a.abs() < 1.0e5;
+        match self {
+            Motion::Rotate { axis, pivot, ratio } => {
+                (unit_ok(axis) && finite3(pivot) && ratio.is_finite() && ratio.abs() <= 100.0)
+                    .then_some(())
+                    .ok_or("rotate needs a non-zero axis, a finite pivot and |ratio| <= 100")
+            }
+            Motion::Piston { crank } | Motion::Rod { crank } => {
+                let a = glam::Vec3::from(crank.axis);
+                let s = glam::Vec3::from(crank.slide);
+                if !unit_ok(&crank.axis) || !unit_ok(&crank.slide) || !finite3(&crank.centre) {
+                    return Err("crank needs finite axis, slide and centre");
+                }
+                if a.normalize().cross(s.normalize()).length() < 0.5 {
+                    return Err("crank slide must be roughly perpendicular to its axis");
+                }
+                (size_ok(crank.radius)
+                    && size_ok(crank.rod_length)
+                    && crank.rod_length > crank.radius * 1.2
+                    && angle_ok(crank.phase_deg))
+                .then_some(())
+                .ok_or("crank needs 0 < radius and a rod longer than 1.2 x the radius")
+            }
+            Motion::Valve {
+                dir,
+                lift,
+                peak_deg,
+                duration_deg,
+            } => (unit_ok(dir)
+                && size_ok(*lift)
+                && angle_ok(*peak_deg)
+                && duration_deg.is_finite()
+                && (1.0..=720.0).contains(duration_deg))
+            .then_some(())
+            .ok_or("valve needs a direction, lift > 0 and a duration of 1..=720 degrees"),
+            Motion::Spring {
+                dir,
+                base,
+                length,
+                lift,
+                peak_deg,
+                duration_deg,
+            } => (unit_ok(dir)
+                && finite3(base)
+                && size_ok(*length)
+                && size_ok(*lift)
+                && lift < length
+                && angle_ok(*peak_deg)
+                && (1.0..=720.0).contains(duration_deg))
+            .then_some(())
+            .ok_or("spring needs a direction, length > lift > 0 and a duration of 1..=720"),
+            Motion::Glow {
+                start_deg,
+                duration_deg,
+                fill,
+            } => (angle_ok(*start_deg)
+                && (1.0..=720.0).contains(duration_deg)
+                && fill.is_none_or(|f| {
+                    size_ok(f.height)
+                        && finite3(&f.top)
+                        && Motion::Piston { crank: f.crank }.check().is_ok()
+                }))
+            .then_some(())
+            .ok_or("glow needs a duration of 1..=720 degrees"),
+        }
+    }
 }
 
 impl Shape {
@@ -386,6 +588,9 @@ impl AssemblySpec {
             if p.shapes.len() > MAX_SUBSHAPES {
                 return Err(bad("too many shapes"));
             }
+            if let Some(m) = &p.motion {
+                m.check().map_err(bad)?;
+            }
             for s in &p.shapes {
                 s.shape.check().map_err(bad)?;
                 if !finite3(&s.position)
@@ -394,6 +599,30 @@ impl AssemblySpec {
                 {
                     return Err(bad("shape has a bad position, rotation or colour"));
                 }
+            }
+        }
+        if let Some(m) = &self.mechanism {
+            let ok = |v: f32| (0.0..1.0e5).contains(&v);
+            if !(m.cycle_deg.is_finite() && (90.0..=1440.0).contains(&m.cycle_deg)) {
+                return Err(SpecError::BadMechanism("cycle must be 90..=1440 degrees"));
+            }
+            if m.firing_deg.len() > 64 || !m.firing_deg.iter().all(|a| a.is_finite()) {
+                return Err(SpecError::BadMechanism("at most 64 finite firing angles"));
+            }
+            if ![
+                m.bore_mm,
+                m.stroke_mm,
+                m.compression_ratio,
+                m.idle_rpm,
+                m.redline_rpm,
+            ]
+            .into_iter()
+            .all(ok)
+                || m.redline_rpm < m.idle_rpm
+            {
+                return Err(SpecError::BadMechanism(
+                    "sizes and speeds must be >= 0, redline >= idle",
+                ));
             }
         }
         Ok(())
@@ -418,6 +647,8 @@ mod tests {
             color: default_color(),
             material: Material::default(),
             explode: ExplodeSpec::default(),
+            motion: None,
+            cutaway: false,
         }
     }
 
@@ -425,7 +656,69 @@ mod tests {
         AssemblySpec {
             name: "x".into(),
             parts,
+            mechanism: None,
         }
+    }
+
+    #[test]
+    fn checks_motions_and_mechanism() {
+        let crank = Crank {
+            axis: [1.0, 0.0, 0.0],
+            centre: [0.0; 3],
+            slide: [0.0, 1.0, 0.0],
+            radius: 4.0,
+            rod_length: 14.0,
+            phase_deg: 0.0,
+        };
+        let mut p = part("a");
+        p.motion = Some(Motion::Piston { crank });
+        assert!(spec(vec![p.clone()]).validate().is_ok());
+        // Slide along the crank axis is not a slider-crank.
+        p.motion = Some(Motion::Piston {
+            crank: Crank {
+                slide: [1.0, 0.0, 0.0],
+                ..crank
+            },
+        });
+        assert!(spec(vec![p.clone()]).validate().is_err());
+        p.motion = Some(Motion::Rod {
+            crank: Crank {
+                rod_length: 4.0,
+                ..crank
+            },
+        });
+        assert!(spec(vec![p.clone()]).validate().is_err());
+        p.motion = Some(Motion::Spring {
+            dir: [0.0, 1.0, 0.0],
+            base: [0.0; 3],
+            length: 1.0,
+            lift: 2.0,
+            peak_deg: 0.0,
+            duration_deg: 200.0,
+        });
+        assert!(spec(vec![p.clone()]).validate().is_err());
+        p.motion = Some(Motion::Rotate {
+            axis: [0.0; 3],
+            pivot: [0.0; 3],
+            ratio: 1.0,
+        });
+        assert!(spec(vec![p.clone()]).validate().is_err());
+
+        let mut s = spec(vec![part("b")]);
+        s.mechanism = Some(Mechanism {
+            cycle_deg: 720.0,
+            firing_deg: vec![0.0, 540.0, 180.0, 360.0],
+            bore_mm: 86.0,
+            stroke_mm: 86.0,
+            compression_ratio: 11.0,
+            idle_rpm: 800.0,
+            redline_rpm: 8000.0,
+        });
+        assert!(s.validate().is_ok());
+        let cc = s.mechanism.as_ref().unwrap().displacement_cc();
+        assert!((cc - 1998.0).abs() < 5.0, "{cc}");
+        s.mechanism.as_mut().unwrap().redline_rpm = 100.0;
+        assert!(s.validate().is_err());
     }
 
     #[test]

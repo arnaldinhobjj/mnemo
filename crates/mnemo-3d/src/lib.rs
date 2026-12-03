@@ -13,5 +13,5 @@ pub mod templates;
 pub use camera::OrbitCamera;
 pub use mesh::Mesh;
 pub use pick::{Aabb, Ray};
-pub use scene::{Scene, ScenePart};
+pub use scene::{Pose, Scene, ScenePart};
 pub use spec::{AssemblySpec, Finish, PartSpec, Shape, SpecError};

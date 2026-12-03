@@ -18,7 +18,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use iced::wgpu;
 use iced::wgpu::util::DeviceExt;
-use mnemo_3d::Scene;
+use mnemo_3d::{Pose, Scene};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -45,6 +45,9 @@ struct Globals {
     eye: [f32; 4],
     key_dir: [f32; 4],
     ground: [f32; 4],
+    /// Cutaway plane: xyz = normal, w = offset. Parts marked `cutaway` lose everything on
+    /// the side the normal points to. A zero normal turns the cut off.
+    cut: [f32; 4],
 }
 
 #[repr(C)]
@@ -56,7 +59,8 @@ struct PartUniform {
     n2: [f32; 4],
     color: [f32; 4],
     params: [f32; 4],
-    /// x = surface finish code, y = detail scale (1 = template units)
+    /// x = surface finish code, y = detail scale (1 = template units), z = 1 if the part is
+    /// cut away by the cutaway plane, w = emissive glow 0..1
     extra: [f32; 4],
 }
 
@@ -89,6 +93,12 @@ pub struct PartDraw {
     pub highlight: Highlight,
     /// 0 = normal, 1 = fully faded back.
     pub dim: f32,
+    /// Sliced open by the frame's cutaway plane.
+    pub cutaway: bool,
+    /// Self-lit glow 0..1 (combustion).
+    pub emissive: f32,
+    /// False skips the part entirely (a glow outside its moment).
+    pub visible: bool,
 }
 
 pub struct Frame<'a> {
@@ -103,6 +113,9 @@ pub struct Frame<'a> {
     pub scene_radius: f32,
     /// Height of the floor.
     pub ground_y: f32,
+    /// Cutaway plane (normal, offset): parts with `cutaway` lose the side the normal points
+    /// to. `None` draws everything whole.
+    pub cut: Option<(Vec3, f32)>,
 }
 
 struct DrawRange {
@@ -153,6 +166,8 @@ pub struct SceneRenderer {
     output_srgb: bool,
     part_count: usize,
     frame_parts: usize,
+    /// Which of this frame's parts are drawn.
+    frame_visible: Vec<bool>,
 }
 
 fn uniform_entry(binding: u32, dynamic: bool, min: Option<u64>) -> wgpu::BindGroupLayoutEntry {
@@ -394,7 +409,13 @@ impl SceneRenderer {
                 compilation_options: Default::default(),
                 buffers: std::slice::from_ref(&vertex_layout),
             },
-            fragment: None,
+            // Only discards fragments on the cut-away side, so cut parts cast cut shadows.
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_shadow"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
             primitive,
             depth_stencil: Some(depth_state(wgpu::DepthBiasState {
                 constant: 2,
@@ -529,6 +550,7 @@ impl SceneRenderer {
             output_srgb: output_format.is_srgb(),
             part_count: 0,
             frame_parts: 0,
+            frame_visible: Vec::new(),
         }
     }
 
@@ -601,6 +623,9 @@ impl SceneRenderer {
             eye: frame.eye.extend(1.0).into(),
             key_dir: key_dir.extend(0.0).into(),
             ground: [c.x, frame.ground_y, c.z, ground_radius],
+            cut: frame
+                .cut
+                .map_or([0.0; 4], |(n, d)| n.normalize_or_zero().extend(d).into()),
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -650,7 +675,12 @@ impl SceneRenderer {
                 p.model,
                 p.color,
                 [h, p.dim.clamp(0.0, 1.0), p.metallic, p.roughness],
-                [p.finish, 1.0, 0.0, 0.0],
+                [
+                    p.finish,
+                    1.0,
+                    if p.cutaway { 1.0 } else { 0.0 },
+                    p.emissive.clamp(0.0, 1.0),
+                ],
             );
         }
         let ground_model = Mat4::from_translation(Vec3::new(c.x, frame.ground_y, c.z))
@@ -665,6 +695,7 @@ impl SceneRenderer {
         );
         queue.write_buffer(&self.part_buf, 0, &bytes);
         self.frame_parts = n;
+        self.frame_visible = frame.parts.iter().take(n).map(|p| p.visible).collect();
 
         let size = (frame.viewport_size.0.max(1), frame.viewport_size.1.max(1));
         if self.targets.as_ref().map(|t| t.size) != Some(size) {
@@ -772,6 +803,9 @@ impl SceneRenderer {
             pass.set_vertex_buffer(0, vb.slice(..));
             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             for (i, d) in self.draws.iter().enumerate().take(n) {
+                if !self.frame_visible[i] {
+                    continue;
+                }
                 pass.set_bind_group(1, &self.part_bg, &[slot(i)]);
                 pass.draw_indexed(
                     d.first_index..d.first_index + d.index_count,
@@ -823,6 +857,9 @@ impl SceneRenderer {
             pass.set_vertex_buffer(0, vb.slice(..));
             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             for (i, d) in self.draws.iter().enumerate().take(n) {
+                if !self.frame_visible[i] {
+                    continue;
+                }
                 pass.set_bind_group(1, &self.part_bg, &[slot(i)]);
                 pass.draw_indexed(
                     d.first_index..d.first_index + d.index_count,
@@ -909,8 +946,7 @@ fn make_part_buffer(
 /// snapshot tool so both frame and light the model the same way.
 pub fn frame_parts(
     scene: &Scene,
-    explode: f32,
-    distance: f32,
+    pose: &Pose,
     hovered: Option<usize>,
     selected: Option<usize>,
 ) -> Vec<PartDraw> {
@@ -918,7 +954,7 @@ pub fn frame_parts(
         .map(|i| {
             let p = &scene.parts[i];
             PartDraw {
-                model: scene.part_matrix(i, explode, distance),
+                model: scene.part_matrix_at(i, pose),
                 color: p.color,
                 metallic: p.metallic,
                 roughness: p.roughness,
@@ -935,6 +971,9 @@ pub fn frame_parts(
                 } else {
                     0.0
                 },
+                cutaway: p.cutaway,
+                emissive: scene.glow(i, pose.crank_deg),
+                visible: scene.shown(i, pose),
             }
         })
         .collect()
@@ -959,7 +998,9 @@ pub fn staging(scene: &Scene, explode: f32, distance: f32) -> Staging {
     }
 }
 
-/// Camera that keeps the model (at its current explode amount) in view. `zoom` multiplies
+/// Camera that keeps the model (at its current explode amount) filling the view. Every
+/// part's box is projected for the actual viewport `aspect`, so wide exploded layouts use
+/// the width of the view instead of shrinking to fit a bounding sphere. `zoom` multiplies
 /// the fitted distance so the user's zoom survives exploding.
 pub fn fitted_camera(
     scene: &Scene,
@@ -968,11 +1009,70 @@ pub fn fitted_camera(
     yaw: f32,
     pitch: f32,
     zoom: f32,
+    aspect: f32,
 ) -> mnemo_3d::OrbitCamera {
+    // Fit the parked pose (crank 0) so the camera holds still while the engine runs.
+    let pose = Pose {
+        explode,
+        distance,
+        crank_deg: 0.0,
+        running: false,
+        cut: None,
+    };
     let b = scene.bounds_at(explode, distance);
     let mut cam = mnemo_3d::OrbitCamera::framing(b.center(), b.radius() * 0.72);
     cam.yaw = yaw;
     cam.pitch = pitch;
+    let view = cam.view();
+    let (right, up, back) = (
+        view.row(0).truncate(),
+        view.row(1).truncate(),
+        view.row(2).truncate(),
+    );
+    let corners: Vec<Vec3> = (0..scene.parts.len())
+        .filter(|&i| scene.shown(i, &pose))
+        .flat_map(|i| {
+            let bb = scene.parts[i]
+                .bounds
+                .transformed(scene.part_matrix_at(i, &pose));
+            (0..8).map(move |k| {
+                Vec3::new(
+                    if k & 1 == 0 { bb.min.x } else { bb.max.x },
+                    if k & 2 == 0 { bb.min.y } else { bb.max.y },
+                    if k & 4 == 0 { bb.min.z } else { bb.max.z },
+                )
+            })
+        })
+        .collect();
+    if corners.is_empty() {
+        cam.zoom(zoom);
+        return cam;
+    }
+    let rel = |p: Vec3| {
+        let d = p - cam.target;
+        (d.dot(right), d.dot(up), d.dot(back))
+    };
+    let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for &p in &corners {
+        let (x, y, _) = rel(p);
+        x0 = x0.min(x);
+        x1 = x1.max(x);
+        y0 = y0.min(y);
+        y1 = y1.max(y);
+    }
+    let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    let tan_v = (cam.fov_y * 0.5).tan();
+    let tan_h = tan_v * aspect.max(0.1);
+    // Each corner needs depth >= its offset from the centre line / tan(half fov).
+    let mut d = 0.0f32;
+    for &p in &corners {
+        let (x, y, z) = rel(p);
+        d = d
+            .max((x - cx).abs() / tan_h + z)
+            .max((y - cy).abs() / tan_v + z);
+    }
+    cam.target += right * cx + up * cy;
+    cam.distance = d * 1.08;
     cam.zoom(zoom);
     cam
 }

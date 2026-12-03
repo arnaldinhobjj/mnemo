@@ -6,7 +6,8 @@ description: Required method and quality bar for creating or changing any 3D mod
 # Building high-quality 3D models in Mnemo
 
 How to take a request like "make a 3D model of X" to the quality of the engine template
-(`crates/mnemo-3d/src/templates.rs` and `templates/detail.rs`). It covers how to plan the
+(`crates/mnemo-3d/src/templates/engine.rs`, with shared builders and materials in
+`templates.rs`). It covers how to plan the
 model, how to add detail in layers, how to choose materials, what the renderer does, and how
 to check the result. Follow it for new templates, for changes to existing ones and for any
 work on the renderer.
@@ -35,8 +36,8 @@ These are required, not suggestions. The sections below explain each one.
    exploded, close-up and rear views), and look at every image. Then run the app once and
    hover and click new parts. Never claim quality you have not seen in a render.
 9. **Renderer changes must keep** PBR shading, shadows, SSAO, procedural finishes, MSAA,
-   tone mapping, outlines and auto-framing, and must stay within two bind groups per
-   pipeline (iced's limit).
+   tone mapping, outlines, auto-framing, the cutaway plane and emissive glow, and must
+   stay within two bind groups per pipeline (iced's limit).
 10. **Keep template tests passing,** and raise the detail floor (part and triangle counts)
     when a model grows.
 
@@ -64,9 +65,13 @@ looks like boxes.
 4. **Build a clearance map.** Before adding an accessory, write down the space each
    neighbour occupies (centre, radius, extent along each axis) and place the new part in
    the free space. Note the clearances in the code (see the constants block at the top of
-   `detail.rs`). Overlapping parts are the most common visual bug.
-5. **Pose it as if it were running.** Moving parts are posed mid-motion (the engine's crank
-   sits at 50°), so pistons are at different heights and the mechanism reads at a glance.
+   `engine.rs`). Overlapping parts are the most common visual bug.
+5. **Make mechanisms move for real.** Give moving parts a `motion` (spec.rs: `Rotate`,
+   `Piston`, `Rod`, `Valve`, `Spring`, `Glow`) and the assembly a `mechanism`, model each
+   moving part at crank angle 0, and test the kinematics (rods stay on their pins, valves
+   open in the right stroke and never touch a piston, cams point at the followers at full
+   lift). Then check running frames, not only the parked pose. Mark outer shells
+   `cutaway` so the cutaway view shows the mechanism inside.
 
 ## 2. Add detail in layers
 
@@ -132,7 +137,11 @@ The renderer (`crates/mnemo-app/src/renderer.rs`, `shader.wgsl`, `ao.wgsl`,
 - **Procedural surface finishes** computed from the part's *local* position, so the texture
   stays attached while parts explode.
 - **4× MSAA, HDR and ACES tone mapping**, plus selection and hover outlines.
-- **A camera that keeps the model framed** at every explode amount (`fitted_camera`).
+- **A camera that keeps the model framed** at every explode amount (`fitted_camera` fits
+  every part's box projected for the view's aspect ratio).
+- **Cutaway, glow and visibility:** the cut plane discards fragments in the scene and
+  shadow passes and paints back faces as hatched section faces; emissive parts glow;
+  hidden parts are skipped. Picking must agree with what is drawn.
 - **At most two bind groups per pipeline.** iced creates its device with that limit; the
   snapshot example requests the same limit so a violation fails there, not only in the app.
 
@@ -154,8 +163,9 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   cargo run -q -p mnemo-app --example snapshot -- <out_dir>
 ```
 
-This writes `engine_assembled`, `engine_half`, `engine_exploded`, `engine_closeup` and
-`engine_rear` PNGs. Look at all five, and specifically check:
+This writes `engine_assembled`, `engine_half`, `engine_exploded`, `engine_closeup`,
+`engine_rear`, `engine_cutaway`, `engine_running` and `engine_running_closeup` PNGs. Look
+at all of them, and specifically check:
 
 1. **Silhouette:** recognisable from both sides, not a box.
 2. **Flat areas:** no large plain faces (§2).
@@ -164,6 +174,9 @@ This writes `engine_assembled`, `engine_half`, `engine_exploded`, `engine_closeu
 5. **Exploded:** every part separated and understandable; framing not shrunk by one part
    flying away.
 6. **Lighting:** creases darken; metals are neither black nor white.
+7. **Cutaway and running:** section faces are red and hatched, the moving parts sit where
+   the mechanism says (pistons at different heights, a valve open on the right stroke), and
+   the combustion glow fills the firing cylinder down to its piston.
 
 Then run the real app once (see `README.md`) and hover and click a few new parts, to check
 that picking and outlines still work. Finally run the tests and clippy.
@@ -173,8 +186,9 @@ that picking and outlines still work. Finally run the tests and clippy.
 Keep or add template tests for the things that regress silently:
 
 - The spec validates, round-trips through JSON, and stays above a detail floor (the engine
-  test requires at least 55 parts and more than 50,000 triangles; raise it as models grow).
-- Mechanical fit: connected parts meet (rod ends reach their pistons).
+  test requires at least 60 parts and more than 60,000 triangles; raise it as models grow).
+- Mechanical fit at every crank angle: connected parts meet (rod ends on the crank pin and
+  wrist pin), moving parts clear each other, timing matches the real cycle.
 - The exploded layout actually separates stacked parts, and nothing clips through the floor
   or its neighbours.
 
@@ -192,3 +206,9 @@ Keep or add template tests for the things that regress silently:
   first profile point to its last. Write outlines for extrusions along X in (z, y) using
   `zy()`.
 - Adding a render target or bind group without checking iced's device limits.
+- The first engine exploded into a clump: the crank, rods and pistons never left the block,
+  and the camera fitted a sphere, so the layout looked tiny. Explode internals out of their
+  housings (pistons up, crank down), test the separation, and fit the camera to the
+  projected boxes.
+- A static engine model is not an engine: users expect to see it run. Plan motion from the
+  start, with real proportions, so the kinematics work without fudging.

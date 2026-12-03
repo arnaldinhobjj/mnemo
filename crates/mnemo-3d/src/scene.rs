@@ -4,7 +4,7 @@ use glam::{Mat4, Vec3};
 
 use crate::mesh::{self, Mesh};
 use crate::pick::{ray_mesh, Aabb, Ray};
-use crate::spec::{AssemblySpec, Shape};
+use crate::spec::{AssemblySpec, Crank, Mechanism, Motion, Shape};
 
 #[derive(Debug, Clone)]
 pub struct ScenePart {
@@ -26,12 +26,46 @@ pub struct ScenePart {
     /// Multiplier on the travel distance (0 = the part stays put).
     pub explode_scale: f32,
     pub stage: u32,
+    /// How the part moves while the mechanism runs.
+    pub motion: Option<Motion>,
+    /// Sliced open in the cutaway view.
+    pub cutaway: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct Scene {
     pub name: String,
     pub parts: Vec<ScenePart>,
+    pub mechanism: Option<Mechanism>,
+}
+
+/// Everything that places the parts for one frame: how far the model is pulled apart and
+/// where the crank is.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Pose {
+    /// Explode amount, 0 = assembled, 1 = fully apart.
+    pub explode: f32,
+    /// How far parts travel at explode 1 (before each part's own scale).
+    pub distance: f32,
+    /// Crank angle in degrees (unbounded; motions wrap it themselves).
+    pub crank_deg: f32,
+    /// Whether effects that only exist while running (combustion glows) are shown.
+    pub running: bool,
+    /// Cutaway plane (unit normal, offset): parts marked `cutaway` lose the side the normal
+    /// points to, for drawing and for picking.
+    pub cut: Option<(Vec3, f32)>,
+}
+
+impl Pose {
+    pub fn new(explode: f32, distance: f32, crank_deg: f32) -> Self {
+        Self {
+            explode,
+            distance,
+            crank_deg,
+            running: true,
+            cut: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -111,6 +145,8 @@ impl Scene {
                     explode_dir: Vec3::from(p.explode.dir).normalize_or_zero(),
                     explode_scale: p.explode.scale,
                     stage: p.explode.stage,
+                    motion: p.motion.clone(),
+                    cutaway: p.cutaway,
                 }
             })
             .collect();
@@ -118,7 +154,120 @@ impl Scene {
         Scene {
             name: spec.name.clone(),
             parts,
+            mechanism: spec.mechanism.clone(),
         }
+    }
+
+    /// True if any part moves when the mechanism runs.
+    pub fn can_run(&self) -> bool {
+        self.parts.iter().any(|p| p.motion.is_some())
+    }
+
+    /// True if any part is sliced open in the cutaway view.
+    pub fn has_cutaway(&self) -> bool {
+        self.parts.iter().any(|p| p.cutaway)
+    }
+
+    fn cycle_deg(&self) -> f32 {
+        self.mechanism.as_ref().map_or(720.0, |m| m.cycle_deg)
+    }
+
+    /// World-space movement of a part caused by its motion at `crank_deg`, applied after
+    /// its rest matrix and before the explode offset. Identity for parts that do not move.
+    pub fn motion_matrix(&self, index: usize, crank_deg: f32) -> Mat4 {
+        let cycle = self.cycle_deg();
+        match &self.parts[index].motion {
+            None | Some(Motion::Glow { fill: None, .. }) => Mat4::IDENTITY,
+            Some(Motion::Glow {
+                fill: Some(fill), ..
+            }) => {
+                // Stretch from the fixed top so the bottom stays on the falling crown.
+                let k = CrankFrame::new(&fill.crank);
+                let tdc = fill.crank.radius + fill.crank.rod_length;
+                let drop = tdc - k.slide_distance(crank_deg + fill.crank.phase_deg);
+                stretch(
+                    k.slide,
+                    Vec3::from(fill.top),
+                    (fill.height + drop) / fill.height,
+                )
+            }
+            Some(Motion::Rotate { axis, pivot, ratio }) => {
+                let pivot = Vec3::from(*pivot);
+                Mat4::from_translation(pivot)
+                    * Mat4::from_axis_angle(
+                        Vec3::from(*axis).normalize(),
+                        (crank_deg * ratio).to_radians(),
+                    )
+                    * Mat4::from_translation(-pivot)
+            }
+            Some(Motion::Piston { crank }) => {
+                let k = CrankFrame::new(crank);
+                let now = k.slide_distance(crank_deg + crank.phase_deg);
+                let rest = k.slide_distance(crank.phase_deg);
+                Mat4::from_translation(k.slide * (now - rest))
+            }
+            Some(Motion::Rod { crank }) => {
+                let k = CrankFrame::new(crank);
+                k.rod_pose(crank_deg + crank.phase_deg) * k.rod_pose(crank.phase_deg).inverse()
+            }
+            Some(Motion::Valve {
+                dir,
+                lift,
+                peak_deg,
+                duration_deg,
+            }) => {
+                let l = lift * valve_bump(crank_deg - peak_deg, *duration_deg, cycle);
+                Mat4::from_translation(Vec3::from(*dir).normalize() * l)
+            }
+            Some(Motion::Spring {
+                dir,
+                base,
+                length,
+                lift,
+                peak_deg,
+                duration_deg,
+            }) => {
+                let l = lift * valve_bump(crank_deg - peak_deg, *duration_deg, cycle);
+                stretch(
+                    Vec3::from(*dir).normalize(),
+                    Vec3::from(*base),
+                    (length - l) / length,
+                )
+            }
+        }
+    }
+
+    /// Brightness 0..=1 of a glowing part (combustion) at `crank_deg`; 0 for other parts.
+    pub fn glow(&self, index: usize, crank_deg: f32) -> f32 {
+        match &self.parts[index].motion {
+            Some(Motion::Glow {
+                start_deg,
+                duration_deg,
+                ..
+            }) => {
+                let u = (crank_deg - start_deg).rem_euclid(self.cycle_deg()) / duration_deg;
+                if u >= 1.0 {
+                    0.0
+                } else {
+                    (u * 10.0).min(1.0) * (1.0 - u).powf(1.5)
+                }
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// False for parts that only exist part of the time (a glow outside its window).
+    pub fn visible(&self, index: usize, crank_deg: f32) -> bool {
+        match self.parts[index].motion {
+            Some(Motion::Glow { .. }) => self.glow(index, crank_deg) > 0.0,
+            _ => true,
+        }
+    }
+
+    /// Whether a part is drawn and pickable in a pose: glows only show while running.
+    pub fn shown(&self, index: usize, pose: &Pose) -> bool {
+        let glow = matches!(self.parts[index].motion, Some(Motion::Glow { .. }));
+        (pose.running || !glow) && self.visible(index, pose.crank_deg)
     }
 
     pub fn max_stage(&self) -> u32 {
@@ -168,35 +317,141 @@ impl Scene {
         p.explode_dir * distance * p.explode_scale * self.part_progress(index, t)
     }
 
-    /// Local-to-world matrix of a part at explode amount `t`.
+    /// Local-to-world matrix of a part at explode amount `t`, with the crank at 0.
     pub fn part_matrix(&self, index: usize, t: f32, distance: f32) -> Mat4 {
-        Mat4::from_translation(self.part_offset(index, t, distance)) * self.parts[index].rest
+        self.part_matrix_at(index, &Pose::new(t, distance, 0.0))
     }
 
-    /// Nearest part under `ray` at explode amount `t`.
+    /// Local-to-world matrix of a part in a pose: its rest placement, then its motion,
+    /// then the explode offset (so a running engine can also be pulled apart).
+    pub fn part_matrix_at(&self, index: usize, pose: &Pose) -> Mat4 {
+        Mat4::from_translation(self.part_offset(index, pose.explode, pose.distance))
+            * self.motion_matrix(index, pose.crank_deg)
+            * self.parts[index].rest
+    }
+
+    /// Nearest part under `ray` at explode amount `t`, with the crank at 0.
     pub fn pick(&self, ray: &Ray, t: f32, distance: f32) -> Option<PickHit> {
+        self.pick_at(ray, &Pose::new(t, distance, 0.0))
+    }
+
+    /// Nearest visible part under `ray` in a pose.
+    pub fn pick_at(&self, ray: &Ray, pose: &Pose) -> Option<PickHit> {
         let mut best: Option<PickHit> = None;
         for (index, part) in self.parts.iter().enumerate() {
-            let world = self.part_matrix(index, t, distance);
+            if !self.shown(index, pose) {
+                continue;
+            }
+            // Through a cut-open part the ray starts where it crosses the cut plane.
+            let mut ray = *ray;
+            let mut skipped = 0.0;
+            if let (true, Some((n, d))) = (part.cutaway, pose.cut) {
+                let side = ray.origin.dot(n) - d;
+                if side > 0.0 {
+                    let towards = ray.dir.dot(n);
+                    if towards >= 0.0 {
+                        continue;
+                    }
+                    skipped = -side / towards;
+                    ray.origin += ray.dir * skipped;
+                }
+            }
+            let world = self.part_matrix_at(index, pose);
             // Cheap reject with the world-space box before testing triangles.
-            let Some(box_t) = part.bounds.transformed(world).intersect(ray) else {
+            let Some(box_t) = part.bounds.transformed(world).intersect(&ray) else {
                 continue;
             };
-            if best.is_some_and(|b| box_t > b.distance) {
+            if best.is_some_and(|b| skipped + box_t > b.distance) {
                 continue;
             }
             let local_ray = ray.transformed(world.inverse());
             if let Some(local_t) = ray_mesh(&local_ray, &part.mesh) {
                 // The local ray direction is not unit length, but t is in the same parametrization.
-                if best.is_none_or(|b| local_t < b.distance) {
-                    best = Some(PickHit {
-                        index,
-                        distance: local_t,
-                    });
+                let t = skipped + local_t;
+                if best.is_none_or(|b| t < b.distance) {
+                    best = Some(PickHit { index, distance: t });
                 }
             }
         }
         best
+    }
+}
+
+/// Scales by `k` along the unit direction `d` only (I + (k - 1) d dᵀ), about `origin`.
+fn stretch(d: Vec3, origin: Vec3, k: f32) -> Mat4 {
+    let m = Mat4::from_cols(
+        (Vec3::X + d * d.x * (k - 1.0)).extend(0.0),
+        (Vec3::Y + d * d.y * (k - 1.0)).extend(0.0),
+        (Vec3::Z + d * d.z * (k - 1.0)).extend(0.0),
+        glam::Vec4::W,
+    );
+    Mat4::from_translation(origin) * m * Mat4::from_translation(-origin)
+}
+
+/// A smooth valve-lift bump in 0..=1: 1 at `offset` = 0, falling to 0 at ±duration/2, and
+/// 0 for the rest of the cycle.
+fn valve_bump(offset_deg: f32, duration_deg: f32, cycle_deg: f32) -> f32 {
+    let u = (offset_deg + cycle_deg * 0.5).rem_euclid(cycle_deg) - cycle_deg * 0.5;
+    if u.abs() >= duration_deg * 0.5 {
+        0.0
+    } else {
+        let c = (std::f32::consts::PI * u / duration_deg).cos();
+        c * c
+    }
+}
+
+/// A slider-crank in world space: unit crank axis, unit slide direction and the third
+/// direction the crank pin swings through.
+struct CrankFrame {
+    centre: Vec3,
+    slide: Vec3,
+    swing: Vec3,
+    axis: Vec3,
+    radius: f32,
+    rod: f32,
+}
+
+impl CrankFrame {
+    fn new(c: &Crank) -> Self {
+        let axis = Vec3::from(c.axis).normalize();
+        // Keep only the part of the slide direction perpendicular to the axis.
+        let s = Vec3::from(c.slide);
+        let slide = (s - axis * s.dot(axis)).normalize();
+        Self {
+            centre: Vec3::from(c.centre),
+            slide,
+            swing: axis.cross(slide),
+            axis,
+            radius: c.radius,
+            rod: c.rod_length,
+        }
+    }
+
+    /// Crank pin centre with the throw at `deg` (0 = pointing at the cylinder).
+    fn pin(&self, deg: f32) -> Vec3 {
+        let (s, c) = deg.to_radians().sin_cos();
+        self.centre + (self.slide * c + self.swing * s) * self.radius
+    }
+
+    /// Distance from the crank axis to the wrist pin along the slide direction.
+    fn slide_distance(&self, deg: f32) -> f32 {
+        let (s, c) = deg.to_radians().sin_cos();
+        self.radius * c + (self.rod * self.rod - self.radius * self.radius * s * s).sqrt()
+    }
+
+    /// Wrist pin centre with the throw at `deg`.
+    fn wrist(&self, deg: f32) -> Vec3 {
+        self.centre + self.slide * self.slide_distance(deg)
+    }
+
+    /// Placement of a rod modelled along the slide direction with its big end at the
+    /// origin: at the crank pin, tilted so its small end meets the wrist pin.
+    fn rod_pose(&self, deg: f32) -> Mat4 {
+        let pin = self.pin(deg);
+        let dir = (self.wrist(deg) - pin) / self.rod;
+        // Angle from the slide direction, measured about the crank axis.
+        let tilt = dir.dot(self.swing).atan2(dir.dot(self.slide));
+        Mat4::from_translation(pin) * Mat4::from_axis_angle(self.axis, tilt)
     }
 }
 
@@ -239,6 +494,8 @@ mod tests {
                 stage,
                 scale: 1.0,
             },
+            motion: None,
+            cutaway: false,
         }
     }
 
@@ -249,6 +506,7 @@ mod tests {
                 boxed("a", [0.0; 3], [0.0, 1.0, 0.0], 0),
                 boxed("b", [0.0, 0.0, 3.0], [0.0, 0.0, 1.0], 1),
             ],
+            mechanism: None,
         })
     }
 
@@ -292,6 +550,7 @@ mod tests {
                 boxed("fixed", [0.0; 3], [0.0, 1.0, 0.0], 0),
                 boxed("moving", [0.0, 2.0, 0.0], [0.0, 1.0, 0.0], 0),
             ],
+            mechanism: None,
         };
         spec.parts[0].explode.scale = 0.0;
         let s = Scene::from_spec(&spec);
@@ -307,6 +566,7 @@ mod tests {
                 boxed("l", [-2.0, 0.0, 0.0], [0.0; 3], 0),
                 boxed("r", [2.0, 0.0, 0.0], [0.0; 3], 0),
             ],
+            mechanism: None,
         });
         assert!(s.parts[0].explode_dir.x < -0.9);
         assert!(s.parts[1].explode_dir.x > 0.9);
@@ -330,5 +590,131 @@ mod tests {
         };
         assert_eq!(s.pick(&ray_a, 1.0, 5.0).unwrap().index, 0);
         assert!(s.pick(&ray_a, 0.0, 5.0).is_none());
+    }
+
+    fn crank() -> Crank {
+        Crank {
+            axis: [1.0, 0.0, 0.0],
+            centre: [0.0; 3],
+            slide: [0.0, 1.0, 0.0],
+            radius: 4.3,
+            rod_length: 13.9,
+            phase_deg: 0.0,
+        }
+    }
+
+    fn moving(id: &str, motion: Motion) -> PartSpec {
+        let mut p = boxed(id, [0.0; 3], [0.0, 1.0, 0.0], 0);
+        p.motion = Some(motion);
+        p
+    }
+
+    #[test]
+    fn piston_follows_slider_crank() {
+        let s = Scene::from_spec(&AssemblySpec {
+            name: "t".into(),
+            parts: vec![moving("p", Motion::Piston { crank: crank() })],
+            mechanism: None,
+        });
+        let y = |deg: f32| s.motion_matrix(0, deg).transform_point3(Vec3::ZERO).y;
+        assert!(y(0.0).abs() < 1e-5, "modelled at top dead centre");
+        // Bottom dead centre is one full stroke (2 x radius) lower.
+        assert!((y(180.0) + 8.6).abs() < 1e-4, "{}", y(180.0));
+        assert!((y(360.0)).abs() < 1e-4);
+        // At 90° the piston is past mid-stroke because the rod is tilted.
+        assert!(y(90.0) < -4.3);
+    }
+
+    #[test]
+    fn rod_ends_stay_on_crank_pin_and_wrist_pin() {
+        let c = crank();
+        let k = CrankFrame::new(&c);
+        let s = Scene::from_spec(&AssemblySpec {
+            name: "t".into(),
+            parts: vec![moving("r", Motion::Rod { crank: c })],
+            mechanism: None,
+        });
+        // Modelled at crank 0: big end at the pin (y = r), small end at the wrist pin.
+        let big = Vec3::new(0.0, 4.3, 0.0);
+        let small = Vec3::new(0.0, 4.3 + 13.9, 0.0);
+        for deg in [0.0f32, 37.0, 90.0, 180.0, 255.0, 719.0] {
+            let m = s.motion_matrix(0, deg);
+            assert!(
+                m.transform_point3(big).distance(k.pin(deg)) < 1e-3,
+                "big end at {deg}"
+            );
+            assert!(
+                m.transform_point3(small).distance(k.wrist(deg)) < 1e-3,
+                "small end at {deg}"
+            );
+        }
+    }
+
+    #[test]
+    fn rotation_ratio_and_valve_timing() {
+        let s = Scene::from_spec(&AssemblySpec {
+            name: "t".into(),
+            parts: vec![
+                moving(
+                    "cam",
+                    Motion::Rotate {
+                        axis: [1.0, 0.0, 0.0],
+                        pivot: [0.0, 10.0, 0.0],
+                        ratio: 0.5,
+                    },
+                ),
+                moving(
+                    "valve",
+                    Motion::Valve {
+                        dir: [0.0, -1.0, 0.0],
+                        lift: 1.0,
+                        peak_deg: 465.0,
+                        duration_deg: 240.0,
+                    },
+                ),
+                moving(
+                    "spring",
+                    Motion::Spring {
+                        dir: [0.0, -1.0, 0.0],
+                        base: [0.0, -2.0, 0.0],
+                        length: 4.0,
+                        lift: 1.0,
+                        peak_deg: 465.0,
+                        duration_deg: 240.0,
+                    },
+                ),
+                moving(
+                    "flame",
+                    Motion::Glow {
+                        start_deg: 0.0,
+                        duration_deg: 60.0,
+                        fill: None,
+                    },
+                ),
+            ],
+            mechanism: None,
+        });
+        // The cam turns once every two crank turns.
+        let p = Vec3::new(0.0, 12.0, 0.0);
+        assert!(s.motion_matrix(0, 720.0).transform_point3(p).distance(p) < 1e-3);
+        assert!(s.motion_matrix(0, 360.0).transform_point3(p).distance(p) > 3.9);
+        // The valve opens fully at its peak, is shut half a duration away, and repeats.
+        let lift = |deg: f32| -s.motion_matrix(1, deg).transform_point3(Vec3::ZERO).y;
+        assert!((lift(465.0) - 1.0).abs() < 1e-5);
+        assert!((lift(465.0 + 720.0) - 1.0).abs() < 1e-4);
+        assert!(lift(345.0).abs() < 1e-5 && lift(100.0) == 0.0);
+        assert!(lift(400.0) > 0.2 && lift(400.0) < 1.0);
+        // The spring's top (at y = 2) moves down with the valve; its base stays put.
+        let top = s
+            .motion_matrix(2, 465.0)
+            .transform_point3(Vec3::new(0.0, 2.0, 0.0));
+        assert!((top.y - 1.0).abs() < 1e-4);
+        let base = s
+            .motion_matrix(2, 465.0)
+            .transform_point3(Vec3::new(0.0, -2.0, 0.0));
+        assert!((base.y + 2.0).abs() < 1e-4);
+        // The flame shows only during its window and fades out.
+        assert!(s.visible(3, 5.0) && !s.visible(3, 70.0) && !s.visible(3, 700.0));
+        assert!(s.glow(3, 6.0) > s.glow(3, 40.0));
     }
 }

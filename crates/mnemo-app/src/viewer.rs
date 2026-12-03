@@ -7,9 +7,11 @@ use glam::{Vec2, Vec3};
 use iced::mouse;
 use iced::widget::shader::{self, Viewport};
 use iced::{keyboard, wgpu, Event, Rectangle};
-use mnemo_3d::{OrbitCamera, Scene};
+use mnemo_3d::{OrbitCamera, Pose, Scene};
 
-use crate::renderer::{frame_parts, staging, Frame, PartDraw, SceneRenderer, Staging};
+use crate::renderer::{
+    fitted_camera, frame_parts, staging, Frame, PartDraw, SceneRenderer, Staging,
+};
 
 /// Pixels of drag before a press counts as an orbit instead of a click.
 const CLICK_SLOP: f32 = 4.0;
@@ -29,12 +31,21 @@ pub enum ViewerMessage {
 pub struct Viewer {
     pub scene: Arc<Scene>,
     pub scene_key: u64,
-    pub camera: OrbitCamera,
-    pub explode: f32,
-    pub distance: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub zoom: f32,
+    /// Explode amount, crank angle and whether the engine is running.
+    pub pose: Pose,
+    /// Slice the cutaway parts open (the intake half, z > 0, is removed).
+    pub cutaway: bool,
     pub hovered: Option<usize>,
     pub selected: Option<usize>,
+    /// Colour overrides (part index, sRGB), e.g. pistons tinted by stroke.
+    pub tints: Vec<(usize, [f32; 3])>,
 }
+
+/// The cutaway plane: removes the intake half (z > 0) of parts marked as cutaway.
+pub const CUT_PLANE: (Vec3, f32) = (Vec3::Z, 0.0);
 
 #[derive(Default)]
 pub struct ViewerState {
@@ -46,6 +57,19 @@ pub struct ViewerState {
 }
 
 impl Viewer {
+    /// The camera for a view of this size (the fit depends on its aspect ratio).
+    pub fn camera(&self, bounds: Rectangle) -> OrbitCamera {
+        fitted_camera(
+            &self.scene,
+            self.pose.explode,
+            self.pose.distance,
+            self.yaw,
+            self.pitch,
+            self.zoom,
+            bounds.width.max(1.0) / bounds.height.max(1.0),
+        )
+    }
+
     fn pick_at(&self, bounds: Rectangle, pos_in_bounds: iced::Point) -> Option<usize> {
         if bounds.width < 1.0 || bounds.height < 1.0 {
             return None;
@@ -54,10 +78,14 @@ impl Viewer {
             2.0 * pos_in_bounds.x / bounds.width - 1.0,
             1.0 - 2.0 * pos_in_bounds.y / bounds.height,
         );
-        let ray = self.camera.ray_from_ndc(ndc, bounds.width / bounds.height);
-        self.scene
-            .pick(&ray, self.explode, self.distance)
-            .map(|h| h.index)
+        let ray = self
+            .camera(bounds)
+            .ray_from_ndc(ndc, bounds.width / bounds.height);
+        let pose = Pose {
+            cut: self.cutaway.then_some(CUT_PLANE),
+            ..self.pose
+        };
+        self.scene.pick_at(&ray, &pose).map(|h| h.index)
     }
 }
 
@@ -134,22 +162,22 @@ impl shader::Program<ViewerMessage> for Viewer {
         &self,
         _state: &ViewerState,
         _cursor: mouse::Cursor,
-        _bounds: Rectangle,
+        bounds: Rectangle,
     ) -> ScenePrimitive {
-        let parts = frame_parts(
-            &self.scene,
-            self.explode,
-            self.distance,
-            self.hovered,
-            self.selected,
-        );
-        let staging = staging(&self.scene, self.explode, self.distance);
+        let mut parts = frame_parts(&self.scene, &self.pose, self.hovered, self.selected);
+        for &(i, colour) in &self.tints {
+            if let Some(p) = parts.get_mut(i) {
+                p.color = colour;
+            }
+        }
+        let staging = staging(&self.scene, self.pose.explode, self.pose.distance);
         ScenePrimitive {
             scene: self.scene.clone(),
             scene_key: self.scene_key,
-            camera: self.camera,
+            camera: self.camera(bounds),
             parts,
             staging,
+            cut: self.cutaway.then_some(CUT_PLANE),
         }
     }
 
@@ -176,6 +204,7 @@ pub struct ScenePrimitive {
     camera: OrbitCamera,
     parts: Vec<PartDraw>,
     staging: Staging,
+    cut: Option<(Vec3, f32)>,
 }
 
 pub struct ViewerPipeline {
@@ -221,6 +250,7 @@ impl shader::Primitive for ScenePrimitive {
             scene_centre: self.staging.centre,
             scene_radius: self.staging.radius,
             ground_y: self.staging.ground_y,
+            cut: self.cut,
         };
         pipeline.renderer.update(device, queue, &frame);
     }
@@ -251,5 +281,4 @@ impl shader::Primitive for ScenePrimitive {
 fn _assert_send_sync() {
     fn is<T: Send + Sync>() {}
     is::<ViewerPipeline>();
-    let _ = Vec3::ZERO;
 }

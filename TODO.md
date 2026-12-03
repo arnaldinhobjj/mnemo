@@ -8,9 +8,7 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
 - [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.
 - [x] Main chat screen like claude.ai's: left column with title, new chat, suggestions, streamed Markdown replies, composer (Enter sends, Shift+Enter new line), depth and model pickers, stop; each reply logged in Activity. Replies are placeholders until a provider is connected.
-- [ ] Chat: connect a real provider (Anthropic first; key via Keychain) so replies are real answers.
-- [ ] Chat: save conversations per project and list past chats; copy / retry buttons on replies; code blocks with syntax highlighting and a copy button.
-- [ ] Chat: drag the divider to resize the chat column; collapse it automatically on narrow windows.
+- [ ] Chat: connect a real provider so replies are real answers (see Milestone 1).
 - [x] 3D model quality guide saved as the `3d-model-quality` skill; `CLAUDE.md` points to the skills folder.
 - [x] Scroll-to-explode verified in the app (the earlier failed check scrolled the wrong direction).
 - [x] Typing in the part chat verified (the earlier failed check never gave the window keyboard focus).
@@ -49,57 +47,124 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Streamed Markdown rendering inside iced (the other half of the UI spike).
 - [ ] whisper-rs + AVSpeechSynthesizer round trip.
 
+## Engine model and running engine
+
+- [x] Research a real DOHC inline-four (K20-class 2.0 L: 86 × 86 mm, 139 mm rods, 212 mm deck, 16 valves at 35°, firing order 1-3-4-2, chain-driven cams) from reference photos and cutaways; the part list, proportions and how the four strokes work are in the module comment of `templates/engine.rs`.
+- [x] Motion in the assembly spec (`PartSpec.motion`, `AssemblySpec.mechanism`): rotate at a ratio of crank speed, slider-crank piston and rod, cam-timed valve lift, squashing springs, combustion glow that fills the cylinder above the piston; all validated.
+- [x] Scene poses every part from the crank angle combined with the explode offset (`Pose`), so the engine runs assembled or pulled apart; picking follows the pose and sees through the cutaway.
+- [x] Kinematics tests: pistons at top dead centre when their cylinder fires, rods stay on crank pins and wrist pins, cams at half speed with lobes pointing at the buckets at full lift, valves open in the right stroke, valves never touch pistons, glow follows the crown.
+- [x] Rebuilt block (siamesed barrels, sloped crankcase walls, ribs, bulkheads, main caps with bearing shells, core plugs, knock sensor, oil filter boss), head (chambers, port bosses, cam box, towers and caps, plug wells, tappet bores, bolts), rotating assembly (5-main crank with counterweights, I-beam rods with bolted caps, ringed pistons with valve reliefs, flywheel with ring gear), DOHC valvetrain (16 valves, buckets, springs, retainers, two cams with sprockets).
+- [x] Timing chain with guides and tensioner; accessory belt, crank damper pulley, alternator, water pump; intake plenum, four curved runners, throttle body and duct, fuel rail and injectors; 4-into-1 header; coil-on-plug ignition; pan, pickup, filter, dipstick, thermostat housing, starter.
+- [x] Exploded view following the teardown order, with separation tests for every stack (top end, bottom end, front, sides).
+- [x] Camera fitted to the projected part boxes for the view's aspect ratio, not the bounding sphere.
+- [x] Run controls under the 3D view: Run/Pause, step ±10°, engine speed (idle to redline), throttle, slow motion (real time to 1/200), cutaway, stroke colours.
+- [x] Cutaway: the intake half of the block, head, covers and pan is sliced away with red hatched section faces, in drawing, shadows and picking.
+- [x] Per-cylinder stroke chips, piston tint by stroke, a combustion glow in the firing cylinder, a sentence on what the firing cylinder is doing, crank angle and turn, approximate torque and power (mean-effective-pressure model, labelled approximate).
+- [x] Checked all snapshot views plus cutaway and running frames, and the controls in the running app.
+- [ ] Engine mounts, heat shield over the header, wiring loom and connectors (still missing from the model).
+- [ ] Sound: an engine note whose pitch follows the firing frequency (rpm / 30 for an inline-four).
+- [ ] Captions while running at slow speed: name the stroke, point at the valve or piston that matters (PLAN §8.5 animation).
+- [ ] Gas flow: blue intake and grey exhaust particles moving through the open valves.
+- [ ] Crank-angle scrubber: drag through the 720° cycle with a timing diagram (valve lift curves and strokes per cylinder).
+- [ ] Let the AI drive the run controls with scene commands (`play(motion)`, `set_rpm`, `cutaway(on)`).
+
 ## Milestone 1 — chat core
 
-- [ ] SQLite store (conversations, projects index, settings).
-- [ ] Keychain storage for API keys.
-- [ ] Provider trait; Anthropic, OpenAI, Ollama, LM Studio / llama.cpp backends.
-- [x] Streaming chat UI with model picker and depth picker (placeholder replies for now).
-- [x] Main chat panel in the app layout (left of the explorer), separate from part chats.
-- [ ] Real AI answers in the part side chat (fast model, part + neighbours as context).
+- [ ] `mnemo-store`: SQLite (`rusqlite`) schema and migrations for conversations, messages, projects index and settings.
+- [ ] Save and reload the main chat per project; list past chats; rename and delete a chat.
+- [ ] Keychain storage for API keys (`security-framework`); never written to the database or config files.
+- [ ] `Provider` trait in `mnemo-llm` (models, stream, embed) with capability metadata (context window, vision, tools, JSON, price).
+- [ ] Anthropic adapter with SSE streaming, cancellation (the Stop button), retries with backoff and rate limiting.
+- [ ] OpenAI and OpenAI-compatible adapter (covers OpenRouter, Groq, LM Studio, vLLM).
+- [ ] Ollama and `llama.cpp` server adapter for local models.
+- [ ] Google Gemini adapter.
+- [ ] Role routing (Tutor, Planner, Examiner, Extractor, Illustrator) with a per-lesson model override in the composer.
+- [ ] Fallback chain and token/cost accounting shown per reply.
+- [ ] Contract tests for every adapter with recorded fixtures (`wiremock`), so tests run without keys.
+- [ ] Chat replies: copy, retry and edit-and-resend; code blocks with syntax highlighting and a copy button; math layout.
+- [ ] Chat column: drag to resize; collapse automatically on narrow windows.
+- [ ] Real AI answers in the part side chat (fast model; context = part spec, neighbours, assembly summary, depth; never the main chat).
 - [ ] Activity entries for every model call and tool call (tokens, latency, provider).
-- [ ] Provider settings tab; "which provider sees what" view.
+- [ ] Settings window: providers tab (add key, test connection, choose models), "which provider sees what" view.
+- [ ] Composer: palace on/off toggle and mic toggle (PLAN §11).
+- [ ] Slash commands: `/teach`, `/quiz`, `/review`, `/walk`, `/brain`, `/video`, `/3d`.
+- [ ] Main chat creates projects ("start a project on engines").
 
 ## Milestone 2 — teaching and depth
 
-- [ ] LessonSpec, the five depth levels, quizzes.
-- [ ] Rich lesson cards, diagrams, images in chat.
-- [ ] Lesson notes saved to the project's `notes/`.
+- [ ] `mnemo-tutor` crate: `LessonSpec` JSON schema (objectives, ordered atoms, prerequisites, examples, pitfalls), validated with one automatic repair attempt.
+- [ ] Depth levels set the number of loci, prerequisite expansion, token budget, quiz difficulty and the mastery bar.
+- [ ] Lesson pipeline: intake (check the Brain), plan, palace mapping, delivery, active recall, Brain update.
+- [ ] Adaptive re-explanation when the learner fails a check (new analogy or mnemonic).
+- [ ] Quiz widgets in chat (multiple choice, free recall, ordering), graded by the Examiner role.
+- [ ] Lesson cards, diagrams (own diagram DSL rendered with `resvg`/`tiny-skia`) and images inline in chat.
+- [ ] Lesson notes saved as Markdown to the project's `notes/`; rendered Markdown view for notes.
+- [ ] LLM eval suite: topics × depth levels scored by a rubric (accuracy, palace quality, quiz validity).
 
 ## Milestone 3 — Brain
 
-- [ ] Concept graph, extractor, FSRS scheduling, mastery states.
-- [ ] Automatic learned/forgotten updates and the changelog.
-- [ ] Brain view and review queue.
+- [ ] `mnemo-brain`: concepts, edges (prerequisite_of, part_of, related_to, contradicts, example_of), event-sourced store.
+- [ ] Mastery states Unseen → Introduced → Learning → Known → Fading → Forgotten, with an evidence log.
+- [ ] FSRS scheduling (`fsrs` crate); background recompute of retrievability on launch and periodically.
+- [ ] Extractor: transcript + quiz results → Brain diff; duplicate merging by embedding similarity (`sqlite-vec`) and LLM check.
+- [ ] Forgetting detected from conversation ("what's X again?") and failed recall.
+- [ ] Brain changelog with a one-line reason per change; undo, edit, pin ("never decay"), delete.
+- [ ] Brain view: interactive graph coloured by mastery, search, per-concept page.
+- [ ] Daily review queue and optional macOS notification.
+- [ ] Export to Markdown and Anki; import notes as seed knowledge.
+- [ ] Property tests (`proptest`) for event replay and undo.
 
 ## Milestone 4 — memory palace
 
-- [ ] Palace model, loci and mnemonic images, palace view, walk/recall mode.
-- [ ] Brain ↔ palace linking; 3D parts as loci.
+- [ ] `mnemo-palace`: Palace → Wing → Room → Locus model; journeys in order.
+- [ ] Locus assignment from a LessonSpec; mnemonic image prompts with a quality rubric; image provider adapter with an on-disk cache.
+- [ ] Palace styles: generated, user-described real place, themed.
+- [ ] Palace view: 2.5D map plus locus cards; regenerate and edit any locus.
+- [ ] Walk/recall mode feeding misses back to the Brain.
+- [ ] Brain ↔ palace linking (domain = wing); 3D parts as loci ("mechanical palace").
 
 ## Milestone 5 / 5b — voice
 
-- [ ] Conversation mode with barge-in and synced visuals.
-- [ ] Rolling 5 s RAM-only buffer, VAD, voiceprint enrollment and speaker check.
-- [ ] Wake word "Mnemo" (me-ne-mo); stop phrases; Standby default; the two-question "stop listening" flow.
-- [ ] Fast-stop for "Be quiet." / "Quiet." under 90 ms, with latency tests.
-- [ ] Menu bar agent and privacy view.
+- [ ] `mnemo-voice`: mic capture (`cpal`), echo-cancelled voice-processing I/O on macOS.
+- [ ] VAD (Silero via `ort`), local Whisper (`whisper-rs`, Metal) with streaming partials.
+- [ ] TTS through `AVSpeechSynthesizer`, sentence chunking, barge-in.
+- [ ] Conversation mode UI with synced visuals (palace advances with speech).
+- [ ] Rolling 5 s RAM-only buffer with an automated test that nothing older exists and nothing is written to disk.
+- [ ] Voiceprint enrollment (consent screen, encrypted storage, delete) and speaker check.
+- [ ] Wake word "Mnemo" (me-ne-mo, "nee-mo" accepted); stop phrases; Standby default; the two-question "stop listening" flow; state remembered across restarts.
+- [ ] Fast-stop for "Be quiet." / "Quiet.": real-time thread, tiny keyword model, predictive duck; p95 under 90 ms gate in CI.
+- [ ] Always-on "addressed to the AI" check; auto-pause during calls and when the Mac is locked.
+- [ ] Menu bar agent (`SMAppService`) with the listening states; "What did Mnemo keep?" view.
+- [ ] Wake-word false-activation and speaker-verification test sets.
 
 ## Milestone 6 — video
 
-- [ ] Script/storyboard, local explainer renderer, TTS narration, MP4 export, player; saved to `media/`.
+- [ ] Script and storyboard from a lesson (Illustrator role).
+- [ ] Local explainer renderer on `wgpu` (diagrams, images, text animation), TTS narration.
+- [ ] Encode with bundled `ffmpeg` or AVFoundation; MP4 export saved to `media/`.
+- [ ] Optional generative-video adapters (user's own keys) with a cost estimate before any paid call.
+- [ ] In-app video player; background jobs with progress in Activity.
 
 ## Milestone 7 / 7b / 7c — 3D
 
-- [ ] AI-generated assembly specs (LLM writes the spec; validator feeds errors back).
-- [ ] Template library beyond the engine (cell, atom/molecule, circuit).
-- [ ] Animation (running engine), AI scene commands from the main chat, glTF export.
-- [ ] Blender bridge: bundled add-on, detection, first-run modal linking to blender.org, socket client, screenshot feedback loop, GLB export into `models/`.
-- [ ] Hand control: camera capture, Vision hand tracking, gestures, live on-screen feedback, calibration.
+- [ ] AI-generated assembly specs: the LLM writes the spec, the validator (NaN, floating or overlapping parts, scale, missing labels) feeds errors back for one repair round.
+- [ ] Optional vision-model critique of an offscreen render.
+- [ ] Template library beyond the engine: gearbox, cell, atom/molecule, heart, solar system, basic circuit.
+- [ ] AI scene commands from the main chat: `highlight`, `explode`, `play`, `focus`, `show_step`.
+- [ ] Inspection tools: isolate, hide, section plane, assembly-order stepping, parts tree with search, camera flight to a part.
+- [ ] Multi-select parts and ask how they interact.
+- [ ] Export GLB and USDZ.
+- [ ] ID-buffer picking for exactness on dense models; 60 fps target with 500 parts on an M1.
+- [ ] Blender bridge: bundled add-on with GPL text, detection, first-run modal linking to blender.org, add-on install, socket client, screenshot feedback loop, GLB export into `models/`, auto-annotation of parts; telemetry audit.
+- [ ] Hand control: camera capture, Vision hand pose, One Euro smoothing, gesture state machine, calibration tutorial, preview overlay, latency test, replay tests.
 
 ## Milestone 8 — ship
 
-- [ ] Onboarding, accessibility, notarization, Sparkle auto-update, opt-in crash reports, beta.
+- [ ] Onboarding, accessibility (VoiceOver labels, keyboard navigation), dark theme following macOS.
+- [ ] Signed and notarized `.dmg`, Sparkle-style auto-update, opt-in crash reports.
+- [ ] `cargo deny`, CI on macOS runners (fmt, clippy -D warnings, tests, golden render tests with `insta`).
+- [ ] Legal review (GPL add-on, biometric voiceprint data), privacy notes.
+- [ ] Beta.
 
 ## Open questions for the user (PLAN.md §16)
 

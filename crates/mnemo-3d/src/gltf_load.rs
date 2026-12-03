@@ -64,6 +64,7 @@ fn build(
     Ok(Scene {
         name: name.to_string(),
         parts,
+        mechanism: None,
     })
 }
 
@@ -128,6 +129,8 @@ fn visit(
                 explode_dir: Vec3::Y,
                 explode_scale: 1.0,
                 stage: 0,
+                motion: None,
+                cutaway: false,
             });
         }
     }

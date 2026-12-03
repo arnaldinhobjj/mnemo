@@ -10,6 +10,7 @@
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
 mod chat;
+mod engine_run;
 mod sidebar;
 mod ui;
 
@@ -25,14 +26,14 @@ use iced::widget::{
     text, text_editor, Column, Row,
 };
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
-use mnemo_3d::{gltf_load, templates, AssemblySpec, Scene};
-use mnemo_app::renderer::fitted_camera;
+use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::viewer::{Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation};
 use mnemo_core::Depth;
 
 use crate::chat::ModelChoice;
+use crate::engine_run::{EngineRun, Speed};
 use mnemo_core::project::{format_size, FileKind, FileNode, Project, ASSEMBLY_SUFFIX};
 
 use crate::ui::{icon, FAINT, MUTED, TEXT};
@@ -41,6 +42,10 @@ use crate::ui::{icon, FAINT, MUTED, TEXT};
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 /// Most lines shown (and syntax-highlighted) in the text viewer.
 const MAX_TEXT_LINES: usize = 3_000;
+
+/// Opening view: from the front (timing) end and the intake side, slightly above.
+const DEFAULT_YAW: f32 = -0.75;
+const DEFAULT_PITCH: f32 = 0.32;
 
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
@@ -81,6 +86,15 @@ pub enum Message {
     Viewer(ViewerMessage),
     SetExplode(f32),
     ResetView,
+    // Running the engine
+    EngineToggle,
+    EngineStep(f32),
+    EngineFrame(iced::time::Instant),
+    SetRpm(f32),
+    SetThrottle(f32),
+    SetEngineSpeed(Speed),
+    ToggleCutaway,
+    ToggleStrokeColours,
     ClearSelection,
     ChatInput(String),
     ChatSend,
@@ -180,6 +194,8 @@ pub struct App {
     distance: f32,
     hovered: Option<usize>,
     selected: Option<usize>,
+    /// Crank angle, speed and controls for a model that can run (the engine).
+    engine: EngineRun,
     /// Side-chat threads keyed by part id. Deliberately a separate store from any
     /// main-chat history: nothing here is ever sent to or read from the main chat.
     part_chats: HashMap<String, Vec<ChatLine>>,
@@ -334,11 +350,12 @@ impl App {
 
         let mut app = Self {
             distance: scene.default_explode_distance(),
+            engine: EngineRun::new(scene.mechanism.as_ref()),
             scene: Arc::new(scene),
             scene_key: 1,
             model_path: None,
-            yaw: 0.7,
-            pitch: 0.35,
+            yaw: DEFAULT_YAW,
+            pitch: DEFAULT_PITCH,
             zoom: 1.0,
             explode: 0.0,
             hovered: None,
@@ -414,7 +431,13 @@ impl App {
         } else {
             Subscription::none()
         };
-        Subscription::batch([tick, stream])
+        // Every screen refresh while the engine runs.
+        let engine = if self.engine.running && self.scene.can_run() {
+            iced::window::frames().map(Message::EngineFrame)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([tick, stream, engine])
     }
 
     fn set_project(&mut self, project: Project) {
@@ -500,12 +523,13 @@ impl App {
         self.hovered = None;
         self.selected = None;
         self.part_chats.clear();
+        self.engine = EngineRun::new(self.scene.mechanism.as_ref());
         self.reset_view();
     }
 
     fn reset_view(&mut self) {
-        self.yaw = 0.7;
-        self.pitch = 0.35;
+        self.yaw = DEFAULT_YAW;
+        self.pitch = DEFAULT_PITCH;
         self.zoom = 1.0;
         self.explode = 0.0;
     }
@@ -689,6 +713,33 @@ impl App {
             },
             Message::SetExplode(v) => self.explode = v.clamp(0.0, 1.0),
             Message::ResetView => self.reset_view(),
+            Message::EngineToggle => {
+                self.engine.toggle();
+                let (what, verb) = (self.scene.name.clone(), self.engine.running);
+                self.activity.record(
+                    ActivityKind::Model,
+                    format!(
+                        "{} the {}",
+                        if verb { "Run" } else { "Pause" },
+                        what.to_lowercase()
+                    ),
+                    vec![format!(
+                        "{:.0} rpm, throttle {:.0}%, {}",
+                        self.engine.rpm,
+                        self.engine.throttle * 100.0,
+                        self.engine.speed
+                    )],
+                );
+            }
+            Message::EngineStep(deg) => self.engine.step(deg),
+            Message::EngineFrame(now) => self.engine.advance(now),
+            Message::SetRpm(v) => self.engine.rpm = v,
+            Message::SetThrottle(v) => self.engine.throttle = v.clamp(0.0, 1.0),
+            Message::SetEngineSpeed(s) => self.engine.speed = s,
+            Message::ToggleCutaway => self.engine.cutaway = !self.engine.cutaway,
+            Message::ToggleStrokeColours => {
+                self.engine.stroke_colours = !self.engine.stroke_colours
+            }
             Message::ClearSelection => {
                 self.selected = None;
                 if self.tab == Tab::Part {
@@ -1130,18 +1181,20 @@ impl App {
         let viewer = shader(Viewer {
             scene: self.scene.clone(),
             scene_key: self.scene_key,
-            camera: fitted_camera(
-                &self.scene,
-                self.explode,
-                self.distance,
-                self.yaw,
-                self.pitch,
-                self.zoom,
-            ),
-            explode: self.explode,
-            distance: self.distance,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            zoom: self.zoom,
+            pose: Pose {
+                explode: self.explode,
+                distance: self.distance,
+                crank_deg: self.engine.crank_deg,
+                running: self.engine.running,
+                cut: None,
+            },
+            cutaway: self.engine.cutaway && self.scene.has_cutaway(),
             hovered: self.hovered,
             selected: self.selected,
+            tints: engine_run::tints(&self.scene, &self.engine),
         })
         .width(Length::Fill)
         .height(Length::Fill);
@@ -1160,14 +1213,17 @@ impl App {
             None => "Drag to orbit • scroll to pull apart • Cmd/Ctrl+scroll to zoom • click a part"
                 .into(),
         };
-        column![
+        let mut col = column![
             container(Element::from(viewer).map(Message::Viewer))
                 .width(Length::Fill)
                 .height(Length::Fill),
             text(hover_label).size(13),
             controls
         ]
-        .spacing(8)
-        .into()
+        .spacing(8);
+        if let Some(panel) = engine_run::panel(self) {
+            col = col.push(panel);
+        }
+        col.into()
     }
 }

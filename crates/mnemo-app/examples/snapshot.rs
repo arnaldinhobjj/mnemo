@@ -1,9 +1,11 @@
-//! Headless render check: draws the demo engine at several explode amounts into PNG files.
+//! Headless render check: draws the demo engine at several explode amounts, sliced open and
+//! running, into PNG files.
 //! Usage: cargo run -p mnemo-app --example snapshot -- <out_dir> [model.glb]
 
 use iced::wgpu;
-use mnemo_3d::{gltf_load, templates, Scene};
+use mnemo_3d::{gltf_load, templates, Pose, Scene};
 use mnemo_app::renderer::{fitted_camera, frame_parts, staging, Frame, SceneRenderer};
+use mnemo_app::viewer::CUT_PLANE;
 
 const W: u32 = 960;
 const H: u32 = 640;
@@ -40,16 +42,58 @@ fn main() {
 
     let distance = scene.default_explode_distance();
 
-    // (name, explode, selected part, yaw, pitch, zoom)
-    for (name, t, selected, yaw, pitch, zoom) in [
-        ("assembled", 0.0f32, None, 0.7f32, 0.35f32, 1.0f32),
-        ("half", 0.5, None, 0.7, 0.35, 1.0),
-        ("exploded", 1.0, Some(1usize), 0.7, 0.35, 1.0),
-        ("closeup", 0.0, None, 0.95, 0.3, 0.55),
-        ("rear", 0.0, None, -2.3, 0.3, 1.0),
+    // Default view: from the timing end and the intake side (as the app opens).
+    let (yaw, pitch) = (-0.75f32, 0.32f32);
+    // (name, explode, selected part, yaw, pitch, zoom, crank angle, running, cutaway)
+    for (name, t, selected, yaw, pitch, zoom, crank, running, cutaway) in [
+        (
+            "assembled",
+            0.0f32,
+            None,
+            yaw,
+            pitch,
+            1.0f32,
+            0.0f32,
+            false,
+            false,
+        ),
+        ("half", 0.5, None, yaw, pitch, 1.0, 0.0, false, false),
+        (
+            "exploded",
+            1.0,
+            Some(1usize),
+            yaw,
+            pitch,
+            1.0,
+            0.0,
+            false,
+            false,
+        ),
+        ("closeup", 0.0, None, -0.45, 0.25, 0.55, 0.0, false, false),
+        ("rear", 0.0, None, 2.35, 0.3, 1.0, 0.0, false, false),
+        ("cutaway", 0.0, None, -0.35, 0.18, 1.0, 0.0, false, true),
+        ("running", 0.0, None, -0.35, 0.18, 1.0, 20.0, true, true),
+        (
+            "running_closeup",
+            0.0,
+            None,
+            -0.2,
+            0.12,
+            0.6,
+            200.0,
+            true,
+            true,
+        ),
     ] {
-        let draws = frame_parts(&scene, t, distance, None, selected);
-        let cam = fitted_camera(&scene, t, distance, yaw, pitch, zoom);
+        let pose = Pose {
+            explode: t,
+            distance,
+            crank_deg: crank,
+            running,
+            cut: cutaway.then_some(CUT_PLANE),
+        };
+        let draws = frame_parts(&scene, &pose, None, selected);
+        let cam = fitted_camera(&scene, t, distance, yaw, pitch, zoom, W as f32 / H as f32);
         let st = staging(&scene, t, distance);
         let frame = Frame {
             view: cam.view(),
@@ -60,6 +104,7 @@ fn main() {
             scene_centre: st.centre,
             scene_radius: st.radius,
             ground_y: st.ground_y,
+            cut: pose.cut,
         };
         renderer.update(&device, &queue, &frame);
 

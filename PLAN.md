@@ -264,7 +264,7 @@ Fallback if the project changes or goes away: the same loop works with any Blend
 - **Picking**: hover outlines a part, click selects it. Implemented with an ID-buffer pass (exact, fast) with a `parry3d` BVH ray-cast as fallback.
 - **Rendering**: lit PBR-lite materials, soft shadow, MSAA, edge-detect outline for hover/selection, other parts dim when one is selected. Target: 60 fps on an M1 with 500 parts.
 - **Inspection tools**: isolate part, hide part, x-ray, section/cutaway plane, assembly-order stepping ("Next step"), parts tree with search.
-- **Animation**: "Run" plays the mechanism (e.g. the four strokes of an engine cycle) with stage captions and highlighted parts.
+- **Animation**: "Run" plays the mechanism (e.g. the four strokes of an engine cycle) with stage captions and highlighted parts. Built for the engine: parts carry a `motion` driven by one crank angle (rotate at a ratio, slider-crank piston and rod, cam-timed valve lift, spring squash, combustion glow), the assembly carries a `mechanism` (cycle, firing angles, bore, stroke, idle and redline), and the explorer shows Run/Pause, engine speed, throttle, slow motion, a cutaway plane with hatched section faces, per-cylinder strokes and approximate torque and power. Captions are still to do.
 - **Camera flight**: selecting a part from the tree, a chat link or voice flies the camera to it.
 
 ### 8.3 Part side chat (isolated from the main chat)
