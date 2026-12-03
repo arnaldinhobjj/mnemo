@@ -10,7 +10,7 @@ use iced::{keyboard, wgpu, Event, Rectangle};
 use mnemo_3d::{OrbitCamera, Pose, Scene};
 
 use crate::renderer::{
-    fitted_camera, frame_parts, staging, Frame, PartDraw, SceneRenderer, Staging,
+    fitted_camera, fitted_camera_on, frame_parts, staging, Frame, PartDraw, SceneRenderer, Staging,
 };
 
 /// A fresh key for [`Viewer::scene_key`]. Every viewer shares one GPU cache, so keys must be
@@ -55,6 +55,8 @@ pub struct Viewer {
     pub tints: Vec<(usize, [f32; 3])>,
     /// Report the pointer position with hovers ([`ViewerMessage::HoverAt`]).
     pub track_pointer: bool,
+    /// Frame this part instead of the whole scene (`zoom` > 1 shows what is around it).
+    pub frame_part: Option<usize>,
 }
 
 /// The cutaway plane: removes the intake half (z > 0) of parts marked as cutaway.
@@ -72,6 +74,18 @@ pub struct ViewerState {
 impl Viewer {
     /// The camera for a view of this size (the fit depends on its aspect ratio).
     pub fn camera(&self, bounds: Rectangle) -> OrbitCamera {
+        if let Some(part) = self.frame_part {
+            return fitted_camera_on(
+                &self.scene,
+                part,
+                self.pose.explode,
+                self.pose.distance,
+                self.yaw,
+                self.pitch,
+                self.zoom,
+                bounds.width.max(1.0) / bounds.height.max(1.0),
+            );
+        }
         fitted_camera(
             &self.scene,
             self.pose.explode,

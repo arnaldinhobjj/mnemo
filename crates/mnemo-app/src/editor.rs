@@ -843,6 +843,7 @@ impl Editor {
                 selected: self.selected,
                 tints: Vec::new(),
                 track_pointer: false,
+                frame_part: None,
             })
             .width(Length::Fill)
             .height(Length::Fill);

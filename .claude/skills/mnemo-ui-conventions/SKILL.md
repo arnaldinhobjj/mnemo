@@ -48,7 +48,10 @@ so new screens look like they belong.
   animation cards, composer (Enter sends, Shift+Enter new line), suggestions.
 - `engine_run.rs`, `engine_captions.rs`: run panel and caption card. `editor.rs`: engine
   editor. `palace_view.rs`: the memory palace (its own `PalaceMsg` wrapped in
-  `Message::Palace`, its own camera and scene, cards over the 3D view). `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
+  `Message::Palace`, its own camera and scene, cards over the 3D view). Its `update`
+  returns an `Option<WalkReport>` when a recall walk ends, and `main.rs` logs it in
+  Activity: a sub-view hands results up as a return value rather than reaching into app
+  state. To frame one part instead of the whole scene, set `Viewer::frame_part`. `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
 - Library code that examples or tests need without the app lives in `lib.rs` modules
   (`animations`, `stroke`, `engine_sound`, `renderer`, `viewer`); app-only views stay in the
   binary.

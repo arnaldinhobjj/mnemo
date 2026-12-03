@@ -1011,6 +1011,45 @@ pub fn fitted_camera(
     zoom: f32,
     aspect: f32,
 ) -> mnemo_3d::OrbitCamera {
+    fit_camera(scene, None, explode, distance, yaw, pitch, zoom, aspect)
+}
+
+/// Like [`fitted_camera`], but framing one part (e.g. the object a palace walk stops at);
+/// `zoom` > 1 leaves room around it.
+#[allow(clippy::too_many_arguments)]
+pub fn fitted_camera_on(
+    scene: &Scene,
+    part: usize,
+    explode: f32,
+    distance: f32,
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    aspect: f32,
+) -> mnemo_3d::OrbitCamera {
+    fit_camera(
+        scene,
+        Some(part),
+        explode,
+        distance,
+        yaw,
+        pitch,
+        zoom,
+        aspect,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_camera(
+    scene: &Scene,
+    only: Option<usize>,
+    explode: f32,
+    distance: f32,
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    aspect: f32,
+) -> mnemo_3d::OrbitCamera {
     // Fit the parked pose (crank 0) so the camera holds still while the engine runs.
     let pose = Pose {
         explode,
@@ -1019,7 +1058,13 @@ pub fn fitted_camera(
         running: false,
         cut: None,
     };
-    let b = scene.bounds_at(explode, distance);
+    let only = only.filter(|&i| i < scene.parts.len());
+    let b = match only {
+        Some(i) => scene.parts[i]
+            .bounds
+            .transformed(scene.part_matrix_at(i, &pose)),
+        None => scene.bounds_at(explode, distance),
+    };
     let mut cam = mnemo_3d::OrbitCamera::framing(b.center(), b.radius() * 0.72);
     cam.yaw = yaw;
     cam.pitch = pitch;
@@ -1030,7 +1075,7 @@ pub fn fitted_camera(
         view.row(2).truncate(),
     );
     let corners: Vec<Vec3> = (0..scene.parts.len())
-        .filter(|&i| scene.shown(i, &pose))
+        .filter(|&i| scene.shown(i, &pose) && only.is_none_or(|o| o == i))
         .flat_map(|i| {
             let bb = scene.parts[i]
                 .bounds

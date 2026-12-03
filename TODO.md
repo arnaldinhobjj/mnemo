@@ -13,7 +13,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] `animations::prompt_catalog()` is in Claude's system prompt, so real replies can show animations.
 - [ ] Animations: more of them (gearbox, differential, lubrication, cooling, ignition timing); scrub bar; link an animation to the 3D view (highlight the same part); pause when scrolled out of view.
 - [x] 3D memory palace (first version): one strange house per topic (candy cottage, mushroom, teapot, wizard tower), one object per idea built from furniture + covering + thing on top (12 × 10 × 16 combinations, `templates/palace.rs`). Houses grow four objects per room, four rooms per floor, then a new floor; new topics get new houses. Hover = title; click = the lesson; click a house to go closer. Claude stores items with a ```` ```palace ```` block after its Memory palace section; the chat shows them as a card that opens each lesson. Kept in `~/Mnemo/Palace/palace.json`.
-- [ ] Palace: walk/recall mode (go stop by stop, ask what each object means, count misses); first-person walk-through.
+- [x] Palace: walk & recall mode. **Walk & recall** on a house (its card, or the controls when one house is shown) takes off the roof and goes stop by stop: the camera frames each object, the card asks what it stands for (type an answer or just think it), shows the answer and lesson, and you mark it remembered or missed. The end shows the score and the missed objects, with **Walk the missed ones**. Results are kept per item (`Recall` in `palace.json`), shown as "x/y recalled" in the house card, and logged as a Brain step in Activity.
+- [ ] Palace walk: first-person walking between stops (an animated camera path through the doorways), a walk across every house, and a review order that puts recently missed and long-unasked objects first (spaced repetition).
+- [ ] Palace walk: feed misses to the Brain once it exists; optionally let Claude grade a typed answer.
 - [ ] Palace: edit an item (title, lesson, object pieces), move it to another house, rename a house, choose a house style.
 - [ ] Palace: more furniture, coverings, toppers and house styles (castle, lighthouse, shoe house, upside-down house), and pan as well as orbit with many houses.
 - [ ] Palace: items stored from a reply that was later edited and resent stay (they are replaced only when the new reply uses the same title).
@@ -145,7 +147,8 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Palace styles: generated, user-described real place, themed.
 - [x] Palace view: 3D houses per topic with an object per idea, hover titles and lesson cards (first version; see Now).
 - [ ] Regenerate and edit any locus.
-- [ ] Walk/recall mode feeding misses back to the Brain.
+- [x] Walk/recall mode (first version, results per item; see Now).
+- [ ] Recall misses fed back to the Brain.
 - [ ] Brain ↔ palace linking (domain = wing); 3D parts as loci ("mechanical palace").
 
 ## Milestone 5 / 5b — voice

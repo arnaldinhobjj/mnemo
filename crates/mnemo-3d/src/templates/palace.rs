@@ -1844,9 +1844,19 @@ fn extras(style: usize, w: f32, d: f32, height: f32, lk: &Look) -> Vec<SubShape>
     s
 }
 
+/// The direction (yaw about Y, radians) the object of item `i` faces in its room.
+pub fn item_facing(i: usize) -> f32 {
+    slot(i).1.to_radians()
+}
+
 /// Builds the whole palace scene. Returns the spec and, for each part, what it stands for.
 /// With no houses, an empty lot with a sign is returned so the scene is never empty.
 pub fn palace(houses: &[PalaceHouse]) -> (AssemblySpec, Vec<PalacePick>) {
+    palace_with_roofs(houses, true)
+}
+
+/// [`palace`], optionally without roofs (a walk through the rooms looks in from above).
+pub fn palace_with_roofs(houses: &[PalaceHouse], roofs: bool) -> (AssemblySpec, Vec<PalacePick>) {
     let mut parts: Vec<PartSpec> = Vec::new();
     let mut picks = Vec::new();
     let mut x0 = 0.0;
@@ -1926,24 +1936,26 @@ pub fn palace(houses: &[PalaceHouse]) -> (AssemblySpec, Vec<PalacePick>) {
         // The roof sits on the top floor, over that floor's rooms.
         let top_rooms = rooms - (floors - 1) * ROOMS_PER_FLOOR;
         let (tw, td) = footprint(top_rooms);
-        parts.push(
-            PartBuilder::new(
-                format!("h{h}-roof"),
-                format!("{} house", house.topic),
-                &describe,
-                &MAT_PAINT,
-            )
-            .with_all(shift(roof_shapes(
-                house.style,
-                tw,
-                td,
-                floors as f32 * STOREY,
-                &lk,
-                seed,
-            )))
-            .explode([0.0, 1.0, 0.0], 0, 0.25 + floors as f32 * 0.15),
-        );
-        picks.push(PalacePick::House(h));
+        if roofs {
+            parts.push(
+                PartBuilder::new(
+                    format!("h{h}-roof"),
+                    format!("{} house", house.topic),
+                    &describe,
+                    &MAT_PAINT,
+                )
+                .with_all(shift(roof_shapes(
+                    house.style,
+                    tw,
+                    td,
+                    floors as f32 * STOREY,
+                    &lk,
+                    seed,
+                )))
+                .explode([0.0, 1.0, 0.0], 0, 0.25 + floors as f32 * 0.15),
+            );
+            picks.push(PalacePick::House(h));
+        }
 
         for (i, o) in house.objects.iter().enumerate() {
             let k = i / ITEMS_PER_ROOM;
@@ -2170,6 +2182,23 @@ mod tests {
         );
         let one = Scene::from_spec(&palace(&demo_houses()[3..]).0);
         assert!(one.triangle_count() > 8_000, "{}", one.triangle_count());
+    }
+
+    #[test]
+    fn walks_can_leave_the_roofs_off() {
+        let houses = demo_houses();
+        let (with, picks_with) = palace(&houses[..1]);
+        let (without, picks_without) = palace_with_roofs(&houses[..1], false);
+        assert_eq!(with.parts.len(), without.parts.len() + 1);
+        assert!(!without.parts.iter().any(|p| p.id.ends_with("roof")));
+        let items = |p: &[PalacePick]| {
+            p.iter()
+                .filter(|p| matches!(p, PalacePick::Item { .. }))
+                .count()
+        };
+        assert_eq!(items(&picks_with), items(&picks_without));
+        assert_eq!(item_facing(0), 0.0);
+        assert!(item_facing(2) > 1.0 && item_facing(3) < -1.0);
     }
 
     #[test]

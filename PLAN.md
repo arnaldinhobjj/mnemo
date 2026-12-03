@@ -176,6 +176,15 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   items by writing a ```` ```palace ```` JSON block after its Memory palace section (topic,
   title, image, the three picks, the lesson); the chat shows it as a card linking to each
   lesson. Stored in `~/Mnemo/Palace/palace.json`.
+- **Built (recall mode, first version):** **Walk & recall** on a house lifts its roof and
+  visits its objects in order. At each stop the camera frames the object from the open
+  side and outlines it, and a card asks "What does this object stand for?" with the image
+  in words as the cue. The learner types an answer (or just thinks it), reveals the title
+  and lesson, and marks it remembered or missed. The walk ends with the score and the
+  missed objects (each opens its lesson) and offers to walk only the missed ones. Every
+  answer is saved on the item (tries, remembered, last time, last result), the house card
+  shows "x/y recalled" per object, and the walk is logged in Activity. Next: an animated
+  first-person path between stops, a spaced-repetition order, and misses fed to the Brain.
 
 Quality risks: weak mnemonics are the main failure. Mitigation: a mnemonic-quality rubric in the Planner prompt, a "regenerate this image" control, and letting the user rewrite any locus.
 

@@ -84,6 +84,12 @@ To check the palace with many houses without asking anything, write a `palace.js
 with two `xdotool mousemove` calls a few pixels apart (the tooltip follows the pointer),
 then `xdotool click 1` to open its lesson.
 
+Recall walk: click a house once (focus), then **Walk & recall** in the controls under the
+view (about 930, 833 in the workspace). The answer box has focus: `mnemo_type`, then
+`mnemo_key Return` reveals. "I remembered it" / "I missed it" then sit at about
+(830, 215) / (957, 215); "End walk" at about (1055, 834). Check the finished card, the
+"Walked the … house" step in Activity and the `recall` fields in `palace.json`.
+
 ## Workflow
 
 1. Make the change and build (`mnemo_start` builds).
@@ -106,6 +112,9 @@ renders contact sheets without a window (see the `chat-teaching-animations` skil
   typing was broken.
 - A crop at the wrong height showed only text and missed the card under it: take a full
   shot first.
+- Clicks taken from a cropped screenshot missed their buttons because the crop's offset
+  was not added back: screen y = crop y + the crop's top. Read coordinates from full
+  shots.
 - Running `xdotool` from a fresh shell without `source scripts/headless.sh` (or
   `DISPLAY=:99`) fails with "Can't open display".
 - Software rendering runs at a few frames per second, so animations advance slower than

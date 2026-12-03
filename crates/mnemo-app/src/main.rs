@@ -905,6 +905,13 @@ impl App {
         let focus_edit = matches!(message, Message::EditMessage(_));
         let focus_key = (matches!(message, Message::ToggleConnect) && !self.connect_open)
             || matches!(message, Message::KeyForget);
+        // Each stop of a palace walk puts the cursor in the answer box.
+        let focus_walk = matches!(
+            message,
+            Message::Palace(
+                PalaceMsg::StartWalk(_) | PalaceMsg::WalkMissed | PalaceMsg::WalkGrade(_)
+            )
+        );
         let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
             || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
@@ -918,6 +925,8 @@ impl App {
             iced::widget::operation::focus(chat::KEY)
         } else if focus_name {
             iced::widget::operation::focus(sidebar::NEW_PROJECT_INPUT)
+        } else if focus_walk && self.palace.walk.is_some() {
+            iced::widget::operation::focus(palace_view::WALK_INPUT)
         } else if focus_composer {
             iced::widget::operation::focus(chat::COMPOSER)
         } else {
@@ -1068,9 +1077,22 @@ impl App {
                 self.editor_shown = false;
                 self.palace_shown = true;
             }
-            Message::Palace(m) => self.palace.update(m),
+            Message::Palace(m) => {
+                if let Some(r) = self.palace.update(m) {
+                    let mut lines = vec![format!("{} of {} remembered", r.remembered, r.total)];
+                    if !r.missed.is_empty() {
+                        lines.push(format!("Missed: {}", r.missed.join(", ")));
+                    }
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        format!("Walked the {} house", r.topic),
+                        lines,
+                    );
+                }
+            }
             Message::OpenPalaceItem(topic, title) => {
                 self.apply(Message::ShowPalace);
+                self.palace.update(PalaceMsg::EndWalk);
                 if let Some((h, i)) = self.palace.find(&topic, &title) {
                     self.palace.open_item(h, i);
                 }
@@ -2099,6 +2121,7 @@ impl App {
             selected: self.selected,
             tints: engine_run::tints(&self.scene, &self.engine),
             track_pointer: false,
+            frame_part: None,
         })
         .width(Length::Fill)
         .height(Length::Fill);

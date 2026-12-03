@@ -42,6 +42,37 @@ pub struct Item {
     /// The chat the lesson came from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// How walks through the palace went for this item.
+    #[serde(default, skip_serializing_if = "Recall::is_new")]
+    pub recall: Recall,
+}
+
+/// Recall results for one item, from walks through the palace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Recall {
+    /// Times the learner was asked what the object stands for.
+    pub tries: u32,
+    /// Times they remembered it.
+    pub remembered: u32,
+    /// When they were last asked (seconds since the epoch).
+    pub last: u64,
+    /// Whether they remembered it that last time.
+    pub last_ok: bool,
+}
+
+impl Recall {
+    pub fn is_new(&self) -> bool {
+        self.tries == 0
+    }
+
+    pub fn record(&mut self, remembered: bool, now: u64) {
+        self.tries += 1;
+        if remembered {
+            self.remembered += 1;
+        }
+        self.last = now;
+        self.last_ok = remembered;
+    }
 }
 
 /// One topic's house.
@@ -159,6 +190,21 @@ impl Palace {
         }
     }
 
+    /// Records one recall answer for an item. Returns false if there is no such item.
+    pub fn record_recall(&mut self, house: usize, item: usize, remembered: bool) -> bool {
+        match self
+            .houses
+            .get_mut(house)
+            .and_then(|h| h.items.get_mut(item))
+        {
+            Some(i) => {
+                i.recall.record(remembered, now_secs());
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Removes one item; a house left empty is removed too.
     pub fn remove(&mut self, house: usize, item: usize) -> Option<Item> {
         let h = self.houses.get_mut(house)?;
@@ -232,6 +278,7 @@ pub fn parse_block(json: &str) -> Option<Lesson> {
             content: i.content.trim().to_string(),
             created: 0,
             chat: None,
+            recall: Recall::default(),
         })
         .collect();
     (!items.is_empty()).then(|| Lesson {
@@ -255,6 +302,7 @@ mod tests {
             content: "c".into(),
             created: 0,
             chat: None,
+            recall: Recall::default(),
         }
     }
 
@@ -279,6 +327,21 @@ mod tests {
         );
         p.remove(1, 0);
         assert_eq!(p.houses.len(), 2, "an empty house is removed");
+    }
+
+    #[test]
+    fn recall_results_are_kept() {
+        let mut p = Palace::default();
+        p.add("Physics", item("Radio waves"));
+        assert!(p.record_recall(0, 0, true));
+        assert!(p.record_recall(0, 0, false));
+        assert!(!p.record_recall(0, 5, true));
+        let r = p.houses[0].items[0].recall;
+        assert_eq!((r.tries, r.remembered, r.last_ok), (2, 1, false));
+        assert!(r.last > 0);
+        // Items saved before recall existed still load.
+        let old: Item = serde_json::from_str(r#"{"title":"x","object":{"base":"bed"}}"#).unwrap();
+        assert!(old.recall.is_new());
     }
 
     #[test]

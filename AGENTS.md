@@ -67,10 +67,14 @@ Functions in code meant to be reused:
 - `mnemo_3d::templates::{palace, object_shapes, demo_houses, BASES, COVERINGS, TOPPERS, STYLES}`:
   build the memory palace scene from houses of objects (each object = furniture + covering +
   thing on top, chosen by name; unknown names fall back), with a map from part to item or
-  house for hover and click.
+  house for hover and click. `palace_with_roofs(houses, false)` leaves the roofs off (the
+  recall walk); `item_facing(i)` is the yaw an object faces, to aim a camera at it.
+- `mnemo_app::renderer::fitted_camera_on(scene, Some(part), …)`: frame one part instead of
+  the whole scene (set `Viewer::frame_part`).
 - `mnemo_core::palace::{Palace, parse_block}`: load, add to (one house per topic, same
   title replaces) and save the palace; read the JSON a reply puts in a ```` ```palace ````
-  block.
+  block. `Palace::record_recall(house, item, remembered)` keeps walk results in the
+  item's `Recall` (tries, remembered, last, last_ok).
 
 ## Checks before you finish
 
