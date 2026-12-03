@@ -10,6 +10,7 @@
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
 mod chat;
+mod engine_captions;
 mod engine_run;
 mod sidebar;
 mod ui;
@@ -33,7 +34,9 @@ use mnemo_core::chat::{word_chunks, Conversation};
 use mnemo_core::Depth;
 
 use crate::chat::ModelChoice;
+use crate::engine_captions::CaptionHold;
 use crate::engine_run::{EngineRun, Speed};
+use mnemo_app::engine_sound::{self, EngineSound, SoundMode};
 use mnemo_core::project::{format_size, FileKind, FileNode, Project, ASSEMBLY_SUFFIX};
 
 use crate::ui::{icon, FAINT, MUTED, TEXT};
@@ -95,6 +98,9 @@ pub enum Message {
     SetEngineSpeed(Speed),
     ToggleCutaway,
     ToggleStrokeColours,
+    ToggleCaptions,
+    FollowCylinder(usize),
+    SetSound(SoundMode),
     ClearSelection,
     ChatInput(String),
     ChatSend,
@@ -196,6 +202,10 @@ pub struct App {
     selected: Option<usize>,
     /// Crank angle, speed and controls for a model that can run (the engine).
     engine: EngineRun,
+    /// The caption shown over the view while the engine runs.
+    captions: CaptionHold,
+    /// Engine sound, played on its own thread.
+    sound: EngineSound,
     /// Side-chat threads keyed by part id. Deliberately a separate store from any
     /// main-chat history: nothing here is ever sent to or read from the main chat.
     part_chats: HashMap<String, Vec<ChatLine>>,
@@ -351,6 +361,8 @@ impl App {
         let mut app = Self {
             distance: scene.default_explode_distance(),
             engine: EngineRun::new(scene.mechanism.as_ref()),
+            captions: CaptionHold::default(),
+            sound: EngineSound::new(),
             scene: Arc::new(scene),
             scene_key: 1,
             model_path: None,
@@ -524,7 +536,44 @@ impl App {
         self.selected = None;
         self.part_chats.clear();
         self.engine = EngineRun::new(self.scene.mechanism.as_ref());
+        self.captions.clear();
+        self.sync_engine(false);
         self.reset_view();
+    }
+
+    /// Passes the engine state to the sound thread and picks the caption to show. `hold`
+    /// keeps a caption up long enough to read while the engine runs on its own.
+    fn sync_engine(&mut self, hold: bool) {
+        let now = std::time::Instant::now();
+        let run = &self.engine;
+        let m = self
+            .scene
+            .mechanism
+            .as_ref()
+            .filter(|_| self.scene.can_run());
+        self.sound.update(engine_sound::Params {
+            mode: if m.is_some() {
+                run.sound
+            } else {
+                SoundMode::Off
+            },
+            running: run.running,
+            rpm: run.rpm,
+            redline_rpm: m.map_or(8000.0, |m| m.redline_rpm),
+            throttle: run.throttle,
+            firing_deg: m.map_or_else(Vec::new, |m| m.firing_deg.clone()),
+            cycle_deg: m.map_or(720.0, |m| m.cycle_deg),
+            crank_deg: run.crank_deg,
+            crank_at: now,
+            crank_rate: run.screen_rate(),
+            volume: 0.7,
+        });
+        let next = (run.captions && run.started)
+            .then(|| {
+                engine_captions::caption(&self.scene, run.follow, run.crank_deg, run.screen_rate())
+            })
+            .flatten();
+        self.captions.offer(next, now, hold && run.running);
     }
 
     fn reset_view(&mut self) {
@@ -715,6 +764,7 @@ impl App {
             Message::ResetView => self.reset_view(),
             Message::EngineToggle => {
                 self.engine.toggle();
+                self.sync_engine(false);
                 let (what, verb) = (self.scene.name.clone(), self.engine.running);
                 self.activity.record(
                     ActivityKind::Model,
@@ -731,14 +781,41 @@ impl App {
                     )],
                 );
             }
-            Message::EngineStep(deg) => self.engine.step(deg),
-            Message::EngineFrame(now) => self.engine.advance(now),
-            Message::SetRpm(v) => self.engine.rpm = v,
-            Message::SetThrottle(v) => self.engine.throttle = v.clamp(0.0, 1.0),
-            Message::SetEngineSpeed(s) => self.engine.speed = s,
+            Message::EngineStep(deg) => {
+                self.engine.step(deg);
+                self.sync_engine(false);
+            }
+            Message::EngineFrame(now) => {
+                self.engine.advance(now);
+                self.sync_engine(true);
+            }
+            Message::SetRpm(v) => {
+                self.engine.rpm = v;
+                self.sync_engine(false);
+            }
+            Message::SetThrottle(v) => {
+                self.engine.throttle = v.clamp(0.0, 1.0);
+                self.sync_engine(false);
+            }
+            Message::SetEngineSpeed(s) => {
+                self.engine.speed = s;
+                self.sync_engine(false);
+            }
             Message::ToggleCutaway => self.engine.cutaway = !self.engine.cutaway,
             Message::ToggleStrokeColours => {
                 self.engine.stroke_colours = !self.engine.stroke_colours
+            }
+            Message::ToggleCaptions => {
+                self.engine.captions = !self.engine.captions;
+                self.sync_engine(false);
+            }
+            Message::FollowCylinder(n) => {
+                self.engine.follow = n;
+                self.sync_engine(false);
+            }
+            Message::SetSound(mode) => {
+                self.engine.sound = mode;
+                self.sync_engine(false);
             }
             Message::ClearSelection => {
                 self.selected = None;
@@ -1192,7 +1269,10 @@ impl App {
                 cut: None,
             },
             cutaway: self.engine.cutaway && self.scene.has_cutaway(),
-            hovered: self.hovered,
+            // The part the caption talks about is outlined like a hovered part.
+            hovered: self
+                .hovered
+                .or(self.captions.current().and_then(|c| c.part)),
             selected: self.selected,
             tints: engine_run::tints(&self.scene, &self.engine),
         })
@@ -1213,10 +1293,15 @@ impl App {
             None => "Drag to orbit • scroll to pull apart • Cmd/Ctrl+scroll to zoom • click a part"
                 .into(),
         };
+        let mut view = iced::widget::Stack::new()
+            .push(Element::from(viewer).map(Message::Viewer))
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if let Some(c) = self.captions.current() {
+            view = view.push(container(engine_captions::card(c)).padding(14));
+        }
         let mut col = column![
-            container(Element::from(viewer).map(Message::Viewer))
-                .width(Length::Fill)
-                .height(Length::Fill),
+            container(view).width(Length::Fill).height(Length::Fill),
             text(hover_label).size(13),
             controls
         ]

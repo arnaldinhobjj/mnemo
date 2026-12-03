@@ -62,8 +62,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Per-cylinder stroke chips, piston tint by stroke, a combustion glow in the firing cylinder, a sentence on what the firing cylinder is doing, crank angle and turn, approximate torque and power (mean-effective-pressure model, labelled approximate).
 - [x] Checked all snapshot views plus cutaway and running frames, and the controls in the running app.
 - [ ] Engine mounts, heat shield over the header, wiring loom and connectors (still missing from the model).
-- [ ] Sound: an engine note whose pitch follows the firing frequency (rpm / 30 for an inline-four).
-- [ ] Captions while running at slow speed: name the stroke, point at the valve or piston that matters (PLAN §8.5 animation).
+- [x] Sound (`engine_sound.rs`, cpal): a synthesised exhaust note, one pulse per firing (rpm / 30 for an inline-four), brighter and louder with throttle. "Sound in step" pops once per firing with the slow-motion animation. Off, Engine sound or In step from the run panel; the panel says "No audio output" when there is no device. Example `engine_sound` writes a WAV.
+- [x] Captions (`engine_captions.rs`): a card over the view follows one cylinder (picker) through spark, power, exhaust valves opening, exhaust, valve overlap, intake, intake valves closing and compression, timed from the model's own valve motion, and outlines the part that matters. Each caption stays at least 1.1 s while running; above 400°/s on screen it says the engine is too fast to follow.
+- [ ] Sound on macOS: check latency and level on CoreAudio (only verified numerically so far, the Linux container has no audio device).
 - [ ] Gas flow: blue intake and grey exhaust particles moving through the open valves.
 - [ ] Crank-angle scrubber: drag through the 720° cycle with a timing diagram (valve lift curves and strokes per cylinder).
 - [ ] Let the AI drive the run controls with scene commands (`play(motion)`, `set_rpm`, `cutaway(on)`).

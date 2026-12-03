@@ -7,7 +7,7 @@ Native macOS AI tutor in Rust. Full design: [PLAN.md](PLAN.md).
 | Crate | State |
 |---|---|
 | `mnemo-3d` | Assembly spec + validation, shape builders (lathe, extrude, tubes, gears…), staged explode, ray picking, orbit camera, glTF/GLB import, motion (crank-driven parts: slider-crank pistons and rods, cam-timed valves, gear ratios, combustion glow) and a detailed 65-part DOHC inline-four engine template built from real dimensions. 38 unit tests. |
-| `mnemo-app` | `iced` window in a light theme like claude.ai's. On the left, the **chat** (streamed Markdown replies, depth and model pickers, stop, new chat; replies are placeholders until an AI provider is connected). In the middle, a `wgpu` viewer (PBR, shadows, MSAA, outlines): drag = orbit, scroll = explode, Cmd/Ctrl+scroll = zoom, click a part for its own side chat (no AI attached yet). Under it, **run the engine**: Run/Pause, engine speed, throttle, slow motion, a cutaway that slices the block and head open, pistons coloured by stroke, combustion glow and approximate torque and power. Right sidebar with **Files** (all projects as a filterable tree; click a file to open it in a tab, with syntax highlighting for text) and **Activity** (project, a breakdown of steps by kind, expandable step lists and the files Mnemo wrote). |
+| `mnemo-app` | `iced` window in a light theme like claude.ai's. On the left, the **chat** (streamed Markdown replies, depth and model pickers, stop, new chat; replies are placeholders until an AI provider is connected). In the middle, a `wgpu` viewer (PBR, shadows, MSAA, outlines): drag = orbit, scroll = explode, Cmd/Ctrl+scroll = zoom, click a part for its own side chat (no AI attached yet). Under it, **run the engine**: Run/Pause, engine speed, throttle, slow motion, a cutaway that slices the block and head open, pistons coloured by stroke, combustion glow, approximate torque and power, **captions** that follow a chosen cylinder through each stroke and outline the part involved, and a synthesised **engine sound** (real pitch, or one pop per firing in slow motion). Right sidebar with **Files** (all projects as a filterable tree; click a file to open it in a tab, with syntax highlighting for text) and **Activity** (project, a breakdown of steps by kind, expandable step lists and the files Mnemo wrote). |
 | `mnemo-core` | Projects (folder per topic, file tree, path containment) and the activity log. 8 unit tests. |
 | `mnemo-llm`, `mnemo-brain` | Stubs with the first real types only. |
 
@@ -20,6 +20,9 @@ cargo run -p mnemo-app -- --project ~/Mnemo/Projects/"How engines work"
 cargo run -p mnemo-app -- --projects-dir /some/folder   # where new projects go (default ~/Mnemo/Projects)
 cargo test --workspace
 ```
+
+On Linux, building needs the ALSA headers for audio (`sudo apt-get install libasound2-dev`).
+To hear the engine sound without the app: `cargo run -p mnemo-app --example engine_sound -- engine.wav`.
 
 Headless render check (writes PNGs, works with software Vulkan such as Mesa lavapipe):
 

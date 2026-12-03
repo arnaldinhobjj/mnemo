@@ -13,6 +13,8 @@ use iced::{Alignment, Background, Border, Color, Element, Font, Length, Theme};
 use mnemo_3d::spec::Mechanism;
 use mnemo_3d::Scene;
 
+use mnemo_app::engine_sound::{SoundMode, Status};
+
 use crate::ui::{self, BORDER, MUTED, TEXT};
 use crate::{App, Message};
 
@@ -126,7 +128,23 @@ pub struct EngineRun {
     pub cutaway: bool,
     /// Tint each piston by the stroke its cylinder is on.
     pub stroke_colours: bool,
+    /// Show captions over the view, following cylinder `follow` (1-based).
+    pub captions: bool,
+    pub follow: usize,
+    pub sound: SoundMode,
+    /// True once the engine has been run or stepped (captions wait until then).
+    pub started: bool,
     last: Option<Instant>,
+}
+
+/// The cylinder the captions follow, for the picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Follow(pub usize);
+
+impl std::fmt::Display for Follow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Follow cylinder {}", self.0)
+    }
 }
 
 impl EngineRun {
@@ -139,12 +157,17 @@ impl EngineRun {
             speed: Speed::default(),
             cutaway: false,
             stroke_colours: true,
+            captions: true,
+            follow: 1,
+            sound: SoundMode::Engine,
+            started: false,
             last: None,
         }
     }
 
     pub fn toggle(&mut self) {
         self.running = !self.running;
+        self.started = true;
         self.last = None;
         // Running is easiest to follow with the engine sliced open.
         if self.running {
@@ -153,7 +176,17 @@ impl EngineRun {
     }
 
     pub fn step(&mut self, deg: f32) {
+        self.started = true;
         self.crank_deg = (self.crank_deg + deg).rem_euclid(720.0);
+    }
+
+    /// How fast the crank turns on screen, in degrees per second (0 when paused).
+    pub fn screen_rate(&self) -> f32 {
+        if self.running {
+            self.rpm * 6.0 * self.speed.factor()
+        } else {
+            0.0
+        }
     }
 
     /// Advances the crank by the time since the last frame.
@@ -164,7 +197,8 @@ impl EngineRun {
         if let Some(last) = self.last {
             // Cap the step so a stalled frame doesn't jump half a cycle.
             let dt = now.saturating_duration_since(last).as_secs_f32().min(0.1);
-            self.step(self.rpm / 60.0 * 360.0 * dt * self.speed.factor());
+            self.crank_deg = (self.crank_deg + self.rpm / 60.0 * 360.0 * dt * self.speed.factor())
+                .rem_euclid(720.0);
         }
         self.last = Some(now);
     }
@@ -255,32 +289,64 @@ pub fn panel(app: &App) -> Option<Element<'_, Message>> {
             .style(ui::chip)
             .on_press(Message::EngineStep(deg))
     };
-    let toggles = row![
-        button(text("Cutaway").size(13))
+    let pill = |label: &'static str, on: bool, msg: Message| {
+        button(text(label).size(13))
             .padding([6, 12])
-            .style(ui::pill(run.cutaway))
-            .on_press(Message::ToggleCutaway),
-        button(text("Stroke colours").size(13))
-            .padding([6, 12])
-            .style(ui::pill(run.stroke_colours))
-            .on_press(Message::ToggleStrokeColours),
-        pick_list(&Speed::ALL[..], Some(run.speed), Message::SetEngineSpeed)
-            .text_size(13)
-            .padding([5, 8])
-            .style(ui::quiet_pick)
-            .menu_style(ui::quiet_menu),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+            .style(ui::pill(on))
+            .on_press(msg)
+    };
+    let speed = pick_list(&Speed::ALL[..], Some(run.speed), Message::SetEngineSpeed)
+        .text_size(13)
+        .padding([5, 8])
+        .style(ui::quiet_pick)
+        .menu_style(ui::quiet_menu);
+    let sound = pick_list(&SoundMode::ALL[..], Some(run.sound), Message::SetSound)
+        .text_size(13)
+        .padding([5, 8])
+        .style(ui::quiet_pick)
+        .menu_style(ui::quiet_menu);
     let top = row![
         run_button,
         step("− 10°", -10.0),
         step("+ 10°", 10.0),
         Space::new().width(Length::Fill),
-        toggles,
+        speed,
+        sound,
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+
+    let cylinders_n = m.firing_deg.len();
+    let follow = pick_list(
+        (1..=cylinders_n).map(Follow).collect::<Vec<_>>(),
+        Some(Follow(run.follow)),
+        |f: Follow| Message::FollowCylinder(f.0),
+    )
+    .text_size(13)
+    .padding([5, 8])
+    .style(ui::quiet_pick)
+    .menu_style(ui::quiet_menu);
+    let mut view_row = row![
+        pill("Cutaway", run.cutaway, Message::ToggleCutaway),
+        pill(
+            "Stroke colours",
+            run.stroke_colours,
+            Message::ToggleStrokeColours
+        ),
+        pill("Captions", run.captions, Message::ToggleCaptions),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if run.captions {
+        view_row = view_row.push(follow);
+    }
+    view_row = view_row.push(Space::new().width(Length::Fill));
+    // The full reason goes to stderr; the panel only says that there is no sound.
+    if let (SoundMode::Engine | SoundMode::InStep, Status::Unavailable(_)) =
+        (run.sound, app.sound.status())
+    {
+        view_row = view_row.push(label("No audio output"));
+    }
 
     let sliders = row![
         label("Engine speed"),
@@ -375,9 +441,16 @@ pub fn panel(app: &App) -> Option<Element<'_, Message>> {
 
     Some(
         container(
-            column![top, sliders, readout, label(story), numbers]
-                .spacing(10)
-                .width(Length::Fill),
+            {
+                let mut c = column![top, view_row, sliders, readout];
+                // The captions explain the strokes in more detail; without them, one line.
+                if !run.captions {
+                    c = c.push(label(story));
+                }
+                c.push(numbers)
+            }
+            .spacing(10)
+            .width(Length::Fill),
         )
         .padding([12, 14])
         .style(card)
