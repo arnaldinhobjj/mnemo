@@ -513,6 +513,12 @@ mic ──► 5 s rolling buffer (RAM only) ──► energy gate ──► VAD 
 
 - Streaming markdown chat with inline lesson cards, diagrams, images, quiz widgets and video.
 - Composer controls: **depth slider**, **model picker**, **palace on/off**, mic toggle.
+- **Teaching animations** inline in replies (built): a reply asks for one with a fenced
+  block (```` ```animation ```` followed by a name such as `four-stroke`, `slider-crank`,
+  `cam-valve`, `firing-order` or `timing-chain`). Each is a looping 2D vector diagram drawn
+  with iced's `canvas` (`animations.rs`), with a caption that says what is happening at that
+  moment and Pause/Play and Restart controls. A block still streaming in stays hidden until
+  it closes. The AI's system prompt will list the names so it can choose one for the topic.
 - Slash commands: `/teach`, `/quiz`, `/review`, `/walk`, `/brain`, `/video`, `/3d`.
 - Conversations are saved and every lesson is linked to the Brain concepts it produced.
 

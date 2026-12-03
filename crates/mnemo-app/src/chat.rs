@@ -8,15 +8,40 @@
 use iced::font::{Family, Weight};
 use iced::keyboard::{self, key};
 use iced::widget::{
-    button, column, container, markdown, pick_list, row, scrollable, text, text_editor, Column,
-    Space,
+    button, canvas, column, container, markdown, pick_list, row, scrollable, text, text_editor,
+    Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::chat::Speaker;
 use mnemo_core::Depth;
 
+use crate::animations::{self, Animation, Segment};
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
 use crate::{App, Message};
+
+/// A rendered piece of a message: Markdown, or a teaching animation.
+pub enum ReplyBlock {
+    Markdown(Box<markdown::Content>),
+    Animation(Animation),
+}
+
+/// Parses a message's text into the blocks shown in the chat.
+pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
+    animations::split(reply)
+        .into_iter()
+        .map(|seg| match seg {
+            Segment::Text(t) => ReplyBlock::Markdown(Box::new(markdown::Content::parse(t))),
+            Segment::Animation(a) => ReplyBlock::Animation(a),
+        })
+        .collect()
+}
+
+/// Playback of one animation in the chat.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AnimClock {
+    pub t: f32,
+    pub paused: bool,
+}
 
 pub const WIDTH: f32 = 430.0;
 
@@ -87,6 +112,24 @@ pub fn placeholder_reply(c: &ReplyContext<'_>) -> String {
         Some(name) => format!("the notes and files in the **{name}** project"),
         None => "your project's notes and files, once you create a project".into(),
     };
+    let shown = animations::for_question(c.question);
+    let animations = if shown.is_empty() {
+        String::new()
+    } else {
+        let blocks: Vec<String> = shown
+            .iter()
+            .map(|a| format!("```animation\n{}\n```", a.name()))
+            .collect();
+        format!(
+            "\n\nMeanwhile, {} how it works:\n\n{}",
+            if shown.len() == 1 {
+                "this animation shows"
+            } else {
+                "these animations show"
+            },
+            blocks.join("\n\n")
+        )
+    };
     format!(
         "**No AI is connected yet**, so this is a placeholder reply. It streams in and \
          renders Markdown the same way real answers will.\n\n\
@@ -95,7 +138,8 @@ pub fn placeholder_reply(c: &ReplyContext<'_>) -> String {
          - the model on screen: *{scene}* ({parts} parts){selection}\n\
          - {project}\n\
          - what you already know, from the Brain\n\n\
-         Connecting Anthropic, OpenAI or a local model is the next step on the to-do list.",
+         Connecting Anthropic, OpenAI or a local model is the next step on the to-do list.\
+         {animations}",
         depth = c.depth,
         goal = c.depth.goal(),
         model = c.model,
@@ -266,15 +310,21 @@ fn messages(app: &App) -> Element<'_, Message> {
                 );
             }
             Speaker::Mnemo => {
-                let mut reply = Column::new().spacing(8);
-                match app.chat_markdown.get(i) {
-                    Some(content) if !m.text.is_empty() => {
-                        reply = reply.push(
-                            markdown::view(content.items(), markdown_settings())
-                                .map(Message::LinkClicked),
-                        );
+                let mut reply = Column::new().spacing(12);
+                if !m.text.is_empty() {
+                    for (b, block) in app.chat_blocks.get(i).into_iter().flatten().enumerate() {
+                        reply = reply.push(match block {
+                            ReplyBlock::Markdown(content) => {
+                                markdown::view(content.items(), markdown_settings())
+                                    .map(Message::LinkClicked)
+                            }
+                            ReplyBlock::Animation(a) => {
+                                let clock =
+                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
+                                animation_card(*a, clock, i, b)
+                            }
+                        });
                     }
-                    _ => {}
                 }
                 if m.streaming {
                     reply = reply.push(text("●").size(12).color(ui::ACCENT));
@@ -286,6 +336,48 @@ fn messages(app: &App) -> Element<'_, Message> {
         }
     }
     scrollable(col).anchor_bottom().height(Length::Fill).into()
+}
+
+/// A teaching animation inside a reply: title, controls, drawing and a live caption.
+fn animation_card(
+    a: Animation,
+    clock: AnimClock,
+    msg: usize,
+    block: usize,
+) -> Element<'static, Message> {
+    let control = |label: &'static str, m: Message| {
+        button(text(label).size(12))
+            .padding([3, 10])
+            .style(ui::chip)
+            .on_press(m)
+    };
+    container(
+        column![
+            row![
+                text(a.title()).size(14).font(Font {
+                    weight: Weight::Semibold,
+                    ..Font::DEFAULT
+                }),
+                Space::new().width(Length::Fill),
+                control(
+                    if clock.paused { "Play" } else { "Pause" },
+                    Message::AnimToggle(msg, block)
+                ),
+                control("Restart", Message::AnimRestart(msg, block)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+            canvas(a.diagram(clock.t))
+                .width(Length::Fill)
+                .height(Length::Fixed(210.0)),
+            text(a.caption(clock.t)).size(13).color(MUTED),
+        ]
+        .spacing(8),
+    )
+    .padding(12)
+    .width(Length::Fill)
+    .style(ui::editor_panel)
+    .into()
 }
 
 fn composer(app: &App) -> Element<'_, Message> {

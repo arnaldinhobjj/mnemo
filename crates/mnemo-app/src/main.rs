@@ -9,6 +9,7 @@
 //!
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
+mod animations;
 mod chat;
 mod editor;
 mod engine_captions;
@@ -95,6 +96,10 @@ pub enum Message {
     EngineToggle,
     EngineStep(f32),
     EngineFrame(iced::time::Instant),
+    // Teaching animations in chat replies, by (message, block)
+    AnimFrame(iced::time::Instant),
+    AnimToggle(usize, usize),
+    AnimRestart(usize, usize),
     SetRpm(f32),
     SetThrottle(f32),
     SetEngineSpeed(Speed),
@@ -246,8 +251,12 @@ pub struct App {
     // Main chat
     chat_open: bool,
     conversation: Conversation,
-    /// Parsed Markdown for each message, in step with `conversation.messages`.
-    chat_markdown: Vec<markdown::Content>,
+    /// Parsed blocks (Markdown and animations) for each message, in step with
+    /// `conversation.messages`.
+    chat_blocks: Vec<Vec<chat::ReplyBlock>>,
+    /// Playback of each animation in the chat, by (message, block).
+    anim_clocks: HashMap<(usize, usize), chat::AnimClock>,
+    anim_last: Option<iced::time::Instant>,
     composer: text_editor::Content,
     depth: Depth,
     model: ModelChoice,
@@ -421,7 +430,9 @@ impl App {
             outputs: Vec::new(),
             chat_open: true,
             conversation: Conversation::default(),
-            chat_markdown: Vec::new(),
+            chat_blocks: Vec::new(),
+            anim_clocks: HashMap::new(),
+            anim_last: None,
             composer: text_editor::Content::new(),
             depth: Depth::default(),
             model: ModelChoice::default(),
@@ -477,7 +488,13 @@ impl App {
         } else {
             Subscription::none()
         };
-        Subscription::batch([tick, stream, engine])
+        // Every screen refresh while an animation in the chat is playing.
+        let anims = if self.chat_open && self.animations_playing() {
+            iced::window::frames().map(Message::AnimFrame)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([tick, stream, engine, anims])
     }
 
     fn set_project(&mut self, project: Project) {
@@ -820,6 +837,28 @@ impl App {
                 self.engine.step(deg);
                 self.sync_engine(false);
             }
+            Message::AnimFrame(now) => {
+                let dt = self
+                    .anim_last
+                    .map(|last| now.saturating_duration_since(last).as_secs_f32().min(0.25))
+                    .unwrap_or(0.0);
+                self.anim_last = Some(now);
+                for key in self.animation_keys() {
+                    let clock = self.anim_clocks.entry(key).or_default();
+                    if !clock.paused {
+                        clock.t += dt;
+                    }
+                }
+            }
+            Message::AnimToggle(m, b) => {
+                let clock = self.anim_clocks.entry((m, b)).or_default();
+                clock.paused = !clock.paused;
+                self.anim_last = None;
+            }
+            Message::AnimRestart(m, b) => {
+                self.anim_clocks.insert((m, b), chat::AnimClock::default());
+                self.anim_last = None;
+            }
             Message::EngineFrame(now) => {
                 self.engine.advance(now);
                 self.sync_engine(true);
@@ -990,7 +1029,8 @@ impl App {
             Message::ChatNew => {
                 self.end_stream(true);
                 self.conversation = Conversation::default();
-                self.chat_markdown.clear();
+                self.chat_blocks.clear();
+                self.anim_clocks.clear();
                 self.composer = text_editor::Content::new();
             }
             Message::SetDepth(d) => self.depth = d,
@@ -1008,6 +1048,25 @@ impl App {
                 }
             }
         }
+    }
+
+    /// (message, block) of every animation in the chat.
+    fn animation_keys(&self) -> Vec<(usize, usize)> {
+        self.chat_blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(m, blocks)| {
+                blocks.iter().enumerate().filter_map(move |(b, block)| {
+                    matches!(block, chat::ReplyBlock::Animation(_)).then_some((m, b))
+                })
+            })
+            .collect()
+    }
+
+    fn animations_playing(&self) -> bool {
+        self.animation_keys()
+            .iter()
+            .any(|k| !self.anim_clocks.get(k).is_some_and(|c| c.paused))
     }
 
     /// Sends a question to the main chat and starts streaming the reply.
@@ -1046,12 +1105,11 @@ impl App {
         self.activity
             .note(id, "No AI provider connected: placeholder reply");
 
-        let mut user_md = markdown::Content::new();
-        user_md.push_str(&question);
+        // User messages show as plain bubbles, so they need no blocks.
         self.conversation.push_user(question);
-        self.chat_markdown.push(user_md);
+        self.chat_blocks.push(Vec::new());
         self.conversation.start_reply();
-        self.chat_markdown.push(markdown::Content::new());
+        self.chat_blocks.push(Vec::new());
         self.stream = Some(Stream {
             chunks: word_chunks(&reply).into_iter().map(String::from).collect(),
             next: 0,
@@ -1066,8 +1124,12 @@ impl App {
         };
         if let Some(chunk) = stream.chunks.get(stream.next) {
             self.conversation.append(chunk);
-            if let Some(md) = self.chat_markdown.last_mut() {
-                md.push_str(chunk);
+            // Re-split the whole reply: an animation block only appears once it is closed.
+            if let (Some(blocks), Some(m)) = (
+                self.chat_blocks.last_mut(),
+                self.conversation.messages.last(),
+            ) {
+                *blocks = chat::blocks(&m.text);
             }
             stream.next += 1;
         }

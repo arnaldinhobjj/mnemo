@@ -8,7 +8,8 @@ when you finish or discover work).
 - `crates/mnemo-3d`: assembly spec, mesh builders, scene, picking, camera, glTF import,
   templates, reusable parts library (`library.rs`).
 - `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / Part),
-  engine run panel, captions, sound and the engine editor (`editor.rs`).
+  engine run panel, captions, sound, the engine editor (`editor.rs`) and the chat's
+  teaching animations (`animations.rs`).
 - `crates/mnemo-core`: projects and the activity log. `mnemo-llm`, `mnemo-brain`: stubs.
 - Before finishing: `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
   `cargo test --workspace`.
