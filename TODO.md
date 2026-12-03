@@ -18,7 +18,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Palace walk: the camera glides between stops instead of cutting (eased, rising and stepping back mid-way; into another house or floor from its overview), and every object is framed through its room's open front on a diagonal between the side objects, so nothing stands in front of it.
 - [ ] Palace walk: a true first-person path through the doorways (eye height, turning at corners); a reduced-motion setting that cuts instead of gliding.
 - [x] Palace reviews: a due-count badge on the chat's **Palace** button (with a "N objects due for review" tooltip) and on the **Memory palace** tab; it updates once a minute as objects come due and disappears when nothing is due.
-- [ ] Palace reviews: an optional macOS notification when reviews are due (PLAN §7 daily review queue); "I half remembered it" as a third grade.
+- [x] Palace reviews: a system notification when objects are due ("Time to walk your memory palace · N objects are due for review"), sent while Mnemo is open but not in front, at most about once a day (`mnemo_core::reminders`, `reminders.json` beside the palace), logged in Activity. macOS uses `osascript`, Linux `notify-send`. A bell in the palace controls turns it off and on.
+- [ ] Reminders while Mnemo is closed (a launch agent, or `UNUserNotificationCenter` scheduling once the app is bundled), a chosen time of day, and clicking the notification to open the review. Under `osascript` macOS shows them as coming from Script Editor until the app is bundled.
+- [ ] Palace reviews: "I half remembered it" as a third grade.
 - [ ] Palace walk: feed misses to the Brain once it exists; optionally let Claude grade a typed answer.
 - [ ] Palace: edit an item (title, lesson, object pieces), move it to another house, rename a house, choose a house style.
 - [ ] Palace: more furniture, coverings, toppers and house styles (castle, lighthouse, shoe house, upside-down house), and pan as well as orbit with many houses.

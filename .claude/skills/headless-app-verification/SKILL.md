@@ -101,6 +101,13 @@ The due badge sits on the chat's Palace button (it widens the button: Palace is 
 915, 22 in the chat layout) and on the Memory palace tab; hover the button with two
 `xdotool mousemove` calls and wait ~2 s for its tooltip.
 
+Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a
+log (`printf '%s|' "$@" >> log`), `export PATH=…` before `mnemo_start`, seed due objects
+and delete `Palace/reminders.json`. Then start `xeyes` and `xdotool windowfocus --sync` it
+so Mnemo loses focus, wait about 70 s (the check runs once a minute) and read the log,
+`reminders.json` and the "Review reminder" step in Activity. `export DISPLAY=:99` before
+calling `xdotool` yourself.
+
 Camera glides between stops: click the grade button with no wait (`mnemo_click x y 0`), then
 `mnemo_frames prefix 8 0.2 655x735+443+52` and read the sheet: the first frames still show
 the old stop, the middle ones a step back, the last ones the new object. Then take a full

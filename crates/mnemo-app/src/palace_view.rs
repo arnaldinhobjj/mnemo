@@ -26,7 +26,7 @@ use iced::font::Weight;
 use iced::time::Instant;
 use iced::widget::{
     button, column, container, markdown, mouse_area, row, scrollable, shader, slider, text,
-    text_input, Space, Stack,
+    text_input, tooltip, Space, Stack,
 };
 use iced::{Alignment, Element, Font, Length, Padding, Point};
 use mnemo_3d::templates::{self, PalaceHouse, PalaceObject, PalacePick};
@@ -1175,6 +1175,36 @@ impl PalaceView {
     }
 }
 
+/// The bell that turns review reminders on and off, with a tooltip saying what it does.
+fn reminder_button<'a>(on: bool) -> Element<'a, Message> {
+    let b = button(icon(
+        if on { &ui::BELL } else { &ui::BELL_OFF },
+        16.0,
+        if on { TEXT } else { FAINT },
+    ))
+    .padding([5, 8])
+    .style(ui::chip)
+    .on_press(Message::ToggleReminders);
+    tooltip(
+        b,
+        container(
+            text(if on {
+                "Reminders on: a notification when objects are due (about once a day). \
+                 Click to turn off."
+            } else {
+                "Reminders off. Click to get a notification when objects are due."
+            })
+            .size(12),
+        )
+        .max_width(260)
+        .padding([4, 8])
+        .style(ui::tooltip_box),
+        tooltip::Position::Top,
+    )
+    .gap(4)
+    .into()
+}
+
 /// A walk button: the accent one when `primary`, a chip otherwise.
 fn walk_button<'a>(label: String, msg: PalaceMsg, primary: bool) -> Element<'a, Message> {
     let fg = if primary { iced::Color::WHITE } else { TEXT };
@@ -1402,6 +1432,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             true,
         ));
     }
+    controls = controls.push(reminder_button(app.reminders_on()));
     if p.focus.is_some() && p.walk.is_none() {
         controls = controls.push(
             button(text("All houses").size(13))

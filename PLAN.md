@@ -197,8 +197,13 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   seen from above.
 - **Built (due badge):** the chat's Palace button and the Memory palace tab carry a small
   accent badge with the number of objects due (tooltip: "N objects due for review"),
-  refreshed every minute while objects are waiting to come due. Next: a true first-person
-  path, a macOS notification for due reviews, and misses fed to the Brain.
+  refreshed every minute while objects are waiting to come due.
+- **Built (review reminders):** while Mnemo is open but not the window in front, a system
+  notification says how many objects are due, at most about once a day (the time it went
+  out is saved, so restarts don't repeat it). It uses the system's own tool (`osascript` on
+  macOS, `notify-send` on Linux), is logged in Activity, and a bell in the palace controls
+  turns it off. Next: reminders while the app is closed, a chosen time of day, a true
+  first-person path, and misses fed to the Brain.
 
 Quality risks: weak mnemonics are the main failure. Mitigation: a mnemonic-quality rubric in the Planner prompt, a "regenerate this image" control, and letting the user rewrite any locus.
 

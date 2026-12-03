@@ -14,8 +14,8 @@ and run in the middle, project files and an activity log on the right. Product d
 | Crate | Contents |
 |---|---|
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine; the memory palace's houses and objects in `templates/palace.rs`), reusable parts library (`library.rs`). |
-| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
-| `crates/mnemo-core` | Projects, conversations, the activity log and the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser). |
+| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
+| `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`) and the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser). |
 | `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread) and the API key store (`keys.rs`). |
 | `crates/mnemo-brain` | Stub for now. |
 
@@ -81,6 +81,12 @@ Functions in code meant to be reused:
   item's `Recall` (tries, remembered, last, last_ok, and the spaced-repetition `streak` and
   `due`); `Palace::due(now, house, limit)` lists the due items in walking order and
   `next_due(now)` says when the next one comes due.
+- `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule
+  (`should_send(due, focused, now)`: on, something due, Mnemo not in front, none in the last
+  20 hours) and wording (`message`).
+- `mnemo_app::notify::{send, command}`: show a system notification through `osascript`
+  (macOS) or `notify-send` (Linux) without waiting; `command_for(os, …)` builds each
+  system's command for tests.
 
 ## Checks before you finish
 

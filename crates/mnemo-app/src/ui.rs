@@ -154,6 +154,14 @@ icon_svg!(
     r#"<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>"#
 );
 icon_svg!(CLOSE, r#"<path d="M7 7l10 10M17 7L7 17"/>"#);
+icon_svg!(
+    BELL,
+    r#"<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>"#
+);
+icon_svg!(
+    BELL_OFF,
+    r#"<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/><path d="M4 4l16 16"/>"#
+);
 icon_svg!(PLUS, r#"<path d="M12 5.5v13M5.5 12h13"/>"#);
 icon_svg!(
     EXTERNAL,

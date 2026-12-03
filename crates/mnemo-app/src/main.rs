@@ -32,10 +32,12 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
+use mnemo_app::notify;
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation, Speaker};
 use mnemo_core::chat_store::{self, ChatSummary, SavedChat};
+use mnemo_core::reminders::Reminders;
 use mnemo_core::Depth;
 use mnemo_llm::anthropic;
 use mnemo_llm::keys::{self, KeyStore};
@@ -108,6 +110,10 @@ pub enum Message {
     PalaceFrame(iced::time::Instant),
     /// A minute passed: redraw so the due-for-review badge counts objects that came due.
     PalaceDueTick,
+    /// Mnemo's window came to the front (true) or went behind another (false).
+    WindowFocus(bool),
+    /// Turn review reminders on or off.
+    ToggleReminders,
     AnimToggle(usize, usize),
     AnimRestart(usize, usize),
     SetRpm(f32),
@@ -274,6 +280,10 @@ pub struct App {
     /// The memory palace is showing (when no file tab is active).
     palace_shown: bool,
     palace: PalaceView,
+    /// Review reminders (system notifications when palace objects are due).
+    reminders: Reminders,
+    /// Mnemo's window is in front (reminders only go out when it isn't).
+    focused: bool,
     /// The editor's tab is in the tab strip. It is hidden until "Open editor" is pressed.
     editor_open: bool,
     /// Side-chat threads keyed by part id. Deliberately a separate store from any
@@ -501,6 +511,8 @@ impl App {
             editor_open: false,
             palace_shown: false,
             palace: PalaceView::new(PathBuf::new()),
+            reminders: Reminders::default(),
+            focused: true,
             scene: Arc::new(scene),
             scene_key: viewer::next_scene_key(),
             model_path: None,
@@ -559,6 +571,7 @@ impl App {
         app.projects = Project::list(&app.projects_dir);
         app.chats_dir = chats_dir(&app.projects_dir);
         app.palace = PalaceView::new(palace_dir(&app.projects_dir));
+        app.reminders = Reminders::load(&palace_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.chat_history = chat_store::list(&app.chats_dir);
@@ -622,13 +635,56 @@ impl App {
         } else {
             Subscription::none()
         };
-        // Objects come due as time passes: redraw now and then so the due badge keeps up.
-        let due = if self.palace.due_later() {
-            iced::time::every(Duration::from_secs(60)).map(|_| Message::PalaceDueTick)
-        } else {
-            Subscription::none()
-        };
-        Subscription::batch([tick, stream, engine, anims, palace, due])
+        // Objects come due as time passes: redraw now and then so the due badge keeps up,
+        // and check whether a review reminder should go out.
+        let due =
+            if self.palace.due_later() || (self.reminders.enabled && self.palace.due_now() > 0) {
+                iced::time::every(Duration::from_secs(60)).map(|_| Message::PalaceDueTick)
+            } else {
+                Subscription::none()
+            };
+        // Whether Mnemo is in front, for review reminders.
+        let focus = iced::event::listen_with(|event, _, _| match event {
+            iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocus(true)),
+            iced::Event::Window(iced::window::Event::Unfocused) => {
+                Some(Message::WindowFocus(false))
+            }
+            _ => None,
+        });
+        Subscription::batch([tick, stream, engine, anims, palace, due, focus])
+    }
+
+    /// Review reminders are switched on (the palace's bell).
+    pub fn reminders_on(&self) -> bool {
+        self.reminders.enabled
+    }
+
+    /// Sends a review reminder when palace objects are due and Mnemo is in the background
+    /// (at most about once a day; see `Reminders::should_send`), and logs it in Activity.
+    fn remind_if_due(&mut self) {
+        let due = self.palace.due_now();
+        let now = chat_store::now_secs();
+        if !self.reminders.should_send(due, self.focused, now) {
+            return;
+        }
+        let (title, body) = Reminders::message(due);
+        let id = self.activity.start(ActivityKind::Brain, "Review reminder");
+        self.activity.note(id, body.clone());
+        match notify::send(&title, &body) {
+            Ok(()) => self.activity.finish(id),
+            Err(e) => self
+                .activity
+                .fail(id, format!("Couldn't show a notification: {e}")),
+        }
+        // Counted as sent either way, so a missing notifier isn't retried every minute.
+        self.reminders.last_sent = now;
+        self.save_reminders();
+    }
+
+    fn save_reminders(&mut self) {
+        if let Err(e) = self.reminders.save(&palace_dir(&self.projects_dir)) {
+            self.palace.error = Some(format!("Couldn't save the reminder setting: {e}"));
+        }
     }
 
     fn set_project(&mut self, project: Project) {
@@ -999,7 +1055,12 @@ impl App {
                 self.sync_engine(false);
             }
             Message::PalaceFrame(now) => self.palace.frame(now),
-            Message::PalaceDueTick => {}
+            Message::PalaceDueTick => self.remind_if_due(),
+            Message::WindowFocus(f) => self.focused = f,
+            Message::ToggleReminders => {
+                self.reminders.enabled = !self.reminders.enabled;
+                self.save_reminders();
+            }
             Message::AnimFrame(now) => {
                 let dt = self
                     .anim_last
