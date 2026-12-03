@@ -83,7 +83,9 @@ Working list of everything still to build or check. Sections follow the mileston
 ## Milestone 1 — chat core
 
 - [ ] `mnemo-store`: SQLite (`rusqlite`) schema and migrations for conversations, messages, projects index and settings.
-- [ ] Save and reload the main chat per project; list past chats; rename and delete a chat.
+- [x] Past chats: every conversation is saved as it goes (`mnemo_core::chat_store`, `~/Mnemo/Chats/<id>.chat.json`, written atomically; a reply cut off mid-stream is saved as stopped). The Chats button lists them newest first (title, age, message count, project); click to reopen with its animations; delete asks once more.
+- [x] Default layout: the chat fills the window next to the Activity panel; the 3D button opens the workspace (viewer, run panel, editor, file tabs) and narrows the chat to a column. Opening a file opens the workspace; closing it pauses a running engine.
+- [ ] Past chats: rename, search, group by project or date, per-project folders.
 - [ ] Keychain storage for API keys (`security-framework`); never written to the database or config files.
 - [ ] `Provider` trait in `mnemo-llm` (models, stream, embed) with capability metadata (context window, vision, tools, JSON, price).
 - [ ] Anthropic adapter with SSE streaming, cancellation (the Stop button), retries with backoff and rate limiting.

@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod chat;
+pub mod chat_store;
 pub mod project;
 
 use serde::{Deserialize, Serialize};

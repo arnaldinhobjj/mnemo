@@ -43,7 +43,10 @@ pub struct AnimClock {
     pub paused: bool,
 }
 
+/// Width of the chat column next to the 3D workspace.
 pub const WIDTH: f32 = 430.0;
+/// Widest the conversation gets when the chat fills the window, like claude.ai.
+pub const READING_WIDTH: f32 = 760.0;
 
 /// Widget id of the composer, so new chats and suggestions can focus it.
 pub const COMPOSER: &str = "chat-composer";
@@ -135,7 +138,7 @@ pub fn placeholder_reply(c: &ReplyContext<'_>) -> String {
          renders Markdown the same way real answers will.\n\n\
          With a provider connected, Mnemo would answer *“{q}”* at the **{depth}** depth \
          ({goal}) using **{model}**, drawing on:\n\n\
-         - the model on screen: *{scene}* ({parts} parts){selection}\n\
+         - the 3D model: *{scene}* ({parts} parts){selection}\n\
          - {project}\n\
          - what you already know, from the Brain\n\n\
          Connecting Anthropic, OpenAI or a local model is the next step on the to-do list.\
@@ -182,26 +185,83 @@ fn composer_keys(press: text_editor::KeyPress) -> Option<text_editor::Binding<Me
     text_editor::Binding::from_key_press(press)
 }
 
+/// True when the chat fills the window (the 3D workspace is closed).
+fn wide(app: &App) -> bool {
+    !app.workspace_open
+}
+
+/// Centres `content` at reading width when the chat fills the window.
+fn reading<'a>(app: &App, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    if wide(app) {
+        container(container(content).max_width(READING_WIDTH))
+            .width(Length::Fill)
+            .center_x(Length::Fill)
+            .into()
+    } else {
+        content.into()
+    }
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
-    let header = row![
-        text(app.conversation.title())
-            .size(14)
-            .font(Font {
-                weight: Weight::Medium,
-                ..Font::DEFAULT
-            })
-            .wrapping(text::Wrapping::None)
-            .width(Length::Fill),
+    let history_button = button(
+        row![
+            icon(
+                &ui::HISTORY,
+                15.0,
+                if app.history_open { TEXT } else { MUTED }
+            ),
+            text("Chats").size(13),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([5, 10])
+    .style(ui::toggle_chip(app.history_open))
+    .on_press(Message::ToggleHistory);
+    let workspace_button = button(text("3D").size(13).font(Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    }))
+    .padding([5, 14])
+    .style(ui::toggle_chip(app.workspace_open))
+    .on_press(Message::ToggleWorkspace);
+    let mut header = row![
+        text(if app.history_open {
+            "Past chats".to_string()
+        } else {
+            app.conversation.title()
+        })
+        .size(14)
+        .font(Font {
+            weight: Weight::Medium,
+            ..Font::DEFAULT
+        })
+        .wrapping(text::Wrapping::None)
+        .width(Length::Fill),
+        history_button,
+        workspace_button,
         button(icon(&ui::PLUS, 17.0, MUTED))
             .padding(6)
             .style(ui::icon_button)
             .on_press(Message::ChatNew),
     ]
+    .spacing(6)
     .align_y(Alignment::Center)
     .padding([8, 16]);
+    if wide(app) {
+        // The workspace's top bar (with the sidebar toggle) is hidden, so offer it here.
+        header = header.push(
+            button(icon(&ui::PANEL, 18.0, MUTED))
+                .padding(6)
+                .style(ui::icon_button)
+                .on_press(Message::ToggleSidebar),
+        );
+    }
 
-    let body: Element<'_, Message> = if app.conversation.is_empty() {
-        empty_state(app)
+    let body: Element<'_, Message> = if app.history_open {
+        history(app)
+    } else if app.conversation.is_empty() {
+        reading(app, empty_state(app))
     } else {
         messages(app)
     };
@@ -210,12 +270,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
         header,
         ui::line(Length::Fill, Length::Fixed(1.0), BORDER),
         container(body).height(Length::Fill),
-        container(composer(app)).padding(Padding {
-            top: 6.0,
-            right: 16.0,
-            bottom: 4.0,
-            left: 16.0
-        }),
+        reading(
+            app,
+            container(composer(app)).padding(Padding {
+                top: 6.0,
+                right: 16.0,
+                bottom: 4.0,
+                left: 16.0
+            })
+        ),
         container(
             text("No AI connected yet · replies are placeholders")
                 .size(11)
@@ -226,9 +289,90 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .padding([0, 0]),
         Space::new().height(8),
     ]
-    .width(WIDTH)
+    .width(if wide(app) {
+        Length::Fill
+    } else {
+        Length::Fixed(WIDTH)
+    })
     .height(Length::Fill)
     .into()
+}
+
+/// The list of past chats: open one, or delete it (asks once more before deleting).
+fn history(app: &App) -> Element<'_, Message> {
+    let now = mnemo_core::chat_store::now_secs();
+    let mut list = Column::new().spacing(2).padding(Padding {
+        top: 12.0,
+        right: 18.0,
+        bottom: 12.0,
+        left: 12.0,
+    });
+    if app.chat_history.is_empty() {
+        list = list.push(
+            container(
+                text(
+                    "No saved chats yet. Every conversation is saved as you go, and shows up here.",
+                )
+                .size(14)
+                .color(MUTED),
+            )
+            .padding([8, 6]),
+        );
+    }
+    for c in &app.chat_history {
+        let current = app.chat_id.as_deref() == Some(c.id.as_str());
+        let ago = mnemo_core::activity::format_ago(std::time::Duration::from_secs(
+            now.saturating_sub(c.updated),
+        ));
+        let mut meta = format!(
+            "{ago} · {} message{}",
+            c.messages,
+            if c.messages == 1 { "" } else { "s" }
+        );
+        if let Some(p) = &c.project {
+            meta.push_str(&format!(" · {p}"));
+        }
+        let open = button(
+            column![
+                text(c.title.clone())
+                    .size(14)
+                    .color(TEXT)
+                    .wrapping(text::Wrapping::None),
+                text(meta).size(12).color(FAINT),
+            ]
+            .spacing(2),
+        )
+        .width(Length::Fill)
+        .padding([7, 10])
+        .style(ui::row_button(current))
+        .on_press(Message::OpenChat(c.id.clone()));
+        let confirming = app.confirm_delete.as_deref() == Some(c.id.as_str());
+        let mut row = row![open].spacing(4).align_y(Alignment::Center);
+        if confirming {
+            row = row
+                .push(
+                    button(text("Delete").size(12).color(Color::WHITE))
+                        .padding([5, 10])
+                        .style(ui::round(ui::BAD, true))
+                        .on_press(Message::DeleteChat(c.id.clone())),
+                )
+                .push(
+                    button(text("Cancel").size(12))
+                        .padding([5, 10])
+                        .style(ui::chip)
+                        .on_press(Message::CancelDelete),
+                );
+        } else {
+            row = row.push(
+                button(icon(&ui::TRASH, 15.0, FAINT))
+                    .padding(6)
+                    .style(ui::icon_button)
+                    .on_press(Message::DeleteChat(c.id.clone())),
+            );
+        }
+        list = list.push(row);
+    }
+    scrollable(reading(app, list)).height(Length::Fill).into()
 }
 
 fn empty_state(app: &App) -> Element<'_, Message> {
@@ -249,8 +393,8 @@ fn empty_state(app: &App) -> Element<'_, Message> {
                 ..Font::DEFAULT
             }),
             text(
-                "Ask about the model on screen, a file in your project, or something new. \
-                 Pick how deep to go below."
+                "Ask about anything, or about a file in your project. Press 3D to explore \
+                 the model, and Chats to go back to a past conversation."
             )
             .size(14)
             .color(MUTED)
@@ -335,7 +479,10 @@ fn messages(app: &App) -> Element<'_, Message> {
             }
         }
     }
-    scrollable(col).anchor_bottom().height(Length::Fill).into()
+    scrollable(reading(app, col))
+        .anchor_bottom()
+        .height(Length::Fill)
+        .into()
 }
 
 /// A teaching animation inside a reply: title, controls, drawing and a live caption.

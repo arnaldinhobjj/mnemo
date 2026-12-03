@@ -42,13 +42,18 @@ mnemo_start --projects-dir /tmp/mnemo-check/Projects
 | `mnemo_scroll up\|down [n] [x y]` | Scrolls over the 3D view: up explodes, down reassembles. |
 | `mnemo_ask "question" [wait]` | Types into the chat composer, sends, waits for the streamed reply. |
 | `mnemo_new_chat` | The + at the top of the chat. |
+| `mnemo_chats` | Shows or hides the list of past chats. |
+| `mnemo_3d` | Opens or closes the 3D workspace (closed at start). |
 | `mnemo_shot file.png [WxH+X+Y]` | Screenshot, or a crop of it. |
 | `mnemo_frames prefix n interval [crop]` | n shots `interval` s apart plus `prefix_sheet.png`. |
 
-Useful places on the default layout (1440 × 860): the chat column is x 0–430 (composer
-around y 772, new chat at 399, 22, suggestions from y 411); the 3D view is about x 443–1097,
-y 52–576; "Open editor" and "Reset view" are under it; the engine panel is below them; the
-Files/Activity sidebar is on the right from x 1110.
+Useful places (1440 × 860). The app **starts in the chat layout**: the chat fills x 0–1110
+(composer around 555, 772; Chats 932, 22; 3D 999, 22; new chat 1042, 22; suggestions from
+y 411) next to the Files/Activity sidebar from x 1110, opened on Activity. After **3D**
+(`mnemo_3d`), the **workspace layout**: the chat is a column x 0–430 (composer 200, 772;
+Chats 289, 22; 3D 356, 22; new chat 399, 22); the 3D view is about x 443–1097, y 52–576;
+"Open editor" and "Reset view" are under it; the engine panel is below them. The helper
+functions track the layout in `MNEMO_LAYOUT`; take a full screenshot first if unsure.
 
 ## Workflow
 

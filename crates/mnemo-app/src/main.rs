@@ -31,7 +31,8 @@ use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
-use mnemo_core::chat::{word_chunks, Conversation};
+use mnemo_core::chat::{word_chunks, Conversation, Speaker};
+use mnemo_core::chat_store::{self, ChatSummary, SavedChat};
 use mnemo_core::Depth;
 
 use crate::chat::ModelChoice;
@@ -140,6 +141,14 @@ pub enum Message {
     ChatSuggest(String),
     ChatStop,
     ChatNew,
+    /// Show or hide the list of past chats.
+    ToggleHistory,
+    OpenChat(String),
+    /// First press asks for confirmation; the second deletes.
+    DeleteChat(String),
+    CancelDelete,
+    /// Show or hide the 3D workspace (viewer, editor and file tabs).
+    ToggleWorkspace,
     SetDepth(Depth),
     SetModel(ModelChoice),
     StreamTick,
@@ -247,8 +256,21 @@ pub struct App {
     open_groups: HashSet<Group>,
     /// Files Mnemo wrote this session, listed under Outputs in the Activity panel.
     outputs: Vec<PathBuf>,
+    /// The 3D workspace (viewer, run panel, editor, file tabs) is showing. Hidden at start:
+    /// the chat and the Activity panel are the default; the 3D button opens it.
+    workspace_open: bool,
     // Main chat
     chat_open: bool,
+    /// Where past chats are saved (`~/Mnemo/Chats`).
+    chats_dir: PathBuf,
+    /// The open chat's id and creation time once it has been saved.
+    chat_id: Option<String>,
+    chat_created: u64,
+    /// Past chats, newest first, and whether the list is showing.
+    chat_history: Vec<ChatSummary>,
+    history_open: bool,
+    /// Chat waiting for a second press to be deleted.
+    confirm_delete: Option<String>,
     conversation: Conversation,
     /// Parsed blocks (Markdown and animations) for each message, in step with
     /// `conversation.messages`.
@@ -288,6 +310,11 @@ fn parse_args() -> Args {
 /// The user's saved library parts: next to the projects folder, shared by all projects.
 fn parts_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Parts")
+}
+
+/// Where past chats are saved: `Chats` next to the projects folder (`~/Mnemo/Chats`).
+fn chats_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir.parent().unwrap_or(projects_dir).join("Chats")
 }
 
 /// Where editor designs go when no project is open.
@@ -421,13 +448,20 @@ impl App {
             active: None,
             new_project_name: String::new(),
             creating_project: false,
-            tab: Tab::Files,
+            tab: Tab::Activity,
             sidebar_open: true,
             activity,
             expanded_activity: HashSet::new(),
             open_groups: HashSet::from([Group::All]),
             outputs: Vec::new(),
+            workspace_open: false,
             chat_open: true,
+            chats_dir: PathBuf::new(),
+            chat_id: None,
+            chat_created: 0,
+            chat_history: Vec::new(),
+            history_open: false,
+            confirm_delete: None,
             conversation: Conversation::default(),
             chat_blocks: Vec::new(),
             anim_clocks: HashMap::new(),
@@ -438,6 +472,8 @@ impl App {
             stream: None,
         };
         app.projects = Project::list(&app.projects_dir);
+        app.chats_dir = chats_dir(&app.projects_dir);
+        app.chat_history = chat_store::list(&app.chats_dir);
         if let Some(dir) = args.project {
             match Project::open(&dir) {
                 Ok(p) => {
@@ -753,6 +789,8 @@ impl App {
     }
 
     fn push_tab(&mut self, file: OpenedFile) {
+        // A file opens in the workspace, so show it.
+        self.workspace_open = true;
         self.opened.push(file);
         self.active = Some(self.opened.len() - 1);
     }
@@ -778,7 +816,7 @@ impl App {
         // Opening the new-project form puts the cursor straight into its name field.
         let focus_name = matches!(message, Message::ToggleNewProject) && !self.creating_project;
         // New chats and opening the chat put the cursor in the composer.
-        let focus_composer = matches!(message, Message::ChatNew)
+        let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
             || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
         if focus_name {
@@ -922,6 +960,7 @@ impl App {
             }
             Message::OpenFile(p) => self.open_file(p),
             Message::ShowModel => {
+                self.workspace_open = true;
                 self.active = None;
                 self.editor_shown = false;
             }
@@ -931,6 +970,7 @@ impl App {
                 self.editor_shown = false;
             }
             Message::ShowEditor => {
+                self.workspace_open = true;
                 self.active = None;
                 self.editor_shown = true;
                 self.editor_open = true;
@@ -1025,8 +1065,39 @@ impl App {
                 }
             }
             Message::ChatStop => self.end_stream(true),
+            Message::ToggleHistory => {
+                self.history_open = !self.history_open;
+                self.confirm_delete = None;
+                if self.history_open {
+                    self.chat_history = chat_store::list(&self.chats_dir);
+                }
+            }
+            Message::OpenChat(id) => self.open_chat(&id),
+            Message::DeleteChat(id) => {
+                if self.confirm_delete.as_deref() == Some(id.as_str()) {
+                    self.delete_chat(&id);
+                } else {
+                    self.confirm_delete = Some(id);
+                }
+            }
+            Message::CancelDelete => self.confirm_delete = None,
+            Message::ToggleWorkspace => {
+                self.workspace_open = !self.workspace_open;
+                if !self.workspace_open {
+                    // Nothing keeps running out of sight, and the chat is never hidden
+                    // together with the workspace.
+                    if self.engine.running {
+                        // Paused the usual way, so Activity records it.
+                        self.apply(Message::EngineToggle);
+                    }
+                    self.chat_open = true;
+                }
+            }
             Message::ChatNew => {
                 self.end_stream(true);
+                self.history_open = false;
+                self.confirm_delete = None;
+                self.chat_id = None;
                 self.conversation = Conversation::default();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
@@ -1114,6 +1185,8 @@ impl App {
             next: 0,
             activity: id,
         });
+        self.history_open = false;
+        self.save_chat();
     }
 
     /// Streams the next word of the reply in progress.
@@ -1147,6 +1220,105 @@ impl App {
             self.activity.note(stream.activity, "Stopped by the user");
         }
         self.activity.finish(stream.activity);
+        self.save_chat();
+    }
+
+    /// Saves the open chat to `chats_dir` (nothing for an empty chat). A failure is shown in
+    /// Activity; the chat itself carries on.
+    fn save_chat(&mut self) {
+        if self.conversation.is_empty() {
+            return;
+        }
+        let id = match &self.chat_id {
+            Some(id) => id.clone(),
+            None => {
+                let id = chat_store::new_id(&self.chats_dir);
+                self.chat_id = Some(id.clone());
+                self.chat_created = chat_store::now_secs();
+                id
+            }
+        };
+        let mut saved = SavedChat {
+            id,
+            created: self.chat_created,
+            updated: 0,
+            project: self.project.as_ref().map(|p| p.meta.name.clone()),
+            conversation: self.conversation.clone(),
+        };
+        match chat_store::save(&self.chats_dir, &mut saved) {
+            Ok(_) => self.chat_history = chat_store::list(&self.chats_dir),
+            Err(e) => {
+                let id = self.activity.start(
+                    ActivityKind::File,
+                    format!("Save chat “{}”", self.conversation.title()),
+                );
+                self.activity.fail(id, e.to_string());
+            }
+        }
+    }
+
+    /// Replaces the open chat with a saved one.
+    fn open_chat(&mut self, id: &str) {
+        self.end_stream(true);
+        self.history_open = false;
+        self.confirm_delete = None;
+        match chat_store::load(&self.chats_dir, id) {
+            Ok(saved) => {
+                self.activity.record(
+                    ActivityKind::File,
+                    format!("Open chat “{}”", saved.conversation.title()),
+                    vec![format!("{} messages", saved.conversation.messages.len())],
+                );
+                self.chat_blocks = saved
+                    .conversation
+                    .messages
+                    .iter()
+                    .map(|m| match m.speaker {
+                        Speaker::User => Vec::new(),
+                        Speaker::Mnemo => chat::blocks(&m.text),
+                    })
+                    .collect();
+                self.conversation = saved.conversation;
+                self.chat_id = Some(saved.id);
+                self.chat_created = saved.created;
+                self.anim_clocks.clear();
+            }
+            Err(e) => {
+                let a = self.activity.start(ActivityKind::File, "Open chat");
+                self.activity.fail(a, e.to_string());
+                self.chat_history = chat_store::list(&self.chats_dir);
+            }
+        }
+    }
+
+    fn delete_chat(&mut self, id: &str) {
+        self.confirm_delete = None;
+        let title = self
+            .chat_history
+            .iter()
+            .find(|c| c.id == id)
+            .map_or_else(|| "chat".to_string(), |c| c.title.clone());
+        match chat_store::delete(&self.chats_dir, id) {
+            Ok(()) => {
+                self.activity
+                    .record(ActivityKind::File, format!("Delete chat “{title}”"), vec![]);
+                if self.chat_id.as_deref() == Some(id) {
+                    // The open chat was deleted: start a fresh one.
+                    self.end_stream(true);
+                    self.chat_id = None;
+                    self.conversation = Conversation::default();
+                    self.chat_blocks.clear();
+                    self.anim_clocks.clear();
+                }
+            }
+            Err(e) => {
+                let a = self
+                    .activity
+                    .start(ActivityKind::File, format!("Delete chat “{title}”"));
+                self.activity.fail(a, e.to_string());
+            }
+        }
+        self.chat_history = chat_store::list(&self.chats_dir);
     }
 
     fn send_part_chat(&mut self) {
@@ -1183,19 +1355,24 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let main = column![self.top_bar(), self.main_area()]
-            .spacing(10)
-            .padding(12)
-            .width(Length::Fill);
         let mut layout = Row::new();
-        if self.chat_open {
-            layout = layout.push(chat::view(self)).push(ui::line(
-                Length::Fixed(1.0),
-                Length::Fill,
-                ui::BORDER,
-            ));
+        if self.workspace_open {
+            let main = column![self.top_bar(), self.main_area()]
+                .spacing(10)
+                .padding(12)
+                .width(Length::Fill);
+            if self.chat_open {
+                layout = layout.push(chat::view(self)).push(ui::line(
+                    Length::Fixed(1.0),
+                    Length::Fill,
+                    ui::BORDER,
+                ));
+            }
+            layout = layout.push(main);
+        } else {
+            // Default: the chat fills the window, next to the Activity panel.
+            layout = layout.push(chat::view(self));
         }
-        layout = layout.push(main);
         if self.sidebar_open {
             layout = layout
                 .push(ui::line(Length::Fixed(1.0), Length::Fill, ui::BORDER))

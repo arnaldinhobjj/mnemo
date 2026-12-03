@@ -520,7 +520,12 @@ mic ──► 5 s rolling buffer (RAM only) ──► energy gate ──► VAD 
   moment and Pause/Play and Restart controls. A block still streaming in stays hidden until
   it closes. The AI's system prompt will list the names so it can choose one for the topic.
 - Slash commands: `/teach`, `/quiz`, `/review`, `/walk`, `/brain`, `/video`, `/3d`.
-- Conversations are saved and every lesson is linked to the Brain concepts it produced.
+- Conversations are saved (built: one JSON file per chat in `~/Mnemo/Chats`, listed under the
+  **Chats** button, reopened or deleted from there) and every lesson is linked to the Brain
+  concepts it produced (not built yet).
+- **Layout (built):** the app opens on the chat, filling the window at reading width, next
+  to the Activity panel. The **3D** button in the chat header opens the 3D workspace
+  (viewer, run panel, editor, file tabs) and narrows the chat to a column beside it.
 
 ### 11.1 Projects and the Files sidebar
 

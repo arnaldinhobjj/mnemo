@@ -89,6 +89,14 @@ icon_svg!(
     r#"<path d="M8 3.5l4 4 4-4M8 20.5l4-4 4 4M4 12h16"/>"#
 );
 icon_svg!(
+    HISTORY,
+    r#"<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5V12l3 2"/>"#
+);
+icon_svg!(
+    TRASH,
+    r#"<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v6M14 10.5v6"/>"#
+);
+icon_svg!(
     PANEL,
     r#"<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M15 4.5v15"/>"#
 );
@@ -315,6 +323,18 @@ pub fn line<'a, M: 'a>(width: Length, height: Length, colour: Color) -> Element<
 pub const USER_BUBBLE: Color = rgb(0xf0, 0xee, 0xe6);
 
 /// An outlined chip, used for suggested questions.
+/// A bordered chip that stays pressed while `active` (the chat's 3D and Chats buttons).
+pub fn toggle_chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let mut style = chip(theme, status);
+        if active {
+            style.background = Some(Background::Color(SELECTED));
+            style.border.color = FAINT;
+        }
+        style
+    }
+}
+
 pub fn chip(_: &Theme, status: button::Status) -> button::Style {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     button::Style {

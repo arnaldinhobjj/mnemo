@@ -5,6 +5,8 @@
 #   source scripts/headless.sh
 #   mnemo_start                      # builds, starts Xvfb :99 and the app, waits for its window
 #   mnemo_ask "How does the engine work?" 12   # types into the chat, sends, waits 12 s
+#   mnemo_chats                      # show or hide the list of past chats
+#   mnemo_3d                         # open or close the 3D workspace (closed at start)
 #   mnemo_shot out/chat.png          # whole screen (1440x860)
 #   mnemo_shot out/card.png 420x340+0+400      # a crop: WIDTHxHEIGHT+X+Y
 #   mnemo_frames out/anim 6 0.5 420x340+0+400  # 6 crops 0.5 s apart + out/anim_sheet.png
@@ -14,6 +16,10 @@
 #
 # Needs: Xvfb, xdotool, ImageMagick (import, montage), mesa lavapipe
 # (/usr/share/vulkan/icd.d/lvp_icd.json). Screen coordinates are for a 1440x860 screen.
+#
+# The app starts with the chat filling the window next to the Activity panel; the 3D button
+# opens the workspace and narrows the chat to a 430 px column. MNEMO_LAYOUT (chat or
+# workspace) tracks which, so the helpers click the right places; mnemo_3d keeps it in step.
 
 : "${MNEMO_ROOT:=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 : "${MNEMO_DISPLAY:=:99}"
@@ -35,6 +41,7 @@ mnemo_start() {
   fi
   mnemo_stop 2>/dev/null || true
   (nohup "$MNEMO_ROOT/target/debug/mnemo-app" "$@" >"$MNEMO_LOG" 2>&1 &)
+  MNEMO_LAYOUT=chat
   for _ in $(seq 1 60); do
     if [ -n "$(mnemo_window)" ]; then sleep 2; echo "mnemo window $(mnemo_window)"; return 0; fi
     sleep 0.5
@@ -66,16 +73,38 @@ mnemo_scroll() {
   for _ in $(seq 1 "${2:-1}"); do xdotool click "$button"; sleep 0.1; done
 }
 
+# Where the chat's controls are in the current layout: composer, new chat, Chats, 3D.
+_mnemo_at() {
+  if [ "${MNEMO_LAYOUT:-chat}" = workspace ]; then
+    case $1 in composer) echo "200 772" ;; new) echo "399 22" ;; chats) echo "289 22" ;; 3d) echo "356 22" ;; esac
+  else
+    case $1 in composer) echo "555 772" ;; new) echo "1042 22" ;; chats) echo "932 22" ;; 3d) echo "999 22" ;; esac
+  fi
+}
+
 # Ask the main chat a question and wait for the streamed reply (default 12 s).
 mnemo_ask() {
-  mnemo_click 200 772 0.2 # the composer
+  # shellcheck disable=SC2046
+  mnemo_click $(_mnemo_at composer) 0.2
   mnemo_type "$1"
   mnemo_key Return
   sleep "${2:-12}"
 }
 
-# Start a new chat (the + at the top of the chat column).
-mnemo_new_chat() { mnemo_click 399 22 1; }
+# Start a new chat (the + at the top of the chat).
+# shellcheck disable=SC2046
+mnemo_new_chat() { mnemo_click $(_mnemo_at new) 1; }
+
+# Show or hide the list of past chats.
+# shellcheck disable=SC2046
+mnemo_chats() { mnemo_click $(_mnemo_at chats) 1; }
+
+# Open or close the 3D workspace.
+mnemo_3d() {
+  # shellcheck disable=SC2046
+  mnemo_click $(_mnemo_at 3d) 2
+  if [ "${MNEMO_LAYOUT:-chat}" = workspace ]; then MNEMO_LAYOUT=chat; else MNEMO_LAYOUT=workspace; fi
+}
 
 # Screenshot of the whole screen, or of a crop WIDTHxHEIGHT+X+Y.
 mnemo_shot() {

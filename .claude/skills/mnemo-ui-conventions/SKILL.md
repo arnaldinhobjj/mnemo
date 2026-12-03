@@ -39,9 +39,11 @@ so new screens look like they belong.
 
 ## Structure
 
-- `main.rs`: `App` state, `Message`, `update`, `view`, `subscription`, layout of the three
-  columns (chat on the left, `chat::WIDTH` = 430; viewer and tabs in the middle; sidebar on
-  the right).
+- `main.rs`: `App` state, `Message`, `update`, `view`, `subscription` and the layout. By
+  default the chat fills the window (content centred at `chat::READING_WIDTH` = 760) next
+  to the sidebar on Activity; with `workspace_open` (the chat's 3D button) the chat narrows
+  to `chat::WIDTH` = 430 and the 3D workspace (viewer, run panel, editor, file tabs) sits
+  in the middle. A new screen goes in one of these places, not a new top-level column.
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
   animation cards, composer (Enter sends, Shift+Enter new line), suggestions.
 - `engine_run.rs`, `engine_captions.rs`: run panel and caption card. `editor.rs`: engine
