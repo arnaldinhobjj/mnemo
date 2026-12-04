@@ -79,7 +79,7 @@ Functions in code meant to be reused:
   title replaces) and save the palace; read the JSON a reply puts in a ```` ```palace ````
   block. `Palace::record_recall(house, item, grade)` (a `Grade`: Missed, Half or
   Remembered) keeps walk results in the item's `Recall` (tries, remembered, half, last,
-  last_ok, last_half, and the spaced-repetition `streak` and `due`); `Palace::{edit_item, rename_house, set_style}` change an item (an `ItemEdit`; a new topic moves it, keeping its recall) or a house, refusing empty names and clashes; `Palace::due(now, house, limit)` lists the due items in walking order and
+  last_ok, last_half, and the spaced-repetition `streak` and `due`); `Palace::locate(chat, topic, title)` finds what a chat's lesson stored even after a rename or move (by the chat id and `first_title`); `Object::describe` puts an object in words; `Palace::{edit_item, rename_house, set_style}` change an item (an `ItemEdit`; a new topic moves it, keeping its recall) or a house, refusing empty names and clashes; `Palace::due(now, house, limit)` lists the due items in walking order and
   `next_due(now)` says when the next one comes due.
 - `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule
   (`should_send(due, focused, now)`: on, something due, Mnemo not in front, none in the last

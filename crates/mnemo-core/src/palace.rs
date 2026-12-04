@@ -29,6 +29,35 @@ pub struct Object {
     pub on_top: Option<String>,
 }
 
+impl Object {
+    /// The object in words: "A bed covered in snow with a magnet on top".
+    pub fn describe(&self) -> String {
+        let a = |noun: &str| {
+            let n = noun.trim();
+            match n.chars().next() {
+                Some(c) if "aeiouAEIOU".contains(c) => format!("an {n}"),
+                _ => format!("a {n}"),
+            }
+        };
+        let mut s = a(if self.base.trim().is_empty() {
+            "table"
+        } else {
+            &self.base
+        });
+        if let Some(c) = &self.covering {
+            s.push_str(&format!(" covered in {}", c.trim()));
+        }
+        if let Some(t) = &self.on_top {
+            s.push_str(&format!(" with {} on top", a(t)));
+        }
+        let mut chars = s.chars();
+        chars
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+            .unwrap_or_default()
+    }
+}
+
 /// One remembered idea.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -46,6 +75,11 @@ pub struct Item {
     /// The chat the lesson came from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// The title it was first stored under, so the chat it came from still finds it after
+    /// the learner renames or moves it. Empty for items saved before this existed (their
+    /// title is used).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub first_title: String,
     /// How walks through the palace went for this item.
     #[serde(default, skip_serializing_if = "Recall::is_new")]
     pub recall: Recall,
@@ -224,6 +258,9 @@ impl Palace {
         if item.created == 0 {
             item.created = now_secs();
         }
+        if item.first_title.is_empty() {
+            item.first_title = item.title.clone();
+        }
         let (house, new_house) = match self.houses.iter().position(|h| same(&h.topic, &topic)) {
             Some(h) => (h, false),
             None => {
@@ -309,6 +346,37 @@ impl Palace {
             }
             None => false,
         }
+    }
+
+    /// Finds the item a lesson stored as `title` under `topic`: first among the items from
+    /// `chat` by the title they were first stored under (so renamed and moved ones are
+    /// found), then by house topic and current title. An empty topic matches any house.
+    pub fn locate(&self, chat: Option<&str>, topic: &str, title: &str) -> Option<(usize, usize)> {
+        let all = || {
+            self.houses.iter().enumerate().flat_map(|(h, house)| {
+                house
+                    .items
+                    .iter()
+                    .enumerate()
+                    .map(move |(i, it)| (h, i, house, it))
+            })
+        };
+        let first = |it: &Item| {
+            if it.first_title.is_empty() {
+                it.title.clone()
+            } else {
+                it.first_title.clone()
+            }
+        };
+        chat.and_then(|c| {
+            all().find(|(_, _, _, it)| it.chat.as_deref() == Some(c) && same(&first(it), title))
+        })
+        .or_else(|| {
+            all().find(|(_, _, house, it)| {
+                (topic.trim().is_empty() || same(&house.topic, topic)) && same(&it.title, title)
+            })
+        })
+        .map(|(h, i, _, _)| (h, i))
     }
 
     /// Removes one item; a house left empty is removed too.
@@ -493,6 +561,7 @@ pub fn parse_block(json: &str) -> Option<Lesson> {
             content: i.content.trim().to_string(),
             created: 0,
             chat: None,
+            first_title: String::new(),
             recall: Recall::default(),
         })
         .collect();
@@ -517,6 +586,7 @@ mod tests {
             content: "c".into(),
             created: 0,
             chat: None,
+            first_title: String::new(),
             recall: Recall::default(),
         }
     }
@@ -557,6 +627,55 @@ mod tests {
         // Items saved before recall existed still load.
         let old: Item = serde_json::from_str(r#"{"title":"x","object":{"base":"bed"}}"#).unwrap();
         assert!(old.recall.is_new());
+    }
+
+    #[test]
+    fn a_lesson_still_finds_its_objects_after_edits() {
+        let mut p = Palace::default();
+        let mut waves = item("Waves");
+        waves.chat = Some("c1".into());
+        p.add("Physics", waves);
+        p.add("Physics", item("Light"));
+        assert_eq!(p.houses[0].items[0].first_title, "Waves");
+        assert_eq!(p.locate(Some("c1"), "Physics", "waves"), Some((0, 0)));
+        let mut e = ItemEdit::of(&p.houses[0].items[0], "Physics");
+        e.title = "Radio waves".into();
+        e.topic = "Radio".into();
+        assert_eq!(p.edit_item((0, 0), e), Ok((1, 0)));
+        assert_eq!(p.locate(Some("c1"), "Physics", "Waves"), Some((1, 0)));
+        // Without the chat it is matched by house and current title only.
+        assert_eq!(p.locate(None, "Physics", "Waves"), None);
+        assert_eq!(p.locate(None, "", "light"), Some((0, 0)));
+        // Removed: gone.
+        p.remove(1, 0);
+        assert_eq!(p.locate(Some("c1"), "Physics", "Waves"), None);
+        // Items saved before first titles existed are found by their title.
+        let old: Item =
+            serde_json::from_str(r#"{"title":"Cells","object":{"base":"bed"},"chat":"c2"}"#)
+                .unwrap();
+        p.houses[0].items.push(old);
+        assert_eq!(p.locate(Some("c2"), "Biology", "cells"), Some((0, 1)));
+    }
+
+    #[test]
+    fn objects_describe_themselves() {
+        let o = |b: &str, c: Option<&str>, t: Option<&str>| Object {
+            base: b.into(),
+            covering: c.map(Into::into),
+            on_top: t.map(Into::into),
+        };
+        assert_eq!(
+            o("bed", Some("snow"), Some("magnet")).describe(),
+            "A bed covered in snow with a magnet on top"
+        );
+        assert_eq!(
+            o("armchair", None, Some("umbrella")).describe(),
+            "An armchair with an umbrella on top"
+        );
+        assert_eq!(
+            o("piano", Some("gold"), None).describe(),
+            "A piano covered in gold"
+        );
     }
 
     #[test]

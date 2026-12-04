@@ -847,7 +847,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                                     app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
                                 animation_card(*a, clock, i, b)
                             }
-                            ReplyBlock::Palace(lesson) => palace_card(lesson),
+                            ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
                         });
                     }
@@ -927,8 +927,9 @@ fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
 
 /// A teaching animation inside a reply: title, controls, drawing and a live caption.
 /// What a lesson put in the memory palace: one row per object, each opening its lesson in
-/// the palace.
-fn palace_card(lesson: &Lesson) -> Element<'_, Message> {
+/// the palace. Rows show the object as it is now (renamed, moved to another house), or that
+/// it was removed.
+fn palace_card<'a>(app: &'a App, lesson: &'a Lesson) -> Element<'a, Message> {
     let topic = if lesson.topic.is_empty() {
         "Everything else"
     } else {
@@ -947,10 +948,38 @@ fn palace_card(lesson: &Lesson) -> Element<'_, Message> {
     .spacing(8)
     .align_y(Alignment::Center)]
     .spacing(4);
+    let palace = &app.palace.palace;
     for item in &lesson.items {
-        let mut lines = column![text(&item.title).size(13).color(TEXT)].spacing(1);
-        if !item.image.is_empty() {
-            lines = lines.push(text(&item.image).size(12).color(MUTED));
+        let now = palace
+            .locate(app.chat_id.as_deref(), &lesson.topic, &item.title)
+            .and_then(|(h, i)| {
+                let house = palace.houses.get(h)?;
+                Some((house, house.items.get(i)?))
+            });
+        let Some((house, it)) = now else {
+            col = col.push(
+                container(
+                    column![
+                        text(&item.title).size(13).color(FAINT),
+                        text("No longer in your palace").size(12).color(FAINT),
+                    ]
+                    .spacing(1),
+                )
+                .padding([5, 8]),
+            );
+            continue;
+        };
+        let mut lines = column![text(it.title.clone()).size(13).color(TEXT)].spacing(1);
+        if !it.image.is_empty() {
+            lines = lines.push(text(it.image.clone()).size(12).color(MUTED));
+        }
+        if !lesson.topic.trim().is_empty() && !house.topic.eq_ignore_ascii_case(lesson.topic.trim())
+        {
+            lines = lines.push(
+                text(format!("Now in the {} house", house.topic))
+                    .size(12)
+                    .color(FAINT),
+            );
         }
         col = col.push(
             button(lines)

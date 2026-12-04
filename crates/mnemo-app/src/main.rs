@@ -1317,7 +1317,11 @@ impl App {
             Message::OpenPalaceItem(topic, title) => {
                 self.apply(Message::ShowPalace);
                 self.palace.update(PalaceMsg::EndWalk);
-                if let Some((h, i)) = self.palace.find(&topic, &title) {
+                let at = self
+                    .palace
+                    .palace
+                    .locate(self.chat_id.as_deref(), &topic, &title);
+                if let Some((h, i)) = at {
                     self.palace.open_item(h, i);
                 }
             }
