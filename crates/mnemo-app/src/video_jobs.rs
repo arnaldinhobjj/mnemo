@@ -19,6 +19,9 @@ use mnemo_llm::video::{self, Clip, Patience, Poll, Retry, VideoAi, VideoError};
 pub enum SceneState {
     /// Sent; the provider hasn't started it yet.
     Waiting,
+    /// Held back until the first scene is ready, so a still from it can show the provider
+    /// how the character and colours look.
+    Queued,
     /// Being made; some providers report a percentage.
     Making(Option<u8>),
     Ready(PathBuf),
@@ -38,7 +41,10 @@ impl SceneState {
     pub fn is_done(&self) -> bool {
         !matches!(
             self,
-            SceneState::Waiting | SceneState::Making(_) | SceneState::Retrying { .. }
+            SceneState::Waiting
+                | SceneState::Queued
+                | SceneState::Making(_)
+                | SceneState::Retrying { .. }
         )
     }
 
@@ -50,6 +56,7 @@ impl SceneState {
     pub fn label(&self) -> String {
         match self {
             SceneState::Waiting => "Waiting to start…".into(),
+            SceneState::Queued => "Waits for the first scene, to keep the same look".into(),
             SceneState::Making(None) => "Making…".into(),
             SceneState::Making(Some(p)) => format!("Making… {p}%"),
             SceneState::Ready(_) => "Ready".into(),
@@ -95,12 +102,60 @@ pub enum News {
     },
 }
 
-/// The clip request for one scene, in the fixed art style, spoken or music only.
-pub fn clip(scene: &plan::Scene, narrated: bool) -> Clip {
-    Clip {
-        prompt: scene.prompt(narrated),
+/// The clip request for scene `i` of `board`: its visual, the recurring cast, the fixed art
+/// style, spoken or music only. No reference still yet (see [`spawn`]).
+pub fn clip(board: &Storyboard, i: usize) -> Option<Clip> {
+    Some(Clip {
+        prompt: board.scene_prompt(i)?,
         negative: plan::NEGATIVE.to_string(),
         seconds: plan::SCENE_SECONDS,
+        reference: None,
+    })
+}
+
+/// A still (PNG, at most 1280 px wide) from one second into `clip`, to show the provider
+/// how the character and colours look. `None` if ffmpeg can't read it.
+pub fn still(ffmpeg: &Path, clip: &Path) -> Option<Vec<u8>> {
+    let o = Command::new(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-ss", "1", "-i"])
+        .arg(clip)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale='min(1280,iw)':-2",
+            "-f",
+            "image2",
+            "-c:v",
+            "png",
+            "pipe:1",
+        ])
+        .output()
+        .ok()?;
+    (o.status.success() && o.stdout.starts_with(b"\x89PNG")).then_some(o.stdout)
+}
+
+/// Where the clips' shared look comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Look {
+    /// The words of the prompt only (no ffmpeg, or a single scene).
+    Words,
+    /// A still from this clip, already made, goes with every scene.
+    From(PathBuf),
+    /// Make the first scene alone, then send a still from it with the others.
+    FirstScene,
+}
+
+impl Look {
+    /// How to keep `todo` scenes alike: from `made`, an earlier clip of the same video, if
+    /// there is one; otherwise from the first of them when there are several. Needs ffmpeg.
+    pub fn choose(ffmpeg: bool, made: Option<PathBuf>, todo: usize) -> Look {
+        match made {
+            _ if !ffmpeg || todo == 0 => Look::Words,
+            Some(clip) => Look::From(clip),
+            None if todo > 1 => Look::FirstScene,
+            None => Look::Words,
+        }
     }
 }
 
@@ -116,30 +171,85 @@ pub fn poll_interval() -> Duration {
 /// Longest a clip may take before it is given up on.
 pub const TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
-/// Makes the listed scenes of `board` (index and file for each) on a background thread.
-/// Setting the returned flag cancels the scenes not finished yet: each reports
-/// [`SceneState::Cancelled`] and the provider is asked to stop it.
+/// Makes the listed scenes of `board` (index and file for each) on a background thread,
+/// keeping their look alike as `look` says. Setting the returned flag cancels the scenes
+/// not finished yet: each reports [`SceneState::Cancelled`] and the provider is asked to
+/// stop it.
 pub fn spawn(
     ai: VideoAi,
     key: String,
     board: &Storyboard,
     scenes: Vec<(usize, PathBuf)>,
+    look: Look,
     tx: Sender<News>,
 ) -> Arc<AtomicBool> {
     let id = board.id();
     let jobs: Vec<(usize, Clip, PathBuf)> = scenes
         .into_iter()
-        .filter_map(|(i, path)| {
-            board
-                .scenes
-                .get(i)
-                .map(|s| (i, clip(s, board.narrated), path))
-        })
+        .filter_map(|(i, path)| clip(board, i).map(|c| (i, c, path)))
         .collect();
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
-    std::thread::spawn(move || run(ai, &key, &id, jobs, &tx, poll_interval(), &flag));
+    let ffmpeg = ffmpeg();
+    std::thread::spawn(move || {
+        let still = |clip: &Path| ffmpeg.as_deref().and_then(|f| still(f, clip));
+        make(
+            ai,
+            &key,
+            &id,
+            jobs,
+            look,
+            &still,
+            &tx,
+            poll_interval(),
+            &flag,
+        );
+    });
     cancel
+}
+
+/// Makes `jobs`, sharing one look between them as `look` says (see [`Look`]). If no still
+/// can be had, the scenes are made from their words alone.
+#[allow(clippy::too_many_arguments)]
+fn make(
+    ai: VideoAi,
+    key: &str,
+    board: &str,
+    mut jobs: Vec<(usize, Clip, PathBuf)>,
+    look: Look,
+    still: &dyn Fn(&Path) -> Option<Vec<u8>>,
+    tx: &Sender<News>,
+    every: Duration,
+    cancel: &AtomicBool,
+) {
+    let with = |jobs: &mut Vec<(usize, Clip, PathBuf)>, png: Option<Vec<u8>>| {
+        for (_, clip, _) in jobs.iter_mut() {
+            clip.reference = png.clone();
+        }
+    };
+    match look {
+        Look::Words => {}
+        Look::From(clip) => with(&mut jobs, still(&clip)),
+        Look::FirstScene if jobs.len() > 1 => {
+            let rest = jobs.split_off(1);
+            for (i, _, _) in &rest {
+                let _ = tx.send(News::Scene(Update {
+                    board: board.to_string(),
+                    scene: *i,
+                    state: SceneState::Queued,
+                }));
+            }
+            let done = run(ai, key, board, jobs, tx, every, cancel);
+            jobs = rest;
+            let first = done.iter().find_map(|(_, s)| match s {
+                SceneState::Ready(path) => Some(path.clone()),
+                _ => None,
+            });
+            with(&mut jobs, first.and_then(|p| still(&p)));
+        }
+        Look::FirstScene => {}
+    }
+    run(ai, key, board, jobs, tx, every, cancel);
 }
 
 /// Sleeps for `total`, waking early once `cancel` is set.
@@ -155,6 +265,7 @@ fn wait(total: Duration, cancel: &AtomicBool) {
     }
 }
 
+/// Makes `jobs` side by side and returns how each ended.
 fn run(
     ai: VideoAi,
     key: &str,
@@ -163,9 +274,13 @@ fn run(
     tx: &Sender<News>,
     every: Duration,
     cancel: &AtomicBool,
-) {
+) -> Vec<(usize, SceneState)> {
     let cancelled = || cancel.load(Ordering::Relaxed);
+    let ended = std::cell::RefCell::new(Vec::new());
     let send = |scene: usize, state: SceneState| {
+        if state.is_done() {
+            ended.borrow_mut().push((scene, state.clone()));
+        }
         let _ = tx.send(News::Scene(Update {
             board: board.to_string(),
             scene,
@@ -198,7 +313,19 @@ fn run(
             stop: cancel,
             on_wait: &mut on_wait,
         };
-        match video::start(ai, key, &clip, &mut p) {
+        let started = match video::start(ai, key, &clip, &mut p) {
+            // The API refused the reference still (nothing was started): make the scene from
+            // its words alone rather than not at all.
+            Err(e) if e.bad_request() && clip.reference.is_some() && !cancelled() => {
+                let plain = Clip {
+                    reference: None,
+                    ..clip
+                };
+                video::start(ai, key, &plain, &mut p)
+            }
+            other => other,
+        };
+        match started {
             Ok(id) => {
                 send(i, SceneState::Waiting);
                 pending.push((i, id, path));
@@ -223,7 +350,7 @@ fn run(
                 let _ = video::cancel(ai, key, &id, &mut p);
                 send(i, SceneState::Cancelled);
             }
-            return;
+            break;
         }
         let timed_out = began.elapsed() > TIMEOUT;
         pending.retain(|(i, id, path)| {
@@ -256,6 +383,7 @@ fn run(
             false
         });
     }
+    ended.into_inner()
 }
 
 /// The ffmpeg program: `MNEMO_FFMPEG` if set (none if that file doesn't exist), else the first `ffmpeg` on `PATH`, else the
@@ -391,9 +519,20 @@ mod tests {
             visual: "A tiny planet spins".into(),
             narration: "Planets spin.".into(),
         };
-        let c = clip(&s, true);
+        let mut board = Storyboard {
+            subject: "Physics",
+            title: "Spin".into(),
+            scenes: vec![s],
+            cast: "A round blue planet with a ring".into(),
+            narrated: true,
+        };
+        let c = clip(&board, 0).unwrap();
         assert!(c.prompt.contains("flat 2D vector"));
-        assert!(clip(&s, false).prompt.contains("no narrator"));
+        assert!(c.prompt.contains("round blue planet"));
+        assert!(c.reference.is_none());
+        assert!(clip(&board, 1).is_none());
+        board.narrated = false;
+        assert!(clip(&board, 0).unwrap().prompt.contains("no narrator"));
         assert!(c.negative.contains("logos"));
         assert_eq!(c.seconds, 8);
     }
@@ -402,6 +541,8 @@ mod tests {
     fn states_read_plainly() {
         assert_eq!(SceneState::Making(Some(40)).label(), "Making… 40%");
         assert!(!SceneState::Waiting.is_done());
+        assert!(!SceneState::Queued.is_done());
+        assert!(SceneState::Queued.label().contains("first scene"));
         assert!(SceneState::Blocked("x".into()).is_done());
         assert!(SceneState::Ready(PathBuf::from("a.mp4")).is_ready());
     }
@@ -410,13 +551,45 @@ mod tests {
     static BASE_URL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn one_clip() -> Clip {
-        clip(
-            &plan::Scene {
-                visual: "x".into(),
-                narration: String::new(),
-            },
-            true,
-        )
+        Clip {
+            prompt: "x".into(),
+            negative: String::new(),
+            seconds: 8,
+            reference: None,
+        }
+    }
+
+    #[test]
+    fn chooses_where_the_look_comes_from() {
+        let made = Some(PathBuf::from("s1.mp4"));
+        assert_eq!(Look::choose(false, made.clone(), 3), Look::Words);
+        assert_eq!(
+            Look::choose(true, made.clone(), 2),
+            Look::From("s1.mp4".into())
+        );
+        assert_eq!(Look::choose(true, None, 3), Look::FirstScene);
+        assert_eq!(Look::choose(true, None, 1), Look::Words);
+        assert_eq!(Look::choose(true, made, 0), Look::Words);
+    }
+
+    #[test]
+    fn takes_a_png_still_from_a_clip() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = std::env::temp_dir().join(format!("mnemo-still-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("c.mp4");
+        let made = Command::new(&ffmpeg)
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("color=c=teal:s=320x180:d=2")
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let png = still(&ffmpeg, &clip).expect("a still");
+        assert!(png.starts_with(b"\x89PNG"));
+        assert!(still(&ffmpeg, &dir.join("missing.mp4")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn scene_news(rx: &std::sync::mpsc::Receiver<News>) -> Vec<(usize, SceneState)> {
@@ -470,7 +643,8 @@ mod tests {
     type Seen = Arc<std::sync::Mutex<Vec<String>>>;
 
     /// A tiny stand-in for the API on a free port: `reply(n, request line)` gives the
-    /// status, extra headers and JSON body for request `n`; every request line is recorded.
+    /// status, extra headers and JSON body for request `n`; every request line is recorded,
+    /// with ` +ref` added when the request sent a reference still.
     fn stand_in(
         reply: impl Fn(usize, &str) -> (u16, &'static str, String) + Send + 'static,
     ) -> (u16, Seen) {
@@ -498,7 +672,8 @@ mod tests {
                 }
                 let mut body = vec![0; len];
                 std::io::Read::read_exact(&mut reader, &mut body).unwrap();
-                let line = first.trim().to_string();
+                let reference = String::from_utf8_lossy(&body).contains("reference_to_video");
+                let line = format!("{}{}", first.trim(), if reference { " +ref" } else { "" });
                 log.lock().unwrap().push(line.clone());
                 let (code, headers, body) = reply(n, &line);
                 write!(
@@ -539,6 +714,117 @@ mod tests {
         }
         worker.join().unwrap();
         scene_news(&rx)
+    }
+
+    /// Makes three scenes with [`Look::FirstScene`] against the stand-in, with a still
+    /// taken from any clip that exists.
+    fn make_three(port: u16, dir: &Path) -> Vec<(usize, SceneState)> {
+        std::env::set_var("GOOGLE_GEMINI_BASE_URL", format!("http://127.0.0.1:{port}"));
+        std::env::set_var("MNEMO_VIDEO_RETRY_MS", "5");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let jobs = (0..3)
+            .map(|i| (i, one_clip(), dir.join(format!("{i}.mp4"))))
+            .collect();
+        let still = |p: &Path| p.is_file().then(|| b"\x89PNG".to_vec());
+        make(
+            VideoAi::OmniFlash,
+            "k",
+            "b",
+            jobs,
+            Look::FirstScene,
+            &still,
+            &tx,
+            Duration::from_millis(5),
+            &AtomicBool::new(false),
+        );
+        scene_news(&rx)
+    }
+
+    const DONE: &str = r#"{"id":"j","status":"completed","steps":[{"type":"model_output",
+        "content":[{"type":"video","data":"AAEC"}]}]}"#;
+
+    #[test]
+    fn makes_the_first_scene_first_and_shows_it_to_the_others() {
+        let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
+        let (port, seen) = stand_in(|n, line| match line.starts_with("POST") {
+            true => (200, "", format!(r#"{{"id":"j{n}","status":"queued"}}"#)),
+            false => (200, "", DONE.into()),
+        });
+        let dir = std::env::temp_dir().join(format!("mnemo-look-{}", std::process::id()));
+        let news = make_three(port, &dir);
+        assert_eq!(
+            news[..2],
+            [(1, SceneState::Queued), (2, SceneState::Queued)]
+        );
+        for i in 0..3 {
+            assert!(news.contains(&(i, SceneState::Ready(dir.join(format!("{i}.mp4"))))));
+        }
+        let starts: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.starts_with("POST /v1beta/interactions "))
+            .cloned()
+            .collect();
+        assert_eq!(starts.len(), 3, "{starts:?}");
+        assert!(!starts[0].ends_with("+ref") && starts[1..].iter().all(|l| l.ends_with("+ref")));
+        // Scene 1 was finished before the others were sent.
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen[1].starts_with("GET") && seen[2].starts_with("POST"),
+            "{seen:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_refused_reference_is_dropped_and_a_failed_first_scene_skips_it() {
+        let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
+        // The API refuses reference stills with a 400: the scenes go again without one.
+        let (port, seen) = stand_in(|n, line| match line {
+            l if l.ends_with("+ref") => (400, "", r#"{"error":{"message":"no"}}"#.into()),
+            l if l.starts_with("POST") => {
+                (200, "", format!(r#"{{"id":"j{n}","status":"queued"}}"#))
+            }
+            _ => (200, "", DONE.into()),
+        });
+        let dir = std::env::temp_dir().join(format!("mnemo-noref-{}", std::process::id()));
+        let news = make_three(port, &dir);
+        assert_eq!(
+            news.iter().filter(|(_, s)| s.is_ready()).count(),
+            3,
+            "{news:?}"
+        );
+        let refs = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.ends_with("+ref"))
+            .count();
+        assert_eq!(refs, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The first scene fails: the others are made from their words alone.
+        let (port, seen) = stand_in(|n, line| match (n, line.starts_with("POST")) {
+            (1, _) => (200, "", r#"{"id":"j0","status":"failed"}"#.into()),
+            (_, true) => (200, "", format!(r#"{{"id":"j{n}","status":"queued"}}"#)),
+            _ => (200, "", DONE.into()),
+        });
+        let news = make_three(port, &dir);
+        assert!(
+            matches!(
+                news.iter().find(|(i, s)| *i == 0 && s.is_done()),
+                Some((0, SceneState::Failed(_)))
+            ),
+            "{news:?}"
+        );
+        assert_eq!(
+            news.iter().filter(|(_, s)| s.is_ready()).count(),
+            2,
+            "{news:?}"
+        );
+        assert!(!seen.lock().unwrap().iter().any(|l| l.ends_with("+ref")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

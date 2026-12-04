@@ -125,6 +125,9 @@ pub struct Clip {
     pub negative: String,
     /// Length in seconds (the model makes up to 15).
     pub seconds: u32,
+    /// A still (PNG) whose character and colours the clip should match, sent with the
+    /// `reference_to_video` task; `None` for plain text-to-video.
+    pub reference: Option<Vec<u8>>,
 }
 
 /// Where a job stands.
@@ -161,6 +164,8 @@ pub struct VideoError {
     pub unprocessed: bool,
     /// How long the API asked to wait (`Retry-After`).
     pub retry_after: Option<Duration>,
+    /// The HTTP status, when the API answered with one.
+    pub status: Option<u16>,
 }
 
 impl VideoError {
@@ -171,7 +176,14 @@ impl VideoError {
             transient: false,
             unprocessed: false,
             retry_after: None,
+            status: None,
         }
+    }
+
+    /// Whether the API refused the request itself (HTTP 400): nothing was started, and a
+    /// simpler request may be accepted.
+    pub fn bad_request(&self) -> bool {
+        self.status == Some(400)
     }
 }
 
@@ -311,9 +323,21 @@ pub fn start_body(ai: VideoAi, clip: &Clip) -> Value {
     } else {
         format!("{}\nAvoid: {}.", clip.prompt, clip.negative)
     };
+    let (input, task) = match &clip.reference {
+        Some(png) => (
+            json!([
+                { "type": "text", "text": format!(
+                    "{prompt}\nKeep the character, its proportions and the colours exactly as \
+                     in the reference image." ) },
+                { "type": "image", "mime_type": "image/png", "data": encode_base64(png) },
+            ]),
+            "reference_to_video",
+        ),
+        None => (json!(prompt), "text_to_video"),
+    };
     json!({
         "model": ai.model_id(),
-        "input": prompt,
+        "input": input,
         "background": true,
         "response_modalities": ["video"],
         "response_format": {
@@ -323,7 +347,7 @@ pub fn start_body(ai: VideoAi, clip: &Clip) -> Value {
             "duration": format!("{seconds}s"),
             "delivery": "inline",
         },
-        "generation_config": { "video_config": { "task": "text_to_video" } },
+        "generation_config": { "video_config": { "task": task } },
     })
 }
 
@@ -493,6 +517,7 @@ pub fn download(
                     transient: true,
                     unprocessed: false,
                     retry_after: None,
+                    status: None,
                 })?;
             Ok(bytes)
         })?,
@@ -510,6 +535,26 @@ pub fn download(
     let tmp = path.with_extension("part");
     std::fs::write(&tmp, &bytes).map_err(io)?;
     std::fs::rename(&tmp, path).map_err(io)
+}
+
+/// Encodes bytes as standard base64 with padding.
+pub fn encode_base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// Decodes standard or URL-safe base64, with or without padding and line breaks.
@@ -558,6 +603,7 @@ pub fn status_error(ai: VideoAi, code: u16, body: &str, after: Option<Duration>)
         transient: code == 429 || (500..=599).contains(&code),
         unprocessed: code == 429 || code == 503,
         retry_after: after,
+        status: Some(code),
     }
 }
 
@@ -593,6 +639,7 @@ fn send_raw(
                 transient: true,
                 unprocessed: unsent,
                 retry_after: None,
+                status: None,
             })
         }
     }
@@ -609,6 +656,7 @@ fn send(ai: VideoAi, r: Result<ureq::Response, ureq::Error>) -> Result<Value, Vi
             transient: true,
             unprocessed: false,
             retry_after: None,
+            status: None,
         })?;
     serde_json::from_str(&text)
         .map_err(|_| VideoError::fatal(format!("{} sent something unexpected.", ai.provider())))
@@ -656,6 +704,7 @@ mod tests {
             prompt: "A cell divides".into(),
             negative: "text, logos".into(),
             seconds: 8,
+            reference: None,
         }
     }
 
@@ -718,6 +767,44 @@ mod tests {
         assert!(matches!(parse(AI, &budget), Poll::Failed(m) if m.contains("spending limit")));
         let empty = json!({"status": "completed", "steps": []});
         assert!(matches!(parse(AI, &empty), Poll::Failed(_)));
+    }
+
+    #[test]
+    fn sends_a_reference_image_when_given() {
+        let v = start_body(
+            AI,
+            &Clip {
+                reference: Some(vec![0x89, b'P', b'N', b'G']),
+                ..clip()
+            },
+        );
+        assert_eq!(
+            v["generation_config"]["video_config"]["task"],
+            "reference_to_video"
+        );
+        assert_eq!(v["input"][0]["type"], "text");
+        assert!(v["input"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("reference image"));
+        assert_eq!(v["input"][1]["type"], "image");
+        assert_eq!(v["input"][1]["mime_type"], "image/png");
+        assert_eq!(v["input"][1]["data"], "iVBORw==");
+        assert!(err(400).bad_request() && !err(429).bad_request());
+    }
+
+    #[test]
+    fn encodes_base64() {
+        for (raw, b64) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("hello", "aGVsbG8="),
+        ] {
+            assert_eq!(encode_base64(raw.as_bytes()), b64);
+            assert_eq!(decode_base64(b64).unwrap(), raw.as_bytes());
+        }
     }
 
     #[test]

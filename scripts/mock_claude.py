@@ -15,7 +15,9 @@ a short ffmpeg test pattern: odd-numbered jobs come back inline (base64 `data`),
 a `uri` to download, so both paths get used. A prompt containing BLOCKME comes back held by
 the safety filter. POST /v1beta/interactions/{id}/cancel stops a running job (its status
 becomes "cancelled"). MOCK_VIDEO_FLAKY=N makes the first N clip starts answer 429 (with
-Retry-After: 3) and each clip's first poll answer 503, to check retrying.
+Retry-After: 3) and each clip's first poll answer 503, to check retrying. A start may send a
+reference still (input as a list of text and image items, task reference_to_video);
+MOCK_NO_REFERENCE=1 refuses those with a 400, to check the app falls back to words alone.
 """
 import base64, json, os, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -68,7 +70,7 @@ Walk it back from the door: what does each stop mean?
 Quick check: why does the camshaft turn at half the crank's speed?
 
 ```video
-{"subject": "Design and Technology", "title": "How a camshaft opens valves", "scenes": [
+{"subject": "Design and Technology", "title": "How a camshaft opens valves", "cast": "A bright orange camshaft with one egg-shaped lobe and a small silver valve; deep navy background with teal accents", "scenes": [
  {"visual": "A long rod with egg-shaped bumps spins slowly in a dark blue space; a small round valve character bobs down each time a bump passes under it", "narration": "A camshaft is a spinning rod with bumps called lobes, and each lobe pushes a valve open."},
  {"visual": "Close up: a coiled spring squeezes as the valve opens, then springs back and pulls the valve up against a round seat with a soft glow", "narration": "Once the lobe passes, the valve spring snaps the valve shut and seals the cylinder."},
  {"visual": "A big gear and a gear twice its size turn together on a chain; the small gear turns twice for every turn of the big one", "narration": "The camshaft turns at half the crank's speed, so each valve opens once every two turns."}
@@ -163,8 +165,15 @@ class H(BaseHTTPRequestHandler):
                 self.send_header('retry-after', '3'); self.send_header('content-length', str(len(data))); self.end_headers()
                 self.wfile.write(data)
                 return
+            # Input is the prompt, or (with a reference still) a list of text and image items.
+            items = body['input'] if isinstance(body['input'], list) else [{"type": "text", "text": body['input']}]
+            prompt = ' '.join(i.get('text', '') for i in items if i.get('type') == 'text')
+            images = [i for i in items if i.get('type') == 'image']
+            if images and os.environ.get('MOCK_NO_REFERENCE'):
+                self.json(400, {"error": {"code": 400, "message": "Reference images are not supported for this model.", "status": "INVALID_ARGUMENT"}})
+                return
             job_id = f"int{len(JOBS) + 1}"
-            JOBS[job_id] = {"polls": 0, "blocked": 'BLOCKME' in body['input'], "prompt": body['input']}
+            JOBS[job_id] = {"polls": 0, "blocked": 'BLOCKME' in prompt, "prompt": prompt}
             self.json(200, {"id": job_id, "model": body['model'], "status": "queued"})
             return
         if self.headers.get('x-api-key') != 'sk-ant-test-key-1234':

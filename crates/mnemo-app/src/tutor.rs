@@ -71,13 +71,20 @@ makes a short animated explainer video for it: {}. Never for English Language or
 Literature. For those lessons, end the reply (after the check question) with a fenced \
 block with the language `video` holding JSON, and nothing else in it:
 ```video
-{{\"subject\": \"Biology\", \"title\": \"How a cell divides\", \"scenes\": [{{\"visual\": \"A round \
+{{\"subject\": \"Biology\", \"title\": \"How a cell divides\", \"cast\": \"A round teal cell \
+with two small dot eyes and a soft glow; deep navy background with orange and pink \
+accents\", \"scenes\": [{{\"visual\": \"The round \
 teal cell floats in a dark blue space; its DNA coils into X-shaped chromosomes that line \
 up across the middle\", \"narration\": \"Before a cell splits, it copies every chromosome \
 and lines the copies up.\"}}]}}
 ```
 - `subject`: exactly one of the subjects above. `title`: the idea in a few words. \
 `scenes`: 1 to {} scenes, about {} seconds each, in teaching order, building one idea.
+- `cast`: one sentence (under 40 words) describing the one recurring character or object \
+that carries the idea through every scene (its simple shape, colour and one feature) and \
+the two or three main colours. The app repeats it word for word in every scene so the \
+clips match; in `visual`, call it by the same short name (\"the teal cell\") rather than \
+describing it again.
 - `visual`: one or two sentences of what is seen and how it moves, as simple shapes, \
 objects, diagrams-without-words and small cute characters. No written words, numbers, \
 labels or logos on screen, and no real or famous people. The app adds the art style \

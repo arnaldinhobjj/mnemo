@@ -139,8 +139,14 @@ with a greyed **Make video**, and Activity has a failed "Make video" step. Pick 
 Narration: press **Narration: on** in **Video AI** (it reads "off (music only)" and
 `video.json` has `"narration":false`); the card's line gains "no narration", and after
 **Make video** each logged `input` ends its audio part with "music only; no narrator" and the
-clips get a different storyboard id from the spoken version (the mock lesson is `c9e7d2e0`
-spoken, `be125c86` silent). When the last scene lands the scenes are joined
+clips get a different storyboard id from the spoken version (the mock lesson, with its
+`cast`, is `b7e2d41b` spoken). Consistent look: the card shows "In every scene: A bright
+orange camshaft…"; with clips slowed (`MOCK_VIDEO_POLLS=15`) scenes 2 and 3 read "Waits for
+the first scene, to keep the same look" while scene 1 is Making…. In the log, the first
+`POST /v1beta/interactions` has a string `input` and `text_to_video`; the next two come after
+scene 1's last poll, with `input` as `[text, image]` items (a 1280×720 PNG, base64) and
+`reference_to_video`. Start the mock with `MOCK_NO_REFERENCE=1` to refuse those with a 400:
+each is then sent once more as `text_to_video` and the video still ends Ready. When the last scene lands the scenes are joined
 into `<storyboard id>.mp4` and the card ends in **Play video** (check it with `ffprobe`: the
 mock clips are 2 s each with H.264 + AAC, so three join to about 6 s). To check the no-ffmpeg
 path, start the app with `MNEMO_FFMPEG=/nonexistent/ffmpeg` and press **Join into one

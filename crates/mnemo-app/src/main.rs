@@ -2006,7 +2006,13 @@ impl App {
             .filter(|&s| {
                 !matches!(
                     self.scene_state(board, s),
-                    Some(SceneState::Ready(_) | SceneState::Waiting | SceneState::Making(_))
+                    Some(
+                        SceneState::Ready(_)
+                            | SceneState::Waiting
+                            | SceneState::Queued
+                            | SceneState::Making(_)
+                            | SceneState::Retrying { .. }
+                    )
                 )
             })
             .collect()
@@ -2170,12 +2176,43 @@ impl App {
                 ai.price_per_second()
             ),
         );
+        // Keep the scenes alike: show the provider a still from a clip already made, or
+        // make the first scene alone and show it to the rest.
+        let made = (0..board.scenes.len())
+            .filter(|s| !todo.iter().any(|(t, _)| t == s))
+            .map(|s| self.clip_path(&board, s))
+            .find(|p| p.is_file());
+        let look = video_jobs::Look::choose(video_jobs::ffmpeg().is_some(), made, todo.len());
+        self.activity.note(
+            a,
+            match &look {
+                video_jobs::Look::Words if todo.len() > 1 => {
+                    "Same look from the storyboard's words (no ffmpeg for a reference still)"
+                        .to_string()
+                }
+                video_jobs::Look::Words => "One scene, from the storyboard's words".to_string(),
+                video_jobs::Look::From(p) => format!(
+                    "Same look: a still from {} goes with each scene",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                video_jobs::Look::FirstScene => format!(
+                    "Same look: scene {} first, then a still from it goes with the others",
+                    todo[0].0 + 1
+                ),
+            },
+        );
+        if look == video_jobs::Look::FirstScene {
+            for (s, _) in &todo[1..] {
+                self.video_states
+                    .insert((id.clone(), *s), SceneState::Queued);
+            }
+        }
         let (clips, out) = self.video_files_for(&board);
         self.video_files
             .insert(id.clone(), (clips, out, board.title.clone()));
         self.video_joins.remove(&id);
         self.video_activity.insert(id, a);
-        let cancel = video_jobs::spawn(ai, key, &board, todo, self.video_tx.clone());
+        let cancel = video_jobs::spawn(ai, key, &board, todo, look, self.video_tx.clone());
         self.video_cancels.insert(board.id(), cancel);
     }
 

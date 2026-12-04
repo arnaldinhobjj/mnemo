@@ -55,6 +55,8 @@ so new screens look like they belong.
   **Cancel** chip (`ui::chip`) in its place that turns into a disabled "Cancelling…" once
   pressed; cancelled is not a failure. A spending limit the learner set is enforced before
   starting, automatic starts included: say why in red on the card and grey out the button.
+  Work held back on purpose (a scene waiting for the first one) says why on its own line
+  in `MUTED` ("Waits for the first scene, to keep the same look"), never a bare "Queued".
 - `engine_run.rs`, `engine_captions.rs`: run panel and caption card. `editor.rs`: engine
   editor. `palace_view.rs`: the memory palace (its own `PalaceMsg` wrapped in
   `Message::Palace`, its own camera and scene, cards over the 3D view). Its `update`

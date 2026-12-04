@@ -86,12 +86,12 @@ Functions in code meant to be reused:
   20 hours) and wording (`message`).
 - `mnemo_core::video::{video_subject, parse_block, Storyboard, Scene::prompt, STYLE,
   NEGATIVE, VideoSettings, clip_path}`: whether a subject gets videos (never English),
-  read a ```` ```video ```` storyboard, build a scene's full prompt in the fixed style (`Scene::prompt(narrated)`; a silent `Storyboard` has its own `id`), and
+  read a ```` ```video ```` storyboard, build a scene's full prompt in the fixed style (`Storyboard::scene_prompt(i)`, which adds the recurring `cast` and the narration choice; a silent or cast-carrying `Storyboard` has its own `id`), and
   where its clip goes. `mnemo_llm::video::{start, poll, download, cancel, VideoAi}` talk to Gemini Omni
   Flash, retrying passing failures under a `Patience` (`Retry` policy, stop flag, wait
   callback) and returning `VideoError` (`transient`, `unprocessed`), and `VideoAi::{price_per_second, estimate}` price it (`PRICE_CHECKED`);
   `VideoSettings::{is_approved, approve, add_spend, spent_in, fits_cap}` and `video::month_of` keep the
-  agreed price and the monthly estimate; `mnemo_app::video_jobs::spawn` runs a storyboard's clips on a background thread,
+  agreed price and the monthly estimate; `mnemo_app::video_jobs::spawn` runs a storyboard's clips on a background thread (keeping them alike as `Look::choose` says: the first scene first, then a `video_jobs::still` from it as each clip's `reference`; a 400 on a reference start is retried once without it),
   reports `News` over a channel and returns the flag that cancels them; `video_jobs::{join, spawn_join, ffmpeg}` join clips into
   one MP4 with ffmpeg (stream copy, re-encode fallback) and find ffmpeg;
   `mnemo_core::video::video_path` is where the joined video goes.

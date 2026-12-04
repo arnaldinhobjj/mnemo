@@ -134,10 +134,18 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// The full prompt for this scene's clip: the picture, the look and the sound (the
-    /// voice-over when `narrated`, else music only).
-    pub fn prompt(&self, narrated: bool) -> String {
-        let mut p = format!("{}\n\n{STYLE}", self.visual.trim());
+    /// The full prompt for this scene's clip: the picture, the recurring character (`cast`,
+    /// the same words in every scene), the look and the sound (the voice-over when
+    /// `narrated`, else music only).
+    pub fn prompt(&self, narrated: bool, cast: &str) -> String {
+        let mut p = self.visual.trim().to_string();
+        if !cast.trim().is_empty() {
+            p.push_str(&format!(
+                "\n\nRecurring character and colours, identical in every scene of this video: {}",
+                cast.trim()
+            ));
+        }
+        p.push_str(&format!("\n\n{STYLE}"));
         if !narrated {
             p.push_str(
                 "\n\nAudio: soft ambient electronic music only; no narrator, no voice, no \
@@ -161,6 +169,9 @@ pub struct Storyboard {
     pub subject: &'static str,
     pub title: String,
     pub scenes: Vec<Scene>,
+    /// The one recurring character and the main colours, described the same way for every
+    /// scene so the clips match (empty when the block has none).
+    pub cast: String,
     /// Whether the clips speak the narration (the learner can turn it off). Parsed boards
     /// start narrated; the app applies the learner's setting.
     pub narrated: bool,
@@ -174,7 +185,12 @@ struct RawBoard {
     title: String,
     #[serde(default)]
     scenes: Vec<Scene>,
+    #[serde(default)]
+    cast: String,
 }
+
+/// Longest `cast` kept, in characters.
+pub const MAX_CAST: usize = 300;
 
 /// Reads the JSON inside a ```` ```video ```` block:
 /// `{"subject": "Biology", "title": "...", "scenes": [{"visual": "...", "narration": "..."}]}`.
@@ -197,6 +213,7 @@ pub fn parse_block(json: &str) -> Option<Storyboard> {
             raw.title.trim().to_string()
         },
         scenes,
+        cast: raw.cast.trim().chars().take(MAX_CAST).collect(),
         narrated: true,
     })
 }
@@ -311,6 +328,13 @@ impl VideoSettings {
 }
 
 impl Storyboard {
+    /// The full prompt for scene `i`'s clip (see [`Scene::prompt`]).
+    pub fn scene_prompt(&self, i: usize) -> Option<String> {
+        self.scenes
+            .get(i)
+            .map(|s| s.prompt(self.narrated, &self.cast))
+    }
+
     /// A short id from the storyboard's content (stable across runs and Rust versions), so
     /// a changed storyboard never reuses an old clip.
     pub fn id(&self) -> String {
@@ -327,8 +351,11 @@ impl Storyboard {
             eat(&s.visual);
             eat(&s.narration);
         }
-        // Only the silent version changes the id, so clips made before narration became
+        // Only a cast or the silent version changes the id, so clips made before narration became
         // optional keep theirs.
+        if !self.cast.is_empty() {
+            eat(&self.cast);
+        }
         if !self.narrated {
             eat("no narration");
         }
@@ -406,6 +433,15 @@ mod tests {
         );
         assert!(parse_block(r#"{"subject":"Physics","scenes":[]}"#).is_none());
         assert!(parse_block("nope").is_none());
+        assert_eq!(b.cast, "", "cast is optional");
+        let long = "x".repeat(500);
+        let c = parse_block(&format!(
+            r#"{{"subject":"Physics","cast":"  {long} ","scenes":[{{"visual":"y"}}]}}"#
+        ))
+        .unwrap();
+        assert_eq!(c.cast.len(), MAX_CAST);
+        assert!(c.scene_prompt(0).unwrap().contains("Recurring character"));
+        assert!(c.scene_prompt(1).is_none());
     }
 
     #[test]
@@ -414,9 +450,16 @@ mod tests {
             visual: "A comet swings past the Sun".into(),
             narration: "Comets are \"dirty snowballs\".".into(),
         };
-        let quiet = s.prompt(false);
+        let quiet = s.prompt(false, "");
         assert!(quiet.contains("music only") && !quiet.contains("dirty snowballs"));
-        let p = s.prompt(true);
+        let cast = s.prompt(true, "a small teal comet with dot eyes; navy and orange");
+        let at = |needle: &str| cast.find(needle).unwrap();
+        assert!(
+            at("A comet swings") < at("Recurring character")
+                && at("small teal comet") < at("Visual style")
+        );
+        let p = s.prompt(true, "");
+        assert!(!p.contains("Recurring character"));
         assert!(p.starts_with("A comet swings past the Sun"));
         assert!(p.contains("flat 2D vector motion graphics"));
         assert!(p.contains("narrator says: \"Comets are 'dirty snowballs'.\""));

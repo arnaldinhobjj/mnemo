@@ -1019,6 +1019,15 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         .size(12)
         .color(MUTED),
     );
+    if !board.cast.is_empty() {
+        // Repeated in every scene's prompt so the clips share one character and palette.
+        col = col.push(
+            text(format!("In every scene: {}", board.cast))
+                .size(12)
+                .color(MUTED)
+                .width(Length::Fill),
+        );
+    }
     if let Some(p) = app
         .player
         .as_ref()

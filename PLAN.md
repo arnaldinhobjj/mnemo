@@ -430,6 +430,9 @@ Busy or failing requests (429, 5xx, no connection) are retried with growing wait
 the scene's line; a clip is never started twice when the first attempt might have begun.
 An optional monthly limit (by the estimate) stops videos that would pass it, automatic ones
 included. Narration can be turned off: the clips then have music only and their own files.
+To keep one look, each storyboard names its recurring character and colours (`cast`), repeated
+in every prompt, and with ffmpeg the first scene is made first and a still from it is sent
+with the others as a reference image (falling back to words alone if that is refused).
 Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, checking the API and price against Google's own docs with a real key, and the local Tier 1
 renderer for learners without a video key.
 
