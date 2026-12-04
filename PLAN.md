@@ -426,6 +426,8 @@ the first video needs **Make video**, which records the agreed price per second,
 that videos start on their own (the learner can turn that off in the card's **Video AI**
 settings, which also show the month's estimated spend). A higher price asks again.
 **Cancel** stops a video while its clips are being made (Gemini is asked to stop each one).
+Busy or failing requests (429, 5xx, no connection) are retried with growing waits, shown on
+the scene's line; a clip is never started twice when the first attempt might have begun.
 Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, checking the API and price against Google's own docs with a real key, and the local Tier 1
 renderer for learners without a video key.
 

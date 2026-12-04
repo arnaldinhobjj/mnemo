@@ -127,7 +127,11 @@ of the last card line). After pressing it (`mnemo_click x y 0.15` for the "Cance
 frame), each scene reads Cancelled within about a second, the log has one
 `POST /v1beta/interactions/<id>/cancel` per clip, no MP4 is saved, the Activity step is
 finished (not failed) with the "Cancelled by the user" note, and **Try again** starts new
-jobs. When the last scene lands the scenes are joined
+jobs. To check retrying, start the mock with `MOCK_VIDEO_FLAKY=3` (the first three starts
+get 429 with `Retry-After: 3`, each clip's first poll gets 503): scene 1 reads "Gemini is
+busy. Trying again in 3 s…" for about 9 s, the log shows six `POST /v1beta/interactions`
+(three refused, three made) and the video still ends Ready. `MNEMO_VIDEO_RETRY_MS` sets
+the first backoff wait (default 2000). When the last scene lands the scenes are joined
 into `<storyboard id>.mp4` and the card ends in **Play video** (check it with `ffprobe`: the
 mock clips are 2 s each with H.264 + AAC, so three join to about 6 s). To check the no-ffmpeg
 path, start the app with `MNEMO_FFMPEG=/nonexistent/ffmpeg` and press **Join into one

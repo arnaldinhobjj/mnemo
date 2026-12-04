@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mnemo_core::video::{self as plan, Storyboard};
-use mnemo_llm::video::{self, Clip, Poll, VideoAi};
+use mnemo_llm::video::{self, Clip, Patience, Poll, Retry, VideoAi, VideoError};
 
 /// Where one scene's clip stands.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,11 +27,19 @@ pub enum SceneState {
     Failed(String),
     /// Stopped by the learner before it finished.
     Cancelled,
+    /// A request failed for a passing reason; trying again after `secs` seconds.
+    Retrying {
+        secs: u64,
+        offline: bool,
+    },
 }
 
 impl SceneState {
     pub fn is_done(&self) -> bool {
-        !matches!(self, SceneState::Waiting | SceneState::Making(_))
+        !matches!(
+            self,
+            SceneState::Waiting | SceneState::Making(_) | SceneState::Retrying { .. }
+        )
     }
 
     pub fn is_ready(&self) -> bool {
@@ -48,6 +56,14 @@ impl SceneState {
             SceneState::Blocked(why) => format!("Not made: {why}"),
             SceneState::Failed(e) => format!("Failed: {e}"),
             SceneState::Cancelled => "Cancelled".into(),
+            SceneState::Retrying { secs, offline } => format!(
+                "{} Trying again in {secs} s…",
+                if *offline {
+                    "Couldn't reach Gemini."
+                } else {
+                    "Gemini is busy."
+                }
+            ),
         }
     }
 }
@@ -151,6 +167,19 @@ fn run(
             state,
         }));
     };
+    let retry = Retry::standard();
+    // Shows a retry's wait on the scene's line.
+    let waiting = |i: usize| {
+        move |d: Duration, e: &VideoError| {
+            send(
+                i,
+                SceneState::Retrying {
+                    secs: d.as_secs_f64().ceil() as u64,
+                    offline: e.message.starts_with("Couldn't reach"),
+                },
+            );
+        }
+    };
     // Start them all, so the provider makes them side by side.
     let mut pending: Vec<(usize, String, PathBuf)> = Vec::new();
     for (i, clip, path) in jobs {
@@ -158,39 +187,65 @@ fn run(
             send(i, SceneState::Cancelled);
             continue;
         }
-        match video::start(ai, key, &clip) {
+        let mut on_wait = waiting(i);
+        let mut p = Patience {
+            retry,
+            stop: cancel,
+            on_wait: &mut on_wait,
+        };
+        match video::start(ai, key, &clip, &mut p) {
             Ok(id) => {
                 send(i, SceneState::Waiting);
                 pending.push((i, id, path));
             }
-            Err(e) => send(i, SceneState::Failed(e)),
+            Err(_) if cancelled() => send(i, SceneState::Cancelled),
+            Err(e) => send(i, SceneState::Failed(e.message)),
         }
     }
     let began = Instant::now();
     while !pending.is_empty() {
         wait(every, cancel);
         if cancelled() {
+            let never = AtomicBool::new(false);
             for (i, id, _) in pending.drain(..) {
-                // Best effort: the scene is shown as cancelled either way.
-                let _ = video::cancel(ai, key, &id);
+                // Best effort, with a short retry: the scene is shown as cancelled either way.
+                let mut quiet = |_: Duration, _: &VideoError| {};
+                let mut p = Patience {
+                    retry: Retry { tries: 2, ..retry },
+                    stop: &never,
+                    on_wait: &mut quiet,
+                };
+                let _ = video::cancel(ai, key, &id, &mut p);
                 send(i, SceneState::Cancelled);
             }
             return;
         }
         let timed_out = began.elapsed() > TIMEOUT;
         pending.retain(|(i, id, path)| {
-            let state = match video::poll(ai, key, id) {
-                Ok(Poll::Running(p)) if !timed_out => {
-                    send(*i, SceneState::Making(p));
+            let mut on_wait = waiting(*i);
+            let mut p = Patience {
+                retry,
+                stop: cancel,
+                on_wait: &mut on_wait,
+            };
+            let state = match video::poll(ai, key, id, &mut p) {
+                Ok(Poll::Running(_)) if timed_out => SceneState::Failed("took too long".into()),
+                Ok(Poll::Running(pc)) => {
+                    send(*i, SceneState::Making(pc));
                     return true;
                 }
-                Ok(Poll::Running(_)) => SceneState::Failed("took too long".into()),
-                Ok(Poll::Ready(what)) => match video::download(ai, key, &what, path) {
+                // The clip is still being made (and paid for) at the provider: a passing
+                // failure to ask about it doesn't end it; ask again next round.
+                Err(e) if e.transient && !timed_out && !cancelled() => return true,
+                Ok(Poll::Ready(what)) => match video::download(ai, key, &what, path, &mut p) {
                     Ok(()) => SceneState::Ready(path.clone()),
-                    Err(e) => SceneState::Failed(e),
+                    Err(e) => SceneState::Failed(e.message),
                 },
                 Ok(Poll::Blocked(why)) => SceneState::Blocked(why),
-                Ok(Poll::Failed(e)) | Err(e) => SceneState::Failed(e),
+                Ok(Poll::Failed(e)) => SceneState::Failed(e),
+                // Cancelled during a wait: the next round cancels it at the provider.
+                Err(_) if cancelled() => return true,
+                Err(e) => SceneState::Failed(e.message),
             };
             send(*i, state);
             false
@@ -365,26 +420,19 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_start_is_reported_without_polling() {
+    fn an_unreachable_api_is_retried_then_reported() {
         let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
-        // Nothing listens on port 9, so the start fails at once.
-        std::env::set_var("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:9");
-        let (tx, rx) = std::sync::mpsc::channel();
-        run(
-            VideoAi::OmniFlash,
-            "k",
-            "b1",
-            vec![(0, one_clip(), PathBuf::from("/nonexistent/a.mp4"))],
-            &tx,
-            Duration::from_millis(1),
-            &AtomicBool::new(false),
+        // Nothing listens on port 9: each start is refused, retried, then reported.
+        let news = run_one(9, Path::new("/nonexistent/a.mp4"), None);
+        let retries = news
+            .iter()
+            .filter(|(_, s)| matches!(s, SceneState::Retrying { offline: true, .. }))
+            .count();
+        assert_eq!(retries, 4, "{news:?}");
+        assert!(
+            matches!(news.last(), Some((0, SceneState::Failed(m))) if m.contains("Couldn't reach")),
+            "{news:?}"
         );
-        let News::Scene(u) = rx.try_recv().unwrap() else {
-            panic!("expected scene news");
-        };
-        assert_eq!((u.board.as_str(), u.scene), ("b1", 0));
-        assert!(matches!(u.state, SceneState::Failed(_)), "{u:?}");
-        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -410,15 +458,17 @@ mod tests {
         assert!(SceneState::Cancelled.is_done() && !SceneState::Cancelled.is_ready());
     }
 
-    #[test]
-    fn cancelling_stops_running_clips_at_the_provider() {
+    type Seen = Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// A tiny stand-in for the API on a free port: `reply(n, request line)` gives the
+    /// status, extra headers and JSON body for request `n`; every request line is recorded.
+    fn stand_in(
+        reply: impl Fn(usize, &str) -> (u16, &'static str, String) + Send + 'static,
+    ) -> (u16, Seen) {
         use std::io::{BufRead, BufReader, Write};
-        let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
-        // A tiny stand-in: every start returns a job, every poll says it is still running,
-        // and each request line is recorded.
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
-        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = Seen::default();
         let log = seen.clone();
         std::thread::spawn(move || {
             for (n, conn) in server.incoming().enumerate() {
@@ -439,36 +489,65 @@ mod tests {
                 }
                 let mut body = vec![0; len];
                 std::io::Read::read_exact(&mut reader, &mut body).unwrap();
-                log.lock().unwrap().push(first.trim().to_string());
-                let reply = format!(r#"{{"id":"j{n}","status":"in_progress"}}"#);
+                let line = first.trim().to_string();
+                log.lock().unwrap().push(line.clone());
+                let (code, headers, body) = reply(n, &line);
                 write!(
                     conn,
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
-                     content-length: {}\r\nconnection: close\r\n\r\n{reply}",
-                    reply.len()
+                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\n{headers}\
+                     content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
                 )
                 .unwrap();
             }
         });
+        (port, seen)
+    }
+
+    /// Runs one clip against the stand-in on `port`; `cancel_after` sets the cancel flag
+    /// that long after starting.
+    fn run_one(port: u16, path: &Path, cancel_after: Option<Duration>) -> Vec<(usize, SceneState)> {
         std::env::set_var("GOOGLE_GEMINI_BASE_URL", format!("http://127.0.0.1:{port}"));
+        std::env::set_var("MNEMO_VIDEO_RETRY_MS", "5");
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let (tx, rx) = std::sync::mpsc::channel();
+        let path = path.to_path_buf();
         let worker = std::thread::spawn(move || {
             run(
                 VideoAi::OmniFlash,
                 "k",
                 "b",
-                vec![(0, one_clip(), PathBuf::from("/nonexistent/a.mp4"))],
+                vec![(0, one_clip(), path)],
                 &tx,
-                Duration::from_millis(50),
+                Duration::from_millis(20),
                 &flag,
             )
         });
-        std::thread::sleep(Duration::from_millis(300));
-        cancel.store(true, Ordering::Relaxed);
+        if let Some(after) = cancel_after {
+            std::thread::sleep(after);
+            cancel.store(true, Ordering::Relaxed);
+        }
         worker.join().unwrap();
-        let news = scene_news(&rx);
+        scene_news(&rx)
+    }
+
+    #[test]
+    fn cancelling_stops_running_clips_at_the_provider() {
+        let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
+        // Every start returns a job, every poll says it is still running.
+        let (port, seen) = stand_in(|n, _| {
+            (
+                200,
+                "",
+                format!(r#"{{"id":"j{n}","status":"in_progress"}}"#),
+            )
+        });
+        let news = run_one(
+            port,
+            Path::new("/nonexistent/a.mp4"),
+            Some(Duration::from_millis(300)),
+        );
         assert_eq!(news.last(), Some(&(0, SceneState::Cancelled)), "{news:?}");
         let seen = seen.lock().unwrap();
         assert!(
@@ -480,6 +559,77 @@ mod tests {
                 .any(|l| l.starts_with("POST /v1beta/interactions/j0/cancel ")),
             "{seen:?}"
         );
+    }
+
+    #[test]
+    fn rides_out_busy_and_failing_requests() {
+        let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
+        // Start: 503 (with Retry-After), then a job. Polls: 500, 429, then the finished clip.
+        let (port, seen) = stand_in(|n, _| match n {
+            0 => (
+                503,
+                "retry-after: 0\r\n",
+                r#"{"error":{"message":"overloaded"}}"#.into(),
+            ),
+            1 => (200, "", r#"{"id":"j1","status":"queued"}"#.into()),
+            2 => (500, "", "{}".into()),
+            3 => (429, "", "{}".into()),
+            _ => (
+                200,
+                "",
+                r#"{"id":"j1","status":"completed","steps":[{"type":"model_output",
+                    "content":[{"type":"video","data":"AAEC"}]}]}"#
+                    .into(),
+            ),
+        });
+        let dir = std::env::temp_dir().join(format!("mnemo-retry-{}", std::process::id()));
+        let path = dir.join("a.mp4");
+        let news = run_one(port, &path, None);
+        assert!(
+            news.iter()
+                .any(|(_, s)| matches!(s, SceneState::Retrying { offline: false, .. })),
+            "{news:?}"
+        );
+        assert_eq!(
+            news.last(),
+            Some(&(0, SceneState::Ready(path.clone()))),
+            "{news:?}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), vec![0, 1, 2]);
+        let starts = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.starts_with("POST /v1beta/interactions "))
+            .count();
+        assert_eq!(starts, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn never_starts_a_clip_twice_after_an_unclear_failure() {
+        let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
+        // A 500 on start: the clip may have begun, so it isn't sent again.
+        let (port, seen) = stand_in(|_, _| (500, "", "{}".into()));
+        let news = run_one(port, Path::new("/nonexistent/a.mp4"), None);
+        assert!(
+            matches!(news.last(), Some((0, SceneState::Failed(m))) if m.contains("trouble")),
+            "{news:?}"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(
+            SceneState::Retrying {
+                secs: 4,
+                offline: true
+            }
+            .label(),
+            "Couldn't reach Gemini. Trying again in 4 s…"
+        );
+        assert!(!SceneState::Retrying {
+            secs: 4,
+            offline: false
+        }
+        .is_done());
     }
 
     #[test]

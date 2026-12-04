@@ -88,7 +88,8 @@ Functions in code meant to be reused:
   NEGATIVE, VideoSettings, clip_path}`: whether a subject gets videos (never English),
   read a ```` ```video ```` storyboard, build a scene's full prompt in the fixed style, and
   where its clip goes. `mnemo_llm::video::{start, poll, download, cancel, VideoAi}` talk to Gemini Omni
-  Flash, and `VideoAi::{price_per_second, estimate}` price it (`PRICE_CHECKED`);
+  Flash, retrying passing failures under a `Patience` (`Retry` policy, stop flag, wait
+  callback) and returning `VideoError` (`transient`, `unprocessed`), and `VideoAi::{price_per_second, estimate}` price it (`PRICE_CHECKED`);
   `VideoSettings::{is_approved, approve, add_spend, spent_in}` and `video::month_of` keep the
   agreed price and the monthly estimate; `mnemo_app::video_jobs::spawn` runs a storyboard's clips on a background thread,
   reports `News` over a channel and returns the flag that cancels them; `video_jobs::{join, spawn_join, ffmpeg}` join clips into

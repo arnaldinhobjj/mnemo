@@ -14,13 +14,16 @@ MOCK_VIDEO_POLLS on the mock for slower clips, e.g. to test Cancel) and is
 a short ffmpeg test pattern: odd-numbered jobs come back inline (base64 `data`), even ones as
 a `uri` to download, so both paths get used. A prompt containing BLOCKME comes back held by
 the safety filter. POST /v1beta/interactions/{id}/cancel stops a running job (its status
-becomes "cancelled").
+becomes "cancelled"). MOCK_VIDEO_FLAKY=N makes the first N clip starts answer 429 (with
+Retry-After: 3) and each clip's first poll answer 503, to check retrying.
 """
 import base64, json, os, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GEMINI_KEY = 'test-gemini-key'
 POLLS = int(os.environ.get('MOCK_VIDEO_POLLS', '3'))
+FLAKY = {'starts': int(os.environ.get('MOCK_VIDEO_FLAKY', '0'))}
+FLAKY_POLLS = FLAKY['starts'] > 0
 JOBS = {}  # id -> {"polls": n, "blocked": bool}
 
 def make_clip():
@@ -107,6 +110,10 @@ class H(BaseHTTPRequestHandler):
             self.json(404, {"error": {"code": 404, "message": "No such interaction.", "status": "NOT_FOUND"}})
             return
         job['polls'] += 1
+        if FLAKY_POLLS and not job.get('flaked'):
+            job['flaked'] = True
+            self.json(503, {"error": {"code": 503, "message": "The model is overloaded. Please try again later.", "status": "UNAVAILABLE"}})
+            return
         it = {"id": job_id, "model": "gemini-omni-1.2-flash", "status": "in_progress",
               "steps": [{"type": "user_input", "content": [{"type": "text", "text": job['prompt']}]}]}
         if job.get('cancelled'):
@@ -148,6 +155,13 @@ class H(BaseHTTPRequestHandler):
                 return
             if self.path != '/v1beta/interactions' or body.get('model') != 'gemini-omni-1.2-flash':
                 self.json(404, {"error": {"code": 404, "message": f"Not offered: {self.path} {body.get('model')}", "status": "NOT_FOUND"}})
+                return
+            if FLAKY['starts'] > 0:
+                FLAKY['starts'] -= 1
+                data = json.dumps({"error": {"code": 429, "message": "Resource has been exhausted (e.g. check quota).", "status": "RESOURCE_EXHAUSTED"}}).encode()
+                self.send_response(429); self.send_header('content-type', 'application/json')
+                self.send_header('retry-after', '3'); self.send_header('content-length', str(len(data))); self.end_headers()
+                self.wfile.write(data)
                 return
             job_id = f"int{len(JOBS) + 1}"
             JOBS[job_id] = {"polls": 0, "blocked": 'BLOCKME' in body['input'], "prompt": body['input']}
