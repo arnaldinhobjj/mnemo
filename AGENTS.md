@@ -77,9 +77,9 @@ Functions in code meant to be reused:
   `renderer::blend_cameras`. Drive it from `iced::window::frames()` and wall-clock time.
 - `mnemo_core::palace::{Palace, parse_block}`: load, add to (one house per topic, same
   title replaces) and save the palace; read the JSON a reply puts in a ```` ```palace ````
-  block. `Palace::record_recall(house, item, remembered)` keeps walk results in the
-  item's `Recall` (tries, remembered, last, last_ok, and the spaced-repetition `streak` and
-  `due`); `Palace::due(now, house, limit)` lists the due items in walking order and
+  block. `Palace::record_recall(house, item, grade)` (a `Grade`: Missed, Half or
+  Remembered) keeps walk results in the item's `Recall` (tries, remembered, half, last,
+  last_ok, last_half, and the spaced-repetition `streak` and `due`); `Palace::due(now, house, limit)` lists the due items in walking order and
   `next_due(now)` says when the next one comes due.
 - `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule
   (`should_send(due, focused, now)`: on, something due, Mnemo not in front, none in the last

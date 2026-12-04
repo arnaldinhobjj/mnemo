@@ -186,7 +186,8 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   shows "x/y recalled" per object, and the walk is logged in Activity.
 - **Built (spaced repetition):** every answer moves the object along a Leitner-style ladder
   (next review after 1, 3, 7, 14, 30, 60, then every 120 days in a row remembered; a miss
-  puts it back to the start and makes it due at once). **Review N due** walks only what is
+  puts it back to the start and makes it due at once; a half answer keeps its step and
+  comes back after the same wait again). **Review N due** walks only what is
   due, across houses, in walking order, capped at 20 stops (new and missed objects, then the
   longest overdue, are kept first). The house card shows when each object is next due and
   the palace's bottom bar how many are due.
