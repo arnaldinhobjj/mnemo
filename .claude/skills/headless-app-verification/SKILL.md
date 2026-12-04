@@ -97,7 +97,11 @@ the click or it misses), then `mnemo_type`. Pickers open a menu below them; take
 screenshot to find the option. After **Save** check `palace.json`: a new topic adds a
 house in the next style, and `recall` moves with the item. The house card's pencil opens
 the topic and style form; a topic another house has shows a red "There is already a …
-house." line.
+house." line. Changing a picker shows a "Describe it as “…”" chip under the pickers (not
+before); pressing it rewrites the picture in words. To check the chat card after edits,
+rename or move an object (or edit `palace.json` with the app closed, keeping its `chat` and
+`first_title`) and reopen the lesson's chat: its row shows the new title and "Now in the …
+house", a removed one reads "No longer in your palace", and clicking a row opens it.
 
 Spaced repetition: seed `recall` on some items (`{"tries":1,"remembered":1,"last":<now>,
 "last_ok":true,"streak":1,"due":<now + days>}`) so only part of the palace is due. With
