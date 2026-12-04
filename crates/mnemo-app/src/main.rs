@@ -34,7 +34,7 @@ use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::notify;
 use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
-use mnemo_app::video_player::{self, Player};
+use mnemo_app::video_player::{self, skip_target, Player, PlayerKey, SKIP_SECONDS};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation, Speaker};
@@ -179,6 +179,12 @@ pub enum Message {
     PlayerSeek,
     PlayerClose,
     PlayerFrame(iced::time::Instant),
+    /// Jump this many seconds forward (or back, if negative).
+    PlayerSkip(f64),
+    /// Show the player over the whole window, or back in its place.
+    PlayerFull(bool),
+    /// A key pressed while no text box had it, for the player's shortcuts.
+    PlayerKey(PlayerKey),
     /// Join the finished scenes of the video in this message into one file (again).
     VideoJoin(usize),
     /// Open or close the video AI settings in this message's video card.
@@ -274,6 +280,8 @@ pub struct Playing {
     shown: u64,
     /// Where the time slider is while being dragged.
     pub drag: Option<f32>,
+    /// Shown over the whole window.
+    pub full: bool,
 }
 
 impl Playing {
@@ -773,8 +781,22 @@ impl App {
         } else {
             Subscription::none()
         };
+        // The player's shortcuts, only for keys no text box took.
+        let keys = if self.player.is_some() {
+            iced::event::listen_with(|event, status, _| match (event, status) {
+                (
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key, modifiers, ..
+                    }),
+                    iced::event::Status::Ignored,
+                ) => PlayerKey::from_press(&key, modifiers).map(Message::PlayerKey),
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
-            tick, stream, engine, anims, palace, due, focus, videos, player,
+            tick, stream, engine, anims, palace, due, focus, videos, player, keys,
         ])
     }
 
@@ -1597,6 +1619,24 @@ impl App {
                 }
             }
             Message::PlayerClose => self.player = None,
+            Message::PlayerSkip(by) => self.skip_player(by),
+            Message::PlayerFull(on) => {
+                if let Some(p) = &mut self.player {
+                    p.full = on;
+                }
+            }
+            Message::PlayerKey(key) => {
+                let full = self.player.as_ref().map(|p| p.full);
+                match (key, full) {
+                    (_, None) => {}
+                    (PlayerKey::Toggle, _) => self.apply(Message::PlayerToggle),
+                    (PlayerKey::Back, _) => self.skip_player(-SKIP_SECONDS),
+                    (PlayerKey::Forward, _) => self.skip_player(SKIP_SECONDS),
+                    (PlayerKey::Full, Some(f)) => self.apply(Message::PlayerFull(!f)),
+                    (PlayerKey::Leave, Some(true)) => self.apply(Message::PlayerFull(false)),
+                    (PlayerKey::Leave, _) => {}
+                }
+            }
             Message::PlayerFrame(_) => {
                 if let Some(p) = &mut self.player {
                     p.tick();
@@ -1931,9 +1971,27 @@ impl App {
         }
     }
 
+    /// Moves the open video `by` seconds, keeping it playing or paused.
+    fn skip_player(&mut self, by: f64) {
+        let Some(p) = &self.player else { return };
+        let end = p.player.duration().unwrap_or(0.0);
+        let to = skip_target(p.player.position(), by, end);
+        let playing = p.player.is_playing() || (p.player.ended() && by < 0.0);
+        let (place, path, label) = (
+            p.place.clone(),
+            p.player.path().to_path_buf(),
+            p.label.clone(),
+        );
+        self.open_player(place, &path, label, to, playing);
+    }
+
     /// Plays `path` in the app at `place`, from `at` seconds. Without ffmpeg, opens it in
-    /// the system's player instead.
+    /// the system's player instead. Reopening the same video keeps its full-window view.
     fn open_player(&mut self, place: PlayerPlace, path: &Path, label: String, at: f64, play: bool) {
+        let full = self
+            .player
+            .as_ref()
+            .is_some_and(|p| p.full && p.player.path() == path);
         // Stop the old one first, so two never sound at once.
         self.player = None;
         let Some(ff) = video_jobs::ffmpeg() else {
@@ -1949,6 +2007,7 @@ impl App {
                     image: None,
                     shown: 0,
                     drag: None,
+                    full,
                 };
                 p.tick();
                 self.player = Some(p);
@@ -2563,6 +2622,17 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        if let Some(p) = self.player.as_ref().filter(|p| p.full) {
+            return container(chat::player_view(p))
+                .padding(12)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(|_: &iced::Theme| container::Style {
+                    background: Some(iced::Background::Color(Color::BLACK)),
+                    ..container::Style::default()
+                })
+                .into();
+        }
         let mut layout = Row::new();
         if self.workspace_open {
             let main = column![self.top_bar(), self.main_area()]
