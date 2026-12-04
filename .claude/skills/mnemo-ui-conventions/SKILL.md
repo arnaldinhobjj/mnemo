@@ -23,7 +23,9 @@ so new screens look like they belong.
      `ui::composer_box`. Inputs: `ui::filter_input`, `ui::quiet_pick`, `ui::quiet_menu`.
    - Pieces: `ui::icon`, `ui::swatch`, `ui::line`.
 2. **One primary action per area**, in `ACCENT` with white text; everything else is a chip
-   or pill.
+   or pill. When a choice has a suggested answer (Claude's mark on a palace walk), make the
+   suggestion the primary button rather than adding a second accent; the others stay
+   chips, so the learner can still pick them.
 3. **Text sizes:** 15 for chat text, 14 for titles and primary buttons, 13 for labels and
    captions, 12 for small controls and hints. Titles are semibold
    (`Font { weight: Weight::Semibold, ..Font::DEFAULT }`).

@@ -2,6 +2,7 @@
 
 pub mod animations;
 pub mod engine_sound;
+pub mod marking;
 pub mod notify;
 pub mod renderer;
 pub mod stroke;

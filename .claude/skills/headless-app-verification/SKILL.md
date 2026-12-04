@@ -88,7 +88,12 @@ Recall walk: click a house once (focus), then **Walk & recall** in the controls 
 view (about 930, 833 in the workspace). The answer box has focus: `mnemo_type`, then
 `mnemo_key Return` reveals. "I remembered it" / **Half** / "I missed it" then sit in a row
 under the lesson (their height follows its length: take a crop of the card, about
-`345x420+745+60`, to find them); "End walk" at about (1055, 834). Check the finished card, the
+`345x420+745+60`, to find them); "End walk" at about (1055, 834). With Claude connected
+to the mock, a typed answer is marked on reveal: "Claude is marking your answer…" for a
+moment, then "Claude: Half" (an answer with "lobe"), "Claude: Missed" ("no idea") or
+"Claude: Remembered" (anything else) with a sentence, and that grade is the filled button.
+An empty answer sends nothing (count `<answer>` in the request log); with the mock stopped
+the card shows a grey "Claude couldn't mark it" line and the walk goes on. Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.
 
 Editing: open an object (click it in the house card), press **Edit**, and crop the card

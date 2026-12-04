@@ -14,7 +14,7 @@ and run in the middle, project files and an activity log on the right. Product d
 | Crate | Contents |
 |---|---|
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine; the memory palace's houses and objects in `templates/palace.rs`), reusable parts library (`library.rs`). |
-| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
+| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `marking` (Claude marks a typed walk answer: `request`, `parse`, `spawn` → `Marking`), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
 | `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`), the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser) and explainer video plans (`video.rs`: the subjects that get videos, the ```` ```video ```` storyboard parser, the art style and negative prompt, `video.json` settings, clip paths). |
 | `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video API (`video.rs`: Gemini Omni Flash through the Interactions API: start, poll, download, price per second) and the per-provider API key store (`keys.rs`, `Service`). |
 | `crates/mnemo-brain` | Stub for now. |
@@ -81,6 +81,11 @@ Functions in code meant to be reused:
   Remembered) keeps walk results in the item's `Recall` (tries, remembered, half, last,
   last_ok, last_half, and the spaced-repetition `streak` and `due`); `Palace::locate(chat, topic, title)` finds what a chat's lesson stored even after a rename or move (by the chat id and `first_title`); `Object::describe` puts an object in words; `Palace::{edit_item, rename_house, set_style}` change an item (an `ItemEdit`; a new topic moves it, keeping its recall) or a house, refusing empty names and clashes; `Palace::due(now, house, limit)` lists the due items in walking order and
   `next_due(now)` says when the next one comes due.
+- `mnemo_app::marking::{request, parse, spawn, Mark, Marking}`: Claude marks a typed walk
+  answer (one Haiku request; `parse` reads the `GRADE:` and `WHY:` lines). The app sends it
+  on reveal (`App::mark_answer`, from `PalaceView::answer_to_mark`), polls the channel on
+  `Message::MarkTick` and hands the result to `PalaceView::set_mark`; the walk card shows it
+  and makes the suggested grade the primary button.
 - `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule
   (`should_send(due, focused, now)`: on, something due, Mnemo not in front, none in the last
   20 hours) and wording (`message`).
