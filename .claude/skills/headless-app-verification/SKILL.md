@@ -102,18 +102,24 @@ The due badge sits on the chat's Palace button (it widens the button: Palace is 
 `xdotool mousemove` calls and wait ~2 s for its tooltip.
 
 Explainer videos (the mock reply's storyboard is Design and Technology, three scenes): also
-export `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765`,
-`OPENAI_BASE_URL=http://127.0.0.1:8765/v1` and `MNEMO_VIDEO_POLL_MS=1000` before
+export `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` and `MNEMO_VIDEO_POLL_MS=1000` before
 `mnemo_start`, and put a fake `xdg-open` first on `PATH` that logs its arguments (Play opens
 clips with it). With no video key the card ends in **Connect**; the key box then has focus:
-`mnemo_type test-gemini-key`, `mnemo_key Return` saves it and starts the video (any other
-key gives each scene a red "rejected the API key" line and **Try again**). Each mock clip is
-ready after 3 polls, so take one screenshot ~2 s later (Making…) and one ~8 s later
-(Ready + Play). Check `<projects-dir>/../Videos/<chat>/*.mp4`, the "Make video" step in
-Activity and the request body in the log (style text, `negativePrompt`). For Sora, write
-`{"model":"sora-2","automatic":true}` to `Settings/video.json` and the key `sk-test-openai`
-to `Settings/openai.key` (Linux) before starting. A scene whose visual contains `BLOCKME`
-comes back as held by the safety filter. When the last scene lands the scenes are joined
+`mnemo_type test-gemini-key`, `mnemo_key Return` saves it. Until the learner has made one
+video at the current price, the card then shows the estimate ("Charged to your Gemini
+account: about $1.68 for 24 s of video", plus the price and when it was checked) and
+**Make video**; nothing is sent to `/v1beta/interactions` before that press (check the log
+stays empty of it). After the first one, `Settings/video.json` has `approved` and `spent`,
+and the next lesson's video starts on its own (restart the app first: the same storyboard
+reuses this session's clips). A wrong key gives each scene a red "rejected the API key"
+line and **Try again**. Each mock clip is ready after 3 polls, so take one screenshot ~2 s
+later (Making…) and one ~8 s later (Ready + Play). Check `<projects-dir>/../Videos/<chat>/
+*.mp4`, the "Make video" step in Activity (with its cost note) and the request body in the
+log (`model`, `response_format`, the style text and "Avoid:" in `input`). Odd mock jobs
+return the clip inline and even ones as a link, so a three-scene video uses both. To check
+Try again's estimate, delete one scene's MP4 and the joined one, restart and reopen the
+chat: the card prices only the missing scene. **Video AI** shows the price and this month's
+estimate. A scene whose visual contains `BLOCKME` comes back as held by the safety filter. When the last scene lands the scenes are joined
 into `<storyboard id>.mp4` and the card ends in **Play video** (check it with `ffprobe`: the
 mock clips are 2 s each with H.264 + AAC, so three join to about 6 s). To check the no-ffmpeg
 path, start the app with `MNEMO_FFMPEG=/nonexistent/ffmpeg` and press **Join into one

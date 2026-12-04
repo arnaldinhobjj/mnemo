@@ -1071,8 +1071,9 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
         col = col.push(
             row![
                 text(format!(
-                    "Connect {} to make this video.",
-                    ai.label().split(" · ").next().unwrap_or("a video AI")
+                    "Connect {} to make this video ({}).",
+                    ai.provider(),
+                    cost_line(ai, board.scenes.len())
                 ))
                 .size(12)
                 .color(MUTED)
@@ -1086,16 +1087,38 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
             .align_y(Alignment::Center),
         );
     } else if !running && !all_ready {
-        col = col.push(
-            row![
+        let todo = app.scenes_to_make(board).len();
+        let mut note = column![text(format!(
+            "Charged to your {} account: {}.",
+            ai.provider(),
+            cost_line(ai, todo)
+        ))
+        .size(12)
+        .color(MUTED)
+        .width(Length::Fill)]
+        .spacing(2)
+        .width(Length::Fill);
+        if !app.video_price_agreed() {
+            note = note.push(
                 text(format!(
-                    "Uses your {} credit: about {} s of video.",
-                    ai.label().split(" · ").next().unwrap_or("provider"),
-                    board.scenes.len() as u32 * video::SCENE_SECONDS
+                    "Estimate: ${:.2} a second, checked {}. Nothing is made until you press Make \
+                     video{}.",
+                    ai.price_per_second(),
+                    mnemo_llm::video::PRICE_CHECKED,
+                    if app.video_settings.automatic {
+                        "; later lesson videos then start on their own"
+                    } else {
+                        ""
+                    }
                 ))
                 .size(12)
                 .color(FAINT)
                 .width(Length::Fill),
+            );
+        }
+        col = col.push(
+            row![
+                note,
                 button(
                     text(if started { "Try again" } else { "Make video" })
                         .size(12)
@@ -1256,18 +1279,40 @@ fn whole_video_row<'a>(
 
 /// Inside a video card: which video AI makes the videos, its API key, and whether videos
 /// start on their own.
+/// "about $1.68 for 24 s of video" for `scenes` scenes.
+fn cost_line(ai: mnemo_llm::video::VideoAi, scenes: usize) -> String {
+    let seconds = scenes as u32 * video::SCENE_SECONDS;
+    format!(
+        "about ${:.2} for {seconds} s of video",
+        ai.estimate(seconds)
+    )
+}
+
 fn video_settings(app: &App) -> Element<'_, Message> {
     use mnemo_llm::keys::{masked, Source};
-    use mnemo_llm::video::VideoAi;
     let ai = app.video_ai();
-    let mut body = column![row![
-        text("Made with").size(12).color(MUTED),
-        pick_list(VideoAi::ALL, Some(ai), Message::VideoPickAi)
-            .text_size(12)
-            .padding([4, 8]),
+    let spent = app.video_spent_this_month();
+    let mut body = column![
+        text(format!(
+            "Made with {} · about ${:.2} a second of video (estimate, checked {}).",
+            ai.label(),
+            ai.price_per_second(),
+            mnemo_llm::video::PRICE_CHECKED
+        ))
+        .size(12)
+        .color(MUTED),
+        text(if spent > 0.0 {
+            format!(
+                "This month: about ${spent:.2} of videos started (an estimate; your {} \
+                 account shows the real charges).",
+                ai.provider()
+            )
+        } else {
+            "No videos made this month.".to_string()
+        })
+        .size(12)
+        .color(MUTED),
     ]
-    .spacing(8)
-    .align_y(Alignment::Center)]
     .spacing(8);
     match &app.video_key {
         Some((key, source)) => {
@@ -1297,7 +1342,7 @@ fn video_settings(app: &App) -> Element<'_, Message> {
                     "Paste an API key for {}. It stays on this computer (in the Keychain on \
                      macOS) and is only sent to {}. Making videos is charged by the provider.",
                     ai.label(),
-                    ai.label().split(" · ").next().unwrap_or("the provider")
+                    ai.provider()
                 ))
                 .size(12)
                 .color(MUTED),

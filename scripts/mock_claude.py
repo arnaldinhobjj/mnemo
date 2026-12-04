@@ -1,5 +1,5 @@
-"""A stand-in for the Anthropic Messages API and the two video APIs (Gemini's Veo and
-OpenAI's Sora), for checking the chat and explainer videos without real keys or cost.
+"""A stand-in for the Anthropic Messages API and Google's Interactions API (Gemini Omni Flash
+video), for checking the chat and explainer videos without real keys or cost.
 
 Run:  python3 scripts/mock_claude.py 8765 /tmp/requests.log
 Then start the app with ANTHROPIC_BASE_URL=http://127.0.0.1:8765 and connect with the key
@@ -8,16 +8,16 @@ appended to the log file as JSON (path, headers, body) so you can check what the
 The reply streams slowly (SSE, like the real API) and includes an animation block, a
 memory palace and an explainer video storyboard.
 
-Videos: also set GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765 (Veo; key test-gemini-key)
-and/or OPENAI_BASE_URL=http://127.0.0.1:8765/v1 (Sora; key sk-test-openai), and
+Videos: also set GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765 (key test-gemini-key) and
 MNEMO_VIDEO_POLL_MS=1000 so the app polls quickly. Each clip is "made" after 3 polls and is
-a short ffmpeg test pattern. A prompt containing BLOCKME comes back held by the safety filter.
+a short ffmpeg test pattern: odd-numbered jobs come back inline (base64 `data`), even ones as
+a `uri` to download, so both paths get used. A prompt containing BLOCKME comes back held by
+the safety filter.
 """
-import json, os, subprocess, sys, tempfile, time
+import base64, json, os, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GEMINI_KEY = 'test-gemini-key'
-OPENAI_KEY = 'sk-test-openai'
 JOBS = {}  # id -> {"polls": n, "blocked": bool}
 
 def make_clip():
@@ -82,14 +82,9 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def video_key_ok(self):
-        if self.path.startswith('/v1beta/'):
-            if self.headers.get('x-goog-api-key') == GEMINI_KEY:
-                return True
-            self.json(400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}})
-        else:
-            if self.headers.get('authorization') == f'Bearer {OPENAI_KEY}':
-                return True
-            self.json(401, {"error": {"message": "Incorrect API key provided.", "type": "invalid_request_error"}})
+        if self.headers.get('x-goog-api-key') == GEMINI_KEY:
+            return True
+        self.json(400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}})
         return False
 
     def do_GET(self):
@@ -97,7 +92,7 @@ class H(BaseHTTPRequestHandler):
         if not self.video_key_ok():
             return
         path = self.path.split('?')[0]
-        if path.endswith(':download') or path.endswith('/content'):
+        if path.startswith('/v1beta/files/'):
             data = make_clip()
             self.send_response(200); self.send_header('content-type', 'video/mp4')
             self.send_header('content-length', str(len(data))); self.end_headers()
@@ -105,45 +100,42 @@ class H(BaseHTTPRequestHandler):
             return
         job_id = path.rsplit('/', 1)[-1]
         job = JOBS.get(job_id)
-        if job is None:
-            self.json(404, {"error": {"message": "No such job."}})
+        if not path.startswith('/v1beta/interactions/') or job is None:
+            self.json(404, {"error": {"code": 404, "message": "No such interaction.", "status": "NOT_FOUND"}})
             return
         job['polls'] += 1
-        done = job['polls'] >= 3
-        if path.startswith('/v1beta/'):
-            op = {"name": f"models/x/operations/{job_id}", "done": done}
-            if done:
-                port = self.server.server_address[1]
-                r = {"@type": "type.googleapis.com/google.ai.generativelanguage.v1beta.PredictLongRunningResponse"}
-                if job['blocked']:
-                    r["generateVideoResponse"] = {"raiMediaFilteredCount": 1, "raiMediaFilteredReasons": ["The prompt was flagged by the mock filter."]}
-                else:
-                    r["generateVideoResponse"] = {"generatedSamples": [{"video": {"uri": f"http://127.0.0.1:{port}/v1beta/files/{job_id}:download?alt=media"}}]}
-                op["response"] = r
-            self.json(200, op)
-        else:
-            v = {"id": job_id, "object": "video", "progress": min(100, job['polls'] * 34)}
-            if not done:
-                v["status"] = "in_progress"
-            elif job['blocked']:
-                v["status"] = "failed"; v["error"] = {"code": "moderation_blocked", "message": "Flagged by the mock filter."}
+        it = {"id": job_id, "model": "gemini-omni-1.2-flash", "status": "in_progress",
+              "steps": [{"type": "user_input", "content": [{"type": "text", "text": job['prompt']}]}]}
+        if job['polls'] >= 3:
+            if job['blocked']:
+                it["status"] = "failed"
+                it["errors"] = [{"code": "SAFETY", "message": "The prompt was blocked by the mock safety policy."}]
             else:
-                v["status"] = "completed"
-            self.json(200, v)
+                it["status"] = "completed"
+                n = int(job_id[3:])
+                if n % 2:
+                    video = {"type": "video", "mime_type": "video/mp4",
+                             "data": base64.b64encode(make_clip()).decode()}
+                else:
+                    port = self.server.server_address[1]
+                    video = {"type": "video", "mime_type": "video/mp4",
+                             "uri": f"http://127.0.0.1:{port}/v1beta/files/{job_id}?alt=media"}
+                it["steps"].append({"type": "model_output", "content": [video]})
+                it["usage"] = {"total_output_tokens": 5000}
+        self.json(200, it)
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['content-length'])))
         self.log(body)
-        if self.path.startswith('/v1beta/') or self.path.startswith('/v1/videos'):
+        if self.path.startswith('/v1beta/'):
             if not self.video_key_ok():
                 return
-            prompt = body['instances'][0]['prompt'] if 'instances' in body else body['prompt']
-            job_id = f"job{len(JOBS) + 1}"
-            JOBS[job_id] = {"polls": 0, "blocked": 'BLOCKME' in prompt}
-            if self.path.startswith('/v1beta/'):
-                self.json(200, {"name": f"models/x/operations/{job_id}"})
-            else:
-                self.json(200, {"id": job_id, "object": "video", "status": "queued", "progress": 0})
+            if self.path != '/v1beta/interactions' or body.get('model') != 'gemini-omni-1.2-flash':
+                self.json(404, {"error": {"code": 404, "message": f"Not offered: {self.path} {body.get('model')}", "status": "NOT_FOUND"}})
+                return
+            job_id = f"int{len(JOBS) + 1}"
+            JOBS[job_id] = {"polls": 0, "blocked": 'BLOCKME' in body['input'], "prompt": body['input']}
+            self.json(200, {"id": job_id, "model": body['model'], "status": "queued"})
             return
         if self.headers.get('x-api-key') != 'sk-ant-test-key-1234':
             self.send_response(401); self.send_header('content-type','application/json'); self.end_headers()

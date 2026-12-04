@@ -47,6 +47,11 @@ so new screens look like they belong.
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
   animation, palace and video cards (a card's settings open inside it, like the video card's
   **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.
+- Anything that spends the learner's money (paid video clips today) shows its estimate in
+  plain words next to the button that starts it ("Charged to your Gemini account: about
+  $1.68 for 24 s of video"), says the estimate's price and when it was checked, and starts
+  on its own only after the learner has pressed that button once at that price. Show the
+  month's estimated total in the feature's settings panel.
 - `engine_run.rs`, `engine_captions.rs`: run panel and caption card. `editor.rs`: engine
   editor. `palace_view.rs`: the memory palace (its own `PalaceMsg` wrapped in
   `Message::Palace`, its own camera and scene, cards over the 3D view). Its `update`

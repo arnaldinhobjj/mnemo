@@ -1,8 +1,8 @@
-//! Where API keys live: one per service (Anthropic for Claude, Google for Gemini's Veo
-//! video model, OpenAI for Sora).
+//! Where API keys live: one per service (Anthropic for Claude, Google's Gemini API for
+//! explainer videos).
 //!
 //! Looked up in this order: the service's environment variable (`ANTHROPIC_API_KEY`,
-//! `GEMINI_API_KEY` or `GOOGLE_API_KEY`, `OPENAI_API_KEY`), then the key saved from the
+//! `GEMINI_API_KEY` or `GOOGLE_API_KEY`), then the key saved from the
 //! app. On macOS a saved key goes in the login Keychain (service `Mnemo`, account named
 //! after the service, e.g. `anthropic`); on other systems in `<dir>/<service>.key`, readable
 //! only by the user.
@@ -20,10 +20,8 @@ pub enum Source {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Service {
     Anthropic,
-    /// Google's Gemini API (Veo video).
+    /// Google's Gemini API (video).
     Gemini,
-    /// OpenAI's API (Sora video).
-    OpenAi,
 }
 
 impl Service {
@@ -32,7 +30,6 @@ impl Service {
         match self {
             Service::Anthropic => "anthropic",
             Service::Gemini => "gemini",
-            Service::OpenAi => "openai",
         }
     }
 
@@ -41,7 +38,6 @@ impl Service {
         match self {
             Service::Anthropic => &["ANTHROPIC_API_KEY"],
             Service::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-            Service::OpenAi => &["OPENAI_API_KEY"],
         }
     }
 }

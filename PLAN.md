@@ -414,16 +414,18 @@ Two-tier pipeline so video always works, even without paid APIs:
 **Built (generative explainer videos):** lessons in school subjects (every subject except
 English Language and English Literature; list in `mnemo_core::video::SUBJECTS`) at Overview
 depth or deeper end with a ```` ```video ```` storyboard of up to three scenes. Each scene
-becomes one 8-second clip from the learner's chosen video AI (Gemini's Veo 3.1 Fast by
-default; Veo 3.1, Veo 3.1 Lite, Sora 2 and Sora 2 Pro selectable), in one fixed flat-vector
+becomes one 8-second clip from Gemini Omni 1.2 Flash (Google's Interactions API; Veo's old
+endpoint and OpenAI's Sora API were retired in autumn 2026), in one fixed flat-vector
 "science explainer" look described in words, so no studio, character or logo is copied. The
-narration is spoken in the clip (both models make audio). Jobs run in the background and
+narration is spoken in the clip (the model makes audio). Jobs run in the background and
 save MP4s under `~/Mnemo/Videos`; the chat card shows each scene's state and plays finished
 clips in the default player. Once every scene is there they are joined, in order, into one
 MP4 with ffmpeg (streams copied; re-encoded only if needed), which **Play video** plays inside the card (ffmpeg decodes frames and sound; cpal plays the
-sound); scenes and video files in a project play the same way. Videos start on their own when a key is set (the learner can
-turn that off in the card's **Video AI** settings, after which **Make video** starts them).
-Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, a cost estimate before paying, and the local Tier 1
+sound); scenes and video files in a project play the same way. The card shows an estimate ("about $1.68 for 24 s of video") before anything is paid for;
+the first video needs **Make video**, which records the agreed price per second, and after
+that videos start on their own (the learner can turn that off in the card's **Video AI**
+settings, which also show the month's estimated spend). A higher price asks again.
+Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, checking the API and price against Google's own docs with a real key, and the local Tier 1
 renderer for learners without a video key.
 
 ---

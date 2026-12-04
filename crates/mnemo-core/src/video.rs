@@ -9,8 +9,10 @@
 //! without copying anyone's characters, logos or branding.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// The school subjects that get videos (English Language and English Literature are left
 /// out on purpose; see [`video_subject`]).
@@ -189,18 +191,26 @@ pub fn parse_block(json: &str) -> Option<Storyboard> {
     })
 }
 
-/// Which video AI to use and whether to make videos without asking, kept in
-/// `video.json` in the settings folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Which video AI to use, whether to make videos without asking, the prices the learner
+/// has agreed to and an estimate of what was spent, kept in `video.json` in the settings
+/// folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VideoSettings {
-    /// The chosen model's id (e.g. `veo-3.1-fast-generate-preview`); empty means the default
-    /// (Gemini's Veo).
+    /// The chosen model's id (e.g. `gemini-omni-1.2-flash`); empty or retired means the
+    /// default.
     #[serde(default)]
     pub model: String,
     /// Start making a lesson's video as soon as the reply ends (on), or wait for "Make
-    /// video" (off).
+    /// video" (off). Only once the learner has agreed to the model's price.
     #[serde(default = "yes")]
     pub automatic: bool,
+    /// Model id → the price per second (US dollars) the learner agreed to by making a video
+    /// with it. A higher price later needs agreeing to again.
+    #[serde(default)]
+    pub approved: BTreeMap<String, f64>,
+    /// Month (`YYYY-MM`, UTC) → estimated dollars of video started that month.
+    #[serde(default)]
+    pub spent: BTreeMap<String, f64>,
 }
 
 fn yes() -> bool {
@@ -212,11 +222,49 @@ impl Default for VideoSettings {
         Self {
             model: String::new(),
             automatic: true,
+            approved: BTreeMap::new(),
+            spent: BTreeMap::new(),
         }
     }
 }
 
+/// The month `t` falls in, as `YYYY-MM` (UTC).
+pub fn month_of(t: SystemTime) -> String {
+    let days = t
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400) as i64;
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}")
+}
+
 impl VideoSettings {
+    /// Whether the learner agreed to `model` at this price (or a higher one).
+    pub fn is_approved(&self, model: &str, price: f64) -> bool {
+        self.approved.get(model).is_some_and(|p| *p + 1e-9 >= price)
+    }
+
+    pub fn approve(&mut self, model: &str, price: f64) {
+        self.approved.insert(model.to_string(), price);
+    }
+
+    /// Adds `dollars` to the estimate for `month`.
+    pub fn add_spend(&mut self, month: &str, dollars: f64) {
+        *self.spent.entry(month.to_string()).or_insert(0.0) += dollars;
+    }
+
+    /// The estimate for `month`.
+    pub fn spent_in(&self, month: &str) -> f64 {
+        self.spent.get(month).copied().unwrap_or(0.0)
+    }
+
     pub fn path(dir: &Path) -> PathBuf {
         dir.join("video.json")
     }
@@ -347,16 +395,49 @@ mod tests {
     }
 
     #[test]
+    fn months_are_utc_calendar_months() {
+        use std::time::Duration;
+        let at = |secs: u64| month_of(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
+        assert_eq!(at(0), "1970-01");
+        assert_eq!(at(951_782_400), "2000-02"); // 2000-02-29
+        assert_eq!(at(1_798_761_599), "2026-12"); // 2026-12-31 23:59:59
+        assert_eq!(at(1_798_761_600), "2027-01");
+    }
+
+    #[test]
     fn settings_and_paths() {
         let dir = std::env::temp_dir().join(format!("mnemo-video-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(VideoSettings::load(&dir).automatic);
-        let s = VideoSettings {
-            model: "sora-2".into(),
+        let mut s = VideoSettings {
+            model: "gemini-omni-1.2-flash".into(),
             automatic: false,
+            ..VideoSettings::default()
         };
+        assert!(!s.is_approved("gemini-omni-1.2-flash", 0.07));
+        s.approve("gemini-omni-1.2-flash", 0.07);
+        assert!(s.is_approved("gemini-omni-1.2-flash", 0.07));
+        assert!(
+            s.is_approved("gemini-omni-1.2-flash", 0.05),
+            "cheaper is fine"
+        );
+        assert!(
+            !s.is_approved("gemini-omni-1.2-flash", 0.10),
+            "dearer asks again"
+        );
+        s.add_spend("2026-12", 1.68);
+        s.add_spend("2026-12", 0.56);
+        assert!((s.spent_in("2026-12") - 2.24).abs() < 1e-9);
+        assert_eq!(s.spent_in("2026-11"), 0.0);
         s.save(&dir).unwrap();
         assert_eq!(VideoSettings::load(&dir), s);
+        // Settings saved before prices were tracked still load.
+        std::fs::write(
+            VideoSettings::path(&dir),
+            r#"{"model":"veo-3.1-fast-generate-preview","automatic":true}"#,
+        )
+        .unwrap();
+        assert!(VideoSettings::load(&dir).approved.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
         let mut b = parse_block(r#"{"subject":"Physics","scenes":[{"visual":"x"}]}"#).unwrap();
         let id = b.id();

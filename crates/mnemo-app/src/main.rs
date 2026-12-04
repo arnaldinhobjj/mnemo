@@ -181,7 +181,6 @@ pub enum Message {
     VideoJoin(usize),
     /// Open or close the video AI settings in this message's video card.
     VideoConnect(usize),
-    VideoPickAi(VideoAi),
     VideoKeyInput(String),
     VideoKeySave,
     VideoKeyForget,
@@ -1118,7 +1117,7 @@ impl App {
             )
         );
         let focus_video_key = matches!(message, Message::VideoConnect(i) if self.video_connect != Some(i))
-            || matches!(message, Message::VideoKeyForget | Message::VideoPickAi(_));
+            || matches!(message, Message::VideoKeyForget);
         let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
             || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
@@ -1598,13 +1597,6 @@ impl App {
                 self.video_key_draft.clear();
                 self.video_key_error = None;
             }
-            Message::VideoPickAi(ai) => {
-                self.video_settings.model = ai.key().to_string();
-                self.video_key = self.video_keys().get();
-                self.video_key_draft.clear();
-                self.video_key_error = None;
-                self.save_video_settings();
-            }
             Message::VideoKeyInput(k) => {
                 self.video_key_draft = k;
                 self.video_key_error = None;
@@ -1619,9 +1611,10 @@ impl App {
                         format!("Connect {} for videos", self.video_ai().label()),
                         vec![],
                     );
-                    // Make the video the learner was looking at.
+                    // Make the video the learner was looking at, if they already agreed to
+                    // the price; otherwise the card now shows it.
                     if let Some(i) = i {
-                        if self.video_settings.automatic {
+                        if self.video_settings.automatic && self.video_price_agreed() {
                             self.make_video(i);
                         }
                     }
@@ -1903,7 +1896,11 @@ impl App {
         }
         self.activity.finish(stream.activity);
         self.save_chat();
-        if !stopped && self.video_settings.automatic && self.video_key.is_some() {
+        if !stopped
+            && self.video_settings.automatic
+            && self.video_key.is_some()
+            && self.video_price_agreed()
+        {
             if let Some(i) = self.conversation.messages.len().checked_sub(1) {
                 self.make_video(i);
             }
@@ -1942,9 +1939,36 @@ impl App {
         }
     }
 
-    /// Which video AI makes the videos (Gemini's Veo unless the learner chose another).
+    /// Which video AI makes the videos (the default unless the learner chose another).
     pub fn video_ai(&self) -> VideoAi {
         VideoAi::from_key(&self.video_settings.model).unwrap_or_default()
+    }
+
+    /// Whether the learner agreed to the video AI's current price by making a video with
+    /// it. Until then nothing paid starts on its own.
+    pub fn video_price_agreed(&self) -> bool {
+        let ai = self.video_ai();
+        self.video_settings
+            .is_approved(ai.model_id(), ai.price_per_second())
+    }
+
+    /// The estimated cost of this month's videos, in US dollars.
+    pub fn video_spent_this_month(&self) -> f64 {
+        self.video_settings
+            .spent_in(&mnemo_core::video::month_of(std::time::SystemTime::now()))
+    }
+
+    /// The scenes of `board` that "Make video" would start: those not ready or already
+    /// being made.
+    pub fn scenes_to_make(&self, board: &Storyboard) -> Vec<usize> {
+        (0..board.scenes.len())
+            .filter(|&s| {
+                !matches!(
+                    self.scene_state(board, s),
+                    Some(SceneState::Ready(_) | SceneState::Waiting | SceneState::Making(_))
+                )
+            })
+            .collect()
     }
 
     /// Where the chosen video AI's key is kept.
@@ -2043,19 +2067,24 @@ impl App {
             return;
         };
         let id = board.id();
-        let todo: Vec<(usize, PathBuf)> = (0..board.scenes.len())
-            .filter(|&s| {
-                !matches!(
-                    self.scene_state(&board, s),
-                    Some(SceneState::Ready(_) | SceneState::Waiting | SceneState::Making(_))
-                )
-            })
+        let todo: Vec<(usize, PathBuf)> = self
+            .scenes_to_make(&board)
+            .into_iter()
             .map(|s| (s, self.clip_path(&board, s)))
             .collect();
         if todo.is_empty() {
             return;
         }
         let ai = self.video_ai();
+        // Starting one is agreeing to the price shown on the card; count the estimate.
+        let cost = ai.estimate(todo.len() as u32 * mnemo_core::video::SCENE_SECONDS);
+        self.video_settings
+            .approve(ai.model_id(), ai.price_per_second());
+        self.video_settings.add_spend(
+            &mnemo_core::video::month_of(std::time::SystemTime::now()),
+            cost,
+        );
+        self.save_video_settings();
         for (s, _) in &todo {
             self.video_states
                 .insert((id.clone(), *s), SceneState::Waiting);
@@ -2071,6 +2100,13 @@ impl App {
                 todo.len(),
                 if todo.len() == 1 { "" } else { "s" },
                 ai.label()
+            ),
+        );
+        self.activity.note(
+            a,
+            format!(
+                "About ${cost:.2} at ${:.2} a second (estimate)",
+                ai.price_per_second()
             ),
         );
         let (clips, out) = self.video_files_for(&board);

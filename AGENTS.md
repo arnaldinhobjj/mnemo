@@ -16,7 +16,7 @@ and run in the middle, project files and an activity log on the right. Product d
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine; the memory palace's houses and objects in `templates/palace.rs`), reusable parts library (`library.rs`). |
 | `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
 | `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`), the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser) and explainer video plans (`video.rs`: the subjects that get videos, the ```` ```video ```` storyboard parser, the art style and negative prompt, `video.json` settings, clip paths). |
-| `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video APIs (`video.rs`: Gemini Veo and OpenAI Sora start, poll, download) and the per-provider API key store (`keys.rs`, `Service`). |
+| `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video API (`video.rs`: Gemini Omni Flash through the Interactions API: start, poll, download, price per second) and the per-provider API key store (`keys.rs`, `Service`). |
 | `crates/mnemo-brain` | Stub for now. |
 
 ## Methods to follow (skills)
@@ -50,7 +50,7 @@ the result, and the mistakes made before.
 | `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>` | PNG renders of the 3D engine (assembled, half and fully exploded, close-up, rear, cutaway, running) without a window. Add `palace` for a sample memory palace (four houses of different sizes) or `object` for every palace object on a grid. |
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. |
 | `cargo run -q -p mnemo-app --example engine_sound -- <out.wav>` | The synthesised engine sound as a WAV file. |
-| `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API and the Veo and Sora video APIs: start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. For videos also set `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` (key `test-gemini-key`), `OPENAI_BASE_URL=http://127.0.0.1:8765/v1` (key `sk-test-openai`) and `MNEMO_VIDEO_POLL_MS=1000`; clips are ffmpeg test patterns. |
+| `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API and Google's Interactions API (video): start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. For videos also set `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` (key `test-gemini-key`) and `MNEMO_VIDEO_POLL_MS=1000`; clips are ffmpeg test patterns, odd jobs inline and even ones by link. |
 | `source scripts/headless.sh` | Shell functions to drive the real app under Xvfb: `mnemo_start`, `mnemo_ask`, `mnemo_palace`, `mnemo_click`, `mnemo_type`, `mnemo_key`, `mnemo_scroll`, `mnemo_shot`, `mnemo_frames`, `mnemo_stop`. |
 
 Functions in code meant to be reused:
@@ -87,8 +87,10 @@ Functions in code meant to be reused:
 - `mnemo_core::video::{video_subject, parse_block, Storyboard, Scene::prompt, STYLE,
   NEGATIVE, VideoSettings, clip_path}`: whether a subject gets videos (never English),
   read a ```` ```video ```` storyboard, build a scene's full prompt in the fixed style, and
-  where its clip goes. `mnemo_llm::video::{start, poll, download, VideoAi}` talk to Veo and
-  Sora; `mnemo_app::video_jobs::spawn` runs a storyboard's clips on a background thread and
+  where its clip goes. `mnemo_llm::video::{start, poll, download, VideoAi}` talk to Gemini Omni
+  Flash, and `VideoAi::{price_per_second, estimate}` price it (`PRICE_CHECKED`);
+  `VideoSettings::{is_approved, approve, add_spend, spent_in}` and `video::month_of` keep the
+  agreed price and the monthly estimate; `mnemo_app::video_jobs::spawn` runs a storyboard's clips on a background thread and
   reports `News` over a channel; `video_jobs::{join, spawn_join, ffmpeg}` join clips into
   one MP4 with ffmpeg (stream copy, re-encode fallback) and find ffmpeg;
   `mnemo_core::video::video_path` is where the joined video goes.
@@ -112,8 +114,9 @@ Functions in code meant to be reused:
 
 ## Paid APIs (videos)
 
-Explainer videos (`video_jobs.rs`, the video card in `chat.rs`) call Gemini's Veo or
-OpenAI's Sora, which charge the user per clip. Test them only against
+Explainer videos (`video_jobs.rs`, the video card in `chat.rs`) call Gemini Omni
+Flash, which charges the user per second of video. Nothing paid may start before the learner
+has pressed **Make video** at the current price (`App::video_price_agreed`). Test them only against
 `scripts/mock_claude.py` (see the `headless-app-verification` skill). Describe the art style
 in words, never by a studio's name, and keep English Language and English Literature off
 the list of subjects that get videos.

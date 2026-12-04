@@ -318,7 +318,7 @@ mod tests {
             narration: String::new(),
         });
         run(
-            VideoAi::VeoFast,
+            VideoAi::OmniFlash,
             "k",
             "b1",
             vec![(0, c, PathBuf::from("/nonexistent/a.mp4"))],
