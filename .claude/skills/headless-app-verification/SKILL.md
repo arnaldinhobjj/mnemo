@@ -92,6 +92,16 @@ under the lesson (their height follows its length: take a crop of the card, abou
 to the mock, a typed answer is marked on reveal: "Claude is marking your answer…" for a
 moment, then "Claude: Half" (an answer with "lobe"), "Claude: Missed" ("no idea") or
 "Claude: Remembered" (anything else) with a sentence, and that grade is the filled button.
+Adaptive teaching with the mock: a first question gets the lesson tagged as an analogy
+(the "Explained with an analogy · …" line under it, then **I get it** and **Explain it
+another way** at about (231, 712) and (375, 712) in the chat layout; wait about 13 s for the
+reply first or the row isn't there). The picker's menu opens upward; "As a song" sits at
+about (335, 550). A message with "don't get it" or "another way" gets a song (check that
+the lyrics keep one line each), "get it now" gets a check question tagged `understood`.
+Then check `Learner/learner.json` next to `Projects` (the approach before the "understood"
+reply counts as landed), the Activity steps ("Explaining … another way", "… landed as a
+song") and the "Teaching so far" text in the request log.
+
 An empty answer sends nothing (count `<answer>` in the request log); with the mock stopped
 the card shows a grey "Claude couldn't mark it" line and the walk goes on. Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.

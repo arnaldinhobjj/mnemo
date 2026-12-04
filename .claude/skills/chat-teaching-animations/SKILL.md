@@ -56,6 +56,11 @@ four-stroke
 ```
 ````
 
+Animations are one way of teaching among several. When a learner is lost, Claude switches
+approach (`mnemo_core::teaching`); the `picture` approach is where an animation fits best,
+so a new animation also widens what "explain it with a picture" can show. Keep the
+animation's caption plain enough to work after an analogy or a story has failed.
+
 ## Adding a new animation, step by step
 
 1. **Research the subject** and list what is shown and how each element changes over one

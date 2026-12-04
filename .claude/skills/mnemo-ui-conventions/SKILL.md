@@ -25,7 +25,10 @@ so new screens look like they belong.
 2. **One primary action per area**, in `ACCENT` with white text; everything else is a chip
    or pill. When a choice has a suggested answer (Claude's mark on a palace walk), make the
    suggestion the primary button rather than adding a second accent; the others stay
-   chips, so the learner can still pick them.
+   chips, so the learner can still pick them. Follow-ups under a chat reply (**I get it**,
+   **Explain it another way ▾**) are a chip and a `quiet_pick`, never accent: they sit
+   only under the latest finished reply, and a choice sends an ordinary learner message
+   (`Message::ChatSuggest`) so the conversation shows what was asked.
 3. **Text sizes:** 15 for chat text, 14 for titles and primary buttons, 13 for labels and
    captions, 12 for small controls and hints. Titles are semibold
    (`Font { weight: Weight::Semibold, ..Font::DEFAULT }`).
