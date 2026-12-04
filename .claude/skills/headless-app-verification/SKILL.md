@@ -86,8 +86,9 @@ then `xdotool click 1` to open its lesson.
 
 Recall walk: click a house once (focus), then **Walk & recall** in the controls under the
 view (about 930, 833 in the workspace). The answer box has focus: `mnemo_type`, then
-`mnemo_key Return` reveals. "I remembered it" / "I missed it" then sit at about
-(830, 215) / (957, 215); "End walk" at about (1055, 834). Check the finished card, the
+`mnemo_key Return` reveals. "I remembered it" / **Half** / "I missed it" then sit in a row
+under the lesson (their height follows its length: take a crop of the card, about
+`345x420+745+60`, to find them); "End walk" at about (1055, 834). Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.
 
 Spaced repetition: seed `recall` on some items (`{"tries":1,"remembered":1,"last":<now>,

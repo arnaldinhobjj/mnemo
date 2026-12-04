@@ -33,7 +33,7 @@ use mnemo_3d::templates::{self, PalaceHouse, PalaceObject, PalacePick};
 use mnemo_3d::{Pose, Scene};
 use mnemo_app::viewer::{next_scene_key, CameraMove, Viewer, ViewerMessage};
 use mnemo_core::chat_store::now_secs;
-use mnemo_core::palace::{Item, Object, Palace, Placed, REVIEW_LIMIT};
+use mnemo_core::palace::{Grade, Item, Object, Palace, Placed, REVIEW_LIMIT};
 
 use crate::ui::{self, icon, FAINT, MUTED, TEXT};
 use crate::{App, Message};
@@ -63,8 +63,8 @@ pub enum PalaceMsg {
     WalkInput(String),
     /// Show the answer at the current stop.
     WalkReveal,
-    /// The learner remembered (true) or missed (false) the current stop; go on.
-    WalkGrade(bool),
+    /// How well the learner recalled the current stop; go on.
+    WalkGrade(Grade),
     /// Stop walking (from the card's close button or Done).
     EndWalk,
     /// End the walk and open one item's lesson.
@@ -87,8 +87,8 @@ pub struct Walk {
     answer: String,
     /// The lesson, once the answer is shown at this stop.
     revealed: Option<Box<markdown::Content>>,
-    /// (stop, remembered) for each stop answered so far.
-    results: Vec<(Stop, bool)>,
+    /// How each stop answered so far went.
+    results: Vec<(Stop, Grade)>,
 }
 
 impl Walk {
@@ -103,9 +103,14 @@ impl Walk {
     fn missed(&self) -> Vec<Stop> {
         self.results
             .iter()
-            .filter(|(_, ok)| !ok)
+            .filter(|(_, g)| *g == Grade::Missed)
             .map(|(i, _)| *i)
             .collect()
+    }
+
+    /// How many stops so far went `grade`.
+    fn count(&self, grade: Grade) -> usize {
+        self.results.iter().filter(|(_, g)| *g == grade).count()
     }
 }
 
@@ -184,6 +189,8 @@ pub struct WalkReport {
     /// "Walked the Physics house", "Reviewed 5 due objects"…
     pub title: String,
     pub remembered: usize,
+    /// Half remembered (not in `remembered`).
+    pub half: usize,
     pub total: usize,
     pub missed: Vec<String>,
 }
@@ -709,16 +716,16 @@ impl PalaceView {
                     w.revealed = Some(Box::new(markdown::Content::parse(&body)));
                 }
             }
-            PalaceMsg::WalkGrade(ok) => {
+            PalaceMsg::WalkGrade(grade) => {
                 let w = self.walk.as_mut()?;
                 let stop = w.current()?;
                 w.revealed.as_ref()?;
-                w.results.push((stop, ok));
+                w.results.push((stop, grade));
                 w.step += 1;
                 w.answer.clear();
                 w.revealed = None;
                 let finished = w.finished();
-                self.palace.record_recall(stop.0, stop.1, ok);
+                self.palace.record_recall(stop.0, stop.1, grade);
                 self.save();
                 if finished {
                     return self.report();
@@ -746,7 +753,8 @@ impl PalaceView {
         };
         Some(WalkReport {
             title,
-            remembered: w.results.iter().filter(|(_, ok)| *ok).count(),
+            remembered: w.count(Grade::Remembered),
+            half: w.count(Grade::Half),
             total: w.results.len(),
             missed: w
                 .missed()
@@ -905,9 +913,19 @@ impl PalaceView {
                         .spacing(6);
                     if !r.is_new() {
                         sub = sub.push(
-                            text(format!("{}/{} recalled", r.remembered, r.tries))
-                                .size(11)
-                                .color(if r.last_ok { ui::OK } else { ui::BAD }),
+                            text(if r.half > 0 {
+                                format!("{}/{} recalled · {} half", r.remembered, r.tries, r.half)
+                            } else {
+                                format!("{}/{} recalled", r.remembered, r.tries)
+                            })
+                            .size(11)
+                            .color(if r.last_ok {
+                                ui::OK
+                            } else if r.last_half {
+                                ui::BUSY
+                            } else {
+                                ui::BAD
+                            }),
                         );
                     }
                     let title = title.push(
@@ -991,15 +1009,14 @@ impl PalaceView {
 
         let Some(item) = w.current() else {
             // Finished.
-            let remembered = w.results.iter().filter(|(_, ok)| *ok).count();
             let missed = w.missed();
             let mut col = column![
                 header,
                 text("Walk finished").size(16).font(semibold),
-                text(format!(
-                    "You remembered {remembered} of {} object{}.",
-                    w.results.len(),
-                    if w.results.len() == 1 { "" } else { "s" }
+                text(walk_score(
+                    w.count(Grade::Remembered),
+                    w.count(Grade::Half),
+                    w.results.len()
                 ))
                 .size(14),
             ]
@@ -1112,8 +1129,9 @@ impl PalaceView {
                     )
                     .push(
                         row![
-                            primary("I remembered it", PalaceMsg::WalkGrade(true)),
-                            secondary("I missed it", PalaceMsg::WalkGrade(false)),
+                            primary("I remembered it", PalaceMsg::WalkGrade(Grade::Remembered)),
+                            secondary("Half", PalaceMsg::WalkGrade(Grade::Half)),
+                            secondary("I missed it", PalaceMsg::WalkGrade(Grade::Missed)),
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
@@ -1450,9 +1468,30 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// The score line at the end of a walk: "You remembered 3 of 5 objects, and half
+/// remembered 1."
+pub fn walk_score(remembered: usize, half: usize, total: usize) -> String {
+    let objects = if total == 1 { "object" } else { "objects" };
+    match half {
+        0 => format!("You remembered {remembered} of {total} {objects}."),
+        _ => {
+            format!("You remembered {remembered} of {total} {objects}, and half remembered {half}.")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walk_scores_count_half_answers_apart() {
+        assert_eq!(walk_score(1, 0, 1), "You remembered 1 of 1 object.");
+        assert_eq!(
+            walk_score(3, 1, 5),
+            "You remembered 3 of 5 objects, and half remembered 1."
+        );
+    }
 
     #[test]
     fn due_times_read_naturally() {

@@ -1304,6 +1304,9 @@ impl App {
             Message::Palace(m) => {
                 if let Some(r) = self.palace.update(m) {
                     let mut lines = vec![format!("{} of {} remembered", r.remembered, r.total)];
+                    if r.half > 0 {
+                        lines.push(format!("{} half remembered", r.half));
+                    }
                     if !r.missed.is_empty() {
                         lines.push(format!("Missed: {}", r.missed.join(", ")));
                     }
