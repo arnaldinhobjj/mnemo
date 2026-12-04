@@ -162,7 +162,11 @@ slider's middle to seek (about 0:03 of 0:06), **Pause** must hold the time. `pgr
 ffmpeg` is 1 while playing headless (the sound process needs an audio device, which the
 container lacks) and 0 after closing the player or its tab. For a video file in Files, write
 `mnemo-project.json` (`{"name":…,"created":0}`) in a folder under the projects dir, put an
-MP4 in it and start with `--project <folder>`.
+MP4 in it and start with `--project <folder>`. Keys: call `_mnemo_env` first (it sets
+`DISPLAY`), `xdotool windowfocus --sync $(mnemo_window)`, then `xdotool key space` (the
+button turns to **Play**), `f` (the player fills the window on black, hint ends "Esc back
+to the chat"), `Right` (the time jumps 5 s), `Left`, `Escape`. Then click the message box and
+type: the text must appear there and the video must not move.
 
 Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a
 log (`printf '%s|' "$@" >> log`), `export PATH=…` before `mnemo_start`, seed due objects
