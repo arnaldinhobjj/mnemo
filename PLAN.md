@@ -152,6 +152,20 @@ The depth level sets: number of loci, prerequisite expansion, token budget, quiz
 
 The tutor adapts mid-lesson. If the user fails a check, it re-explains with a different mnemonic or analogy.
 
+**Built (adaptive teaching):** teaching isn't done until the learner understands. Claude
+judges every learner message (lost, partly, understood) and, when they are lost, explains
+the same idea with a different *kind* of approach: analogy, picture (animation, 3D model or
+text diagram), steps, worked examples, story, an original song (verses and a chorus that
+holds the key fact, to a beat or a public-domain tune), the abstract rule or pattern,
+hands-on, guiding questions, contrast with what it's often confused with, or back to the
+basics it rests on. It never repeats an approach that failed on that concept, and after two
+misses checks prerequisites or lets the learner choose. Each reply ends with a hidden
+```` ```teaching ```` block (concept, approach, learner signal); the app derives each
+approach's outcome from the next reply's signal, keeps a tally per approach across chats
+(`~/Mnemo/Learner/learner.json`) and sends both back in the request context, so the next
+lesson starts with what works for this learner. Under the latest reply the learner can say
+**I get it** or pick **Explain it another way** (untried approaches, best-suited first).
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

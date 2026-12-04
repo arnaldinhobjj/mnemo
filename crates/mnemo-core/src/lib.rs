@@ -6,6 +6,7 @@ pub mod chat_store;
 pub mod palace;
 pub mod project;
 pub mod reminders;
+pub mod teaching;
 pub mod video;
 
 use serde::{Deserialize, Serialize};

@@ -12,7 +12,8 @@ when you finish or discover work). `AGENTS.md` is the same guide for every AI as
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
   (`palace_view.rs`) and the chat's teaching animations (`animations.rs`).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
-  review reminders, and explainer video storyboards (`video.rs`).
+  review reminders, explainer video storyboards (`video.rs`) and adaptive teaching
+  (`teaching.rs`: approaches, the reply's `teaching` block, the learner profile).
   `mnemo-llm`: Claude (Messages API over SSE), Gemini's video model (Interactions API), and the
   per-provider API key store. `mnemo-brain`: stub.
 - Explainer videos: `video_jobs.rs` (background clips) and the video card in `chat.rs`.
