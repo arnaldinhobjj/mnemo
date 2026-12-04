@@ -91,6 +91,14 @@ under the lesson (their height follows its length: take a crop of the card, abou
 `345x420+745+60`, to find them); "End walk" at about (1055, 834). Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.
 
+Editing: open an object (click it in the house card), press **Edit**, and crop the card
+(`345x620+745+60`) to find the fields. Click a field, `xdotool key ctrl+a` (wait 0.2 s after
+the click or it misses), then `mnemo_type`. Pickers open a menu below them; take a
+screenshot to find the option. After **Save** check `palace.json`: a new topic adds a
+house in the next style, and `recall` moves with the item. The house card's pencil opens
+the topic and style form; a topic another house has shows a red "There is already a …
+house." line.
+
 Spaced repetition: seed `recall` on some items (`{"tries":1,"remembered":1,"last":<now>,
 "last_ok":true,"streak":1,"due":<now + days>}`) so only part of the palace is due. With
 every house shown, **Review N due** is the accent button at the right of the controls

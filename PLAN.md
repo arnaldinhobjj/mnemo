@@ -191,6 +191,9 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   due, across houses, in walking order, capped at 20 stops (new and missed objects, then the
   longest overdue, are kept first). The house card shows when each object is next due and
   the palace's bottom bar how many are due.
+- **Built (editing):** an object's card edits its title, picture in words, object pieces,
+  lesson and house (another topic moves it, review history and all); a house card renames
+  the house and picks its style.
 - **Built (moving between stops):** the camera glides from stop to stop (about 1.3 s; 1.9 s
   into another house or floor, starting from its overview), easing in and out and rising
   and stepping back mid-way so it reads as walking over. Each object is framed through its
