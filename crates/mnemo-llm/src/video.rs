@@ -11,6 +11,7 @@
 //!   `failed`, `cancelled`, `incomplete`, `budget_exceeded`). The clip is the last content
 //!   item with `type: "video"` in the last `model_output` step: base64 `data` when
 //!   delivered inline, else a `uri` downloaded with the same key.
+//! - Cancel: `POST {base}/v1beta/interactions/{id}/cancel` stops a job still running.
 //! - Base URL `https://generativelanguage.googleapis.com` unless `GOOGLE_GEMINI_BASE_URL`
 //!   is set.
 //!
@@ -196,6 +197,17 @@ pub fn poll(ai: VideoAi, key: &str, id: &str) -> Result<Poll, String> {
     let url = format!("{}/v1beta/interactions/{id}", ai.base_url());
     let v = send(ai, agent(&url).get(&url).set("x-goog-api-key", key).call())?;
     Ok(parse(ai, &v))
+}
+
+/// Asks the provider to stop job `id`. Only a job still running can be stopped; one that
+/// already finished is left as it is.
+pub fn cancel(ai: VideoAi, key: &str, id: &str) -> Result<(), String> {
+    let url = format!("{}/v1beta/interactions/{id}/cancel", ai.base_url());
+    let req = agent(&url)
+        .post(&url)
+        .set("x-goog-api-key", key)
+        .set("content-type", "application/json");
+    send(ai, req.send_string("{}")).map(|_| ())
 }
 
 /// The errors an interaction reports, joined.

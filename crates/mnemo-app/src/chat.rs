@@ -1086,6 +1086,35 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
             .spacing(8)
             .align_y(Alignment::Center),
         );
+    } else if running {
+        let cancelling = app.video_cancelling(board);
+        let mut stop = button(
+            text(if cancelling {
+                "Cancelling…"
+            } else {
+                "Cancel"
+            })
+            .size(12),
+        )
+        .padding([5, 12])
+        .style(ui::chip);
+        if !cancelling {
+            stop = stop.on_press(Message::VideoCancel(msg));
+        }
+        col = col.push(
+            row![
+                text(format!(
+                    "{} is making the clips; each takes a minute or more.",
+                    ai.provider()
+                ))
+                .size(12)
+                .color(MUTED)
+                .width(Length::Fill),
+                stop,
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
     } else if !running && !all_ready {
         let todo = app.scenes_to_make(board).len();
         let mut note = column![text(format!(

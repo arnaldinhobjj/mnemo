@@ -119,7 +119,15 @@ log (`model`, `response_format`, the style text and "Avoid:" in `input`). Odd mo
 return the clip inline and even ones as a link, so a three-scene video uses both. To check
 Try again's estimate, delete one scene's MP4 and the joined one, restart and reopen the
 chat: the card prices only the missing scene. **Video AI** shows the price and this month's
-estimate. A scene whose visual contains `BLOCKME` comes back as held by the safety filter. When the last scene lands the scenes are joined
+estimate. A scene whose visual contains `BLOCKME` comes back as held by the safety filter.
+To check **Cancel**, start the mock with `MOCK_VIDEO_POLLS=40` (clips then take ~40 s) and
+seed `Settings/video.json` with `"approved":{"gemini-omni-1.2-flash":0.07}` so the video
+starts on its own; while the scenes say Making… the card ends in **Cancel** (at the right
+of the last card line). After pressing it (`mnemo_click x y 0.15` for the "Cancelling…"
+frame), each scene reads Cancelled within about a second, the log has one
+`POST /v1beta/interactions/<id>/cancel` per clip, no MP4 is saved, the Activity step is
+finished (not failed) with the "Cancelled by the user" note, and **Try again** starts new
+jobs. When the last scene lands the scenes are joined
 into `<storyboard id>.mp4` and the card ends in **Play video** (check it with `ffprobe`: the
 mock clips are 2 s each with H.264 + AAC, so three join to about 6 s). To check the no-ffmpeg
 path, start the app with `MNEMO_FFMPEG=/nonexistent/ffmpeg` and press **Join into one

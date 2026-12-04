@@ -168,6 +168,8 @@ pub enum Message {
     KeyForget,
     /// Make (or retry) the explainer video in this message.
     VideoMake(usize),
+    /// Stop the video being made in message `i`.
+    VideoCancel(usize),
     VideoPlay(PathBuf),
     /// Play a video file in the app, in the given place, under the given label.
     PlayerOpen(PlayerPlace, PathBuf, String),
@@ -418,6 +420,8 @@ pub struct App {
     video_states: HashMap<(String, usize), SceneState>,
     /// The Activity entry of each storyboard being made.
     video_activity: HashMap<String, u64>,
+    /// Storyboard id → the flag that cancels its running clips.
+    video_cancels: HashMap<String, Arc<AtomicBool>>,
     video_tx: mpsc::Sender<News>,
     video_rx: mpsc::Receiver<News>,
     /// For each storyboard being made: every scene's clip, the joined video's file and the
@@ -652,6 +656,7 @@ impl App {
             video_key: None,
             video_states: HashMap::new(),
             video_activity: HashMap::new(),
+            video_cancels: HashMap::new(),
             video_tx,
             video_rx,
             video_files: HashMap::new(),
@@ -1541,6 +1546,13 @@ impl App {
                 self.api_key = self.keys.get();
             }
             Message::VideoMake(i) => self.make_video(i),
+            Message::VideoCancel(i) => {
+                if let Some(board) = self.board_in(i) {
+                    if let Some(flag) = self.video_cancels.get(&board.id()) {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
             Message::VideoPlay(path) => video_jobs::open(&path),
             Message::PlayerOpen(place, path, label) => {
                 self.open_player(place, &path, label, 0.0, true)
@@ -1958,6 +1970,13 @@ impl App {
             .spent_in(&mnemo_core::video::month_of(std::time::SystemTime::now()))
     }
 
+    /// Whether the learner asked to stop the clips of `board` still being made.
+    pub fn video_cancelling(&self, board: &Storyboard) -> bool {
+        self.video_cancels
+            .get(&board.id())
+            .is_some_and(|f| f.load(Ordering::Relaxed))
+    }
+
     /// The scenes of `board` that "Make video" would start: those not ready or already
     /// being made.
     pub fn scenes_to_make(&self, board: &Storyboard) -> Vec<usize> {
@@ -2114,7 +2133,8 @@ impl App {
             .insert(id.clone(), (clips, out, board.title.clone()));
         self.video_joins.remove(&id);
         self.video_activity.insert(id, a);
-        video_jobs::spawn(ai, key, &board, todo, self.video_tx.clone());
+        let cancel = video_jobs::spawn(ai, key, &board, todo, self.video_tx.clone());
+        self.video_cancels.insert(board.id(), cancel);
     }
 
     /// Takes in what the video jobs reported, closes each video's Activity entry once all
@@ -2171,12 +2191,24 @@ impl App {
             let Some(a) = self.video_activity.remove(&b) else {
                 continue;
             };
+            let cancelled = self
+                .video_cancels
+                .remove(&b)
+                .is_some_and(|f| f.load(Ordering::Relaxed));
             let bad = self
                 .video_states
                 .iter()
-                .filter(|((id, _), s)| *id == b && !s.is_ready())
+                .filter(|((id, _), s)| *id == b && !s.is_ready() && **s != SceneState::Cancelled)
                 .count();
-            if bad == 0 {
+            if cancelled && bad == 0 {
+                // Stopped on purpose: not a failure, and nothing to join.
+                self.activity.note(
+                    a,
+                    "Cancelled by the user (Gemini may still charge for work already done)",
+                );
+                self.activity.finish(a);
+                self.video_files.remove(&b);
+            } else if bad == 0 {
                 self.activity.finish(a);
                 if let Some((clips, out, title)) = self.video_files.remove(&b) {
                     if clips.iter().all(|c| c.is_file()) {

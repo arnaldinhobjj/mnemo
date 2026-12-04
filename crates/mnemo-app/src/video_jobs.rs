@@ -6,7 +6,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mnemo_core::video::{self as plan, Storyboard};
@@ -23,6 +25,8 @@ pub enum SceneState {
     /// Refused by the provider's safety filter.
     Blocked(String),
     Failed(String),
+    /// Stopped by the learner before it finished.
+    Cancelled,
 }
 
 impl SceneState {
@@ -43,6 +47,7 @@ impl SceneState {
             SceneState::Ready(_) => "Ready".into(),
             SceneState::Blocked(why) => format!("Not made: {why}"),
             SceneState::Failed(e) => format!("Failed: {e}"),
+            SceneState::Cancelled => "Cancelled".into(),
         }
     }
 }
@@ -96,19 +101,37 @@ pub fn poll_interval() -> Duration {
 pub const TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 /// Makes the listed scenes of `board` (index and file for each) on a background thread.
+/// Setting the returned flag cancels the scenes not finished yet: each reports
+/// [`SceneState::Cancelled`] and the provider is asked to stop it.
 pub fn spawn(
     ai: VideoAi,
     key: String,
     board: &Storyboard,
     scenes: Vec<(usize, PathBuf)>,
     tx: Sender<News>,
-) {
+) -> Arc<AtomicBool> {
     let id = board.id();
     let jobs: Vec<(usize, Clip, PathBuf)> = scenes
         .into_iter()
         .filter_map(|(i, path)| board.scenes.get(i).map(|s| (i, clip(s), path)))
         .collect();
-    std::thread::spawn(move || run(ai, &key, &id, jobs, &tx, poll_interval()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    std::thread::spawn(move || run(ai, &key, &id, jobs, &tx, poll_interval(), &flag));
+    cancel
+}
+
+/// Sleeps for `total`, waking early once `cancel` is set.
+fn wait(total: Duration, cancel: &AtomicBool) {
+    let step = Duration::from_millis(100);
+    let end = Instant::now() + total;
+    while !cancel.load(Ordering::Relaxed) {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(left.min(step));
+    }
 }
 
 fn run(
@@ -118,7 +141,9 @@ fn run(
     jobs: Vec<(usize, Clip, PathBuf)>,
     tx: &Sender<News>,
     every: Duration,
+    cancel: &AtomicBool,
 ) {
+    let cancelled = || cancel.load(Ordering::Relaxed);
     let send = |scene: usize, state: SceneState| {
         let _ = tx.send(News::Scene(Update {
             board: board.to_string(),
@@ -129,6 +154,10 @@ fn run(
     // Start them all, so the provider makes them side by side.
     let mut pending: Vec<(usize, String, PathBuf)> = Vec::new();
     for (i, clip, path) in jobs {
+        if cancelled() {
+            send(i, SceneState::Cancelled);
+            continue;
+        }
         match video::start(ai, key, &clip) {
             Ok(id) => {
                 send(i, SceneState::Waiting);
@@ -139,7 +168,15 @@ fn run(
     }
     let began = Instant::now();
     while !pending.is_empty() {
-        std::thread::sleep(every);
+        wait(every, cancel);
+        if cancelled() {
+            for (i, id, _) in pending.drain(..) {
+                // Best effort: the scene is shown as cancelled either way.
+                let _ = video::cancel(ai, key, &id);
+                send(i, SceneState::Cancelled);
+            }
+            return;
+        }
         let timed_out = began.elapsed() > TIMEOUT;
         pending.retain(|(i, id, path)| {
             let state = match video::poll(ai, key, id) {
@@ -308,22 +345,39 @@ mod tests {
         assert!(SceneState::Ready(PathBuf::from("a.mp4")).is_ready());
     }
 
+    /// Tests that point `GOOGLE_GEMINI_BASE_URL` somewhere take turns.
+    static BASE_URL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn one_clip() -> Clip {
+        clip(&plan::Scene {
+            visual: "x".into(),
+            narration: String::new(),
+        })
+    }
+
+    fn scene_news(rx: &std::sync::mpsc::Receiver<News>) -> Vec<(usize, SceneState)> {
+        rx.try_iter()
+            .filter_map(|n| match n {
+                News::Scene(u) => Some((u.scene, u.state)),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn a_failed_start_is_reported_without_polling() {
+        let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
         // Nothing listens on port 9, so the start fails at once.
         std::env::set_var("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:9");
         let (tx, rx) = std::sync::mpsc::channel();
-        let c = clip(&plan::Scene {
-            visual: "x".into(),
-            narration: String::new(),
-        });
         run(
             VideoAi::OmniFlash,
             "k",
             "b1",
-            vec![(0, c, PathBuf::from("/nonexistent/a.mp4"))],
+            vec![(0, one_clip(), PathBuf::from("/nonexistent/a.mp4"))],
             &tx,
             Duration::from_millis(1),
+            &AtomicBool::new(false),
         );
         let News::Scene(u) = rx.try_recv().unwrap() else {
             panic!("expected scene news");
@@ -331,6 +385,101 @@ mod tests {
         assert_eq!((u.board.as_str(), u.scene), ("b1", 0));
         assert!(matches!(u.state, SceneState::Failed(_)), "{u:?}");
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn cancelled_before_starting_sends_nothing() {
+        // No server at all: a request would fail, so Cancelled proves none was made.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let jobs = (0..2)
+            .map(|i| (i, one_clip(), PathBuf::from("/nonexistent/a.mp4")))
+            .collect();
+        run(
+            VideoAi::OmniFlash,
+            "k",
+            "b",
+            jobs,
+            &tx,
+            Duration::from_millis(1),
+            &AtomicBool::new(true),
+        );
+        assert_eq!(
+            scene_news(&rx),
+            vec![(0, SceneState::Cancelled), (1, SceneState::Cancelled)]
+        );
+        assert!(SceneState::Cancelled.is_done() && !SceneState::Cancelled.is_ready());
+    }
+
+    #[test]
+    fn cancelling_stops_running_clips_at_the_provider() {
+        use std::io::{BufRead, BufReader, Write};
+        let _turn = BASE_URL.lock().unwrap_or_else(|e| e.into_inner());
+        // A tiny stand-in: every start returns a job, every poll says it is still running,
+        // and each request line is recorded.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for (n, conn) in server.incoming().enumerate() {
+                let Ok(mut conn) = conn else { break };
+                let mut reader = BufReader::new(conn.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut len = 0;
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if let Some(v) = h.to_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                }
+                let mut body = vec![0; len];
+                std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+                log.lock().unwrap().push(first.trim().to_string());
+                let reply = format!(r#"{{"id":"j{n}","status":"in_progress"}}"#);
+                write!(
+                    conn,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .unwrap();
+            }
+        });
+        std::env::set_var("GOOGLE_GEMINI_BASE_URL", format!("http://127.0.0.1:{port}"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            run(
+                VideoAi::OmniFlash,
+                "k",
+                "b",
+                vec![(0, one_clip(), PathBuf::from("/nonexistent/a.mp4"))],
+                &tx,
+                Duration::from_millis(50),
+                &flag,
+            )
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        cancel.store(true, Ordering::Relaxed);
+        worker.join().unwrap();
+        let news = scene_news(&rx);
+        assert_eq!(news.last(), Some(&(0, SceneState::Cancelled)), "{news:?}");
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen[0].starts_with("POST /v1beta/interactions "),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|l| l.starts_with("POST /v1beta/interactions/j0/cancel ")),
+            "{seen:?}"
+        );
     }
 
     #[test]

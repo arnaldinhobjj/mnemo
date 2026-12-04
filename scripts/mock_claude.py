@@ -9,15 +9,18 @@ The reply streams slowly (SSE, like the real API) and includes an animation bloc
 memory palace and an explainer video storyboard.
 
 Videos: also set GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765 (key test-gemini-key) and
-MNEMO_VIDEO_POLL_MS=1000 so the app polls quickly. Each clip is "made" after 3 polls and is
+MNEMO_VIDEO_POLL_MS=1000 so the app polls quickly. Each clip is "made" after 3 polls (set
+MOCK_VIDEO_POLLS on the mock for slower clips, e.g. to test Cancel) and is
 a short ffmpeg test pattern: odd-numbered jobs come back inline (base64 `data`), even ones as
 a `uri` to download, so both paths get used. A prompt containing BLOCKME comes back held by
-the safety filter.
+the safety filter. POST /v1beta/interactions/{id}/cancel stops a running job (its status
+becomes "cancelled").
 """
 import base64, json, os, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GEMINI_KEY = 'test-gemini-key'
+POLLS = int(os.environ.get('MOCK_VIDEO_POLLS', '3'))
 JOBS = {}  # id -> {"polls": n, "blocked": bool}
 
 def make_clip():
@@ -106,7 +109,9 @@ class H(BaseHTTPRequestHandler):
         job['polls'] += 1
         it = {"id": job_id, "model": "gemini-omni-1.2-flash", "status": "in_progress",
               "steps": [{"type": "user_input", "content": [{"type": "text", "text": job['prompt']}]}]}
-        if job['polls'] >= 3:
+        if job.get('cancelled'):
+            it["status"] = "cancelled"
+        elif job['polls'] >= POLLS:
             if job['blocked']:
                 it["status"] = "failed"
                 it["errors"] = [{"code": "SAFETY", "message": "The prompt was blocked by the mock safety policy."}]
@@ -129,6 +134,17 @@ class H(BaseHTTPRequestHandler):
         self.log(body)
         if self.path.startswith('/v1beta/'):
             if not self.video_key_ok():
+                return
+            if self.path.startswith('/v1beta/interactions/') and self.path.endswith('/cancel'):
+                job_id = self.path.split('/')[3]
+                job = JOBS.get(job_id)
+                if job is None:
+                    self.json(404, {"error": {"code": 404, "message": "No such interaction.", "status": "NOT_FOUND"}})
+                elif job['polls'] >= POLLS and not job.get('cancelled'):
+                    self.json(400, {"error": {"code": 400, "message": "Only running interactions can be cancelled.", "status": "FAILED_PRECONDITION"}})
+                else:
+                    job['cancelled'] = True
+                    self.json(200, {"id": job_id, "status": "cancelled"})
                 return
             if self.path != '/v1beta/interactions' or body.get('model') != 'gemini-omni-1.2-flash':
                 self.json(404, {"error": {"code": 404, "message": f"Not offered: {self.path} {body.get('model')}", "status": "NOT_FOUND"}})

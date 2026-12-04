@@ -425,6 +425,7 @@ sound); scenes and video files in a project play the same way. The card shows an
 the first video needs **Make video**, which records the agreed price per second, and after
 that videos start on their own (the learner can turn that off in the card's **Video AI**
 settings, which also show the month's estimated spend). A higher price asks again.
+**Cancel** stops a video while its clips are being made (Gemini is asked to stop each one).
 Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, checking the API and price against Google's own docs with a real key, and the local Tier 1
 renderer for learners without a video key.
 
