@@ -184,6 +184,13 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   missed objects (each opens its lesson) and offers to walk only the missed ones. Every
   answer is saved on the item (tries, remembered, last time, last result), the house card
   shows "x/y recalled" per object, and the walk is logged in Activity.
+- **Built (Claude marks answers):** when the learner typed an answer and Claude is
+  connected, revealing it sends one small request (Haiku, low effort, 300 tokens: the
+  title, the object in words, the lesson cut to 4,000 characters and the answer, in tags,
+  with the answer treated as data). Claude replies `GRADE:` remembered / half / missed and
+  one kind `WHY:` sentence; the card shows it under "You said", and the suggested grade is
+  the highlighted button. The learner still presses a grade, so a wrong mark costs nothing,
+  and a failed request only shows a grey line. Nothing is sent for an empty answer.
 - **Built (spaced repetition):** every answer moves the object along a Leitner-style ladder
   (next review after 1, 3, 7, 14, 30, 60, then every 120 days in a row remembered; a miss
   puts it back to the start and makes it due at once; a half answer keeps its step and

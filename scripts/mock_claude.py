@@ -77,6 +77,23 @@ Quick check: why does the camshaft turn at half the crank's speed?
 ]}
 ```"""
 
+def reply_for(body):
+    """The chat reply, or a grade when the app asks Claude to mark a walk answer."""
+    system = body.get('system', '')
+    if isinstance(system, list):
+        system = ' '.join(b.get('text', '') for b in system)
+    if 'You mark one answer on a memory palace walk.' not in system:
+        return REPLY
+    text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)
+                    for c in (m['content'] for m in body['messages']))
+    answer = text.split('<answer>')[-1].split('</answer>')[0].lower()
+    if 'no idea' in answer:
+        return "GRADE: missed\nWHY: That isn't it yet; this object stands for the idea in the lesson, have another look."
+    if 'lobe' in answer:
+        return "GRADE: half\nWHY: You named the lobe, but not that it pushes the valve open as the shaft turns."
+    return "GRADE: remembered\nWHY: Yes, that's the key point, well done."
+
+
 class H(BaseHTTPRequestHandler):
     def log(self, body=None):
         with open(sys.argv[2], 'a') as log:
@@ -188,7 +205,7 @@ class H(BaseHTTPRequestHandler):
         ev({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}})
         time.sleep(0.8)
         ev({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}})
-        words = REPLY.split(' ')
+        words = reply_for(body).split(' ')
         for i in range(0, len(words), 3):
             ev({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":' '.join(words[i:i+3]) + (' ' if i+3 < len(words) else '')}})
             time.sleep(0.05)
