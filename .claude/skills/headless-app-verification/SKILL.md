@@ -131,7 +131,11 @@ jobs. To check retrying, start the mock with `MOCK_VIDEO_FLAKY=3` (the first thr
 get 429 with `Retry-After: 3`, each clip's first poll gets 503): scene 1 reads "Gemini is
 busy. Trying again in 3 s…" for about 9 s, the log shows six `POST /v1beta/interactions`
 (three refused, three made) and the video still ends Ready. `MNEMO_VIDEO_RETRY_MS` sets
-the first backoff wait (default 2000). When the last scene lands the scenes are joined
+the first backoff wait (default 2000). To check the monthly limit, seed `video.json` with
+`"spent":{"<YYYY-MM now, UTC>":4.2},"monthly_cap":5.0` (plus `approved`): the next lesson's
+video isn't started (no `/v1beta` request in the log), the card shows the red limit line
+with a greyed **Make video**, and Activity has a failed "Make video" step. Pick **$10** under
+**Monthly limit** in **Video AI**, close the panel, and **Make video** works again. When the last scene lands the scenes are joined
 into `<storyboard id>.mp4` and the card ends in **Play video** (check it with `ffprobe`: the
 mock clips are 2 s each with H.264 + AAC, so three join to about 6 s). To check the no-ffmpeg
 path, start the app with `MNEMO_FFMPEG=/nonexistent/ffmpeg` and press **Join into one

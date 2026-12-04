@@ -53,7 +53,8 @@ so new screens look like they belong.
   on its own only after the learner has pressed that button once at that price. Show the
   month's estimated total in the feature's settings panel. While paid work runs, show a
   **Cancel** chip (`ui::chip`) in its place that turns into a disabled "Cancelling…" once
-  pressed; cancelled is not a failure.
+  pressed; cancelled is not a failure. A spending limit the learner set is enforced before
+  starting, automatic starts included: say why in red on the card and grey out the button.
 - `engine_run.rs`, `engine_captions.rs`: run panel and caption card. `editor.rs`: engine
   editor. `palace_view.rs`: the memory palace (its own `PalaceMsg` wrapped in
   `Message::Palace`, its own camera and scene, cards over the 3D view). Its `update`

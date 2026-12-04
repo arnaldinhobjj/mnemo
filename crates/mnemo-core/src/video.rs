@@ -211,6 +211,10 @@ pub struct VideoSettings {
     /// Month (`YYYY-MM`, UTC) → estimated dollars of video started that month.
     #[serde(default)]
     pub spent: BTreeMap<String, f64>,
+    /// The most to spend on videos in one month, in US dollars (by the estimate); `None`
+    /// means no limit.
+    #[serde(default)]
+    pub monthly_cap: Option<f64>,
 }
 
 fn yes() -> bool {
@@ -224,6 +228,7 @@ impl Default for VideoSettings {
             automatic: true,
             approved: BTreeMap::new(),
             spent: BTreeMap::new(),
+            monthly_cap: None,
         }
     }
 }
@@ -261,6 +266,12 @@ impl VideoSettings {
     }
 
     /// The estimate for `month`.
+    /// Whether `dollars` more fits under the monthly limit in `month`.
+    pub fn fits_cap(&self, month: &str, dollars: f64) -> bool {
+        self.monthly_cap
+            .is_none_or(|cap| self.spent_in(month) + dollars <= cap + 1e-9)
+    }
+
     pub fn spent_in(&self, month: &str) -> f64 {
         self.spent.get(month).copied().unwrap_or(0.0)
     }
@@ -429,6 +440,14 @@ mod tests {
         s.add_spend("2026-12", 0.56);
         assert!((s.spent_in("2026-12") - 2.24).abs() < 1e-9);
         assert_eq!(s.spent_in("2026-11"), 0.0);
+        assert!(s.fits_cap("2026-12", 100.0), "no limit by default");
+        s.monthly_cap = Some(5.0);
+        assert!(
+            s.fits_cap("2026-12", 2.76),
+            "2.24 + 2.76 = 5.00 is at the limit"
+        );
+        assert!(!s.fits_cap("2026-12", 2.77));
+        assert!(s.fits_cap("2027-01", 5.0), "a new month starts again");
         s.save(&dir).unwrap();
         assert_eq!(VideoSettings::load(&dir), s);
         // Settings saved before prices were tracked still load.

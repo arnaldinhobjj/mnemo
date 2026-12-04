@@ -187,6 +187,8 @@ pub enum Message {
     VideoKeySave,
     VideoKeyForget,
     VideoAuto(bool),
+    /// Set the monthly video spending limit in whole dollars (`None`: no limit).
+    VideoCap(Option<u32>),
     /// Collect news from the background video jobs.
     VideoTick,
     /// Show or hide the list of past chats.
@@ -1643,6 +1645,10 @@ impl App {
                 self.video_settings.automatic = on;
                 self.save_video_settings();
             }
+            Message::VideoCap(cap) => {
+                self.video_settings.monthly_cap = cap.map(f64::from);
+                self.save_video_settings();
+            }
             Message::VideoTick => self.collect_video_news(),
             Message::StreamTick => self.stream_step(),
             Message::LinkClicked(uri) => {
@@ -1964,6 +1970,16 @@ impl App {
             .is_approved(ai.model_id(), ai.price_per_second())
     }
 
+    /// The monthly limit, if spending `dollars` more this month would pass it.
+    pub fn video_over_cap(&self, dollars: f64) -> Option<f64> {
+        let month = mnemo_core::video::month_of(std::time::SystemTime::now());
+        if self.video_settings.fits_cap(&month, dollars) {
+            None
+        } else {
+            self.video_settings.monthly_cap
+        }
+    }
+
     /// The estimated cost of this month's videos, in US dollars.
     pub fn video_spent_this_month(&self) -> f64 {
         self.video_settings
@@ -2097,6 +2113,17 @@ impl App {
         let ai = self.video_ai();
         // Starting one is agreeing to the price shown on the card; count the estimate.
         let cost = ai.estimate(todo.len() as u32 * mnemo_core::video::SCENE_SECONDS);
+        if let Some(cap) = self.video_over_cap(cost) {
+            // The card says why; Activity keeps a record when it was an automatic start.
+            let a = self
+                .activity
+                .start(ActivityKind::Tool, format!("Make video “{}”", board.title));
+            self.activity.fail(
+                a,
+                format!("Not made: about ${cost:.2} would pass this month's ${cap:.2} video limit"),
+            );
+            return;
+        }
         self.video_settings
             .approve(ai.model_id(), ai.price_per_second());
         self.video_settings.add_spend(

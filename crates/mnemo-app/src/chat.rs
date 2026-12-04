@@ -1145,21 +1145,31 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
                 .width(Length::Fill),
             );
         }
-        col = col.push(
-            row![
-                note,
-                button(
-                    text(if started { "Try again" } else { "Make video" })
-                        .size(12)
-                        .color(Color::WHITE)
-                )
-                .padding([5, 12])
-                .style(ui::round(ui::ACCENT, true))
-                .on_press(Message::VideoMake(msg)),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
+        let cost = ai.estimate(todo as u32 * video::SCENE_SECONDS);
+        let over = app.video_over_cap(cost);
+        if let Some(cap) = over {
+            note = note.push(
+                text(format!(
+                    "That would pass your ${cap:.0} monthly video limit (about ${:.2} used this \
+                     month). Raise it in Video AI to make this video.",
+                    app.video_spent_this_month()
+                ))
+                .size(12)
+                .color(ui::BAD)
+                .width(Length::Fill),
+            );
+        }
+        let mut make = button(
+            text(if started { "Try again" } else { "Make video" })
+                .size(12)
+                .color(Color::WHITE),
+        )
+        .padding([5, 12])
+        .style(ui::round(ui::ACCENT, over.is_none()));
+        if over.is_none() {
+            make = make.on_press(Message::VideoMake(msg));
+        }
+        col = col.push(row![note, make].spacing(8).align_y(Alignment::Center));
     }
     container(col)
         .padding(12)
@@ -1332,8 +1342,11 @@ fn video_settings(app: &App) -> Element<'_, Message> {
         .color(MUTED),
         text(if spent > 0.0 {
             format!(
-                "This month: about ${spent:.2} of videos started (an estimate; your {} \
+                "This month: about ${spent:.2} of videos started{} (an estimate; your {} \
                  account shows the real charges).",
+                app.video_settings
+                    .monthly_cap
+                    .map_or(String::new(), |c| format!(" of your ${c:.0} limit")),
                 ai.provider()
             )
         } else {
@@ -1430,6 +1443,30 @@ fn video_settings(app: &App) -> Element<'_, Message> {
         .style(ui::toggle_chip(auto))
         .on_press(Message::VideoAuto(!auto)),
     );
+    let cap = app.video_settings.monthly_cap;
+    let mut caps = row![text("Monthly limit").size(12).color(MUTED)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for choice in [None, Some(5), Some(10), Some(25), Some(50)] {
+        let on = cap.map(|c| c.round() as u32) == choice;
+        caps = caps.push(
+            button(text(choice.map_or("None".to_string(), |d| format!("${d}"))).size(12))
+                .padding([3, 10])
+                .style(ui::toggle_chip(on))
+                .on_press(Message::VideoCap(choice)),
+        );
+    }
+    body = body.push(caps);
+    if cap.is_some() {
+        body = body.push(
+            text(
+                "Videos that would pass it aren't made, even automatically. The limit uses \
+                 Mnemo's estimate; set a budget in your Google account too for a hard stop.",
+            )
+            .size(12)
+            .color(FAINT),
+        );
+    }
     container(body)
         .padding([10, 12])
         .width(Length::Fill)

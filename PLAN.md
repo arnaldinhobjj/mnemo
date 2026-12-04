@@ -428,6 +428,8 @@ settings, which also show the month's estimated spend). A higher price asks agai
 **Cancel** stops a video while its clips are being made (Gemini is asked to stop each one).
 Busy or failing requests (429, 5xx, no connection) are retried with growing waits, shown on
 the scene's line; a clip is never started twice when the first attempt might have begun.
+An optional monthly limit (by the estimate) stops videos that would pass it, automatic ones
+included.
 Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, checking the API and price against Google's own docs with a real key, and the local Tier 1
 renderer for learners without a video key.
 

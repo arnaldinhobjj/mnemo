@@ -90,7 +90,7 @@ Functions in code meant to be reused:
   where its clip goes. `mnemo_llm::video::{start, poll, download, cancel, VideoAi}` talk to Gemini Omni
   Flash, retrying passing failures under a `Patience` (`Retry` policy, stop flag, wait
   callback) and returning `VideoError` (`transient`, `unprocessed`), and `VideoAi::{price_per_second, estimate}` price it (`PRICE_CHECKED`);
-  `VideoSettings::{is_approved, approve, add_spend, spent_in}` and `video::month_of` keep the
+  `VideoSettings::{is_approved, approve, add_spend, spent_in, fits_cap}` and `video::month_of` keep the
   agreed price and the monthly estimate; `mnemo_app::video_jobs::spawn` runs a storyboard's clips on a background thread,
   reports `News` over a channel and returns the flag that cancels them; `video_jobs::{join, spawn_join, ffmpeg}` join clips into
   one MP4 with ffmpeg (stream copy, re-encode fallback) and find ffmpeg;
