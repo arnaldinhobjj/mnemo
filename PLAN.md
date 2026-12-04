@@ -429,7 +429,7 @@ settings, which also show the month's estimated spend). A higher price asks agai
 Busy or failing requests (429, 5xx, no connection) are retried with growing waits, shown on
 the scene's line; a clip is never started twice when the first attempt might have begun.
 An optional monthly limit (by the estimate) stops videos that would pass it, automatic ones
-included.
+included. Narration can be turned off: the clips then have music only and their own files.
 Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, checking the API and price against Google's own docs with a real key, and the local Tier 1
 renderer for learners without a video key.
 

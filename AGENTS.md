@@ -86,7 +86,7 @@ Functions in code meant to be reused:
   20 hours) and wording (`message`).
 - `mnemo_core::video::{video_subject, parse_block, Storyboard, Scene::prompt, STYLE,
   NEGATIVE, VideoSettings, clip_path}`: whether a subject gets videos (never English),
-  read a ```` ```video ```` storyboard, build a scene's full prompt in the fixed style, and
+  read a ```` ```video ```` storyboard, build a scene's full prompt in the fixed style (`Scene::prompt(narrated)`; a silent `Storyboard` has its own `id`), and
   where its clip goes. `mnemo_llm::video::{start, poll, download, cancel, VideoAi}` talk to Gemini Omni
   Flash, retrying passing failures under a `Patience` (`Retry` policy, stop flag, wait
   callback) and returning `VideoError` (`transient`, `unprocessed`), and `VideoAi::{price_per_second, estimate}` price it (`PRICE_CHECKED`);

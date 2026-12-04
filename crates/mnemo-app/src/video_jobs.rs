@@ -95,10 +95,10 @@ pub enum News {
     },
 }
 
-/// The clip request for one scene, in the fixed art style.
-pub fn clip(scene: &plan::Scene) -> Clip {
+/// The clip request for one scene, in the fixed art style, spoken or music only.
+pub fn clip(scene: &plan::Scene, narrated: bool) -> Clip {
     Clip {
-        prompt: scene.prompt(),
+        prompt: scene.prompt(narrated),
         negative: plan::NEGATIVE.to_string(),
         seconds: plan::SCENE_SECONDS,
     }
@@ -129,7 +129,12 @@ pub fn spawn(
     let id = board.id();
     let jobs: Vec<(usize, Clip, PathBuf)> = scenes
         .into_iter()
-        .filter_map(|(i, path)| board.scenes.get(i).map(|s| (i, clip(s), path)))
+        .filter_map(|(i, path)| {
+            board
+                .scenes
+                .get(i)
+                .map(|s| (i, clip(s, board.narrated), path))
+        })
         .collect();
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
@@ -386,8 +391,9 @@ mod tests {
             visual: "A tiny planet spins".into(),
             narration: "Planets spin.".into(),
         };
-        let c = clip(&s);
+        let c = clip(&s, true);
         assert!(c.prompt.contains("flat 2D vector"));
+        assert!(clip(&s, false).prompt.contains("no narrator"));
         assert!(c.negative.contains("logos"));
         assert_eq!(c.seconds, 8);
     }
@@ -404,10 +410,13 @@ mod tests {
     static BASE_URL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn one_clip() -> Clip {
-        clip(&plan::Scene {
-            visual: "x".into(),
-            narration: String::new(),
-        })
+        clip(
+            &plan::Scene {
+                visual: "x".into(),
+                narration: String::new(),
+            },
+            true,
+        )
     }
 
     fn scene_news(rx: &std::sync::mpsc::Receiver<News>) -> Vec<(usize, SceneState)> {

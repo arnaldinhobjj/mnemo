@@ -134,10 +134,16 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// The full prompt for this scene's clip: the picture, the look and the voice-over.
-    pub fn prompt(&self) -> String {
+    /// The full prompt for this scene's clip: the picture, the look and the sound (the
+    /// voice-over when `narrated`, else music only).
+    pub fn prompt(&self, narrated: bool) -> String {
         let mut p = format!("{}\n\n{STYLE}", self.visual.trim());
-        if !self.narration.trim().is_empty() {
+        if !narrated {
+            p.push_str(
+                "\n\nAudio: soft ambient electronic music only; no narrator, no voice, no \
+                 speech or singing of any kind.",
+            );
+        } else if !self.narration.trim().is_empty() {
             p.push_str(&format!(
                 "\n\nAudio: a calm, warm, curious narrator says: \"{}\" Soft ambient \
                  electronic music underneath; no other speech.",
@@ -155,6 +161,9 @@ pub struct Storyboard {
     pub subject: &'static str,
     pub title: String,
     pub scenes: Vec<Scene>,
+    /// Whether the clips speak the narration (the learner can turn it off). Parsed boards
+    /// start narrated; the app applies the learner's setting.
+    pub narrated: bool,
 }
 
 #[derive(Deserialize)]
@@ -188,6 +197,7 @@ pub fn parse_block(json: &str) -> Option<Storyboard> {
             raw.title.trim().to_string()
         },
         scenes,
+        narrated: true,
     })
 }
 
@@ -204,6 +214,9 @@ pub struct VideoSettings {
     /// video" (off). Only once the learner has agreed to the model's price.
     #[serde(default = "yes")]
     pub automatic: bool,
+    /// Whether the clips speak the narration (on) or have music only (off).
+    #[serde(default = "yes")]
+    pub narration: bool,
     /// Model id → the price per second (US dollars) the learner agreed to by making a video
     /// with it. A higher price later needs agreeing to again.
     #[serde(default)]
@@ -226,6 +239,7 @@ impl Default for VideoSettings {
         Self {
             model: String::new(),
             automatic: true,
+            narration: true,
             approved: BTreeMap::new(),
             spent: BTreeMap::new(),
             monthly_cap: None,
@@ -313,6 +327,11 @@ impl Storyboard {
             eat(&s.visual);
             eat(&s.narration);
         }
+        // Only the silent version changes the id, so clips made before narration became
+        // optional keep theirs.
+        if !self.narrated {
+            eat("no narration");
+        }
         format!("{:08x}", h as u32 ^ (h >> 32) as u32)
     }
 }
@@ -395,7 +414,9 @@ mod tests {
             visual: "A comet swings past the Sun".into(),
             narration: "Comets are \"dirty snowballs\".".into(),
         };
-        let p = s.prompt();
+        let quiet = s.prompt(false);
+        assert!(quiet.contains("music only") && !quiet.contains("dirty snowballs"));
+        let p = s.prompt(true);
         assert!(p.starts_with("A comet swings past the Sun"));
         assert!(p.contains("flat 2D vector motion graphics"));
         assert!(p.contains("narrator says: \"Comets are 'dirty snowballs'.\""));
@@ -471,5 +492,12 @@ mod tests {
         );
         b.scenes[0].narration = "changed".into();
         assert_ne!(b.id(), id, "a changed storyboard gets new files");
+        let narrated = b.id();
+        // Ids of narrated storyboards are what they were before narration was optional,
+        // so clips already on disk are still found.
+        assert_eq!(narrated, "7cfb324c");
+        b.narrated = false;
+        assert_ne!(b.id(), narrated, "the silent version has its own files");
+        assert!(VideoSettings::default().narration);
     }
 }

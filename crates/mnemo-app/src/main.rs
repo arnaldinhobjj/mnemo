@@ -187,6 +187,8 @@ pub enum Message {
     VideoKeySave,
     VideoKeyForget,
     VideoAuto(bool),
+    /// Clips speak the narration (true) or have music only.
+    VideoNarration(bool),
     /// Set the monthly video spending limit in whole dollars (`None`: no limit).
     VideoCap(Option<u32>),
     /// Collect news from the background video jobs.
@@ -1645,6 +1647,10 @@ impl App {
                 self.video_settings.automatic = on;
                 self.save_video_settings();
             }
+            Message::VideoNarration(on) => {
+                self.video_settings.narration = on;
+                self.save_video_settings();
+            }
             Message::VideoCap(cap) => {
                 self.video_settings.monthly_cap = cap.map(f64::from);
                 self.save_video_settings();
@@ -2053,6 +2059,15 @@ impl App {
             .get(i)
             .filter(|m| m.speaker == Speaker::Mnemo)
             .and_then(|m| chat::video_board(&m.text))
+            .map(|b| self.as_set(&b))
+    }
+
+    /// `board` as the learner's settings make it (spoken or music only).
+    pub fn as_set(&self, board: &Storyboard) -> Storyboard {
+        Storyboard {
+            narrated: self.video_settings.narration,
+            ..board.clone()
+        }
     }
 
     /// The whole video (scenes joined): being joined or failed this session, else ready if

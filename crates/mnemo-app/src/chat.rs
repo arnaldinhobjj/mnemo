@@ -848,7 +848,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                                 animation_card(*a, clock, i, b)
                             }
                             ReplyBlock::Palace(lesson) => palace_card(lesson),
-                            ReplyBlock::Video(board) => video_card(app, i, board),
+                            ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
                         });
                     }
                 }
@@ -972,7 +972,8 @@ fn palace_card(lesson: &Lesson) -> Element<'_, Message> {
 
 /// A lesson's explainer video: its scenes with where each clip stands, Play for finished
 /// ones, and the button that starts it or connects a video AI first.
-fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a, Message> {
+fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> {
+    let board = &board;
     use mnemo_app::video_jobs::SceneState;
     let ai = app.video_ai();
     let states: Vec<Option<SceneState>> = (0..board.scenes.len())
@@ -1004,10 +1005,15 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
     .spacing(6);
     col = col.push(
         text(format!(
-            "{} · {} × {} s scenes · {}",
+            "{} · {} × {} s scenes{} · {}",
             board.subject,
             board.scenes.len(),
             video::SCENE_SECONDS,
+            if board.narrated {
+                ""
+            } else {
+                " · no narration"
+            },
             ai.label()
         ))
         .size(12)
@@ -1026,7 +1032,7 @@ fn video_card<'a>(app: &'a App, msg: usize, board: &'a Storyboard) -> Element<'a
         } else {
             &scene.narration
         };
-        let mut lines = column![text(line).size(13).color(TEXT)].spacing(1);
+        let mut lines = column![text(line.clone()).size(13).color(TEXT)].spacing(1);
         if let Some(state) = state {
             let colour = match state {
                 SceneState::Ready(_) => ui::OK,
@@ -1430,18 +1436,33 @@ fn video_settings(app: &App) -> Element<'_, Message> {
         body = body.push(text(e.clone()).size(12).color(ui::BAD));
     }
     let auto = app.video_settings.automatic;
+    let narration = app.video_settings.narration;
     body = body.push(
-        button(
-            text(if auto {
-                "Make videos automatically: on"
-            } else {
-                "Make videos automatically: off"
-            })
-            .size(12),
-        )
-        .padding([3, 10])
-        .style(ui::toggle_chip(auto))
-        .on_press(Message::VideoAuto(!auto)),
+        row![
+            button(
+                text(if auto {
+                    "Make videos automatically: on"
+                } else {
+                    "Make videos automatically: off"
+                })
+                .size(12),
+            )
+            .padding([3, 10])
+            .style(ui::toggle_chip(auto))
+            .on_press(Message::VideoAuto(!auto)),
+            button(
+                text(if narration {
+                    "Narration: on"
+                } else {
+                    "Narration: off (music only)"
+                })
+                .size(12),
+            )
+            .padding([3, 10])
+            .style(ui::toggle_chip(narration))
+            .on_press(Message::VideoNarration(!narration)),
+        ]
+        .spacing(6),
     );
     let cap = app.video_settings.monthly_cap;
     let mut caps = row![text("Monthly limit").size(12).color(MUTED)]

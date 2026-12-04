@@ -135,7 +135,12 @@ the first backoff wait (default 2000). To check the monthly limit, seed `video.j
 `"spent":{"<YYYY-MM now, UTC>":4.2},"monthly_cap":5.0` (plus `approved`): the next lesson's
 video isn't started (no `/v1beta` request in the log), the card shows the red limit line
 with a greyed **Make video**, and Activity has a failed "Make video" step. Pick **$10** under
-**Monthly limit** in **Video AI**, close the panel, and **Make video** works again. When the last scene lands the scenes are joined
+**Monthly limit** in **Video AI**, close the panel, and **Make video** works again.
+Narration: press **Narration: on** in **Video AI** (it reads "off (music only)" and
+`video.json` has `"narration":false`); the card's line gains "no narration", and after
+**Make video** each logged `input` ends its audio part with "music only; no narrator" and the
+clips get a different storyboard id from the spoken version (the mock lesson is `c9e7d2e0`
+spoken, `be125c86` silent). When the last scene lands the scenes are joined
 into `<storyboard id>.mp4` and the card ends in **Play video** (check it with `ffprobe`: the
 mock clips are 2 s each with H.264 + AAC, so three join to about 6 s). To check the no-ffmpeg
 path, start the app with `MNEMO_FFMPEG=/nonexistent/ffmpeg` and press **Join into one
