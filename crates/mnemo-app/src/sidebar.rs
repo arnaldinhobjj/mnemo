@@ -1,5 +1,6 @@
-//! The right-hand sidebar: Files (the project tree), Activity (what Mnemo is doing) and Part
-//! (the isolated side chat for the selected 3D part). Styled after claude.ai's file browser
+//! The right-hand sidebar: Files (the project tree), Activity (what Mnemo is doing), You
+//! (what the learner knows and how they learn best) and Part (the isolated side chat for
+//! the selected 3D part). Styled after claude.ai's file browser
 //! and session panel.
 
 use std::time::Instant;
@@ -9,7 +10,8 @@ use iced::widget::{
     button, column, container, row, scrollable, text, text_input, Column, Row, Space,
 };
 use iced::{border, Alignment, Background, Border, Color, Element, Font, Length, Theme};
-use mnemo_core::activity::{format_ago, format_elapsed, Activity, Status};
+use mnemo_core::activity::{format_ago, format_elapsed, Activity, Status as StepStatus};
+use mnemo_core::mastery::Status;
 use mnemo_core::project::{FileNode, Node, Project};
 
 use crate::ui::{self, icon, BAD, BORDER, BUSY, FAINT, GUIDE, MUTED, OK, TEXT};
@@ -43,7 +45,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     };
     let mut tabs = row![
         pill("Files".into(), Tab::Files),
-        pill(activity_label, Tab::Activity)
+        pill(activity_label, Tab::Activity),
+        pill("You".into(), Tab::You)
     ]
     .spacing(4);
     if app.selected.is_some() {
@@ -54,6 +57,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Tab::Files => files(app),
         Tab::Activity => activity(app),
         Tab::Part => part_chat(app),
+        Tab::You => you(app),
     };
     container(column![tabs, body].spacing(12))
         .padding(12)
@@ -338,6 +342,212 @@ fn section<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Messag
         .into()
 }
 
+// ---------------------------------------------------------------------------------------
+// You
+
+/// The colour of a concept status.
+fn status_colour(s: Status) -> Color {
+    match s {
+        Status::Mastered => ui::ACCENT,
+        Status::Solid => OK,
+        Status::Shaky => BUSY,
+        Status::Learning => FAINT,
+    }
+}
+
+fn dot<'a>(colour: Color) -> Element<'a, Message> {
+    container(Space::new().width(8).height(8))
+        .style(move |_: &Theme| container::Style {
+            background: Some(Background::Color(colour)),
+            border: border::rounded(4),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+fn you(app: &App) -> Element<'_, Message> {
+    let content = column![
+        section("What you know", known_section(app)),
+        separator(),
+        section("How you learn best", ways_section(app)),
+    ]
+    .spacing(16)
+    .padding(iced::Padding {
+        right: 10.0,
+        ..iced::Padding::ZERO
+    });
+    scrollable(content).height(Length::Fill).into()
+}
+
+fn known_section(app: &App) -> Element<'_, Message> {
+    let concepts = app.concepts.by_recent();
+    if concepts.is_empty() {
+        return text(
+            "Nothing yet. Each idea Mnemo teaches you appears here and grows from \
+learning to mastered as you answer quick checks and explain it back.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into();
+    }
+    let counts = app.concepts.counts();
+    let mut tally = Row::new().spacing(12).align_y(Alignment::Center);
+    for status in Status::ALL {
+        if let Some(n) = counts.get(&status) {
+            tally = tally.push(
+                row![
+                    dot(status_colour(status)),
+                    text(format!("{n} {}", status.label().to_lowercase()))
+                        .size(12)
+                        .color(MUTED)
+                        .wrapping(text::Wrapping::None),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            );
+        }
+    }
+    let now = mnemo_core::chat_store::now_secs();
+    let mut col = column![tally].spacing(14);
+    for status in Status::ALL {
+        let group: Vec<_> = concepts.iter().filter(|c| c.status() == status).collect();
+        if group.is_empty() {
+            continue;
+        }
+        let mut list = column![row![
+            dot(status_colour(status)),
+            text(status.label()).size(12).color(MUTED),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)]
+        .spacing(2);
+        for c in group {
+            let mut summary = c.summary();
+            if c.fading(now) {
+                summary.push_str(" · due a refresher");
+            }
+            let body = column![
+                text(c.name.clone()).size(14).color(TEXT),
+                text(summary).size(12).color(MUTED),
+            ]
+            .spacing(1)
+            .width(Length::Fill);
+            // Rows with a lesson to reopen get a chevron.
+            let mut line = row![body].spacing(6).align_y(Alignment::Center);
+            if c.chat.is_some() {
+                line = line.push(icon(&ui::CHEVRON_RIGHT, 13.0, FAINT));
+            }
+            list = list.push(
+                button(line)
+                    .width(Length::Fill)
+                    .padding([5, 6])
+                    .style(ui::row_button(false))
+                    .on_press_maybe(c.chat.clone().map(Message::OpenChat)),
+            );
+        }
+        col = col.push(list);
+    }
+    col.into()
+}
+
+fn ways_section(app: &App) -> Element<'_, Message> {
+    let mut ways: Vec<_> = app
+        .learner
+        .approaches
+        .iter()
+        .filter(|(_, t)| t.tried > 0)
+        .collect();
+    if ways.is_empty() {
+        return text(
+            "When an explanation doesn't land, Mnemo tries another kind (a story, a \
+picture, a song…) and remembers here which kinds work for you.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into();
+    }
+    ways.sort_by(|a, b| {
+        app.learner
+            .score(*b.0)
+            .total_cmp(&app.learner.score(*a.0))
+            .then(a.0.cmp(b.0))
+    });
+    let mut col = Column::new().spacing(8);
+    for (approach, t) in ways {
+        let share = (t.landed as f32 + 0.5 * t.partly as f32) / t.tried as f32;
+        let words = match (t.landed, t.partly) {
+            (l, 0) => format!("{l} of {} landed", t.tried),
+            (l, p) => format!("{l} of {} landed, {p} partly", t.tried),
+        };
+        let filled = ((share * 100.0).round() as u16).min(100);
+        let mut bar = Row::new();
+        if filled > 0 {
+            bar = bar.push(ui::line(
+                Length::FillPortion(filled),
+                Length::Fixed(4.0),
+                OK,
+            ));
+        }
+        if filled < 100 {
+            bar = bar.push(ui::line(
+                Length::FillPortion(100 - filled),
+                Length::Fixed(4.0),
+                GUIDE,
+            ));
+        }
+        col = col.push(
+            column![
+                row![
+                    text(capitalised(approach.label()))
+                        .size(13)
+                        .color(TEXT)
+                        .width(Length::Fill),
+                    text(words).size(12).color(MUTED),
+                ]
+                .align_y(Alignment::Center),
+                bar,
+            ]
+            .spacing(4),
+        );
+    }
+    let forget: Element<'_, Message> = if app.confirm_forget {
+        row![
+            text("Forget these?").size(12).color(MUTED),
+            Space::new().width(Length::Fill),
+            button(text("Forget").size(12))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press(Message::ForgetApproachesConfirm(true)),
+            button(text("Keep").size(12))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press(Message::ForgetApproachesConfirm(false)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        row![
+            Space::new().width(Length::Fill),
+            button(text("Start over").size(12))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press(Message::ForgetApproaches),
+        ]
+        .into()
+    };
+    col.push(forget).into()
+}
+
+/// "with a song" → "With a song".
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 fn activity(app: &App) -> Element<'_, Message> {
     let content = column![
         section("Project", project_section(app)),
@@ -488,8 +698,8 @@ fn steps_section(app: &App) -> Element<'_, Message> {
         let entries: Vec<&Activity> = log
             .newest_first()
             .filter(|a| match group {
-                Group::Running => a.status == Status::Running,
-                Group::Failed => matches!(a.status, Status::Failed(_)),
+                Group::Running => a.status == StepStatus::Running,
+                Group::Failed => matches!(a.status, StepStatus::Failed(_)),
                 Group::All => true,
             })
             .collect();
@@ -547,9 +757,9 @@ fn steps_section(app: &App) -> Element<'_, Message> {
 
 fn activity_row<'a>(app: &'a App, a: &'a Activity, now: Instant) -> Element<'a, Message> {
     let (glyph, colour) = match &a.status {
-        Status::Running => ("●", BUSY),
-        Status::Done => ("✓", OK),
-        Status::Failed(_) => ("✕", BAD),
+        StepStatus::Running => ("●", BUSY),
+        StepStatus::Done => ("✓", OK),
+        StepStatus::Failed(_) => ("✕", BAD),
     };
     let expanded = app.expanded_activity.contains(&a.id);
     let head = row![
@@ -557,7 +767,7 @@ fn activity_row<'a>(app: &'a App, a: &'a Activity, now: Instant) -> Element<'a, 
         text(a.title.clone()).size(13).width(Length::Fill),
         text(match a.elapsed(now) {
             // Instant steps get no timer; it would only read "0.0 s".
-            d if d.as_millis() < 50 && a.status != Status::Running => String::new(),
+            d if d.as_millis() < 50 && a.status != StepStatus::Running => String::new(),
             d => format_elapsed(d),
         })
         .size(12)
@@ -573,7 +783,7 @@ fn activity_row<'a>(app: &'a App, a: &'a Activity, now: Instant) -> Element<'a, 
         for line in &a.details {
             details = details.push(text(line.clone()).size(12).color(MUTED));
         }
-        if let Status::Failed(err) = &a.status {
+        if let StepStatus::Failed(err) = &a.status {
             details = details.push(text(format!("Error: {err}")).size(12).color(BAD));
         }
         col = col.push(row![Space::new().width(22), details]);

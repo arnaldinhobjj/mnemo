@@ -93,6 +93,11 @@ another picture; if the abstract rule didn't land, go concrete. After two approa
 did not land, check the basics the idea rests on, or offer two or three ways by name and \
 let the learner choose.
 - When the learner asks for a way (\"as a song\", \"give me an example\"), use it.
+- The context may list what the learner already knows from earlier lessons, by status. \
+Build on solid and mastered ideas (\"this works like the … you already know\") instead of \
+re-teaching them. When a new idea rests on one marked shaky or fading, check that one \
+first with a single short question, and teach it again only if they miss it. Use the \
+same concept names, so the app can follow them.
 - Every reply ends with a fenced block with the language `teaching` holding JSON, and \
 nothing else in it:
 ```teaching
@@ -279,6 +284,7 @@ mod tests {
         let f = mnemo_core::feedback::parse_block(&p[start..end]).unwrap();
         assert_eq!(f.level, mnemo_core::feedback::Level::Partial);
         assert!(p.contains(mnemo_core::feedback::HEADING));
+        assert!(p.contains("what the learner already knows"));
         assert!(p.contains("Health and Social Care") && p.contains("Never for English"));
         // The example block in the prompt is one the app accepts.
         let start = p.find("```video\n").unwrap() + 9;

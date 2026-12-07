@@ -120,6 +120,14 @@ two in You got, one Missing, one Mixed up) and ends tagged `picture`/`partly`. C
 message starts "Teaching it back · " and the system prompt has the "Teaching it back:"
 section.
 
+What you know: the sidebar's **You** tab is at about (1280, 25). Picking the right option
+in the first lesson logs "“…” is now solid"; a teach-back containing "crank drives the
+cam" gets a `solid` feedback block and makes it **Mastered**. Each concept row reopens its
+lesson; **Start over** under "How you learn best" asks "Forget these?" (Forget at about
+1340, Keep to its right) and empties `Learner/learner.json`. To see every status at once,
+stop the app and add concepts to `Learner/concepts.json` in the same shape. Check
+"What the learner already knows" in the request log.
+
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
 later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a
 card in the same shape), and start it again: the empty chat shows "N quick checks are due"

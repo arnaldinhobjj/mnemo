@@ -1,0 +1,502 @@
+//! What the learner knows: every concept Mnemo has taught, with the evidence of how well it
+//! is understood (how the learner took each explanation, quick checks in lessons and
+//! reviews, teach-backs) and a status worked out from it: learning, shaky, solid or
+//! mastered. Kept across chats in `~/Mnemo/Learner/concepts.json`, shown in the sidebar's
+//! **You** tab, and summarised in each request so Claude can link new ideas to known ones
+//! and go back over shaky ones.
+//!
+//! The app only records what happened; judging understanding stays with Claude (the
+//! teaching block's signal, the feedback block's level) and with the quick checks.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::feedback::Level;
+use crate::teaching::Signal;
+
+const FILE: &str = "concepts.json";
+/// Evidence kept per concept (the oldest goes first).
+const KEEP: usize = 24;
+/// Concepts named in a request's context.
+const CONTEXT_LIMIT: usize = 12;
+/// A solid concept not seen for this long is shown as due a refresher.
+pub const FADING_AFTER: u64 = 21 * crate::palace::DAY;
+
+/// One thing that showed how well a concept is understood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Evidence {
+    /// How the learner took an explanation (the teaching block's signal).
+    Taught { signal: TakenAs },
+    /// A quick check in a lesson or a review.
+    Check { right: bool },
+    /// Explaining it back in their own words.
+    TeachBack { level: BackLevel },
+}
+
+/// [`Signal`] without `New`, which says nothing about understanding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakenAs {
+    Confused,
+    Partly,
+    Understood,
+}
+
+/// [`Level`], stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackLevel {
+    Solid,
+    Partial,
+    NotYet,
+}
+
+impl Evidence {
+    /// The evidence for a teaching signal, if it says anything.
+    pub fn taught(signal: Signal) -> Option<Evidence> {
+        let signal = match signal {
+            Signal::New => return None,
+            Signal::Confused => TakenAs::Confused,
+            Signal::Partly => TakenAs::Partly,
+            Signal::Understood => TakenAs::Understood,
+        };
+        Some(Evidence::Taught { signal })
+    }
+
+    pub fn teach_back(level: Level) -> Evidence {
+        Evidence::TeachBack {
+            level: match level {
+                Level::Solid => BackLevel::Solid,
+                Level::Partial => BackLevel::Partial,
+                Level::NotYet => BackLevel::NotYet,
+            },
+        }
+    }
+
+    /// +1 shows understanding, 0 half, -1 not yet.
+    fn sign(self) -> i8 {
+        match self {
+            Evidence::Taught { signal } => match signal {
+                TakenAs::Understood => 1,
+                TakenAs::Partly => 0,
+                TakenAs::Confused => -1,
+            },
+            Evidence::Check { right } => {
+                if right {
+                    1
+                } else {
+                    -1
+                }
+            }
+            Evidence::TeachBack { level } => match level {
+                BackLevel::Solid => 1,
+                BackLevel::Partial => 0,
+                BackLevel::NotYet => -1,
+            },
+        }
+    }
+}
+
+/// Evidence with when it happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    pub at: u64,
+    #[serde(flatten)]
+    pub evidence: Evidence,
+}
+
+/// How well a concept is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Status {
+    /// Taught, but nothing shows it has landed yet.
+    Learning,
+    /// Some of it is there, or it slipped after landing.
+    Shaky,
+    /// The latest evidence shows it is understood.
+    Solid,
+    /// Explained back well and answered right, with nothing against it since.
+    Mastered,
+}
+
+impl Status {
+    pub const ALL: [Status; 4] = [
+        Status::Mastered,
+        Status::Solid,
+        Status::Shaky,
+        Status::Learning,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Learning => "Learning",
+            Status::Shaky => "Shaky",
+            Status::Solid => "Solid",
+            Status::Mastered => "Mastered",
+        }
+    }
+}
+
+/// One concept and what is known about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Concept {
+    /// As Claude named it the last time.
+    pub name: String,
+    /// The chat that last taught it, to reopen.
+    #[serde(default)]
+    pub chat: Option<String>,
+    pub first: u64,
+    pub last: u64,
+    #[serde(default)]
+    pub seen: Vec<Seen>,
+}
+
+impl Concept {
+    pub fn status(&self) -> Status {
+        let Some(latest) = self.seen.last() else {
+            return Status::Learning;
+        };
+        let ever_good = self.seen.iter().any(|s| s.evidence.sign() > 0);
+        match latest.evidence.sign() {
+            1 => {
+                // Mastered: a solid teach-back and a right check, nothing negative since
+                // the first of the two.
+                let solid_back = self.seen.iter().rposition(|s| {
+                    s.evidence
+                        == Evidence::TeachBack {
+                            level: BackLevel::Solid,
+                        }
+                });
+                let right = self
+                    .seen
+                    .iter()
+                    .rposition(|s| s.evidence == Evidence::Check { right: true });
+                match (solid_back, right) {
+                    (Some(a), Some(b))
+                        if self.seen[a.min(b)..].iter().all(|s| s.evidence.sign() >= 0) =>
+                    {
+                        Status::Mastered
+                    }
+                    _ => Status::Solid,
+                }
+            }
+            0 => Status::Shaky,
+            _ if ever_good => Status::Shaky,
+            _ => Status::Learning,
+        }
+    }
+
+    /// Solid or better, but not seen for a while: worth a refresher.
+    pub fn fading(&self, now: u64) -> bool {
+        self.status() >= Status::Solid && now.saturating_sub(self.last) > FADING_AFTER
+    }
+
+    /// Quick checks answered right, and in all.
+    pub fn checks(&self) -> (usize, usize) {
+        let all = self
+            .seen
+            .iter()
+            .filter(|s| matches!(s.evidence, Evidence::Check { .. }))
+            .count();
+        let right = self
+            .seen
+            .iter()
+            .filter(|s| s.evidence == Evidence::Check { right: true })
+            .count();
+        (right, all)
+    }
+
+    /// The latest teach-back level.
+    pub fn taught_back(&self) -> Option<BackLevel> {
+        self.seen.iter().rev().find_map(|s| match s.evidence {
+            Evidence::TeachBack { level } => Some(level),
+            _ => None,
+        })
+    }
+
+    /// One short line on the evidence: "2 of 3 checks right · explained back: solid".
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        let (right, all) = self.checks();
+        if all > 0 {
+            parts.push(format!(
+                "{right} of {all} check{} right",
+                if all == 1 { "" } else { "s" }
+            ));
+        }
+        if let Some(level) = self.taught_back() {
+            parts.push(format!(
+                "explained back: {}",
+                match level {
+                    BackLevel::Solid => "solid",
+                    BackLevel::Partial => "getting there",
+                    BackLevel::NotYet => "not yet",
+                }
+            ));
+        }
+        if parts.is_empty() {
+            // Each signal answers one explanation; one that landed ends the count.
+            let signals: Vec<TakenAs> = self
+                .seen
+                .iter()
+                .filter_map(|s| match s.evidence {
+                    Evidence::Taught { signal } => Some(signal),
+                    _ => None,
+                })
+                .collect();
+            parts.push(match (signals.len(), signals.last()) {
+                (0, _) => "Just taught".to_string(),
+                (1, Some(TakenAs::Understood)) => "Got it first time".to_string(),
+                (n, Some(TakenAs::Understood)) => format!("Got it after {n} explanations"),
+                (n, _) => format!("Explained {} times", n + 1),
+            });
+        }
+        parts.join(" · ")
+    }
+}
+
+/// Same concept: compared without case or extra spaces.
+fn key(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Every concept the learner has been taught.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Concepts {
+    #[serde(default)]
+    pub concepts: BTreeMap<String, Concept>,
+}
+
+impl Concepts {
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join(FILE)
+    }
+
+    pub fn load(dir: &Path) -> Concepts {
+        std::fs::read_to_string(Self::path(dir))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, dir: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join(format!(".{FILE}.tmp"));
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, Self::path(dir))
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Concept> {
+        self.concepts.get(&key(name))
+    }
+
+    /// Notes that `name` was taught in `chat`, with what it showed (if anything). Returns
+    /// whether anything was recorded (an empty name records nothing).
+    pub fn record(
+        &mut self,
+        name: &str,
+        chat: Option<&str>,
+        evidence: Option<Evidence>,
+        now: u64,
+    ) -> bool {
+        let k = key(name);
+        if k.is_empty() {
+            return false;
+        }
+        let c = self.concepts.entry(k).or_insert_with(|| Concept {
+            name: String::new(),
+            chat: None,
+            first: now,
+            last: now,
+            seen: Vec::new(),
+        });
+        c.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if chat.is_some() {
+            c.chat = chat.map(str::to_string);
+        }
+        c.last = c.last.max(now);
+        if let Some(evidence) = evidence {
+            c.seen.push(Seen { at: now, evidence });
+            if c.seen.len() > KEEP {
+                c.seen.remove(0);
+            }
+        }
+        true
+    }
+
+    /// The concepts with a status, most recently seen first.
+    pub fn by_recent(&self) -> Vec<&Concept> {
+        let mut all: Vec<&Concept> = self.concepts.values().collect();
+        all.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.name.cmp(&b.name)));
+        all
+    }
+
+    /// How many concepts have each status.
+    pub fn counts(&self) -> BTreeMap<Status, usize> {
+        let mut out = BTreeMap::new();
+        for c in self.concepts.values() {
+            *out.entry(c.status()).or_insert(0) += 1;
+        }
+        out
+    }
+
+    /// What Claude is told: the most recent concepts by status, so a lesson can build on
+    /// what is known and briefly revisit what is shaky. Empty when nothing was taught yet.
+    pub fn context(&self, now: u64) -> String {
+        let recent: Vec<&Concept> = self.by_recent().into_iter().take(CONTEXT_LIMIT).collect();
+        if recent.is_empty() {
+            return String::new();
+        }
+        let mut lines = vec![
+            "What the learner already knows (from earlier lessons; link new ideas to these, \
+and when one marked shaky or fading comes up, check it briefly):"
+                .to_string(),
+        ];
+        for status in Status::ALL {
+            let names: Vec<String> = recent
+                .iter()
+                .filter(|c| c.status() == status)
+                .map(|c| {
+                    if c.fading(now) {
+                        format!("{} (fading)", c.name)
+                    } else {
+                        c.name.clone()
+                    }
+                })
+                .collect();
+            if !names.is_empty() {
+                lines.push(format!("- {}: {}", status.label(), names.join("; ")));
+            }
+        }
+        lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = crate::palace::DAY;
+
+    fn concept(evidence: &[Evidence]) -> Concept {
+        let mut cs = Concepts::default();
+        cs.record("C", None, None, 0);
+        for (i, e) in evidence.iter().enumerate() {
+            cs.record("C", None, Some(*e), i as u64);
+        }
+        cs.get("C").unwrap().clone()
+    }
+
+    const RIGHT: Evidence = Evidence::Check { right: true };
+    const WRONG: Evidence = Evidence::Check { right: false };
+    const CONFUSED: Evidence = Evidence::Taught {
+        signal: TakenAs::Confused,
+    };
+    const GOT_IT: Evidence = Evidence::Taught {
+        signal: TakenAs::Understood,
+    };
+    const BACK_SOLID: Evidence = Evidence::TeachBack {
+        level: BackLevel::Solid,
+    };
+    const BACK_PARTIAL: Evidence = Evidence::TeachBack {
+        level: BackLevel::Partial,
+    };
+
+    #[test]
+    fn status_follows_the_evidence() {
+        assert_eq!(concept(&[]).status(), Status::Learning);
+        assert_eq!(concept(&[CONFUSED]).status(), Status::Learning);
+        assert_eq!(concept(&[CONFUSED, WRONG]).status(), Status::Learning);
+        assert_eq!(concept(&[CONFUSED, GOT_IT]).status(), Status::Solid);
+        assert_eq!(concept(&[RIGHT, WRONG]).status(), Status::Shaky, "slipped");
+        assert_eq!(concept(&[RIGHT, BACK_PARTIAL]).status(), Status::Shaky);
+        assert_eq!(concept(&[BACK_SOLID, RIGHT]).status(), Status::Mastered);
+        assert_eq!(
+            concept(&[BACK_SOLID, WRONG, RIGHT]).status(),
+            Status::Solid,
+            "a miss between them"
+        );
+        assert_eq!(
+            concept(&[WRONG, BACK_SOLID, RIGHT]).status(),
+            Status::Mastered
+        );
+    }
+
+    #[test]
+    fn records_by_name_and_keeps_the_latest() {
+        let mut cs = Concepts::default();
+        assert!(!cs.record("  ", None, Some(RIGHT), 1));
+        cs.record("Half  speed", Some("a"), Evidence::taught(Signal::New), 1);
+        cs.record("half speed", None, Some(RIGHT), 5);
+        assert_eq!(cs.concepts.len(), 1);
+        let c = cs.get("HALF SPEED").unwrap();
+        assert_eq!(
+            (c.name.as_str(), c.chat.as_deref()),
+            ("half speed", Some("a"))
+        );
+        assert_eq!((c.first, c.last, c.seen.len()), (1, 5, 1));
+        for i in 0..40 {
+            cs.record("half speed", None, Some(WRONG), 10 + i);
+        }
+        assert_eq!(cs.get("half speed").unwrap().seen.len(), KEEP);
+        assert_eq!(
+            cs.get("half speed").unwrap().summary(),
+            "0 of 24 checks right"
+        );
+    }
+
+    #[test]
+    fn summary_and_fading() {
+        assert_eq!(concept(&[]).summary(), "Just taught");
+        assert_eq!(concept(&[CONFUSED]).summary(), "Explained 2 times");
+        assert_eq!(
+            concept(&[RIGHT, WRONG, BACK_PARTIAL]).summary(),
+            "1 of 2 checks right · explained back: getting there"
+        );
+        let c = concept(&[GOT_IT]);
+        assert_eq!(c.summary(), "Got it first time");
+        assert_eq!(
+            concept(&[CONFUSED, GOT_IT]).summary(),
+            "Got it after 2 explanations"
+        );
+        assert!(!c.fading(10 * DAY));
+        assert!(c.fading(30 * DAY));
+        assert!(
+            !concept(&[CONFUSED]).fading(30 * DAY),
+            "only known ones fade"
+        );
+    }
+
+    #[test]
+    fn context_groups_recent_concepts() {
+        let mut cs = Concepts::default();
+        assert_eq!(cs.context(0), "");
+        cs.record("Valve timing", None, Some(GOT_IT), 1);
+        cs.record("Firing order", None, Some(CONFUSED), 2);
+        cs.record("Cam lobes", None, Some(RIGHT), 3);
+        cs.record("Cam lobes", None, Some(WRONG), 4);
+        let text = cs.context(40 * DAY);
+        assert!(text.starts_with("What the learner already knows"));
+        assert!(text.contains("- Solid: Valve timing (fading)"));
+        assert!(text.contains("- Shaky: Cam lobes"));
+        assert!(text.contains("- Learning: Firing order"));
+        assert_eq!(cs.counts()[&Status::Shaky], 1);
+        assert_eq!(cs.by_recent()[0].name, "Cam lobes");
+    }
+
+    #[test]
+    fn saves_and_loads() {
+        let dir = std::env::temp_dir().join(format!("mnemo-mastery-{}", std::process::id()));
+        let mut cs = Concepts::default();
+        cs.record("Half speed", Some("chat"), Some(BACK_SOLID), 7);
+        cs.save(&dir).unwrap();
+        assert_eq!(Concepts::load(&dir), cs);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

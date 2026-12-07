@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence and status, the sidebar's You tab, the context sent to Claude), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -59,6 +59,8 @@ only an example: the method applies to every subject.
 | `feedback::{message, read, parse_block}`, `Feedback`, `Level` | `crates/mnemo-core/src/feedback.rs` | Teaching it back: the learner's explanation is a plain message headed "Teaching it back · concept"; Claude answers with a ```` ```feedback ```` block (level, `right`, `missing`, `mixed_up`). |
 | `App::teach_back`, `TeachBack`, `feedback_card`, `App::record_feedback` | `main.rs`, `chat.rs` | The **Teach it back** chip puts the composer in teach-back mode (banner with ×, "Explain “…” in your own words" placeholder); sending wraps the text; the reply's block becomes a card (level badge, You got / Missing / Mixed up); Activity logs "Taught back “c”: level". |
 | `App::learn_from_reply`, `learner_dir` | `crates/mnemo-app/src/main.rs` | When a reply ends: updates and saves the profile, logs "Explaining … another way" / "… landed …" in Activity. |
+| `mastery::{Concepts, Concept, Evidence, Status}` | `crates/mnemo-core/src/mastery.rs` | What the learner knows across chats (`Learner/concepts.json`): evidence per concept (teaching signals, quick checks in lessons and reviews, teach-back levels; the last 24) and a status from it: Learning, Shaky, Solid, Mastered (a solid teach-back and a right check with nothing negative since), plus *fading* for solid ones unseen for 21 days. `context(now)` lists the 12 most recent by status for Claude. |
+| `App::record_concept`, the You tab | `main.rs`, `sidebar.rs` | Records evidence from `learn_from_reply` (not for a teach-back reply, counted from its feedback), quiz answers, review picks and `record_feedback`; logs "“c” is now solid/shaky/mastered" when the status changes. The **You** tab lists concepts by status (a row reopens its lesson) and **How you learn best** (approach tallies with bars, **Start over** with a confirm). |
 | Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`. |
 
 ## Adding a new approach, step by step
@@ -104,6 +106,16 @@ only an example: the method applies to every subject.
   read back, so nothing needs a separate store.
 - What Claude is told after a pick is built in `App::ask`; keep it factual (right or not,
   the misconception, the right answer).
+
+## Changing what the learner knows
+
+- Statuses come only from recorded evidence (rule 1): never infer understanding in Rust
+  from the learner's text. New kinds of evidence get an `Evidence` variant (serde tag
+  `kind`; never rename a stored one) and a `sign` (+1, 0, −1).
+- Keep `Concepts::context` short (12 concepts) and in the per-request context, never in
+  the system prompt. Concept names are matched without case or extra spaces, so the
+  prompt asks Claude to reuse exact names.
+- A status change is worth an Activity line; ordinary evidence is not.
 
 ## Changing teach-back
 
