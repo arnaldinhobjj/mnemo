@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, and the "I get it" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), and the "I get it" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -89,6 +89,11 @@ only an example: the method applies to every subject.
   prompt and `context`; change them together.
 
 ## Changing quick checks
+
+- Answered checks are kept in `mnemo_core::checks::Deck` and asked again on the palace's
+  ladder; reviews run without AI from the card's options and whys, with the options
+  shuffled. Keep that free: a review must never start a request on its own (only **Ask
+  Mnemo about it**, which the learner presses, sends a message).
 
 - What makes a good check lives in the prompt (`tutor.rs`, the bullets after "End a
   lesson"); the example block there must parse (a test checks it).
