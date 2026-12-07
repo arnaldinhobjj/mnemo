@@ -31,6 +31,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, or the "I get it" / "Explain it another way" controls. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 

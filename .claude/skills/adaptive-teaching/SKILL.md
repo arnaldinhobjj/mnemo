@@ -1,0 +1,102 @@
+---
+name: adaptive-teaching
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), and the "I get it" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+---
+
+# Adaptive teaching
+
+Teaching isn't done until the learner understands. When they are lost, Mnemo explains the
+same idea a different *kind* of way, never repeats a way that failed on that concept, and
+remembers across chats which ways work for this learner. The camshaft example below is
+only an example: the method applies to every subject.
+
+## Mandatory rules
+
+1. **Claude decides, the app remembers.** Judging confusion and writing the explanation
+   is Claude's job (the prompt). Counting what worked, and handing it back, is the app's
+   job (`mnemo_core::teaching`). Don't move judgement into Rust heuristics.
+2. **The system prompt stays stable** so it is cached: approach definitions and rules go
+   in `tutor::system_prompt()`; anything that changes per chat or per learner goes in the
+   context (`tutor::Context::teaching`, built by `teaching::context`).
+3. **Every approach is a different kind, not a different wording.** A new approach must
+   change how the idea is reached (senses, abstraction level, structure, who does the
+   work), not just tone or length.
+4. **Key, label and `how` together.** Each `Approach` has a `key` (snake_case, used in the
+   block and stored in `learner.json`: never rename one, old profiles would lose it), a
+   `label` that reads after "Explained" and "Explain it" ("as a song"), and a `how` that
+   tells Claude concretely what to write. Add it to `Approach::ALL`.
+5. **Learner choices are plain messages.** Chips and pickers send an ordinary learner
+   message through `Message::ChatSuggest`, so the conversation shows what was asked and
+   Claude reads it like typed text. No hidden instructions.
+6. **Originality and safety in creative forms.** Songs, poems and stories are original.
+   Songs may use a public-domain tune or a stated beat; never copy or parody a copyrighted
+   song. No real people as characters unless the subject is history and it's accurate.
+7. **Kind tone.** One short, warm line before switching ("Let's try it another way"), no
+   apology, no blame, and a small question at the end to see if the new way landed.
+8. **Verify with the mock and headless** (see below) before saying a change works.
+
+## How it fits together
+
+| Piece | Where | What it does |
+|---|---|---|
+| `Approach` (`ALL`, `key`, `from_key`, `label`, `how`, `Display`) | `crates/mnemo-core/src/teaching.rs` | The catalogue of ways to explain. |
+| `parse_block` → `Note { concept, approach, learner: Signal }` | same | Reads the ```` ```teaching ```` block that ends every reply. `Signal`: `New`, `Confused`, `Partly`, `Understood` (how the learner's message this reply answers read). |
+| `outcomes`, `tries`, `untried` | same | The outcome of reply *k* is the signal in note *k + 1* when it is about the same concept (case-insensitive). `untried` sorts the rest best-first for this learner. |
+| `Learner` (`learn`, `score`, `load`, `save`) | same | Tally per approach across chats in `~/Mnemo/Learner/learner.json`; `score` starts neutral (0.5) so one try doesn't decide. |
+| `context(notes, learner)` | same | The "Teaching so far…" text: tries on the latest concept with outcomes, untried ones best-first, a nudge after two misses, and the learner's overall tally. |
+| "Adapting to the learner" section | `crates/mnemo-app/src/tutor.rs` | Signs of being lost or of understanding, the switching rules, the approach list (`approaches()` from `how`), the block format. |
+| `teaching_notes`, `teaching_note`, `ReplyBlock::Teaching`, `teaching_line` | `crates/mnemo-app/src/chat.rs` | Reads notes from finished replies; shows "💡 Explained as a song · concept". |
+| `AnotherWay`, `another_way`, `GOT_IT` | same | **I get it** chip and **Explain it another way ▾** picker under the latest finished reply. |
+| `keep_quote_lines` | same | Hard breaks between blockquote lines so lyrics and poems keep their lines. |
+| `App::learn_from_reply`, `learner_dir` | `crates/mnemo-app/src/main.rs` | When a reply ends: updates and saves the profile, logs "Explaining … another way" / "… landed …" in Activity. |
+| Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`. |
+
+## Adding a new approach, step by step
+
+1. **Check it is a new kind** (rule 3). Write one sentence on how it reaches the idea
+   differently from every existing approach. If it is a variant, improve that approach's
+   `how` instead.
+2. **Add the variant** to `Approach`, `ALL`, `key`, `label` and `how` in `teaching.rs`.
+   Write `how` as instructions Claude can follow: form, length, structure, and how to end
+   (a question that tests whether it landed). Mention which app features it can use
+   (teaching animations, the 3D model and its parts, the memory palace).
+3. **If it needs rendering help** (like `keep_quote_lines` for songs), add it in
+   `chat.rs` before Markdown is parsed, with a unit test. If it needs a new block type,
+   follow the `split_fence` pattern and the `chat-teaching-animations` skill.
+4. **Tests:** the `from_key`/`key` round trip covers new variants automatically; add a
+   prompt assertion in `tutor.rs` tests if the prompt mentions it specially.
+5. **Mock:** if the headless check needs it, add a phrase to `chat_reply` in the mock that
+   returns a reply using it, tagged with its key.
+6. **Docs:** README (the list of ways), PLAN §5.2, TODO, AGENTS.md (API line).
+
+## Changing how confusion is detected or approaches are chosen
+
+- Signs of being lost or understanding: edit the prompt's "Adapting to the learner"
+  bullets. Keep them observable in the learner's text.
+- Per-learner ranking: `Learner::score` and `untried`. Keep the neutral start; test with
+  `learns_what_works_for_this_learner`.
+- What Claude is told each time: `teaching::context`. Keep it short (it is sent on every
+  request) and keep the exact phrases the tests check, or update the tests.
+- Thresholds (e.g. "after two misses, check the basics or offer a choice") live in both the
+  prompt and `context`; change them together.
+
+## Checking
+
+1. `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
+   `cargo test --workspace`.
+2. Headless with the mock (`headless-app-verification` skill, "Adaptive teaching with the
+   mock"): ask a question, wait for the reply, check the "Explained …" line and the two
+   controls; open the picker (already-tried approaches must be missing); pick one; press
+   **I get it**. Then check `Learner/learner.json` next to `Projects`, the Activity steps,
+   and the "Teaching so far" text in the mock's request log.
+3. Look at every screenshot: lyrics on separate lines, the controls only under the latest
+   finished reply, nothing under a stopped or streaming one.
+
+## Mistakes made before (avoid them)
+
+- Opening the picker before the reply finished streaming: the row isn't there yet, so the
+  click lands elsewhere and the run silently tests something else. Wait for the reply.
+- Song lyrics ran into one paragraph: Markdown joins single line breaks. Fixed with
+  `keep_quote_lines` and by asking for lyrics as a blockquote.
+- Activity said "… this time" for a reply that only confirmed understanding; when the
+  signal is `understood`, name the approach that *landed* (the one before).

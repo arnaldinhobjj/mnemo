@@ -40,6 +40,9 @@ Current skills:
   clock, pump, heart…), and the controls, captions, phase colours and sound that explain it.
 - `chat-teaching-animations`: looping "how it works" animations in chat replies, on any
   subject.
+- `adaptive-teaching`: adding or changing ways of explaining (song, story, abstract rule…),
+  how confusion is spotted and the next approach chosen, the learner profile and the
+  "Explain it another way" controls.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
   any screen, panel, card or button.
 - `headless-app-verification`: running and screenshotting the app headless before saying a
