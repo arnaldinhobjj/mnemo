@@ -13,6 +13,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::chat::{ChatMessage, Speaker};
+use mnemo_core::feedback::{self, Feedback};
 use mnemo_core::palace::{self, Lesson};
 use mnemo_core::quiz::{self, Quiz};
 use mnemo_core::teaching::{self, Approach, Note};
@@ -35,6 +36,8 @@ pub enum ReplyBlock {
     Teaching(Note),
     /// A check question answered with one click.
     Quiz(Quiz),
+    /// Feedback on the learner's own explanation (teaching it back).
+    Feedback(Feedback),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -56,34 +59,68 @@ pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
     out
 }
 
-/// The teaching notes, quizzes, animations and Markdown in a piece of reply text.
+/// The teaching notes, quizzes, feedback, animations and Markdown in a piece of reply text.
 fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
-    for piece in split_fence(text, TEACHING_FENCE, teaching::parse_block) {
+    fenced(
+        text,
+        TEACHING_FENCE,
+        teaching::parse_block,
+        ReplyBlock::Teaching,
+        out,
+        &|t, out| {
+            fenced(
+                t,
+                QUIZ_FENCE,
+                quiz::parse_block,
+                ReplyBlock::Quiz,
+                out,
+                &|t, out| {
+                    fenced(
+                        t,
+                        FEEDBACK_FENCE,
+                        feedback::parse_block,
+                        ReplyBlock::Feedback,
+                        out,
+                        &plain_blocks,
+                    )
+                },
+            )
+        },
+    );
+}
+
+/// Splits out one kind of fenced block, handing the text around them to `rest`.
+fn fenced<T>(
+    text: &str,
+    fence: &str,
+    parse: impl Fn(&str) -> Option<T>,
+    wrap: fn(T) -> ReplyBlock,
+    out: &mut Vec<ReplyBlock>,
+    rest: &dyn Fn(&str, &mut Vec<ReplyBlock>),
+) {
+    for piece in split_fence(text, fence, parse) {
         match piece {
-            Err(note) => out.push(ReplyBlock::Teaching(note)),
-            Ok(text) => {
-                for piece in split_fence(text, QUIZ_FENCE, quiz::parse_block) {
-                    match piece {
-                        Err(q) => out.push(ReplyBlock::Quiz(q)),
-                        Ok(text) => {
-                            out.extend(animations::split(text).into_iter().map(|seg| match seg {
-                                Segment::Text(t) => ReplyBlock::Markdown(Box::new(
-                                    markdown::Content::parse(&keep_quote_lines(t)),
-                                )),
-                                Segment::Animation(a) => ReplyBlock::Animation(a),
-                            }))
-                        }
-                    }
-                }
-            }
+            Err(found) => out.push(wrap(found)),
+            Ok(text) => rest(text, out),
         }
     }
+}
+
+/// Animations and Markdown.
+fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    out.extend(animations::split(text).into_iter().map(|seg| match seg {
+        Segment::Text(t) => {
+            ReplyBlock::Markdown(Box::new(markdown::Content::parse(&keep_quote_lines(t))))
+        }
+        Segment::Animation(a) => ReplyBlock::Animation(a),
+    }))
 }
 
 const PALACE_FENCE: &str = "```palace";
 const VIDEO_FENCE: &str = "```video";
 const TEACHING_FENCE: &str = "```teaching";
 const QUIZ_FENCE: &str = "```quiz";
+const FEEDBACK_FENCE: &str = "```feedback";
 
 /// The last quiz in a reply, if any (the one a "My answer" message answers).
 pub fn quiz_of(reply: &str) -> Option<Quiz> {
@@ -94,6 +131,14 @@ pub fn quiz_of(reply: &str) -> Option<Quiz> {
         }
     }
     found
+}
+
+/// The feedback on a teach-back in a reply, if any.
+pub fn feedback_of(reply: &str) -> Option<Feedback> {
+    blocks(reply).into_iter().find_map(|b| match b {
+        ReplyBlock::Feedback(f) => Some(f),
+        _ => None,
+    })
 }
 
 /// Keeps each line of a blockquote on its own line (a song's lyrics, a poem), which
@@ -1145,6 +1190,74 @@ fn quiz_option(tint: Option<Color>) -> container::Style {
     }
 }
 
+/// Feedback on a teach-back: a level badge, then what they got right, what is missing
+/// and what is mixed up.
+fn feedback_card(f: &Feedback) -> Element<'_, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let level = match f.level {
+        feedback::Level::Solid => ui::OK,
+        feedback::Level::Partial => ui::BUSY,
+        feedback::Level::NotYet => ui::BAD,
+    };
+    let title = if f.concept.is_empty() {
+        "Your explanation".to_string()
+    } else {
+        format!("Your explanation · {}", f.concept)
+    };
+    let mut col = column![row![
+        icon(&ui::PENCIL, 16.0, ui::ACCENT),
+        text(title).size(13).font(semibold).width(Length::Fill),
+        container(text(f.level.label()).size(12).color(level))
+            .padding([2, 8])
+            .style(move |_: &Theme| container::Style {
+                background: Some(Background::Color(Color { a: 0.12, ..level })),
+                border: Border {
+                    radius: 9.0.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            }),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(10);
+    let sections: [(
+        &str,
+        &[String],
+        Color,
+        &std::sync::LazyLock<iced::widget::svg::Handle>,
+    ); 3] = [
+        ("You got", &f.right, ui::OK, &ui::CHECK),
+        ("Missing", &f.missing, ui::BUSY, &ui::PLUS),
+        ("Mixed up", &f.mixed_up, ui::BAD, &ui::CLOSE),
+    ];
+    for (heading, items, colour, mark) in sections {
+        if items.is_empty() {
+            continue;
+        }
+        let mut list = column![text(heading).size(12).color(MUTED)].spacing(4);
+        for item in items {
+            list = list.push(
+                row![
+                    icon(mark, 14.0, colour),
+                    text(item.clone()).size(14).color(TEXT).width(Length::Fill),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Start),
+            );
+        }
+        col = col.push(list);
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// The small line saying how a reply teaches.
 fn teaching_line(note: &Note) -> Element<'static, Message> {
     row![
@@ -1180,6 +1293,17 @@ fn another_way(app: &App) -> Element<'_, Message> {
     .padding([5, 10])
     .style(ui::chip)
     .on_press(Message::ChatSuggest(GOT_IT.into()));
+    let teach = button(
+        row![
+            icon(&ui::PENCIL, 13.0, ui::ACCENT),
+            text("Teach it back").size(13)
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([5, 10])
+    .style(ui::chip)
+    .on_press_maybe(notes.last().map(|n| Message::TeachBack(n.concept.clone())));
     let other = row![
         icon(&ui::RETRY, 13.0, MUTED),
         pick_list(ways, None::<AnotherWay>, |w| Message::ChatSuggest(
@@ -1193,7 +1317,7 @@ fn another_way(app: &App) -> Element<'_, Message> {
     ]
     .spacing(2)
     .align_y(Alignment::Center);
-    row![got_it, other]
+    row![got_it, teach, other]
         .spacing(10)
         .align_y(Alignment::Center)
         .into()
@@ -1228,9 +1352,26 @@ fn messages(app: &App) -> Element<'_, Message> {
                         continue;
                     }
                 }
+                // A teach-back shows its concept as a small label over the explanation.
+                let body: Element<'_, Message> = match feedback::read(&m.text) {
+                    Some((concept, explanation)) => column![
+                        row![
+                            icon(&ui::PENCIL, 12.0, ui::ACCENT),
+                            text(format!("Teaching it back · {concept}"))
+                                .size(12)
+                                .color(MUTED),
+                        ]
+                        .spacing(5)
+                        .align_y(Alignment::Center),
+                        text(explanation.to_string()).size(15),
+                    ]
+                    .spacing(6)
+                    .into(),
+                    None => text(m.text.clone()).size(15).into(),
+                };
                 let bubble = row![
                     Space::new().width(Length::Fill),
-                    container(text(m.text.clone()).size(15))
+                    container(body)
                         .padding([10, 14])
                         .max_width(WIDTH * 0.78)
                         .style(|_: &Theme| container::Style {
@@ -1285,6 +1426,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
                             ReplyBlock::Teaching(note) => teaching_line(note),
                             ReplyBlock::Quiz(q) => quiz_card(app, i, q),
+                            ReplyBlock::Feedback(f) => feedback_card(f),
                         });
                     }
                 }
@@ -2017,7 +2159,10 @@ fn animation_card(
 fn composer(app: &App) -> Element<'_, Message> {
     let editor = text_editor(&app.composer)
         .id(COMPOSER)
-        .placeholder("Ask Mnemo anything…")
+        .placeholder(match &app.teach_back {
+            Some(concept) => format!("Explain “{concept}” in your own words, as if to a friend…"),
+            None => "Ask Mnemo anything…".to_string(),
+        })
         .on_action(Message::ChatAction)
         .key_binding(composer_keys)
         .size(15)
@@ -2065,7 +2210,25 @@ fn composer(app: &App) -> Element<'_, Message> {
     .spacing(6)
     .align_y(Alignment::Center);
 
-    container(column![editor, controls].spacing(10))
+    let mut inner = Column::new().spacing(10);
+    if let Some(concept) = &app.teach_back {
+        inner = inner.push(
+            row![
+                icon(&ui::PENCIL, 13.0, ui::ACCENT),
+                text(format!("Teaching it back · {concept}"))
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::TeachBackCancel),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
+    container(inner.push(editor).push(controls))
         .padding(Padding {
             top: 14.0,
             right: 10.0,
@@ -2138,6 +2301,27 @@ mod tests {
     }
 
     #[test]
+    fn teach_back_feedback_becomes_a_card() {
+        let reply =
+            "```feedback\n{\"concept\": \"C\", \"level\": \"solid\", \"right\": [\"A\"]}\n```\
+\n\nWell explained.\n\n```teaching\n{\"concept\": \"C\", \"approach\": \"questions\", \
+\"learner\": \"understood\"}\n```";
+        let kinds: Vec<&str> = blocks(reply)
+            .iter()
+            .map(|b| match b {
+                ReplyBlock::Feedback(_) => "feedback",
+                ReplyBlock::Markdown(_) => "md",
+                ReplyBlock::Teaching(_) => "teaching",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["feedback", "md", "teaching"]);
+        let f = feedback_of(reply).unwrap();
+        assert_eq!((f.concept.as_str(), f.level), ("C", feedback::Level::Solid));
+        assert!(feedback_of("No feedback.").is_none());
+    }
+
+    #[test]
     fn palace_blocks_become_cards_and_lessons() {
         let block = "```palace\n{\"topic\": \"Physics\", \"items\": [{\"title\": \"Radio waves\", \
                      \"base\": \"bed\", \"covering\": \"chocolate\", \"on_top\": \"radio\"}]}\n```";
@@ -2151,6 +2335,7 @@ mod tests {
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
+                ReplyBlock::Feedback(_) => "feedback",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -2182,6 +2367,7 @@ mod tests {
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
+                ReplyBlock::Feedback(_) => "feedback",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

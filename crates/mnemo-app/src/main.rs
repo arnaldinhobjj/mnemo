@@ -159,6 +159,9 @@ pub enum Message {
     ChatAction(text_editor::Action),
     ChatSubmit,
     ChatSuggest(String),
+    /// Explain this concept back in your own words (the composer's teach-back mode).
+    TeachBack(String),
+    TeachBackCancel,
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
     ReviewPick(usize),
@@ -442,6 +445,8 @@ pub struct App {
     /// Claude marking a typed answer on a palace walk: the stop, and where the mark arrives.
     /// Which ways of explaining tend to work for this learner (`~/Mnemo/Learner`).
     pub learner: mnemo_core::teaching::Learner,
+    /// The concept the learner is explaining back, while the composer is in teach-back mode.
+    pub teach_back: Option<String>,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
     pub checks: mnemo_core::checks::Deck,
     /// A review of due quick checks in progress.
@@ -747,6 +752,7 @@ impl App {
             video_rx,
             marking: None,
             learner: Default::default(),
+            teach_back: None,
             checks: Default::default(),
             review: None,
             video_files: HashMap::new(),
@@ -1220,8 +1226,10 @@ impl App {
         );
         let focus_video_key = matches!(message, Message::VideoConnect(i) if self.video_connect != Some(i))
             || matches!(message, Message::VideoKeyForget);
-        let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
-            || (matches!(message, Message::ToggleChat) && !self.chat_open);
+        let focus_composer = matches!(
+            message,
+            Message::ChatNew | Message::OpenChat(_) | Message::TeachBack(_)
+        ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
         if focus_search {
             iced::widget::operation::focus(chat::SEARCH)
@@ -1514,9 +1522,15 @@ impl App {
                 let question = self.composer.text().trim().to_string();
                 if !question.is_empty() && !self.conversation.is_streaming() {
                     self.composer = text_editor::Content::new();
+                    let question = match self.teach_back.take() {
+                        Some(concept) => mnemo_core::feedback::message(&concept, &question),
+                        None => question,
+                    };
                     self.ask(question);
                 }
             }
+            Message::TeachBack(concept) => self.teach_back = Some(concept),
+            Message::TeachBackCancel => self.teach_back = None,
             Message::ReviewStart => {
                 let now = mnemo_core::chat_store::now_secs();
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
@@ -1650,6 +1664,7 @@ impl App {
                 self.chat_id = None;
                 self.chat_title = None;
                 self.editing = None;
+                self.teach_back = None;
                 self.conversation = Conversation::default();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
@@ -1851,6 +1866,7 @@ impl App {
     /// Sends a question to the main chat and starts streaming the reply: from Claude when a
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
+        self.teach_back = None;
         self.review = None;
         // An answer to the latest reply's quick check: log it, and say plainly to Claude
         // whether it was right.
@@ -2135,6 +2151,7 @@ misconception.",
         } else {
             self.store_in_palace();
             self.learn_from_reply();
+            self.record_feedback();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
@@ -2549,6 +2566,35 @@ misconception.",
     /// Counts, in the learner profile, how the previous way of explaining went, now that
     /// the finished reply says how the learner took it; and notes a change of approach in
     /// Activity.
+    /// Records in Activity how a teach-back went (the finished reply's feedback block).
+    fn record_feedback(&mut self) {
+        let Some(reply) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+        else {
+            return;
+        };
+        let Some(f) = chat::feedback_of(&reply.text) else {
+            return;
+        };
+        let concept = if f.concept.is_empty() {
+            "an idea".to_string()
+        } else {
+            format!("“{}”", f.concept)
+        };
+        let mut lines = Vec::new();
+        lines.extend(f.right.iter().map(|r| format!("Got: {r}")));
+        lines.extend(f.missing.iter().map(|r| format!("Missing: {r}")));
+        lines.extend(f.mixed_up.iter().map(|r| format!("Mixed up: {r}")));
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Taught back {concept}: {}", f.level.label().to_lowercase()),
+            lines,
+        );
+    }
+
     fn learn_from_reply(&mut self) {
         let notes = chat::teaching_notes(&self.conversation.messages);
         let Some(last) = notes.last() else {
@@ -2698,6 +2744,7 @@ misconception.",
     /// Replaces the open chat with a saved one.
     fn open_chat(&mut self, id: &str) {
         self.end_stream(true);
+        self.teach_back = None;
         self.history_open = false;
         self.confirm_delete = None;
         match chat_store::load(&self.chats_dir, id) {

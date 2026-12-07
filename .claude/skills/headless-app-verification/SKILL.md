@@ -110,6 +110,16 @@ reply is a story aimed at that misconception; "50" gets a "Yes" reply tagged `un
 Check the "Quick check: not yet" step in Activity and "The learner just answered the quick
 check" in the request log.
 
+Teach-back with the mock: under the first lesson, **Teach it back** is the middle chip
+(about 343, 712 with the chat filling the window). Clicking it focuses the composer and shows
+"Teaching it back · concept" with an × above it (about 899, 742) and the placeholder
+"Explain “…” in your own words". Type any text and press Return: the user bubble gets the
+small "Teaching it back" label, and the reply opens with a feedback card ("Getting there",
+two in You got, one Missing, one Mixed up) and ends tagged `picture`/`partly`. Check
+"Taught back “…”: getting there" in Activity and, in the request log, that the last user
+message starts "Teaching it back · " and the system prompt has the "Teaching it back:"
+section.
+
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
 later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a
 card in the same shape), and start it again: the empty chat shows "N quick checks are due"

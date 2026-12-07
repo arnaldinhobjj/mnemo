@@ -108,6 +108,14 @@ RIGHT = """Yes: 50. The camshaft turns once for every two crank turns, so each v
 
 Now say it in your own words: why would the engine run badly if the cam turned as fast as the crank?"""
 
+FEEDBACK = '```feedback\n{"concept": "Why the camshaft turns at half speed", "level": "partial", "right": ["The cam turns half as fast as the crank", "Each valve opens once per cycle"], "missing": ["Why: a four-stroke cycle takes two crank turns"], "mixed_up": ["The cam does not drive the crank; the crank drives the cam"]}\n```\n\n'
+
+TAUGHT = """You have the key number right, and you tied it to the valves, which is the heart of it.
+
+One thing to flip: the **crank drives the cam** (through the timing belt), not the other way round. Picture the crank as the engine's clock: it does two turns for every cycle, and the cam just follows, one turn per cycle.
+
+Which shaft would you have to stop to stop the other one?"""
+
 def chat_reply(body):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = body['messages'][-1]['content']
@@ -116,6 +124,8 @@ def chat_reply(body):
     last = last.lower()
     if "don't get it" in last or 'another way' in last:
         return SONG + TEACH % ('song', 'confused')
+    if last.startswith('teaching it back'):
+        return FEEDBACK + TAUGHT + TEACH % ('picture', 'partly')
     if last.startswith('my answer:'):
         if '“50”' in last:
             return RIGHT + TEACH % ('analogy', 'understood')

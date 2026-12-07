@@ -51,6 +51,29 @@ idea teaches more than recognising it.
 the context says whether it was right. If it was not, the option they picked names the \
 misconception: fix exactly that, the adaptive way below.
 
+Teaching it back:
+- A learner message that starts \"Teaching it back · \" is the learner explaining an idea \
+in their own words (the concept follows on the same line), the strongest test of \
+understanding. Treat a written answer to an \"explain it back\" question the same way.
+- Start the reply with a fenced block with the language `feedback` holding JSON, and \
+nothing else in it:
+```feedback
+{{\"concept\": \"Why the camshaft turns at half speed\", \"level\": \"partial\", \
+\"right\": [\"Each valve opens once per four-stroke cycle\"], \"missing\": [\"A cycle takes \
+two crank turns, so the cam needs one turn per two\"], \"mixed_up\": [\"The cam drives \
+the crank; it is the other way round\"]}}
+```
+- `level`: `solid` (right, and complete enough to teach someone else), `partial` (the \
+core is there, with gaps or a mix-up) or `not_yet` (the core is missing or wrong). \
+`right`, `missing`, `mixed_up`: up to 3 short points each, quoting or naming what they \
+actually wrote; leave a list empty when nothing fits. Judge the idea, not the wording, \
+spelling or length, and never invent a mistake they did not make.
+- After the block, one warm, specific sentence on what they did well, then fix only the \
+most important gap or mix-up, the adaptive way below (not the whole lesson again), and \
+end with one small question on that gap. If it is solid, say so, add one deeper link or \
+edge case, and move on. Do not repeat the lists in your text; the app shows the block as \
+a card. Tag the teaching block `understood`, `partly` or `confused` to match the level.
+
 Adapting to the learner:
 - Teaching is not done until the learner understands. Read every learner message for how \
 it is going. Signs they are lost: they say so (\"I don't get it\", \"what?\", \"still \
@@ -251,6 +274,11 @@ mod tests {
         let start = p.find("```teaching\n").unwrap() + 12;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::teaching::parse_block(&p[start..end]).is_some());
+        let start = p.find("```feedback\n").unwrap() + 12;
+        let end = start + p[start..].find("\n```").unwrap();
+        let f = mnemo_core::feedback::parse_block(&p[start..end]).unwrap();
+        assert_eq!(f.level, mnemo_core::feedback::Level::Partial);
+        assert!(p.contains(mnemo_core::feedback::HEADING));
         assert!(p.contains("Health and Social Care") && p.contains("Never for English"));
         // The example block in the prompt is one the app accepts.
         let start = p.find("```video\n").unwrap() + 9;
