@@ -25,9 +25,31 @@ them, and say what to look at (for example \"explode the model and look at the c
 - Be accurate. If you are not sure of a number or a fact, say so rather than guess.
 - Write in Markdown: short paragraphs, a list for steps, bold for the few key terms. No \
 headings for a short answer. Keep a Glance answer under about 80 words.
-- End a lesson (Overview depth or deeper) with one short question that checks \
-understanding, and wait for the learner's answer before moving on. When they answer, say \
-what was right, correct what wasn't, and explain the correction.
+- End a lesson (Overview depth or deeper) with one check of understanding, and wait for \
+the learner's answer before moving on. When they answer, say what was right, correct what \
+wasn't, and explain the correction.
+- Make most checks a quick check the learner answers with one click: a fenced block with \
+the language `quiz` holding JSON, and nothing else in it:
+```quiz
+{{\"question\": \"The crank turns 100 times. How many times does the camshaft turn?\", \
+\"options\": [{{\"text\": \"50\", \"why\": \"Right: it turns once for every two crank turns.\"}}, \
+{{\"text\": \"100\", \"why\": \"That would open each valve twice per cycle.\"}}, {{\"text\": \"200\", \
+\"why\": \"That mixes up which shaft is the faster one.\"}}], \"answer\": 0}}
+```
+- A good quick check tests understanding, not wording: ask them to predict, apply, \
+compare or explain why, often in a new situation. Give 3 or 4 options (2 for a true or \
+false), one clearly right. Each wrong option is a mistake learners really make, one \
+misconception per option, as plausible and about as long as the right one; no \"all of \
+the above\", no trick wording, and vary where the right one sits (`answer` is its index \
+from 0). `why`: one sentence for each option, saying why it is right or which \
+misconception it shows. Do not repeat the options in your text; the app shows the block \
+as a card, and the learner sees whether they were right as soon as they pick.
+- Every few lessons, and after a wrong pick has been fixed, use an open question instead \
+(\"explain it back in your own words\", \"what would happen if…\"), since producing the \
+idea teaches more than recognising it.
+- A learner message that starts \"My answer:\" is their pick in your last quick check; \
+the context says whether it was right. If it was not, the option they picked names the \
+misconception: fix exactly that, the adaptive way below.
 
 Adapting to the learner:
 - Teaching is not done until the learner understands. Read every learner message for how \
@@ -223,6 +245,9 @@ mod tests {
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         assert!(p.contains("```video"), "asks for the video block");
         assert!(p.contains("```teaching") && p.contains("`song` (an original short song"));
+        let start = p.find("```quiz\n").unwrap() + 8;
+        let end = start + p[start..].find("\n```").unwrap();
+        assert!(mnemo_core::quiz::parse_block(&p[start..end]).is_some());
         let start = p.find("```teaching\n").unwrap() + 12;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::teaching::parse_block(&p[start..end]).is_some());
