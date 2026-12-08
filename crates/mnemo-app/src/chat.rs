@@ -14,6 +14,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::chat::{ChatMessage, Speaker};
 use mnemo_core::feedback::{self, Feedback};
+use mnemo_core::mastery;
 use mnemo_core::palace::{self, Lesson};
 use mnemo_core::quiz::{self, Quiz};
 use mnemo_core::teaching::{self, Approach, Note};
@@ -916,6 +917,7 @@ fn empty_state(app: &App) -> Element<'_, Message> {
             .align_x(Alignment::Center),
             Space::new().height(8),
             review_invite(due),
+            pick_up(app),
             chips,
         ]
         .spacing(10)
@@ -1070,6 +1072,56 @@ fn review_invite<'a>(due: usize) -> Element<'a, Message> {
     .width(Length::Fill)
     .style(ui::editor_panel)
     .into()
+}
+
+/// On the empty chat: up to three ideas worth going back to (shaky, fading, or left while
+/// still being learnt), each with a button that asks for a refresher.
+fn pick_up(app: &App) -> Element<'_, Message> {
+    let now = mnemo_core::chat_store::now_secs();
+    let ideas = app.concepts.to_revisit(now, 3);
+    if ideas.is_empty() {
+        return Space::new().height(0).into();
+    }
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![row![
+        icon(&ui::BULB, 15.0, ui::ACCENT),
+        text("Pick up where you left off").size(13).font(semibold),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(8);
+    for (c, why) in ideas {
+        let state = match why {
+            mastery::Revisit::Fading => "Fading".to_string(),
+            _ => c.status().label().to_string(),
+        };
+        col = col.push(
+            row![
+                column![
+                    text(c.name.clone()).size(14).color(TEXT),
+                    text(format!("{state} · {}", c.summary()))
+                        .size(12)
+                        .color(MUTED),
+                ]
+                .spacing(1)
+                .width(Length::Fill),
+                button(text(why.action()).size(13).wrapping(text::Wrapping::None))
+                    .padding([5, 10])
+                    .style(ui::chip)
+                    .on_press(Message::ChatSuggest(mastery::refresher_message(c, why))),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    }
+    container(col)
+        .padding([10, 12])
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
 }
 
 /// Reviewing quick checks from earlier lessons, one at a time, on the empty chat.
@@ -1352,14 +1404,19 @@ fn messages(app: &App) -> Element<'_, Message> {
                         continue;
                     }
                 }
-                // A teach-back shows its concept as a small label over the explanation.
-                let body: Element<'_, Message> = match feedback::read(&m.text) {
-                    Some((concept, explanation)) => column![
+                // A teach-back or a refresher shows its concept as a small label over the
+                // text.
+                let labelled = feedback::read(&m.text)
+                    .map(|(c, t)| (&ui::PENCIL, "Teaching it back", c, t))
+                    .or_else(|| {
+                        mastery::read_refresher(&m.text)
+                            .map(|(c, t)| (&ui::RETRY, "Refresher", c, t))
+                    });
+                let body: Element<'_, Message> = match labelled {
+                    Some((mark, label, concept, explanation)) => column![
                         row![
-                            icon(&ui::PENCIL, 12.0, ui::ACCENT),
-                            text(format!("Teaching it back · {concept}"))
-                                .size(12)
-                                .color(MUTED),
+                            icon(mark, 12.0, ui::ACCENT),
+                            text(format!("{label} · {concept}")).size(12).color(MUTED),
                         ]
                         .spacing(5)
                         .align_y(Alignment::Center),

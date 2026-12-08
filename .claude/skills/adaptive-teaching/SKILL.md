@@ -60,6 +60,7 @@ only an example: the method applies to every subject.
 | `App::teach_back`, `TeachBack`, `feedback_card`, `App::record_feedback` | `main.rs`, `chat.rs` | The **Teach it back** chip puts the composer in teach-back mode (banner with ×, "Explain “…” in your own words" placeholder); sending wraps the text; the reply's block becomes a card (level badge, You got / Missing / Mixed up); Activity logs "Taught back “c”: level". |
 | `App::learn_from_reply`, `learner_dir` | `crates/mnemo-app/src/main.rs` | When a reply ends: updates and saves the profile, logs "Explaining … another way" / "… landed …" in Activity. |
 | `mastery::{Concepts, Concept, Evidence, Status}` | `crates/mnemo-core/src/mastery.rs` | What the learner knows across chats (`Learner/concepts.json`): evidence per concept (teaching signals, quick checks in lessons and reviews, teach-back levels; the last 24) and a status from it: Learning, Shaky, Solid, Mastered (a solid teach-back and a right check with nothing negative since), plus *fading* for solid ones unseen for 21 days. `context(now)` lists the 12 most recent by status for Claude. |
+| `Concepts::to_revisit`, `Revisit`, `refresher_message`, `read_refresher` | `mastery.rs` | Ideas to go back to (shaky, fading, unfinished; not seen for `REVISIT_AFTER` = 12 h) and the learner's "Refresher · concept" message; `chat::pick_up` shows up to three on the empty chat, and `App::ask` marks a refreshed idea as seen. The prompt's "Coming back to an idea" asks Claude to make them recall it before explaining. |
 | `App::record_concept`, the You tab | `main.rs`, `sidebar.rs` | Records evidence from `learn_from_reply` (not for a teach-back reply, counted from its feedback), quiz answers, review picks and `record_feedback`; logs "“c” is now solid/shaky/mastered" when the status changes. The **You** tab lists concepts by status (a row reopens its lesson) and **How you learn best** (approach tallies with bars, **Start over** with a confirm). |
 | Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`. |
 
@@ -116,6 +117,9 @@ only an example: the method applies to every subject.
   the system prompt. Concept names are matched without case or extra spaces, so the
   prompt asks Claude to reuse exact names.
 - A status change is worth an Activity line; ordinary evidence is not.
+- Refreshers start with retrieval, never with re-explaining; keep that in the prompt.
+  Messages with a heading line ("Refresher · ", "Teaching it back · ") are titled by that
+  line (`Conversation::title`); a new kind of headed message should be added there too.
 
 ## Changing teach-back
 
