@@ -46,7 +46,7 @@ Current skills:
   how confusion is spotted and the next approach chosen, the learner profile, the
   one-click quick checks and their spaced reviews, teaching it back (`feedback` blocks),
   what the learner knows (the You tab), hints, Rule one out, Sure / Guessing confidence
-  and calibration, prerequisites (`builds_on`), Wrap up (free recall), Mixed practice
+  and calibration, prerequisites (`builds_on`), fill-in-the-blank checks, Wrap up (free recall), Mixed practice
   (interleaving), and the "I get it" /
   "Teach it back" / "Explain it another way" controls.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for

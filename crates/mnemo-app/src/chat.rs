@@ -12,6 +12,7 @@ use iced::widget::{
     text_editor, text_input, tooltip, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
+use mnemo_core::blank::{self, Blank};
 use mnemo_core::chat::{ChatMessage, Speaker};
 use mnemo_core::feedback::{self, Feedback};
 use mnemo_core::mastery;
@@ -38,6 +39,8 @@ pub enum ReplyBlock {
     Teaching(Note),
     /// A check question answered with one click.
     Quiz(Quiz),
+    /// A fill-in-the-blank check: the learner types the missing word.
+    Blank(Blank),
     /// Feedback on the learner's own explanation (teaching it back).
     Feedback(Feedback),
     /// How well each idea was recalled when wrapping up.
@@ -81,18 +84,27 @@ fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                 &|t, out| {
                     fenced(
                         t,
-                        FEEDBACK_FENCE,
-                        feedback::parse_block,
-                        ReplyBlock::Feedback,
+                        BLANK_FENCE,
+                        blank::parse_block,
+                        ReplyBlock::Blank,
                         out,
                         &|t, out| {
                             fenced(
                                 t,
-                                RECALL_FENCE,
-                                recall::parse_block,
-                                ReplyBlock::Recall,
+                                FEEDBACK_FENCE,
+                                feedback::parse_block,
+                                ReplyBlock::Feedback,
                                 out,
-                                &plain_blocks,
+                                &|t, out| {
+                                    fenced(
+                                        t,
+                                        RECALL_FENCE,
+                                        recall::parse_block,
+                                        ReplyBlock::Recall,
+                                        out,
+                                        &plain_blocks,
+                                    )
+                                },
                             )
                         },
                     )
@@ -135,6 +147,19 @@ const TEACHING_FENCE: &str = "```teaching";
 const QUIZ_FENCE: &str = "```quiz";
 const FEEDBACK_FENCE: &str = "```feedback";
 const RECALL_FENCE: &str = "```recall";
+const BLANK_FENCE: &str = "```blank";
+
+/// The last fill-in-the-blank check in a reply, if any (the one a "Filled in" message
+/// answers).
+pub fn blank_of(reply: &str) -> Option<Blank> {
+    blocks(reply)
+        .into_iter()
+        .filter_map(|b| match b {
+            ReplyBlock::Blank(b) => Some(b),
+            _ => None,
+        })
+        .last()
+}
 
 /// The grading of a wrap-up in a reply, if any.
 pub fn recall_of(reply: &str) -> Option<Recall> {
@@ -1039,6 +1064,109 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
         .into()
 }
 
+/// A fill-in-the-blank check: the sentence with a text box in the gap while it is open
+/// (Enter or **Check** sends it, **I don't know yet** is an honest answer), then what was
+/// typed, in green or red, with the answer and why.
+fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let typed = messages
+        .get(msg + 1)
+        .filter(|m| m.speaker == Speaker::User)
+        .and_then(|m| Blank::typed(&m.text));
+    let open = typed.is_none()
+        && msg + 1 == messages.len()
+        && !messages[msg].streaming
+        && !messages[msg].stopped;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![row![
+        icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
+        text("Fill in the blank").size(13).font(semibold),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(10);
+    let (before, after) = b.parts();
+    if open {
+        let ready = !app.blank_draft.trim().is_empty();
+        let input = iced::widget::text_input("type the missing word", &app.blank_draft)
+            .on_input(Message::BlankInput)
+            .on_submit_maybe(ready.then_some(Message::BlankSubmit))
+            .padding([5, 10])
+            .size(15)
+            .width(Length::Fixed(190.0))
+            .style(ui::filter_input);
+        col = col.push(
+            iced::widget::Row::new()
+                .push(text(before.trim_end().to_string()).size(15).color(TEXT))
+                .push(input)
+                .push(text(after.trim_start().to_string()).size(15).color(TEXT))
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .wrap(),
+        );
+        col = col.push(
+            row![
+                button(text("Check").size(13).color(ui::ON_ACCENT))
+                    .padding([5, 14])
+                    .style(ui::round(ui::ACCENT, ready))
+                    .on_press_maybe(ready.then_some(Message::BlankSubmit)),
+                button(text("I don't know yet").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::ChatSuggest(blank::DONT_KNOW.to_string())),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    } else {
+        let shown = &b.answers[0];
+        col = col.push(text(b.filled(&format!("“{shown}”"))).size(15).color(TEXT));
+        match typed {
+            Some(t) => {
+                let grade = t.map_or(blank::Grade::DontKnow, |t| b.grade(t));
+                let (mark, colour, line) = match (grade, t) {
+                    (blank::Grade::Right, Some(t)) => {
+                        (&ui::CHECK, ui::OK, format!("You wrote “{t}”: right."))
+                    }
+                    (blank::Grade::Close, Some(t)) => (
+                        &ui::CHECK,
+                        ui::OK,
+                        format!("You wrote “{t}”: right, spelt “{shown}”."),
+                    ),
+                    (blank::Grade::Wrong, Some(t)) => {
+                        (&ui::CLOSE, ui::BAD, format!("You wrote “{t}”: not quite."))
+                    }
+                    _ => (
+                        &ui::BULB,
+                        MUTED,
+                        "You didn't know it yet: now you've seen it.".to_string(),
+                    ),
+                };
+                col = col.push(
+                    row![icon(mark, 14.0, colour), text(line).size(13).color(colour)]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                );
+                if !b.why.is_empty() {
+                    col = col.push(text(b.why.clone()).size(13).color(MUTED));
+                }
+            }
+            None if !messages[msg].streaming => {
+                col = col.push(text("Not answered").size(12).color(FAINT));
+            }
+            None => {}
+        }
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// "How sure are you?" with the optional Sure / Guessing pills, before an answer.
 fn sure_row(app: &App) -> iced::widget::Row<'_, Message> {
     let mut sure = row![text("How sure are you?").size(12).color(MUTED)]
@@ -1577,7 +1705,7 @@ fn another_way(app: &App) -> Element<'_, Message> {
         .conversation
         .messages
         .last()
-        .is_some_and(|m| quiz_of(&m.text).is_some());
+        .is_some_and(|m| quiz_of(&m.text).is_some() || blank_of(&m.text).is_some());
     let hint = (!open_quiz && step < HINTS.len()).then(|| {
         button(
             row![
@@ -1819,6 +1947,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Teaching(_) if hide_idea => Space::new().height(0).into(),
                             ReplyBlock::Teaching(note) => teaching_line(note),
                             ReplyBlock::Quiz(q) => quiz_card(app, i, q),
+                            ReplyBlock::Blank(b) => blank_card(app, i, b),
                             ReplyBlock::Feedback(f) => feedback_card(f),
                             ReplyBlock::Recall(r) => recall_card(r),
                         });
@@ -2729,6 +2858,17 @@ mod tests {
     }
 
     #[test]
+    fn blank_blocks_become_cards() {
+        let reply = "Recall it.\n\n```blank\n{\"prompt\": \"There are ___ strokes.\", \
+                     \"answers\": [\"four\", \"4\"]}\n```\n\nGo.";
+        let b = blank_of(reply).unwrap();
+        assert_eq!(b.grade("4"), blank::Grade::Right);
+        assert_eq!(blocks(reply).len(), 3, "text, card, text");
+        // Half-streamed: hidden, not raw JSON.
+        assert!(blank_of(&reply[..30]).is_none());
+    }
+
+    #[test]
     fn palace_blocks_become_cards_and_lessons() {
         let block = "```palace\n{\"topic\": \"Physics\", \"items\": [{\"title\": \"Radio waves\", \
                      \"base\": \"bed\", \"covering\": \"chocolate\", \"on_top\": \"radio\"}]}\n```";
@@ -2742,6 +2882,7 @@ mod tests {
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
+                ReplyBlock::Blank(_) => "blank",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
             })
@@ -2775,6 +2916,7 @@ mod tests {
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
+                ReplyBlock::Blank(_) => "blank",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
             })

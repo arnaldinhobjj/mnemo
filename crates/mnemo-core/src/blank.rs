@@ -1,0 +1,292 @@
+//! Fill-in-the-blank quick checks: the learner types the missing word instead of picking
+//! it from a list. Producing an answer from memory (recall) builds stronger memories than
+//! recognising it among options, so these suit an idea after its first multiple-choice
+//! check went well.
+//!
+//! Claude writes a ```` ```blank ```` block:
+//!
+//! ```json
+//! {"prompt": "The camshaft turns at ___ the crankshaft's speed.",
+//!  "answers": ["half", "1/2", "0.5"],
+//!  "why": "Each valve opens once every two crank turns."}
+//! ```
+//!
+//! The app grades the typed answer itself ([`Blank::grade`]): accepted answers match
+//! without case, punctuation or a leading article, numbers match by value, and a small typo
+//! counts as right (flagged, so Claude can mention the spelling).
+
+use serde::Deserialize;
+
+/// How a learner's message answering a blank starts.
+pub const ANSWER_PREFIX: &str = "Filled in: ";
+
+/// The message for "I don't know yet": an honest gap, not a wrong guess.
+pub const DONT_KNOW: &str = "Filled in: I don't know yet";
+
+/// Most accepted answers kept.
+pub const MAX_ANSWERS: usize = 8;
+
+/// A fill-in-the-blank check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Blank {
+    /// The sentence, with the gap written as `___`.
+    pub prompt: String,
+    /// Accepted answers; the first is the one shown.
+    pub answers: Vec<String>,
+    /// Why the answer is what it is, shown once answered.
+    pub why: String,
+}
+
+/// How a typed answer did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grade {
+    Right,
+    /// Right but misspelt (one or two letters off).
+    Close,
+    Wrong,
+    /// The learner said they don't know yet.
+    DontKnow,
+}
+
+impl Grade {
+    /// Right or close enough.
+    pub fn counts(self) -> bool {
+        matches!(self, Grade::Right | Grade::Close)
+    }
+}
+
+#[derive(Deserialize)]
+struct Raw {
+    prompt: String,
+    #[serde(default)]
+    answers: Vec<String>,
+    #[serde(default)]
+    answer: Option<String>,
+    #[serde(default)]
+    why: String,
+}
+
+/// Reads a ```` ```blank ```` block; None unless it has a gap and an answer.
+pub fn parse_block(json: &str) -> Option<Blank> {
+    let raw: Raw = serde_json::from_str(json.trim()).ok()?;
+    let prompt = raw.prompt.trim().to_string();
+    gap(&prompt)?;
+    let mut answers: Vec<String> = Vec::new();
+    for a in raw.answer.into_iter().chain(raw.answers) {
+        let a = a.trim().to_string();
+        if !a.is_empty() && !answers.iter().any(|b| normal(b) == normal(&a)) {
+            answers.push(a);
+        }
+    }
+    answers.truncate(MAX_ANSWERS);
+    if answers.is_empty() {
+        return None;
+    }
+    Some(Blank {
+        prompt,
+        answers,
+        why: raw.why.trim().to_string(),
+    })
+}
+
+/// Where the gap is: the byte range of the first run of three or more underscores.
+fn gap(prompt: &str) -> Option<std::ops::Range<usize>> {
+    let start = prompt.find("___")?;
+    let len = prompt[start..].chars().take_while(|&c| c == '_').count();
+    Some(start..start + len)
+}
+
+impl Blank {
+    /// The text before and after the gap.
+    pub fn parts(&self) -> (&str, &str) {
+        match gap(&self.prompt) {
+            Some(r) => (&self.prompt[..r.start], &self.prompt[r.end..]),
+            None => (&self.prompt, ""),
+        }
+    }
+
+    /// The sentence with `fill` in the gap.
+    pub fn filled(&self, fill: &str) -> String {
+        let (a, b) = self.parts();
+        format!("{a}{fill}{b}")
+    }
+
+    /// How `typed` does against the accepted answers.
+    pub fn grade(&self, typed: &str) -> Grade {
+        let t = normal(typed);
+        if t.is_empty() {
+            return Grade::DontKnow;
+        }
+        if self.answers.iter().any(|a| {
+            let a = normal(a);
+            a == t || matches!((number(&a), number(&t)), (Some(x), Some(y)) if (x - y).abs() < 1e-9)
+        }) {
+            return Grade::Right;
+        }
+        // A typo: one letter off in a word of four or more, two in one of eight or more.
+        // Numbers must be exact.
+        let close = self.answers.iter().any(|a| {
+            let a = normal(a);
+            let n = a.chars().count();
+            let allowed = match n {
+                0..=3 => 0,
+                4..=7 => 1,
+                _ => 2,
+            };
+            number(&a).is_none() && allowed > 0 && distance(&a, &t) <= allowed
+        });
+        if close {
+            Grade::Close
+        } else {
+            Grade::Wrong
+        }
+    }
+
+    /// The learner's answer message.
+    pub fn answer_message(typed: &str) -> String {
+        format!("{ANSWER_PREFIX}“{}”", typed.trim())
+    }
+
+    /// What the learner typed, if `message` answers a blank: `Some(None)` for "I don't
+    /// know yet".
+    pub fn typed(message: &str) -> Option<Option<&str>> {
+        if message.trim() == DONT_KNOW {
+            return Some(None);
+        }
+        let rest = message.strip_prefix(ANSWER_PREFIX)?;
+        Some(Some(
+            rest.trim()
+                .trim_start_matches('“')
+                .trim_end_matches('”')
+                .trim(),
+        ))
+    }
+}
+
+/// Lower case, letters, digits and the characters of numbers only, single spaces, no
+/// leading article.
+fn normal(s: &str) -> String {
+    let kept: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '/' | '-') {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let words: Vec<&str> = kept
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c| c == '.' || c == '-'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let words = match words.first() {
+        Some(&("the" | "a" | "an")) if words.len() > 1 => &words[1..],
+        _ => &words[..],
+    };
+    words.join(" ")
+}
+
+/// A number written as `12`, `0.5`, `1/2` or `-3`.
+fn number(s: &str) -> Option<f64> {
+    if let Some((a, b)) = s.split_once('/') {
+        let (a, b): (f64, f64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        return (b != 0.0).then(|| a / b);
+    }
+    s.parse().ok()
+}
+
+/// Edit distance between two short strings, counting two swapped neighbouring letters as
+/// one edit (the commonest typo).
+fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = best;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cam() -> Blank {
+        parse_block(
+            r#"{"prompt": "The camshaft turns at ___ the crankshaft's speed.",
+                "answers": ["half", "1/2", "Half", "one half"],
+                "why": "Each valve opens once every two crank turns."}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn parses_a_gap_and_answers() {
+        let b = cam();
+        assert_eq!(b.answers, ["half", "1/2", "one half"], "duplicates dropped");
+        assert_eq!(
+            b.parts(),
+            ("The camshaft turns at ", " the crankshaft's speed.")
+        );
+        assert_eq!(
+            b.filled("half"),
+            "The camshaft turns at half the crankshaft's speed."
+        );
+        assert!(parse_block(r#"{"prompt": "No gap here", "answers": ["x"]}"#).is_none());
+        assert!(parse_block(r#"{"prompt": "A ___ gap", "answers": []}"#).is_none());
+        let single = parse_block(r#"{"prompt": "______ is it", "answer": "This"}"#).unwrap();
+        assert_eq!(single.parts(), ("", " is it"));
+    }
+
+    #[test]
+    fn grades_typed_answers_kindly_but_honestly() {
+        let b = cam();
+        assert_eq!(b.grade("Half"), Grade::Right);
+        assert_eq!(b.grade("  half. "), Grade::Right);
+        assert_eq!(b.grade("0.5"), Grade::Right, "numbers match by value");
+        assert_eq!(b.grade("2/4"), Grade::Right);
+        assert_eq!(
+            b.grade("hlaf"),
+            Grade::Close,
+            "two swapped letters are one typo"
+        );
+        assert_eq!(b.grade("hall"), Grade::Close);
+        assert_eq!(b.grade("hl"), Grade::Wrong);
+        assert_eq!(b.grade("one hafl"), Grade::Close);
+        assert_eq!(b.grade("double"), Grade::Wrong);
+        assert_eq!(b.grade(""), Grade::DontKnow);
+        let stroke =
+            parse_block(r#"{"prompt": "The ___ stroke", "answers": ["compression"]}"#).unwrap();
+        assert_eq!(stroke.grade("the compresion"), Grade::Close);
+        assert_eq!(stroke.grade("combustion"), Grade::Wrong);
+        let n = parse_block(r#"{"prompt": "___ strokes", "answers": ["4"]}"#).unwrap();
+        assert_eq!(n.grade("5"), Grade::Wrong, "numbers must be exact");
+    }
+
+    #[test]
+    fn answer_messages_round_trip() {
+        let m = Blank::answer_message(" half ");
+        assert_eq!(m, "Filled in: “half”");
+        assert_eq!(Blank::typed(&m), Some(Some("half")));
+        assert_eq!(Blank::typed(DONT_KNOW), Some(None));
+        assert_eq!(Blank::typed("My answer: “b”"), None);
+    }
+}

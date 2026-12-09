@@ -50,6 +50,7 @@ only an example: the method applies to every subject.
 | `Learner` (`learn`, `score`, `load`, `save`) | same | Tally per approach across chats in `~/Mnemo/Learner/learner.json`; `score` starts neutral (0.5) so one try doesn't decide. |
 | `builds_on`, `set_builds_on`, `foundations`, `needed_by`, `foundations_context` | `teaching.rs`, `mastery.rs` | Prerequisites: the teaching block names up to four ideas this one rests on; they are kept per concept, shown in the You tab, told to Claude when weak (check the weakest first when stuck), and put first on the pick-up card. |
 | `recall::{message, read, parse_block}`, `recall_card`, `record_recall` | `crates/mnemo-core/src/recall.rs`, `chat.rs`, `main.rs` | **Wrap up**: free recall of every idea in the chat. The request is a headed message ("Wrap up · N ideas"); Claude asks without explaining, then grades with a ```` ```recall ```` block; each idea becomes `Evidence::Recall` (signed like a teach-back, not counted towards mastered). |
+| `blank::{parse_block, Blank::grade, typed}`, `blank_card`, `record_blank` | `crates/mnemo-core/src/blank.rs`, `chat.rs`, `main.rs` | **Fill in the blank**: the learner types the missing word (recall, not recognition). Graded in the app (case, punctuation, articles, numbers by value, small typos forgiven); "I don't know yet" is honest, not wrong. Recorded as a check for the concept. |
 | `practice::{pick, message, read}`, `practice_invite`, `practising` | `crates/mnemo-core/src/practice.rs`, `chat.rs` | **Mixed practice** (interleaving): up to three ideas from different lessons, rested an hour or more, weakest first. Claude asks one quick check at a time without naming the idea; the teaching line stays hidden until the check is answered. |
 | `store::load_json` | `crates/mnemo-core/src/store.rs` | How every learner file loads: an unreadable one is copied to `name.unreadable-<seconds>.json` before starting empty, so a save can't wipe the learner's history. New learner files must load through it. |
 | `context(notes, learner)` | same | The "Teaching so far…" text: tries on the latest concept with outcomes, untried ones best-first, a nudge after two misses, and the learner's overall tally. |
@@ -137,6 +138,16 @@ only an example: the method applies to every subject.
   the same concept names, so the evidence reaches the right concepts.
 - "Wrap up · " is a heading line like the refresher's and the teach-back's: it is in
   `Conversation::title`, `ask()`'s Activity title and the chat bubble's label.
+
+## Changing fill in the blank
+
+- Grade kindly but honestly: forgive what doesn't change the meaning (case, punctuation,
+  "the", a typo, "0.5" for "1/2"), never a different word or number. A misspelt right
+  answer counts as right and is shown with the spelling.
+- "I don't know yet" must stay a calm, first-class answer: it is better than a guess, and
+  Claude teaches the idea as new rather than correcting a mistake.
+- Use a blank after the multiple-choice check has gone right: recall is harder than
+  recognition, and success first keeps it encouraging.
 
 ## Changing mixed practice
 

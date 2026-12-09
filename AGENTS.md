@@ -120,6 +120,11 @@ Functions in code meant to be reused:
 - `mnemo_core::recall` (`HEADING`, `message`, `read`, `parse_block`, `Recall`) and
   `chat::{recall_of, recall_card}`: **Wrap up** (a chip once a chat has two or more
   concepts); `App::record_recall` records each idea as `Evidence::Recall` and logs it.
+- `mnemo_core::blank` (`parse_block`, `Blank::{parts, filled, grade, answer_message,
+  typed}`, `Grade`, `DONT_KNOW`) and `chat::{blank_of, blank_card}`: fill-in-the-blank
+  checks graded in the app; `App::record_blank` (called from `ask`) tells Claude how it
+  went, logs it and records `Evidence::Check` for the concept; `App::blank_draft` holds
+  the typed answer (`Message::{BlankInput, BlankSubmit}`).
 - `mnemo_core::practice` (`pick`, `message`, `read`, `HEADING`) and
   `chat::{practice_invite, practising}`: **Mixed practice** on the empty chat; the
   teaching line of the newest reply is hidden in a practice chat until it is answered.

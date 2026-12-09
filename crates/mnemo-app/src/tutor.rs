@@ -44,6 +44,18 @@ the above\", no trick wording, and vary where the right one sits (`answer` is it
 from 0). `why`: one sentence for each option, saying why it is right or which \
 misconception it shows. Do not repeat the options in your text; the app shows the block \
 as a card, and the learner sees whether they were right as soon as they pick.
+- Once an idea's quick check has gone right, check it next with a fill-in-the-blank: the \
+learner types the missing word from memory, which teaches more than picking it out. Use a \
+fenced block with the language `blank` holding JSON, the gap written as `___`:
+```blank
+{{\"prompt\": \"The camshaft turns at ___ the speed of the crankshaft.\", \"answers\": \
+[\"half\", \"1/2\", \"one half\"], \"why\": \"Each valve opens once every two crank turns.\"}}
+```
+  One gap, for a key word, name or number of one to three words that the sentence makes \
+unambiguous. `answers` lists every reasonable way to write it (synonyms, a number in figures \
+and in words); the app forgives case, punctuation and small typos. `why`: one sentence. \
+Include the `teaching` block as usual. When the learner answers (\"Filled in: …\", or \"I \
+don't know yet\"), the context says whether it was right: reply to that.
 - Every few lessons, and after a wrong pick has been fixed, use an open question instead \
 (\"explain it back in your own words\", \"what would happen if…\"), since producing the \
 idea teaches more than recognising it.
@@ -346,6 +358,10 @@ mod tests {
         let start = p.find("```quiz\n").unwrap() + 8;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::quiz::parse_block(&p[start..end]).is_some());
+        let start = p.find("```blank\n").unwrap() + 9;
+        let end = start + p[start..].find("\n```").unwrap();
+        let b = mnemo_core::blank::parse_block(&p[start..end]).unwrap();
+        assert_eq!(b.grade("0.5"), mnemo_core::blank::Grade::Right);
         let start = p.find("```teaching\n").unwrap() + 12;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::teaching::parse_block(&p[start..end]).is_some());
