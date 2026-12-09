@@ -125,6 +125,12 @@ Functions in code meant to be reused:
   checks graded in the app; `App::record_blank` (called from `ask`) tells Claude how it
   went, logs it and records `Evidence::Check` for the concept; `App::blank_draft` holds
   the typed answer (`Message::{BlankInput, BlankSubmit}`).
+- `mnemo_core::order` (`parse_block`, `Order::{shuffled, seed, answer_message, read,
+  in_place, is_right, mix_up}`, `ANSWER_PREFIX`) and `chat::{order_of, order_card,
+  order_input, order_outcome}`: **Put in order** checks; `App::order_draft` holds the
+  placed steps (`Message::{OrderPlace, OrderTakeBack, OrderSubmit, ReviewOrder}`);
+  `App::record_order` (called from `ask`) tells Claude the swapped pair, logs it, records
+  `Evidence::Check` and adds `checks::Check::Order` to the deck.
 - `mnemo_core::practice` (`pick`, `message`, `read`, `HEADING`) and
   `chat::{practice_invite, practising}`: **Mixed practice** on the empty chat; the
   teaching line of the newest reply is hidden in a practice chat until it is answered.
@@ -144,7 +150,7 @@ Functions in code meant to be reused:
   Claude's context. Reviews reuse the quiz card's `chat::sure_row` and `App::quiz_sure`.
 - `mnemo_core::checks::{Deck, Card, Check, RETRY_AFTER, REVIEW_LIMIT}`: quick checks
   asked again later, multiple choice (`Check::Choice`, key `quiz`) or fill in the blank
-  (`Check::Blank`, key `blank`). `Deck::add(check, chat, concept, right, now)` keeps one
+  (`Check::Blank`, key `blank`) or put in order (`Check::Order`, key `order`). `Deck::add(check, chat, concept, right, now)` keeps one
   answered in a lesson (same question or sentence = same card), `record`, `due(now, limit)`, `due_count`, `load`/`save` in
   `~/Mnemo/Learner`. `Quiz::shuffled(seed)` reorders options for a review. In the app,
   `App::ask` and `App::record_blank` add the card when a check is answered, `Review` (in

@@ -56,6 +56,19 @@ unambiguous. `answers` lists every reasonable way to write it (synonyms, a numbe
 and in words); the app forgives case, punctuation and small typos. `why`: one sentence. \
 Include the `teaching` block as usual. When the learner answers (\"Filled in: …\", or \"I \
 don't know yet\"), the context says whether it was right: reply to that.
+- When an idea is a process, a sequence of events or a chain of cause and effect, check \
+it with an ordering question: the learner taps the steps into place, which tests how they \
+connect. Use a fenced block with the language `order` holding JSON, the steps in the right \
+order (the app shuffles them):
+```order
+{{\"prompt\": \"Put the four strokes in the order they happen.\", \"steps\": [\"Intake\", \
+\"Compression\", \"Power\", \"Exhaust\"], \"why\": \"The mixture has to be drawn in and \
+squeezed before it can burn.\"}}
+```
+  3 to 7 short steps with only one sensible order; never steps whose order is a matter of \
+taste. `why`: one sentence on what makes the order necessary. Include the `teaching` block \
+as usual. When the learner answers (\"My order: …\"), the context says which steps were \
+swapped: explain why the earlier one must come first.
 - Every few lessons, and after a wrong pick has been fixed, use an open question instead \
 (\"explain it back in your own words\", \"what would happen if…\"), since producing the \
 idea teaches more than recognising it.
@@ -362,6 +375,10 @@ mod tests {
         let end = start + p[start..].find("\n```").unwrap();
         let b = mnemo_core::blank::parse_block(&p[start..end]).unwrap();
         assert_eq!(b.grade("0.5"), mnemo_core::blank::Grade::Right);
+        let start = p.find("```order\n").unwrap() + 9;
+        let end = start + p[start..].find("\n```").unwrap();
+        let o = mnemo_core::order::parse_block(&p[start..end]).unwrap();
+        assert_eq!(o.steps, ["Intake", "Compression", "Power", "Exhaust"]);
         let start = p.find("```teaching\n").unwrap() + 12;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::teaching::parse_block(&p[start..end]).is_some());

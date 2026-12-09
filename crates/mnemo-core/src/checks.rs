@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::blank::Blank;
+use crate::order::Order;
 use crate::palace::{Grade, Recall};
 use crate::quiz::Quiz;
 
@@ -30,6 +31,8 @@ pub enum Check {
     Choice(Quiz),
     #[serde(rename = "blank")]
     Blank(Blank),
+    #[serde(rename = "order")]
+    Order(Order),
 }
 
 impl Check {
@@ -38,6 +41,7 @@ impl Check {
         match self {
             Check::Choice(q) => &q.question,
             Check::Blank(b) => &b.prompt,
+            Check::Order(o) => &o.prompt,
         }
     }
 }
@@ -211,7 +215,11 @@ mod tests {
         // The same sentence again updates its card.
         assert_eq!(d.add(Check::Blank(b), None, "", true, 20), i);
         assert_eq!(d.cards.len(), 2);
+        let o = crate::order::parse_block(r#"{"prompt": "Order it.", "steps": ["a", "b", "c"]}"#)
+            .unwrap();
+        d.add(Check::Order(o), None, "Steps", true, 10);
         let json = serde_json::to_string(&d).unwrap();
+        assert!(json.contains("\"order\":{"));
         assert!(json.contains("\"blank\":{") && json.contains("\"quiz\":{"));
         assert_eq!(serde_json::from_str::<Deck>(&json).unwrap(), d);
     }

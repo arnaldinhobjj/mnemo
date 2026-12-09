@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence and status, the sidebar's You tab, the context sent to Claude), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence and status, the sidebar's You tab, the context sent to Claude), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -51,6 +51,7 @@ only an example: the method applies to every subject.
 | `builds_on`, `set_builds_on`, `foundations`, `needed_by`, `foundations_context` | `teaching.rs`, `mastery.rs` | Prerequisites: the teaching block names up to four ideas this one rests on; they are kept per concept, shown in the You tab, told to Claude when weak (check the weakest first when stuck), and put first on the pick-up card. |
 | `recall::{message, read, parse_block}`, `recall_card`, `record_recall` | `crates/mnemo-core/src/recall.rs`, `chat.rs`, `main.rs` | **Wrap up**: free recall of every idea in the chat. The request is a headed message ("Wrap up · N ideas"); Claude asks without explaining, then grades with a ```` ```recall ```` block; each idea becomes `Evidence::Recall` (signed like a teach-back, not counted towards mastered). |
 | `blank::{parse_block, Blank::grade, typed}`, `blank_card`, `record_blank` | `crates/mnemo-core/src/blank.rs`, `chat.rs`, `main.rs` | **Fill in the blank**: the learner types the missing word (recall, not recognition). Graded in the app (case, punctuation, articles, numbers by value, small typos forgiven); "I don't know yet" is honest, not wrong. Recorded as a check for the concept. |
+| `order::{parse_block, Order::{shuffled, read, is_right, mix_up}}`, `order_card`, `record_order` | `crates/mnemo-core/src/order.rs`, `chat.rs`, `main.rs` | **Put in order**: the learner taps shuffled steps into order (how the parts of an idea connect). Each step is marked in or out of place; Claude is told the first swapped pair to explain. Recorded as a check and kept for reviews (`Check::Order`). |
 | `practice::{pick, message, read}`, `practice_invite`, `practising` | `crates/mnemo-core/src/practice.rs`, `chat.rs` | **Mixed practice** (interleaving): up to three ideas from different lessons, rested an hour or more, weakest first. Claude asks one quick check at a time without naming the idea; the teaching line stays hidden until the check is answered. |
 | `store::load_json` | `crates/mnemo-core/src/store.rs` | How every learner file loads: an unreadable one is copied to `name.unreadable-<seconds>.json` before starting empty, so a save can't wipe the learner's history. New learner files must load through it. |
 | `context(notes, learner)` | same | The "Teaching so far…" text: tries on the latest concept with outcomes, untried ones best-first, a nudge after two misses, and the learner's overall tally. |
@@ -138,6 +139,16 @@ only an example: the method applies to every subject.
   the same concept names, so the evidence reaches the right concepts.
 - "Wrap up · " is a heading line like the refresher's and the teach-back's: it is in
   `Conversation::title`, `ask()`'s Activity title and the chat bubble's label.
+
+## Changing ordering checks
+
+- Only for things with one sensible order (a process, a sequence of events, cause and
+  effect); 3 to 7 short steps. Never order by taste or importance.
+- The block lists the steps in the right order; the app shuffles them (never into the
+  right order) and keeps the shuffle stable while the card is open (`Order::seed`).
+- Claude is told the first pair put the wrong way round and asked to explain why the
+  earlier step must come first: what it makes possible, not just "it comes first".
+- The answer stays a plain message ("My order: …") that `Order::read` reads back.
 
 ## Changing fill in the blank
 
