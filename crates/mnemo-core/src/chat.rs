@@ -42,7 +42,8 @@ impl Conversation {
         };
         // A teach-back or a refresher is titled by its heading line alone.
         let headed = crate::feedback::read(&first.text).is_some()
-            || crate::mastery::read_refresher(&first.text).is_some();
+            || crate::mastery::read_refresher(&first.text).is_some()
+            || crate::recall::read(&first.text).is_some();
         let text = if headed {
             first.text.lines().next().unwrap_or_default()
         } else {

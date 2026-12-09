@@ -227,6 +227,11 @@ links. When the learner is stuck, the cause is often an earlier idea that never 
 so Claude is told which foundations are weak and checks the weakest first; the pick-up
 card offers a shaky foundation before the ideas resting on it.
 
+**Built (wrap up):** before stopping, the learner can ask to be tested on every idea the
+chat covered. They write what they remember of each without looking back (free recall,
+one of the strongest ways to make learning last), and Claude grades each idea on a card
+and fixes the biggest gap; the grades count as evidence of what they know.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

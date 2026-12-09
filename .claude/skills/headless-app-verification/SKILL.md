@@ -141,6 +141,13 @@ sure", the mock answers with a confident-error reply, and Activity shows "Quick 
 yet (was sure)". **Guessing** then the right option gives a "since you were guessing"
 reply and leaves the idea **Shaky** in the You tab ("1 of 1 check right (1 a guess)").
 
+Wrap up: in one chat ask "What is the four-stroke cycle?", then the camshaft question,
+and answer its quick check; **Wrap up** appears among the chips (two concepts, no open
+check). It sends "Wrap up · 2 ideas" (shown with a label over the bubble), the mock asks
+for both, and any typed answer gets the **What you recalled** card (1 of 2 solid),
+"Wrapped up: 1 of 2 recalled solidly" in Activity and status changes for both ideas.
+The chat may not scroll to the bottom by itself: scroll down (button 5) over it.
+
 Prerequisites: the mock's camshaft lessons say they build on "The four-stroke cycle",
 and "I'm lost on the four-stroke cycle" teaches that one (confused). Ask that first, then
 the camshaft question in a new chat and "I don't get it": the mock's log shows "“Why the

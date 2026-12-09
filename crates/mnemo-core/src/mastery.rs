@@ -47,6 +47,8 @@ pub enum Evidence {
     },
     /// Explaining it back in their own words.
     TeachBack { level: BackLevel },
+    /// Recalling it from memory when wrapping up a chat.
+    Recall { level: BackLevel },
 }
 
 /// How well the learner's confidence matches their answers: (right, all) for the quick
@@ -126,6 +128,16 @@ pub enum BackLevel {
     NotYet,
 }
 
+impl From<Level> for BackLevel {
+    fn from(level: Level) -> BackLevel {
+        match level {
+            Level::Solid => BackLevel::Solid,
+            Level::Partial => BackLevel::Partial,
+            Level::NotYet => BackLevel::NotYet,
+        }
+    }
+}
+
 impl Evidence {
     /// The evidence for a teaching signal, if it says anything.
     pub fn taught(signal: Signal) -> Option<Evidence> {
@@ -140,11 +152,13 @@ impl Evidence {
 
     pub fn teach_back(level: Level) -> Evidence {
         Evidence::TeachBack {
-            level: match level {
-                Level::Solid => BackLevel::Solid,
-                Level::Partial => BackLevel::Partial,
-                Level::NotYet => BackLevel::NotYet,
-            },
+            level: BackLevel::from(level),
+        }
+    }
+
+    pub fn recall(level: Level) -> Evidence {
+        Evidence::Recall {
+            level: BackLevel::from(level),
         }
     }
 
@@ -166,7 +180,7 @@ impl Evidence {
                 (true, true) => 0,
                 (false, _) => -1,
             },
-            Evidence::TeachBack { level } => match level {
+            Evidence::TeachBack { level } | Evidence::Recall { level } => match level {
                 BackLevel::Solid => 1,
                 BackLevel::Partial => 0,
                 BackLevel::NotYet => -1,
