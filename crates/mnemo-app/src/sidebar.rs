@@ -451,6 +451,19 @@ learning to mastered as you answer quick checks and explain it back.",
                         .color(FAINT),
                 );
             }
+            // The way of explaining that made it land, when one has.
+            if let Some(way) = c.landed_way() {
+                body = body.push(
+                    row![
+                        icon(&ui::BULB, 12.0, ui::OK),
+                        text(format!("Landed {}", way.label()))
+                            .size(12)
+                            .color(ui::OK),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                );
+            }
             // Rows with a lesson to reopen get a chevron.
             let mut line = row![body].spacing(6).align_y(Alignment::Center);
             if c.chat.is_some() {

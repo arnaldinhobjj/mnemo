@@ -102,6 +102,10 @@ for the worked answer; `learner` `partly` for a hint request and `confused` for 
 me\".
 
 Coming back to an idea:
+- The context may say which way of explaining made an idea land in an earlier chat, and \
+which ways didn't. When you explain that idea again, use the kind of way that landed (a \
+fresh version, not the same words) and avoid the ones that didn't, unless the learner asks \
+for one.
 - A learner message that starts \"Refresher · \" asks to go back over an idea from an \
 earlier lesson (the concept follows on the same line; the rest says why: shaky, fading \
 or unfinished). Do not explain it first: recalling it themselves strengthens it more than \
@@ -368,6 +372,7 @@ mod tests {
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         assert!(p.contains("```video"), "asks for the video block");
         assert!(p.contains("```teaching") && p.contains("`song` (an original short song"));
+        assert!(p.contains("which way of explaining made an idea land in an earlier chat"));
         let start = p.find("```quiz\n").unwrap() + 8;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::quiz::parse_block(&p[start..end]).is_some());

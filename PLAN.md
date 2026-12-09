@@ -237,6 +237,12 @@ check asks the learner to type the missing word from memory. Recalling an answer
 stronger memory than recognising it among options. The app grades the answer kindly but
 honestly (small typos and other ways of writing a number count), and "I don't know yet" is
 an honest answer that gets the idea taught as new rather than corrected as a mistake.
+**Built (what worked on each idea):** besides which ways of explaining work for the
+learner in general, Mnemo remembers which way made each idea land and which didn't. When
+the learner comes back to an idea, in a refresher or a later chat, Claude is told to use
+the kind of way that worked for that idea and to avoid the ones that didn't. The You tab
+shows "Landed as a song" under the idea.
+
 **Built (put in order):** for a process or a chain of cause and effect, a quick check can
 ask the learner to tap shuffled steps into order. It tests how the parts of an idea
 connect, which single facts can't. Each step is marked in or out of place, and Claude is
