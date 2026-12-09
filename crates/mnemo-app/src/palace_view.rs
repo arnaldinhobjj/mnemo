@@ -1108,7 +1108,7 @@ impl PalaceView {
                     let title = title.push(
                         text(due_label(r.due, r.is_new(), now))
                             .size(11)
-                            .color(if r.is_due(now) { ui::ACCENT } else { FAINT }),
+                            .color(if r.is_due(now) { ui::ACCENT_INK } else { FAINT }),
                     );
                     list = list.push(
                         button(column![title, sub].spacing(1))
@@ -1181,7 +1181,7 @@ impl PalaceView {
         ]
         .align_y(Alignment::Center);
         let primary = |label: &'a str, msg: PalaceMsg| {
-            button(text(label).size(14).color(iced::Color::WHITE))
+            button(text(label).size(14).color(ui::ON_ACCENT))
                 .padding([7, 16])
                 .style(ui::round(ui::ACCENT, true))
                 .on_press(Message::Palace(msg))
@@ -1394,10 +1394,9 @@ impl PalaceView {
         container(
             container(
                 column![
-                    text("Your memory palace is empty").size(16).font(Font {
-                        weight: Weight::Semibold,
-                        ..Font::DEFAULT
-                    }),
+                    text("Your memory palace is empty")
+                        .size(22)
+                        .font(ui::DISPLAY),
                     text(
                         "Ask Claude to teach you something. Each lesson adds strange, \
                          memorable objects to a house for its topic, and the houses grow \
@@ -1405,7 +1404,7 @@ impl PalaceView {
                     )
                     .size(13)
                     .color(MUTED),
-                    button(text("Add an example").size(14).color(iced::Color::WHITE))
+                    button(text("Add an example").size(14).color(ui::ON_ACCENT))
                         .padding([7, 16])
                         .style(ui::round(ui::ACCENT, true))
                         .on_press(Message::Palace(PalaceMsg::AddExample)),
@@ -1454,7 +1453,7 @@ fn reminder_button<'a>(on: bool) -> Element<'a, Message> {
 
 /// A walk button: the accent one when `primary`, a chip otherwise.
 fn walk_button<'a>(label: String, msg: PalaceMsg, primary: bool) -> Element<'a, Message> {
-    let fg = if primary { iced::Color::WHITE } else { TEXT };
+    let fg = if primary { ui::ON_ACCENT } else { TEXT };
     let b = button(
         row![icon(&ui::HOUSE, 14.0, fg), text(label).size(13).color(fg)]
             .spacing(6)
@@ -1687,7 +1686,7 @@ fn edit_form<'a>(e: &'a Editing, palace: &'a Palace) -> Element<'a, Message> {
     }
     col.push(
         row![
-            button(text("Save").size(14).color(iced::Color::WHITE))
+            button(text("Save").size(14).color(ui::ON_ACCENT))
                 .padding([6, 16])
                 .style(ui::round(ui::ACCENT, true))
                 .on_press(msg(PalaceMsg::EditSave)),

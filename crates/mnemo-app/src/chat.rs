@@ -5,7 +5,7 @@
 //! [`placeholder_reply`]; the streaming, Markdown, composer and Activity steps are the real
 //! thing and stay when a provider is plugged in.
 
-use iced::font::{Family, Weight};
+use iced::font::Weight;
 use iced::keyboard::{self, key};
 use iced::widget::{
     button, canvas, column, container, markdown, mouse_area, pick_list, row, scrollable, text,
@@ -643,7 +643,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 /// The line under the composer: which AI answers, with a link to connect or manage it.
 fn footer(app: &App) -> Element<'_, Message> {
     let link = |label: &'static str| {
-        button(text(label).size(11).color(ui::ACCENT))
+        button(text(label).size(11).color(ui::ACCENT_INK))
             .padding([0, 2])
             .style(ui::icon_button)
             .on_press(Message::ToggleConnect)
@@ -739,7 +739,7 @@ fn connect_card(app: &App) -> Element<'_, Message> {
                 .size(13)
                 .color(MUTED),
             );
-            let mut save = button(text("Save").size(12).color(Color::WHITE))
+            let mut save = button(text("Save").size(12).color(ui::ON_ACCENT))
                 .padding([6, 14])
                 .style(ui::round(ui::ACCENT, !app.key_draft.trim().is_empty()));
             if !app.key_draft.trim().is_empty() {
@@ -832,7 +832,7 @@ fn history(app: &App) -> Element<'_, Message> {
                             .padding([8, 10])
                             .size(14)
                             .style(ui::filter_input),
-                        button(text("Save").size(12).color(Color::WHITE))
+                        button(text("Save").size(12).color(ui::ON_ACCENT))
                             .padding([5, 10])
                             .style(ui::round(ui::ACCENT, true))
                             .on_press(Message::RenameSubmit),
@@ -944,10 +944,10 @@ fn empty_state(app: &App) -> Element<'_, Message> {
     }
     container(
         column![
-            text("What do you want to learn?").size(25).font(Font {
-                family: Family::Serif,
-                ..Font::DEFAULT
-            }),
+            text("What do you want to learn?")
+                .size(36)
+                .font(ui::DISPLAY)
+                .align_x(Alignment::Center),
             text(
                 "Ask about anything, or about a file in your project. Press 3D to explore \
                  the model, and Chats to go back to a past conversation."
@@ -989,7 +989,7 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     };
     let mut col = column![
         row![
-            icon(&ui::CHECK, 16.0, ui::ACCENT),
+            icon(&ui::CHECK, 16.0, ui::ACCENT_INK),
             text("Quick check").size(13).font(semibold),
         ]
         .spacing(8)
@@ -1157,7 +1157,7 @@ fn review_invite<'a>(due: usize) -> Element<'a, Message> {
     let n = due.min(mnemo_core::checks::REVIEW_LIMIT);
     container(
         row![
-            icon(&ui::RETRY, 16.0, ui::ACCENT),
+            icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
             column![
                 text(if due == 1 {
                     "1 quick check is due".to_string()
@@ -1172,7 +1172,7 @@ fn review_invite<'a>(due: usize) -> Element<'a, Message> {
             ]
             .spacing(2)
             .width(Length::Fill),
-            button(text(format!("Review {n}")).size(13).color(Color::WHITE))
+            button(text(format!("Review {n}")).size(13).color(ui::ON_ACCENT))
                 .padding([6, 12])
                 .style(ui::round(ui::ACCENT, true))
                 .on_press(Message::ReviewStart),
@@ -1199,7 +1199,7 @@ fn pick_up(app: &App) -> Element<'_, Message> {
         ..Font::DEFAULT
     };
     let mut col = column![row![
-        icon(&ui::BULB, 15.0, ui::ACCENT),
+        icon(&ui::BULB, 15.0, ui::ACCENT_INK),
         text("Pick up where you left off").size(13).font(semibold),
     ]
     .spacing(8)
@@ -1253,7 +1253,7 @@ fn practice_invite(app: &App) -> Element<'_, Message> {
     let names: Vec<&str> = ideas.iter().map(|c| c.name.as_str()).collect();
     container(
         row![
-            icon(&ui::RETRY, 16.0, ui::ACCENT),
+            icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
             column![
                 text("Mixed practice").size(14).color(TEXT),
                 text(format!(
@@ -1287,7 +1287,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
     };
     let total = r.queue.len();
     let mut head = row![
-        icon(&ui::RETRY, 16.0, ui::ACCENT),
+        icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
         text(if r.finished() {
             "Review finished".to_string()
         } else {
@@ -1326,7 +1326,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             .color(MUTED),
         );
         col = col.push(
-            button(text("Done").size(14).color(Color::WHITE))
+            button(text("Done").size(14).color(ui::ON_ACCENT))
                 .padding([7, 16])
                 .style(ui::round(ui::ACCENT, true))
                 .on_press(Message::ReviewEnd),
@@ -1355,7 +1355,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             let mut actions = row![button(
                 text(if last { "Finish" } else { "Next" })
                     .size(14)
-                    .color(Color::WHITE)
+                    .color(ui::ON_ACCENT)
             )
             .padding([7, 16])
             .style(ui::round(ui::ACCENT, true))
@@ -1419,7 +1419,7 @@ fn feedback_card(f: &Feedback) -> Element<'_, Message> {
         format!("Your explanation · {}", f.concept)
     };
     let mut col = column![row![
-        icon(&ui::PENCIL, 16.0, ui::ACCENT),
+        icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
         text(title).size(13).font(semibold).width(Length::Fill),
         container(text(f.level.label()).size(12).color(level))
             .padding([2, 8])
@@ -1476,7 +1476,7 @@ fn recall_card(r: &Recall) -> Element<'_, Message> {
         ..Font::DEFAULT
     };
     let mut col = column![row![
-        icon(&ui::CHECK, 16.0, ui::ACCENT),
+        icon(&ui::CHECK, 16.0, ui::ACCENT_INK),
         text("What you recalled")
             .size(13)
             .font(semibold)
@@ -1561,7 +1561,7 @@ fn another_way(app: &App) -> Element<'_, Message> {
     .on_press(Message::ChatSuggest(GOT_IT.into()));
     let teach = button(
         row![
-            icon(&ui::PENCIL, 13.0, ui::ACCENT),
+            icon(&ui::PENCIL, 13.0, ui::ACCENT_INK),
             text("Teach it back").size(13)
         ]
         .spacing(5)
@@ -1623,9 +1623,12 @@ fn another_way(app: &App) -> Element<'_, Message> {
             .is_some_and(|m| recall_of(&m.text).is_some());
     let wrap = (ideas.len() >= 2 && !open_quiz && !wrapping).then(|| {
         button(
-            row![icon(&ui::CHECK, 13.0, ui::ACCENT), text("Wrap up").size(13)]
-                .spacing(5)
-                .align_y(Alignment::Center),
+            row![
+                icon(&ui::CHECK, 13.0, ui::ACCENT_INK),
+                text("Wrap up").size(13)
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
         )
         .padding([5, 10])
         .style(ui::chip)
@@ -1657,7 +1660,7 @@ pub fn markdown_settings() -> markdown::Settings {
         background: Background::Color(ui::USER_BUBBLE),
         border: iced::border::rounded(4),
     };
-    style.link_color = ui::ACCENT;
+    style.link_color = ui::LINK;
     let mut settings = markdown::Settings::with_text_size(15, style);
     settings.spacing = 12.into();
     settings
@@ -1695,7 +1698,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                 let body: Element<'_, Message> = match labelled {
                     Some((mark, label, concept, explanation)) => column![
                         row![
-                            icon(mark, 12.0, ui::ACCENT),
+                            icon(mark, 12.0, ui::ACCENT_INK),
                             text(format!("{label} · {concept}")).size(12).color(MUTED),
                         ]
                         .spacing(5)
@@ -1777,7 +1780,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                     reply = reply.push(another_way(app));
                 }
                 if m.streaming {
-                    reply = reply.push(text("●").size(12).color(ui::ACCENT));
+                    reply = reply.push(text("●").size(12).color(ui::ACCENT_INK));
                 } else if m.stopped {
                     reply = reply.push(text("Stopped").size(12).color(FAINT));
                 }
@@ -1817,7 +1820,7 @@ fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
             placeholder: FAINT,
             value: TEXT,
             selection: Color {
-                a: 0.35,
+                a: 0.9,
                 ..ui::ACCENT
             },
         });
@@ -1833,7 +1836,7 @@ fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
                     .padding([5, 10])
                     .style(ui::chip)
                     .on_press(Message::EditCancel),
-                button(text("Send").size(12).color(Color::WHITE))
+                button(text("Send").size(12).color(ui::ON_ACCENT))
                     .padding([5, 12])
                     .style(ui::round(ui::ACCENT, true))
                     .on_press(Message::EditSubmit),
@@ -1860,7 +1863,7 @@ fn palace_card<'a>(app: &'a App, lesson: &'a Lesson) -> Element<'a, Message> {
         lesson.topic.as_str()
     };
     let mut col = column![row![
-        icon(&ui::HOUSE, 16.0, ui::ACCENT),
+        icon(&ui::HOUSE, 16.0, ui::ACCENT_INK),
         text(format!("In your memory palace · {topic} house"))
             .size(13)
             .font(Font {
@@ -1943,7 +1946,7 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
     };
     let settings_open = app.video_connect == Some(msg);
     let mut col = column![row![
-        icon(&ui::VIDEO, 16.0, ui::ACCENT),
+        icon(&ui::VIDEO, 16.0, ui::ACCENT_INK),
         text(format!("Explainer video · {}", board.title))
             .size(13)
             .font(semibold)
@@ -2046,7 +2049,7 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
                 .size(12)
                 .color(MUTED)
                 .width(Length::Fill),
-                button(text("Connect").size(12).color(Color::WHITE))
+                button(text("Connect").size(12).color(ui::ON_ACCENT))
                     .padding([5, 12])
                     .style(ui::round(ui::ACCENT, true))
                     .on_press(Message::VideoConnect(msg)),
@@ -2130,7 +2133,7 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         let mut make = button(
             text(if started { "Try again" } else { "Make video" })
                 .size(12)
-                .color(Color::WHITE),
+                .color(ui::ON_ACCENT),
         )
         .padding([5, 12])
         .style(ui::round(ui::ACCENT, over.is_none()));
@@ -2240,8 +2243,8 @@ fn whole_video_row<'a>(
             ),
             button(
                 row![
-                    icon(&ui::VIDEO, 14.0, Color::WHITE),
-                    text("Play video").size(12).color(Color::WHITE)
+                    icon(&ui::VIDEO, 14.0, ui::ON_ACCENT),
+                    text("Play video").size(12).color(ui::ON_ACCENT)
                 ]
                 .spacing(5)
                 .align_y(Alignment::Center),
@@ -2358,7 +2361,7 @@ fn video_settings(app: &App) -> Element<'_, Message> {
                 .color(MUTED),
             );
             let ready = !app.video_key_draft.trim().is_empty();
-            let mut save = button(text("Save").size(12).color(Color::WHITE))
+            let mut save = button(text("Save").size(12).color(ui::ON_ACCENT))
                 .padding([6, 14])
                 .style(ui::round(ui::ACCENT, ready));
             if ready {
@@ -2382,8 +2385,8 @@ fn video_settings(app: &App) -> Element<'_, Message> {
             body = body.push(
                 button(
                     row![
-                        text("Get a key").size(12).color(ui::ACCENT),
-                        icon(&ui::EXTERNAL, 12.0, ui::ACCENT)
+                        text("Get a key").size(12).color(ui::ACCENT_INK),
+                        icon(&ui::EXTERNAL, 12.0, ui::ACCENT_INK)
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
@@ -2516,7 +2519,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             placeholder: FAINT,
             value: TEXT,
             selection: Color {
-                a: 0.3,
+                a: 0.9,
                 ..ui::ACCENT
             },
         });
@@ -2524,12 +2527,12 @@ fn composer(app: &App) -> Element<'_, Message> {
     let streaming = app.conversation.is_streaming();
     let can_send = !streaming && !app.composer.text().trim().is_empty();
     let action = if streaming {
-        button(icon(&ui::STOP, 16.0, Color::WHITE))
+        button(icon(&ui::STOP, 16.0, ui::on(TEXT)))
             .padding(8)
             .style(ui::round(TEXT, true))
             .on_press(Message::ChatStop)
     } else {
-        button(icon(&ui::ARROW_UP, 16.0, Color::WHITE))
+        button(icon(&ui::ARROW_UP, 16.0, ui::ON_ACCENT))
             .padding(8)
             .style(ui::round(ui::ACCENT, can_send))
             .on_press_maybe(can_send.then_some(Message::ChatSubmit))
@@ -2556,7 +2559,7 @@ fn composer(app: &App) -> Element<'_, Message> {
     if let Some(concept) = &app.teach_back {
         inner = inner.push(
             row![
-                icon(&ui::PENCIL, 13.0, ui::ACCENT),
+                icon(&ui::PENCIL, 13.0, ui::ACCENT_INK),
                 text(format!("Teaching it back · {concept}"))
                     .size(12)
                     .color(MUTED)

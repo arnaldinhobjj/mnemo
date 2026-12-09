@@ -348,7 +348,7 @@ fn section<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Messag
 /// The colour of a concept status.
 fn status_colour(s: Status) -> Color {
     match s {
-        Status::Mastered => ui::ACCENT,
+        Status::Mastered => ui::ACCENT_INK,
         Status::Solid => OK,
         Status::Shaky => BUSY,
         Status::Learning => FAINT,

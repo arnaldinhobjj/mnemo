@@ -5,24 +5,33 @@ description: Required conventions for building or changing any part of the Mnemo
 
 # Mnemo UI conventions (iced 0.14)
 
-The app looks and behaves like claude.ai's light theme: warm off-white background, white
-panels with thin warm borders, one terracotta accent, calm grey secondary text. Follow this
-so new screens look like they belong.
+The app's look comes from Garcy Studio's site (an Awwwards Site of the Day, picked at
+random): a warm paper off-white page, black ink, and one acid-yellow highlight
+(`#F9FC50`). Cards, chips, inputs and the composer have crisp 1.5 px black outlines and
+hard, unblurred offset shadows (`ui::hard_shadow`) that sink in when pressed, like paper
+cut-outs; chips and primary buttons are fully rounded pills that turn yellow on hover.
+Big headings use the bundled heavy display face `ui::DISPLAY` (Inter Display ExtraBold,
+SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 
 ## Mandatory rules
 
 1. **Use the palette and style helpers in `crates/mnemo-app/src/ui.rs`.** Never write a
    colour inline in a view.
-   - Colours: `BG` (page), `SIDEBAR_BG` / `EDITOR_BG` (white panels), `TEXT`, `MUTED`
-     (secondary), `FAINT` (hints), `BORDER`, `GUIDE`, `HOVER`, `SELECTED`, `ACCENT`
-     (terracotta, primary actions), `OK`, `BUSY`, `BAD`, `USER_BUBBLE`.
+   - Colours: `BG` (page), `SIDEBAR_BG` (warmer paper), `EDITOR_BG` (white cards),
+     `TEXT`, `MUTED` (secondary), `FAINT` (hints), `LINE` (black outlines), `BORDER` and
+     `GUIDE` (quiet dividers), `HOVER`, `SELECTED` (yellow highlighter on a selected
+     row), `ACCENT` (acid yellow, **a fill only**: primary buttons, active toggles,
+     badges, selection), `ON_ACCENT` (black text and icons on it), `ACCENT_INK` (where
+     an accent colours text or an icon on paper: yellow would not read), `LINK`, `OK`,
+     `BUSY`, `BAD`, `USER_BUBBLE` (pale yellow).
+   - Never put white text on `ACCENT`; for text on any fill use `ui::on(fill)`.
    - Button styles: `ui::chip` (small secondary), `ui::pill(active)` (toggles),
      `ui::round(colour, enabled)` (primary, filled), `ui::row_button(selected)` (list rows), `ui::toggle_chip(active)` (header toggles),
      `ui::icon_button`, `ui::file_tab(active)`.
    - Containers: `ui::editor_panel` (white card with border), `ui::sidebar_panel`,
      `ui::composer_box`. Inputs: `ui::filter_input`, `ui::quiet_pick`, `ui::quiet_menu`.
    - Pieces: `ui::icon`, `ui::swatch`, `ui::line`.
-2. **One primary action per area**, in `ACCENT` with white text; everything else is a chip
+2. **One primary action per area**, in `ACCENT` with `ON_ACCENT` text; everything else is a chip
    or pill. When a choice has a suggested answer (Claude's mark on a palace walk), make the
    suggestion the primary button rather than adding a second accent; the others stay
    chips, so the learner can still pick them. Follow-ups under a chat reply (**I get it**,

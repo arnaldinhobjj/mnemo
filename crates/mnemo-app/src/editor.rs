@@ -791,7 +791,7 @@ impl Editor {
             button(
                 text("Explore")
                     .size(13)
-                    .color(Color::WHITE)
+                    .color(ui::ON_ACCENT)
                     .wrapping(text::Wrapping::None)
             )
             .padding([6, 14])
@@ -934,7 +934,7 @@ impl Editor {
                         .size(12)
                         .color(FAINT)
                         .wrapping(text::Wrapping::None),
-                    text("+").size(15).color(ui::ACCENT),
+                    text("+").size(15).color(ui::ACCENT_INK),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center);
