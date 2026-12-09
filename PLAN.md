@@ -222,6 +222,11 @@ what you don't know is a skill of its own: a learner who is often confidently wr
 told to justify answers before picking, and one whose guesses are usually right is told
 they know more than they think. Claude gets the same summary.
 
+**Built (prerequisites):** Claude names the ideas a new one builds on, and Mnemo keeps the
+links. When the learner is stuck, the cause is often an earlier idea that never settled,
+so Claude is told which foundations are weak and checks the weakest first; the pick-up
+card offers a shaky foundation before the ideas resting on it.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

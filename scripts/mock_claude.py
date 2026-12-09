@@ -77,7 +77,13 @@ Quick check: why does the camshaft turn at half the crank's speed?
 ]}
 ```"""
 
-TEACH = '\n\n```teaching\n{"concept": "Why the camshaft turns at half speed", "approach": "%s", "learner": "%s"}\n```'
+TEACH = '\n\n```teaching\n{"concept": "Why the camshaft turns at half speed", "approach": "%s", "learner": "%s", "builds_on": ["The four-stroke cycle"]}\n```'
+
+CYCLE = """An engine breathes in four strokes: **intake** (the piston goes down and pulls in air and fuel), **compression** (up, squeezing it), **power** (the spark fires and pushes the piston down) and **exhaust** (up, pushing the burnt gas out).
+
+That's two trips down and two up, so the crank turns twice for every cycle.
+
+Which stroke is the only one that pushes the engine round?""" + '\n\n```teaching\n{"concept": "The four-stroke cycle", "approach": "steps", "learner": "%s"}\n```'
 
 SONG = """No worries, let's try it as a song.
 
@@ -179,6 +185,8 @@ def chat_reply(body):
         if '“50”' in last:
             return RIGHT + TEACH % ('analogy', 'understood')
         return MISCONCEPTION + TEACH % ('story', 'confused')
+    if 'four-stroke' in last or 'four strokes' in last:
+        return CYCLE % ('confused' if 'lost' in last else 'new')
     if 'get it now' in last:
         return GOT_IT + TEACH % ('questions', 'understood')
     return REPLY + QUIZ + TEACH % ('analogy', 'new')

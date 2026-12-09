@@ -1184,24 +1184,31 @@ fn pick_up(app: &App) -> Element<'_, Message> {
     .align_y(Alignment::Center)]
     .spacing(8);
     for (c, why) in ideas {
-        let state = match why {
+        let mut state = match why {
             mastery::Revisit::Fading => "Fading".to_string(),
             _ => c.status().label().to_string(),
         };
+        // A foundation: say what rests on it, since that is why it comes first.
+        match app.concepts.needed_by(&c.name).first() {
+            Some(top) => state.push_str(&format!(" · “{top}” builds on it")),
+            None => state.push_str(&format!(" · {}", c.summary())),
+        }
         col = col.push(
             row![
                 column![
                     text(c.name.clone()).size(14).color(TEXT),
-                    text(format!("{state} · {}", c.summary()))
-                        .size(12)
-                        .color(MUTED),
+                    text(state).size(12).color(MUTED),
                 ]
                 .spacing(1)
                 .width(Length::Fill),
                 button(text(why.action()).size(13).wrapping(text::Wrapping::None))
                     .padding([5, 10])
                     .style(ui::chip)
-                    .on_press(Message::ChatSuggest(mastery::refresher_message(c, why))),
+                    .on_press(Message::ChatSuggest(mastery::refresher_message_for(
+                        &app.concepts,
+                        c,
+                        why,
+                    ))),
             ]
             .spacing(10)
             .align_y(Alignment::Center),

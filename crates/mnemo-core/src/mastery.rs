@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::feedback::Level;
 use crate::teaching::Signal;
+use crate::teaching::MAX_BUILDS_ON;
 
 const FILE: &str = "concepts.json";
 /// Evidence kept per concept (the oldest goes first).
@@ -225,6 +226,9 @@ pub struct Concept {
     pub last: u64,
     #[serde(default)]
     pub seen: Vec<Seen>,
+    /// Ideas this one rests on, as Claude named them (the teaching block's `builds_on`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub builds_on: Vec<String>,
 }
 
 impl Concept {
@@ -414,6 +418,7 @@ impl Concepts {
             first: now,
             last: now,
             seen: Vec::new(),
+            builds_on: Vec::new(),
         });
         c.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         if chat.is_some() {
@@ -443,6 +448,72 @@ impl Concepts {
             *out.entry(c.status()).or_insert(0) += 1;
         }
         out
+    }
+
+    /// Notes what `name` builds on (newest first, at most [`MAX_BUILDS_ON`] kept).
+    /// Does nothing for an unknown concept or an empty list.
+    pub fn set_builds_on(&mut self, name: &str, builds_on: &[String]) {
+        let Some(c) = self.concepts.get_mut(&key(name)) else {
+            return;
+        };
+        if builds_on.is_empty() {
+            return;
+        }
+        let mut list: Vec<String> = builds_on.to_vec();
+        for old in &c.builds_on {
+            if !list.iter().any(|n| key(n) == key(old)) {
+                list.push(old.clone());
+            }
+        }
+        list.truncate(MAX_BUILDS_ON);
+        c.builds_on = list;
+    }
+
+    /// What `name` builds on, each with its status (`None`: not taught yet).
+    pub fn foundations(&self, name: &str) -> Vec<(String, Option<Status>)> {
+        self.get(name).map_or_else(Vec::new, |c| {
+            c.builds_on
+                .iter()
+                .map(|b| match self.get(b) {
+                    Some(f) => (f.name.clone(), Some(f.status())),
+                    None => (b.clone(), None),
+                })
+                .collect()
+        })
+    }
+
+    /// The ideas that build on `name` (by their names).
+    pub fn needed_by(&self, name: &str) -> Vec<&str> {
+        let k = key(name);
+        self.concepts
+            .values()
+            .filter(|c| c.builds_on.iter().any(|b| key(b) == k))
+            .map(|c| c.name.as_str())
+            .collect()
+    }
+
+    /// What Claude is told about the idea being taught when what it builds on is weak:
+    /// empty when nothing it rests on is known to be weak or missing.
+    pub fn foundations_context(&self, name: &str) -> String {
+        let found = self.foundations(name);
+        let weak = |s: &Option<Status>| !matches!(s, Some(Status::Solid | Status::Mastered));
+        if !found.iter().any(|(_, s)| weak(s)) {
+            return String::new();
+        }
+        let list: Vec<String> = found
+            .iter()
+            .map(|(n, s)| {
+                format!(
+                    "{n} ({})",
+                    s.map_or("not taught yet".to_string(), |s| s.label().to_lowercase())
+                )
+            })
+            .collect();
+        format!(
+            "“{name}” builds on: {}. If the learner is stuck on it, the gap may be there: check \
+the weakest of these first with one short question, and go back to it before going on.",
+            list.join("; ")
+        )
     }
 
     /// How often the learner is right when they say they are sure, and when guessing.
@@ -522,7 +593,20 @@ and when one marked shaky or fading comes up, check it briefly):"
                 Some((c, why))
             })
             .collect();
-        out.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.last.cmp(&a.0.last)));
+        // Within each reason, ideas that other weak ideas build on come first: fixing a
+        // foundation helps everything on top of it.
+        let weak_names: Vec<String> = out.iter().map(|(c, _)| key(&c.name)).collect();
+        let underpins = |c: &Concept| {
+            self.concepts.values().any(|o| {
+                weak_names.contains(&key(&o.name))
+                    && o.builds_on.iter().any(|b| key(b) == key(&c.name))
+            })
+        };
+        out.sort_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then(underpins(b.0).cmp(&underpins(a.0)))
+                .then(b.0.last.cmp(&a.0.last))
+        });
         out.truncate(limit);
         out
     }
@@ -570,6 +654,16 @@ pub fn refresher_message(c: &Concept, why: Revisit) -> String {
         why.reason(),
         c.summary().to_lowercase()
     )
+}
+
+/// The refresher message, saying which ideas build on this one when some do.
+pub fn refresher_message_for(cs: &Concepts, c: &Concept, why: Revisit) -> String {
+    let mut m = refresher_message(c, why);
+    let on_top = cs.needed_by(&c.name);
+    if let Some(first) = on_top.first() {
+        m.push_str(&format!(" “{first}” builds on it."));
+    }
+    m
 }
 
 /// The concept and the rest of the text, if `message` is a refresher.
@@ -816,5 +910,45 @@ there). Ask me first, before explaining."
         assert!(modest.note().unwrap().contains("know more than you think"));
         assert_eq!(Calibration::default().note(), None);
         assert_eq!(Calibration::default().context(), None);
+    }
+
+    #[test]
+    fn foundations_come_first() {
+        let mut cs = Concepts::default();
+        let now = 30 * DAY;
+        cs.record("Four-stroke cycle", None, Some(CONFUSED), now - 2 * DAY);
+        cs.record("Cam timing", None, Some(BACK_PARTIAL), now - DAY);
+        cs.record("Firing order", None, Some(CONFUSED), now - DAY);
+        cs.set_builds_on("Unknown", &["X".into()]);
+        cs.set_builds_on("cam timing", &["four-stroke cycle".into(), "Valves".into()]);
+        cs.set_builds_on("Cam timing", &["Crank".into()]);
+        assert_eq!(
+            cs.get("Cam timing").unwrap().builds_on,
+            ["Crank", "four-stroke cycle", "Valves"],
+            "newest first, merged"
+        );
+        assert_eq!(cs.needed_by("Four-stroke cycle"), ["Cam timing"]);
+        let f = cs.foundations("Cam timing");
+        assert_eq!(
+            f[1],
+            ("Four-stroke cycle".to_string(), Some(Status::Learning))
+        );
+        assert_eq!(f[0], ("Crank".to_string(), None));
+        let line = cs.foundations_context("Cam timing");
+        assert!(line.starts_with("“Cam timing” builds on: Crank (not taught yet); Four-stroke cycle (learning); Valves (not taught yet)."));
+        assert_eq!(
+            cs.foundations_context("Firing order"),
+            "",
+            "builds on nothing"
+        );
+        // Both unfinished; the foundation of a weak idea comes first even though older.
+        let order: Vec<&str> = cs
+            .to_revisit(now, 5)
+            .iter()
+            .map(|(c, _)| c.name.as_str())
+            .collect();
+        assert_eq!(order, ["Cam timing", "Four-stroke cycle", "Firing order"]);
+        let (c, why) = cs.to_revisit(now, 5)[1];
+        assert!(refresher_message_for(&cs, c, why).ends_with("“Cam timing” builds on it."));
     }
 }

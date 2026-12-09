@@ -138,12 +138,16 @@ same concept names, so the app can follow them.
 nothing else in it:
 ```teaching
 {{\"concept\": \"Why the camshaft turns at half speed\", \"approach\": \"song\", \"learner\": \
-\"confused\"}}
+\"confused\", \"builds_on\": [\"The four-stroke cycle\"]}}
 ```
 - `concept`: the one idea this reply teaches, in a few words; use exactly the same words \
 while you are still on the same idea, so the app can follow it. `approach`: the main \
 approach of this reply, one of the names above. `learner`: how the learner's last message \
-read: `new` (a new question), `confused`, `partly` or `understood`. The app shows the \
+read: `new` (a new question), `confused`, `partly` or `understood`. `builds_on` (optional): \
+up to four ideas this one rests on, which the learner needs first, named as you would \
+name them when teaching them (leave it out when nothing earlier is needed). The context \
+may then say which of those are weak; when the learner is stuck, a weak foundation is the \
+likeliest gap. The app shows the \
 approach to the learner and offers to explain it another way; do not mention the block \
 or the JSON in your text.
 
