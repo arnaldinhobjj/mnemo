@@ -167,6 +167,8 @@ pub enum Message {
     /// How sure the learner is before picking an option in the open quick check (pressing
     /// the chosen one again clears it).
     QuizSure(mnemo_core::quiz::Sure),
+    /// Rule a wrong option out of the open quick check, as a hint.
+    QuizRuleOut,
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
     ReviewPick(usize),
@@ -457,6 +459,8 @@ pub struct App {
     pub teach_back: Option<String>,
     /// How sure the learner said they are about the open quick check.
     pub quiz_sure: Option<mnemo_core::quiz::Sure>,
+    /// Options of the open quick check that hints ruled out, in order.
+    pub quiz_ruled: Vec<usize>,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
     pub checks: mnemo_core::checks::Deck,
     /// Every concept taught, with how well it is known (`~/Mnemo/Learner/concepts.json`).
@@ -768,6 +772,7 @@ impl App {
             learner: Default::default(),
             teach_back: None,
             quiz_sure: None,
+            quiz_ruled: Vec::new(),
             checks: Default::default(),
             concepts: Default::default(),
             confirm_forget: false,
@@ -1552,6 +1557,19 @@ impl App {
             Message::QuizSure(s) => {
                 self.quiz_sure = (self.quiz_sure != Some(s)).then_some(s);
             }
+            Message::QuizRuleOut => {
+                let seed = chat_store::now_secs();
+                if let Some(k) = self
+                    .conversation
+                    .messages
+                    .last()
+                    .filter(|m| m.speaker == Speaker::Mnemo && !m.streaming)
+                    .and_then(|m| chat::quiz_of(&m.text))
+                    .and_then(|q| q.rule_out(&self.quiz_ruled, seed))
+                {
+                    self.quiz_ruled.push(k);
+                }
+            }
             Message::ReviewStart => {
                 let now = mnemo_core::chat_store::now_secs();
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
@@ -1575,6 +1593,7 @@ impl App {
                                     Some(mnemo_core::mastery::Evidence::Check {
                                         right,
                                         guessed: false,
+                                        helped: false,
                                     }),
                                 );
                             }
@@ -1920,6 +1939,7 @@ impl App {
         self.teach_back = None;
         self.review = None;
         self.quiz_sure = None;
+        self.quiz_ruled.clear();
         // Going back over an idea counts as seeing it, so it leaves "Pick up where you left
         // off" at once.
         if let Some((concept, _)) = mnemo_core::mastery::read_refresher(&question) {
@@ -1940,6 +1960,7 @@ impl App {
                 use mnemo_core::quiz::Sure;
                 let right = q.is_right(k);
                 let sure = mnemo_core::quiz::confidence(&question);
+                let ruled = mnemo_core::quiz::ruled_out(&question);
                 quiz_note = if right {
                     format!(
                         "The learner just answered the quick check \"{}\" with \"{}\": right.",
@@ -1972,11 +1993,23 @@ mistake to undo.",
                     ),
                     (_, None) => {}
                 }
+                if ruled > 0 {
+                    quiz_note.push_str(&format!(
+                        " They used a hint first that ruled out {ruled} wrong option{}, so a \
+right answer shows less than an unaided one: check it again later without help.",
+                        if ruled == 1 { "" } else { "s" }
+                    ));
+                }
                 let how = match (right, sure) {
                     (true, Some(Sure::Guessing)) => "right (a guess)",
                     (true, _) => "right",
                     (false, Some(Sure::Sure)) => "not yet (was sure)",
                     (false, _) => "not yet",
+                };
+                let how = if ruled > 0 {
+                    format!("{how}, after a hint")
+                } else {
+                    how.to_string()
                 };
                 self.activity.record(
                     ActivityKind::Brain,
@@ -2003,6 +2036,7 @@ mistake to undo.",
                     Some(mnemo_core::mastery::Evidence::Check {
                         right,
                         guessed: sure == Some(Sure::Guessing),
+                        helped: ruled > 0,
                     }),
                 );
             }

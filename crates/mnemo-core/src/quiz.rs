@@ -57,6 +57,21 @@ impl Sure {
     }
 }
 
+/// How the answer message says how many options a hint ruled out: " · 1 ruled out".
+const RULED_OUT: &str = " ruled out";
+
+/// How many options the learner ruled out with hints before picking (0 if none).
+pub fn ruled_out(message: &str) -> usize {
+    let mut m = message.trim_end();
+    if let Some(sure) = confidence(m) {
+        m = m.strip_suffix(sure.suffix()).unwrap_or(m);
+    }
+    m.strip_suffix(RULED_OUT)
+        .and_then(|m| m.rsplit_once(" · "))
+        .and_then(|(_, n)| n.trim().parse().ok())
+        .unwrap_or(0)
+}
+
 /// How sure an answer message said the learner was, if it said.
 pub fn confidence(message: &str) -> Option<Sure> {
     let m = message.trim_end();
@@ -122,11 +137,33 @@ impl Quiz {
 
     /// The answer message, saying how sure the learner was when they said.
     pub fn answer_message_with(&self, i: usize, sure: Option<Sure>) -> String {
+        self.answer_message_full(i, sure, 0)
+    }
+
+    /// The answer message, also saying how many options hints ruled out first.
+    pub fn answer_message_full(&self, i: usize, sure: Option<Sure>, ruled: usize) -> String {
+        let hints = if ruled > 0 {
+            format!(" · {ruled}{RULED_OUT}")
+        } else {
+            String::new()
+        };
         format!(
-            "{ANSWER_PREFIX}“{}”{}",
+            "{ANSWER_PREFIX}“{}”{hints}{}",
             self.options[i].text,
             sure.map_or("", Sure::suffix)
         )
+    }
+
+    /// A wrong option to rule out as a hint, other than those already `ruled`, chosen by
+    /// `seed`. `None` once only two options would be left, so a pick still means something.
+    pub fn rule_out(&self, ruled: &[usize], seed: u64) -> Option<usize> {
+        let left = (0..self.options.len())
+            .filter(|k| !ruled.contains(k))
+            .count();
+        let wrong: Vec<usize> = (0..self.options.len())
+            .filter(|&k| k != self.answer && !ruled.contains(&k))
+            .collect();
+        (left > 2 && !wrong.is_empty()).then(|| wrong[(seed % wrong.len() as u64) as usize])
     }
 
     /// Which option a learner's message picked, if it is an answer to this quiz.
@@ -134,6 +171,9 @@ impl Quiz {
         let mut message = message.trim();
         if let Some(sure) = confidence(message) {
             message = message.strip_suffix(sure.suffix()).unwrap_or(message);
+        }
+        if ruled_out(message) > 0 {
+            message = message.rsplit_once(" · ").map_or(message, |(m, _)| m);
         }
         let picked = message
             .strip_prefix(ANSWER_PREFIX)?
@@ -245,5 +285,28 @@ mod tests {
         assert_eq!(q.chosen(&m), Some(2));
         assert_eq!(q.chosen("my answer is the first one"), None);
         assert_eq!(q.chosen("My answer: “Something else”"), None);
+    }
+
+    #[test]
+    fn hints_rule_out_wrong_options() {
+        let q = parse_block(
+            r#"{"question": "Q", "options": [{"text": "a"}, {"text": "b"}, {"text": "c"}, {"text": "d"}], "answer": 2}"#,
+        )
+        .unwrap();
+        let mut ruled = Vec::new();
+        for seed in [7, 3] {
+            let k = q.rule_out(&ruled, seed).expect("more than two left");
+            assert!(k != 2 && !ruled.contains(&k));
+            ruled.push(k);
+        }
+        assert_eq!(q.rule_out(&ruled, 1), None, "two left");
+        let m = q.answer_message_full(1, Some(Sure::Sure), 2);
+        assert_eq!(m, "My answer: “b” · 2 ruled out · I'm sure");
+        assert_eq!(q.chosen(&m), Some(1));
+        assert_eq!(ruled_out(&m), 2);
+        assert_eq!(confidence(&m), Some(Sure::Sure));
+        let m = q.answer_message_full(0, None, 1);
+        assert_eq!((q.chosen(&m), ruled_out(&m)), (Some(0), 1));
+        assert_eq!(ruled_out(&q.answer_message(0)), 0);
     }
 }
