@@ -240,6 +240,10 @@ The renderer (`crates/mnemo-app/src/renderer.rs`, `shader.wgsl`, `ao.wgsl`,
 - **Procedural surface finishes** computed from the part's *local* position, so the texture
   stays attached while parts explode or move.
 - **4× MSAA, HDR and ACES tone mapping**, plus selection and hover outlines.
+- **The app's paper-and-ink look:** a paper background with a fine grain and an ink
+  graph-paper floor whose HDR value meets the background after tone mapping (change both
+  together); a selected part gets a yellow highlighter wash and a black outline, a
+  hovered one an olive outline.
 - **A camera that keeps the model framed** at every explode amount (`fitted_camera` fits
   every part's box projected for the view's aspect ratio).
 - **Cutaway, glow and visibility:** the cut plane discards fragments in the scene and shadow

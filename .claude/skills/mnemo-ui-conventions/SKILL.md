@@ -25,6 +25,11 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
      an accent colours text or an icon on paper: yellow would not read), `LINK`, `OK`,
      `BUSY`, `BAD`, `USER_BUBBLE` (pale yellow).
    - Never put white text on `ACCENT`; for text on any fill use `ui::on(fill)`.
+   - Sliders always take `.style(ui::slider)` (ink rail, yellow handle); every button
+     takes a style (`ui::chip`, `ui::round`, …): iced's default is a flat yellow box.
+   - Code shows in ink colours on white: highlight with iced's `Base16Ocean` and map each
+     colour through `ui::code_colour` (the file viewer does this; chat code blocks go
+     through `chat::PaperCode`, a markdown `Viewer`). Never use iced's dark code block.
    - Button styles: `ui::chip` (small secondary), `ui::pill(active)` (toggles),
      `ui::round(colour, enabled)` (primary, filled), `ui::row_button(selected)` (list rows), `ui::toggle_chip(active)` (header toggles),
      `ui::icon_button`, `ui::file_tab(active)`.

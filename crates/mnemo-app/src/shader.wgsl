@@ -241,15 +241,16 @@ fn fs_main(i: VOut, @builtin(front_facing) front: bool) -> FOut {
     let v = normalize(g.eye.xyz - i.world);
 
     if (p.params.x > 2.5) {
-        // Ground: a light studio floor that catches shadows, with a faint grid, fading out.
-        // Its HDR value is chosen so that after tone mapping it meets the light background.
+        // Ground: a paper floor that catches shadows, with an ink grid like graph paper,
+        // fading out. Its HDR value is chosen so that after tone mapping it meets the paper
+        // background (composite.wgsl).
         let d = length(i.world.xz - g.ground.xz) / g.ground.w;
         let fade = 1.0 - smoothstep(0.35, 1.0, d);
         let sh = shadow_factor(i.world, vec3<f32>(0.0, 1.0, 0.0));
         let cell = g.ground.w * 0.08;
         let gp = abs(fract(i.world.xz / cell - 0.5) - 0.5) / fwidth(i.world.xz / cell);
         let line = 1.0 - min(min(gp.x, gp.y), 1.0);
-        let base = vec3<f32>(1.32, 1.29, 1.2) * (0.5 + 0.5 * sh) - vec3<f32>(0.1, 0.1, 0.095) * line;
+        let base = vec3<f32>(1.62, 1.24, 0.87) * (0.5 + 0.5 * sh) - vec3<f32>(0.2, 0.17, 0.12) * line;
         let a = fade * 0.92;
         o.color = vec4<f32>(base * a, a);
         o.mask = vec4<f32>(0.0);
@@ -310,10 +311,13 @@ fn fs_main(i: VOut, @builtin(front_facing) front: bool) -> FOut {
     let r = reflect(-v, n);
     c += environment(r, rough) * env_brdf(f0, rough, nv) * mix(0.6, 1.0, sh);
 
+    // Selected: a highlighter wash of the theme's acid yellow; hovered: a little warmer.
     if (p.params.x > 1.5) {
-        c = mix(c, c * vec3<f32>(0.75, 0.9, 1.25) + vec3<f32>(0.0, 0.03, 0.08), 0.6);
+        // Blend toward the yellow (linear #f9fc50), keeping the part's light and shade.
+        let shade = clamp(dot(c, vec3<f32>(0.3, 0.6, 0.1)) * 2.5, 0.25, 1.0);
+        c = mix(c, vec3<f32>(0.947, 0.973, 0.08) * (0.35 + 0.65 * shade), 0.55);
     } else if (p.params.x > 0.5) {
-        c = c * 1.06 + vec3<f32>(0.012, 0.009, 0.0);
+        c = c * 1.06 + vec3<f32>(0.014, 0.014, 0.0);
     }
     // Combustion glow: hot gas is self-lit, white-yellow at the core fading to orange.
     let e = p.extra.w;

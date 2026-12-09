@@ -148,6 +148,11 @@ for both, and any typed answer gets the **What you recalled** card (1 of 2 solid
 "Wrapped up: 1 of 2 recalled solidly" in Activity and status changes for both ideas.
 The chat may not scroll to the bottom by itself: scroll down (button 5) over it.
 
+Code and 3D style: "show me the code…" gets a Rust code block from the mock (it should be
+a white outlined card in ink colours); open a `.rs` file with `--project <folder>` for the
+file viewer. In 3D, a clicked part gets a yellow wash and a black outline, a hovered one an
+olive outline; move the mouse off the model to see the selection alone.
+
 Mixed practice: write `Learner/concepts.json` by hand (evidence flattened into each
 `seen` entry) with solid ideas from two or more chats, last seen days ago. The empty chat
 shows **Mixed practice** below the pick-up card; **Start** sends "Mixed practice · N ideas"

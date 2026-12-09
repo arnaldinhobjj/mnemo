@@ -1653,6 +1653,53 @@ fn another_way(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// Shows replies' Markdown with code blocks on a white card in ink colours (iced's own
+/// code blocks are dark).
+struct PaperCode;
+
+impl<'a> markdown::Viewer<'a, Message> for PaperCode {
+    fn on_link_click(url: markdown::Uri) -> Message {
+        Message::LinkClicked(url)
+    }
+
+    fn code_block(
+        &self,
+        settings: markdown::Settings,
+        _language: Option<&'a str>,
+        _code: &'a str,
+        lines: &'a [markdown::Text],
+    ) -> Element<'a, Message> {
+        let col = Column::with_children(lines.iter().map(|line| {
+            let spans: Vec<_> = line
+                .spans(settings.style)
+                .iter()
+                .cloned()
+                .map(|mut s| {
+                    s.color = Some(s.color.map_or(TEXT, ui::code_colour));
+                    s
+                })
+                .collect();
+            iced::widget::rich_text(spans)
+                .on_link_click(Message::LinkClicked)
+                .font(settings.style.code_block_font)
+                .size(settings.code_size)
+                .into()
+        }));
+        container(
+            iced::widget::scrollable(container(col).padding([12, 14])).direction(
+                iced::widget::scrollable::Direction::Horizontal(
+                    iced::widget::scrollable::Scrollbar::default()
+                        .width(5)
+                        .scroller_width(5),
+                ),
+            ),
+        )
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+    }
+}
+
 pub fn markdown_settings() -> markdown::Settings {
     let mut style = markdown::Style::from_palette(ui::theme().palette());
     style.inline_code_color = TEXT;
@@ -1757,10 +1804,11 @@ fn messages(app: &App) -> Element<'_, Message> {
                 if !m.text.is_empty() {
                     for (b, block) in app.chat_blocks.get(i).into_iter().flatten().enumerate() {
                         reply = reply.push(match block {
-                            ReplyBlock::Markdown(content) => {
-                                markdown::view(content.items(), markdown_settings())
-                                    .map(Message::LinkClicked)
-                            }
+                            ReplyBlock::Markdown(content) => markdown::view_with(
+                                content.items(),
+                                markdown_settings(),
+                                &PaperCode,
+                            ),
                             ReplyBlock::Animation(a) => {
                                 let clock =
                                     app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
@@ -2190,6 +2238,7 @@ pub fn player_view(p: &Playing) -> Element<'_, Message> {
         .size(12)
         .color(MUTED),
         iced::widget::slider(0.0..=duration, at, Message::PlayerDrag)
+            .style(ui::slider)
             .on_release(Message::PlayerSeek)
             .step(0.05_f32)
             .width(Length::Fill),
