@@ -2,13 +2,15 @@
 //! in a deck (`~/Mnemo/Learner/checks.json`) and asked again on the same review ladder as
 //! the memory palace (1, 3, 7, 14… days while it keeps being right). A miss brings it back
 //! an hour later, long enough that answering is remembering, not repeating. Reviews need
-//! no AI: each card keeps its options, the right one and why.
+//! no AI: each card keeps its options, the right one and why, or, for a fill-in-the-blank
+//! check, its sentence, accepted answers and why (graded by [`Blank::grade`]).
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::blank::Blank;
 use crate::palace::{Grade, Recall};
 use crate::quiz::Quiz;
 
@@ -20,9 +22,30 @@ pub const RETRY_AFTER: u64 = 60 * 60;
 /// Most checks in one review.
 pub const REVIEW_LIMIT: usize = 10;
 
+/// What a card asks. Stored as a `"quiz"` or `"blank"` key on the card, so decks saved
+/// before blanks existed load unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Check {
+    #[serde(rename = "quiz")]
+    Choice(Quiz),
+    #[serde(rename = "blank")]
+    Blank(Blank),
+}
+
+impl Check {
+    /// The question, or the blank's sentence: what makes two checks the same one.
+    pub fn question(&self) -> &str {
+        match self {
+            Check::Choice(q) => &q.question,
+            Check::Blank(b) => &b.prompt,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
-    pub quiz: Quiz,
+    #[serde(flatten)]
+    pub check: Check,
     /// The chat the check came from, to open its lesson.
     #[serde(default)]
     pub chat: Option<String>,
@@ -62,7 +85,7 @@ impl Deck {
     /// same question asked again updates its card (keeping its history). Returns its index.
     pub fn add(
         &mut self,
-        quiz: Quiz,
+        check: Check,
         chat: Option<String>,
         concept: &str,
         right: bool,
@@ -71,11 +94,11 @@ impl Deck {
         let i = match self
             .cards
             .iter()
-            .position(|c| c.quiz.question.eq_ignore_ascii_case(&quiz.question))
+            .position(|c| c.check.question().eq_ignore_ascii_case(check.question()))
         {
             Some(i) => {
                 let c = &mut self.cards[i];
-                c.quiz = quiz;
+                c.check = check;
                 c.chat = chat.or(c.chat.take());
                 if !concept.is_empty() {
                     c.concept = concept.to_string();
@@ -84,7 +107,7 @@ impl Deck {
             }
             None => {
                 self.cards.push(Card {
-                    quiz,
+                    check,
                     chat,
                     concept: concept.to_string(),
                     added: now,
@@ -132,8 +155,8 @@ mod tests {
     use crate::palace::DAY;
     use crate::quiz::Choice;
 
-    fn quiz(q: &str) -> Quiz {
-        Quiz {
+    fn quiz(q: &str) -> Check {
+        Check::Choice(Quiz {
             question: q.into(),
             options: vec![
                 Choice {
@@ -146,7 +169,7 @@ mod tests {
                 },
             ],
             answer: 0,
-        }
+        })
     }
 
     #[test]
@@ -173,6 +196,34 @@ mod tests {
         assert_eq!(d.cards[a].recall.tries, 3);
         assert_eq!(d.cards[a].chat.as_deref(), Some("chat1"));
         assert_eq!(d.cards[a].concept, "Idea A");
+    }
+
+    #[test]
+    fn blanks_share_the_deck() {
+        let b = crate::blank::parse_block(
+            r#"{"prompt": "The cam turns at ___ crank speed.", "answers": ["half"], "why": "W."}"#,
+        )
+        .unwrap();
+        let mut d = Deck::default();
+        let i = d.add(Check::Blank(b.clone()), None, "Cams", false, 10);
+        d.add(quiz("A?"), None, "Idea", true, 10);
+        assert_eq!(d.due(10 + RETRY_AFTER, 10), [i]);
+        // The same sentence again updates its card.
+        assert_eq!(d.add(Check::Blank(b), None, "", true, 20), i);
+        assert_eq!(d.cards.len(), 2);
+        let json = serde_json::to_string(&d).unwrap();
+        assert!(json.contains("\"blank\":{") && json.contains("\"quiz\":{"));
+        assert_eq!(serde_json::from_str::<Deck>(&json).unwrap(), d);
+    }
+
+    #[test]
+    fn decks_from_before_blanks_still_load() {
+        let old = r#"{"cards": [{"quiz": {"question": "A?", "options": [
+            {"text": "Yes", "why": "Right."}, {"text": "No", "why": "A mix-up."}],
+            "answer": 0}, "concept": "Idea", "added": 5}]}"#;
+        let d: Deck = serde_json::from_str(old).unwrap();
+        assert_eq!(d.cards[0].check, quiz("A?"));
+        assert_eq!(d.cards[0].concept, "Idea");
     }
 
     #[test]

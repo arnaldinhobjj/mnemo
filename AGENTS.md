@@ -142,12 +142,14 @@ Functions in code meant to be reused:
   when sure and when guessing, from checks in lessons and reviews (`Evidence::Check {
   sure }`); the You tab's **How well you judge** (`sidebar::judge_section`) and a line in
   Claude's context. Reviews reuse the quiz card's `chat::sure_row` and `App::quiz_sure`.
-- `mnemo_core::checks::{Deck, Card, RETRY_AFTER, REVIEW_LIMIT}`: quick checks asked
-  again later. `Deck::add(quiz, chat, concept, right, now)` keeps one answered in a lesson
-  (same question = same card), `record`, `due(now, limit)`, `due_count`, `load`/`save` in
+- `mnemo_core::checks::{Deck, Card, Check, RETRY_AFTER, REVIEW_LIMIT}`: quick checks
+  asked again later, multiple choice (`Check::Choice`, key `quiz`) or fill in the blank
+  (`Check::Blank`, key `blank`). `Deck::add(check, chat, concept, right, now)` keeps one
+  answered in a lesson (same question or sentence = same card), `record`, `due(now, limit)`, `due_count`, `load`/`save` in
   `~/Mnemo/Learner`. `Quiz::shuffled(seed)` reorders options for a review. In the app,
-  `App::ask` adds the card when a quick check is answered, `Review` (in `main.rs`) runs a
-  review, and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat.
+  `App::ask` and `App::record_blank` add the card when a check is answered, `Review` (in
+  `main.rs`: `check`, `picked`, `typed`, `was_right`, `ask_about`) runs a review
+  (`Message::{ReviewPick, ReviewFill}`, then `App::review_answered`), and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat.
 - `mnemo_core::teaching::{Approach, Note, parse_block, tries, untried, Learner, context}`:
   adaptive teaching. `Approach::ALL` (key, label, `how` for the prompt); a reply's
   ```` ```teaching ```` block parses to a `Note` (concept, approach, learner `Signal`);

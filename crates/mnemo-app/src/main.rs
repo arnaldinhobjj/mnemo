@@ -174,6 +174,9 @@ pub enum Message {
     BlankInput(String),
     /// Send the typed answer to the open fill-in-the-blank check.
     BlankSubmit,
+    /// Answers the blank in a review: `true` with what is typed, `false` for "I don't
+    /// know yet".
+    ReviewFill(bool),
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
     ReviewPick(usize),
@@ -536,14 +539,17 @@ fn palace_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Palace")
 }
 
-/// A review of due quick checks: one at a time, options shuffled.
+/// A review of due quick checks: one at a time, options shuffled; blanks are typed.
 pub struct Review {
     /// Deck indices, in the order asked.
     pub queue: Vec<usize>,
     pub at: usize,
-    /// The current check, options shuffled.
-    pub quiz: mnemo_core::quiz::Quiz,
+    /// The current check, a quiz's options shuffled.
+    pub check: mnemo_core::checks::Check,
+    /// The option picked on a multiple-choice check.
     pub picked: Option<usize>,
+    /// What was typed on a blank, once answered (`Some(None)`: "I don't know yet").
+    pub typed: Option<Option<String>>,
     /// How sure the learner said they were about the current check's pick.
     pub sure: Option<mnemo_core::quiz::Sure>,
     pub right: usize,
@@ -553,13 +559,23 @@ impl Review {
     fn start(deck: &mnemo_core::checks::Deck, queue: Vec<usize>, now: u64) -> Option<Review> {
         let first = *queue.first()?;
         Some(Review {
-            quiz: deck.cards[first].quiz.shuffled(now),
+            check: Self::shown(&deck.cards[first].check, now),
             queue,
             at: 0,
             picked: None,
+            typed: None,
             sure: None,
             right: 0,
         })
+    }
+
+    /// How a card is shown: a quiz with its options shuffled, a blank as it is.
+    fn shown(check: &mnemo_core::checks::Check, seed: u64) -> mnemo_core::checks::Check {
+        use mnemo_core::checks::Check;
+        match check {
+            Check::Choice(q) => Check::Choice(q.shuffled(seed)),
+            Check::Blank(b) => Check::Blank(b.clone()),
+        }
     }
 
     /// The deck index of the check shown, until the review is finished.
@@ -571,29 +587,56 @@ impl Review {
         self.at >= self.queue.len()
     }
 
+    pub fn answered(&self) -> bool {
+        self.picked.is_some() || self.typed.is_some()
+    }
+
+    /// Whether the current check was answered right (a misspelt blank counts).
+    pub fn was_right(&self) -> bool {
+        use mnemo_core::checks::Check;
+        match (&self.check, self.picked, &self.typed) {
+            (Check::Choice(q), Some(k), _) => q.is_right(k),
+            (Check::Blank(b), _, Some(Some(t))) => b.grade(t).counts(),
+            _ => false,
+        }
+    }
+
     fn next(&mut self, deck: &mnemo_core::checks::Deck, now: u64) {
         self.at += 1;
         self.picked = None;
+        self.typed = None;
         self.sure = None;
         if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
-            self.quiz = c.quiz.shuffled(now.wrapping_add(self.at as u64));
+            self.check = Self::shown(&c.check, now.wrapping_add(self.at as u64));
         }
     }
 
     /// What the learner asks Mnemo about a check they just missed.
     fn ask_about(&self) -> Option<String> {
-        let k = self.picked?;
-        let q = &self.quiz;
+        use mnemo_core::checks::Check;
         let sure = if self.sure == Some(mnemo_core::quiz::Sure::Sure) {
             " I was sure of it."
         } else {
             ""
         };
-        Some(format!(
-            "I got a quick check wrong in my review: “{}” I picked “{}”, but the answer is “{}”.\
+        match (&self.check, self.picked, &self.typed) {
+            (Check::Choice(q), Some(k), _) => Some(format!(
+                "I got a quick check wrong in my review: “{}” I picked “{}”, but the answer is “{}”.\
 {sure} Can you explain it another way?",
-            q.question, q.options[k].text, q.options[q.answer].text
-        ))
+                q.question, q.options[k].text, q.options[q.answer].text
+            )),
+            (Check::Blank(b), _, Some(Some(t))) => Some(format!(
+                "I got a fill-in-the-blank wrong in my review: “{}” I wrote “{t}”, but the answer \
+is “{}”. Can you explain it another way?",
+                b.prompt, b.answers[0]
+            )),
+            (Check::Blank(b), _, Some(None)) => Some(format!(
+                "I couldn't fill in a blank in my review: “{}” (the answer is “{}”). Can you \
+help me remember it?",
+                b.prompt, b.answers[0]
+            )),
+            _ => None,
+        }
     }
 }
 
@@ -1601,34 +1644,24 @@ impl App {
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
                 self.review = Review::start(&self.checks, queue, now);
                 self.quiz_sure = None;
+                self.blank_draft.clear();
             }
             Message::ReviewPick(k) => {
-                use mnemo_core::quiz::Sure;
-                let sure = self.quiz_sure;
                 if let Some(r) = &mut self.review {
-                    if r.picked.is_none() {
-                        r.sure = sure;
+                    if !r.answered() {
+                        r.sure = self.quiz_sure;
                         r.picked = Some(k);
-                        let right = r.quiz.is_right(k);
-                        r.right += usize::from(right);
-                        if let Some(&card) = r.queue.get(r.at) {
-                            self.checks
-                                .record(card, right, mnemo_core::chat_store::now_secs());
-                            self.save_checks();
-                            if let Some(c) = self.checks.cards.get(card) {
-                                let (concept, chat) = (c.concept.clone(), c.chat.clone());
-                                self.record_concept(
-                                    &concept,
-                                    chat,
-                                    Some(mnemo_core::mastery::Evidence::Check {
-                                        right,
-                                        guessed: sure == Some(Sure::Guessing),
-                                        helped: false,
-                                        sure: sure == Some(Sure::Sure),
-                                    }),
-                                );
-                            }
-                        }
+                        self.review_answered();
+                    }
+                }
+            }
+            Message::ReviewFill(know) => {
+                if let Some(r) = &mut self.review {
+                    let typed = std::mem::take(&mut self.blank_draft);
+                    let typed = typed.trim();
+                    if !r.answered() && (!know || !typed.is_empty()) {
+                        r.typed = Some(know.then(|| typed.to_string()));
+                        self.review_answered();
                     }
                 }
             }
@@ -1636,6 +1669,7 @@ impl App {
                 if let Some(r) = &mut self.review {
                     r.next(&self.checks, mnemo_core::chat_store::now_secs());
                     self.quiz_sure = None;
+                    self.blank_draft.clear();
                     if r.finished() {
                         self.activity.record(
                             ActivityKind::Brain,
@@ -1970,6 +2004,36 @@ impl App {
 
     /// If `question` answers the latest reply's fill-in-the-blank check: grade it, log it,
     /// record it for the concept, and return what to tell Claude about it.
+    /// Records the review's current answer: in the deck, and as evidence for its concept.
+    fn review_answered(&mut self) {
+        use mnemo_core::quiz::Sure;
+        let Some(r) = &mut self.review else {
+            return;
+        };
+        let right = r.was_right();
+        r.right += usize::from(right);
+        let sure = r.sure;
+        let Some(card) = r.card() else {
+            return;
+        };
+        self.checks
+            .record(card, right, mnemo_core::chat_store::now_secs());
+        self.save_checks();
+        if let Some(c) = self.checks.cards.get(card) {
+            let (concept, chat) = (c.concept.clone(), c.chat.clone());
+            self.record_concept(
+                &concept,
+                chat,
+                Some(mnemo_core::mastery::Evidence::Check {
+                    right,
+                    guessed: sure == Some(Sure::Guessing),
+                    helped: false,
+                    sure: sure == Some(Sure::Sure),
+                }),
+            );
+        }
+    }
+
     fn record_blank(&mut self, question: &str) -> String {
         use mnemo_core::blank::{Blank, Grade};
         let Some(b) = self
@@ -2028,7 +2092,16 @@ remember it by, and check it again later.",
             .last()
             .map(|n| n.concept.clone())
             .unwrap_or_default();
+        // Keep it to ask again later; save first so it can point back to this chat.
         self.save_chat();
+        self.checks.add(
+            mnemo_core::checks::Check::Blank(b.clone()),
+            self.chat_id.clone(),
+            &concept,
+            grade.counts(),
+            mnemo_core::chat_store::now_secs(),
+        );
+        self.save_checks();
         self.record_concept(
             &concept,
             self.chat_id.clone(),
@@ -2133,7 +2206,7 @@ right answer shows less than an unaided one: check it again later without help."
                 // Keep it to ask again later; save first so it can point back to this chat.
                 self.save_chat();
                 self.checks.add(
-                    q,
+                    mnemo_core::checks::Check::Choice(q),
                     self.chat_id.clone(),
                     &concept,
                     right,

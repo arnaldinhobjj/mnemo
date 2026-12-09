@@ -15,7 +15,7 @@
 //! without case, punctuation or a leading article, numbers match by value, and a small typo
 //! counts as right (flagged, so Claude can mention the spelling).
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// How a learner's message answering a blank starts.
 pub const ANSWER_PREFIX: &str = "Filled in: ";
@@ -27,7 +27,7 @@ pub const DONT_KNOW: &str = "Filled in: I don't know yet";
 pub const MAX_ANSWERS: usize = 8;
 
 /// A fill-in-the-blank check.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blank {
     /// The sentence, with the gap written as `___`.
     pub prompt: String,

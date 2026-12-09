@@ -148,6 +148,11 @@ only an example: the method applies to every subject.
   Claude teaches the idea as new rather than correcting a mistake.
 - Use a blank after the multiple-choice check has gone right: recall is harder than
   recognition, and success first keeps it encouraging.
+- Answered blanks join the review deck as `checks::Check::Blank` and are typed again in
+  reviews, graded by the same `Blank::grade`. A new kind of check gets its own `Check`
+  variant with its own serde key (never rename `quiz` or `blank`: saved decks use them),
+  a way to show it in `review_card`, and its answer in `Review` (`was_right`,
+  `ask_about`).
 
 ## Changing mixed practice
 
