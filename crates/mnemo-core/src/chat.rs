@@ -30,6 +30,15 @@ pub struct Conversation {
     pub messages: Vec<ChatMessage>,
 }
 
+/// Whether a learner message starts with a heading line (a teach-back, a refresher, a
+/// wrap-up or mixed practice): such a message is named by that line alone.
+pub fn headed(text: &str) -> bool {
+    crate::feedback::read(text).is_some()
+        || crate::mastery::read_refresher(text).is_some()
+        || crate::recall::read(text).is_some()
+        || crate::practice::read(text).is_some()
+}
+
 impl Conversation {
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty()
@@ -41,10 +50,7 @@ impl Conversation {
             return "New chat".into();
         };
         // A teach-back or a refresher is titled by its heading line alone.
-        let headed = crate::feedback::read(&first.text).is_some()
-            || crate::mastery::read_refresher(&first.text).is_some()
-            || crate::recall::read(&first.text).is_some();
-        let text = if headed {
+        let text = if headed(&first.text) {
             first.text.lines().next().unwrap_or_default()
         } else {
             first.text.as_str()

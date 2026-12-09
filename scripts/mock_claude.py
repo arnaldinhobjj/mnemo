@@ -173,6 +173,8 @@ def chat_reply(body):
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
     last = last.lower()
+    if last.startswith('mixed practice'):
+        return "Let's mix it up. First one:" + QUIZ + TEACH % ('questions', 'new')
     if last.startswith('wrap up'):
         return WRAP_ASK + TEACH % ('questions', 'new')
     earlier = [m for m in body['messages'][:-1] if m.get('role') == 'user']

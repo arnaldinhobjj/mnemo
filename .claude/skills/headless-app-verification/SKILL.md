@@ -148,6 +148,12 @@ for both, and any typed answer gets the **What you recalled** card (1 of 2 solid
 "Wrapped up: 1 of 2 recalled solidly" in Activity and status changes for both ideas.
 The chat may not scroll to the bottom by itself: scroll down (button 5) over it.
 
+Mixed practice: write `Learner/concepts.json` by hand (evidence flattened into each
+`seen` entry) with solid ideas from two or more chats, last seen days ago. The empty chat
+shows **Mixed practice** below the pick-up card; **Start** sends "Mixed practice · N ideas"
+and the mock answers with the camshaft quick check. Check that no "Explained … · <idea>"
+line shows under the open check, and that it appears once the check is answered.
+
 Prerequisites: the mock's camshaft lessons say they build on "The four-stroke cycle",
 and "I'm lost on the four-stroke cycle" teaches that one (confused). Ask that first, then
 the camshaft question in a new chat and "I don't get it": the mock's log shows "“Why the

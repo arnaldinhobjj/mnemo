@@ -2064,10 +2064,7 @@ right answer shows less than an unaided one: check it again later without help."
         let selected_name = selected.map(|p| p.name.clone());
 
         // A teach-back or a refresher is named by its heading line.
-        let headed = mnemo_core::feedback::read(&question).is_some()
-            || mnemo_core::mastery::read_refresher(&question).is_some()
-            || mnemo_core::recall::read(&question).is_some();
-        let named = if headed {
+        let named = if mnemo_core::chat::headed(&question) {
             question.lines().next().unwrap_or_default()
         } else {
             question.as_str()

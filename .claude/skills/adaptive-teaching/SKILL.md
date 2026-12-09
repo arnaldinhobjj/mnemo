@@ -50,6 +50,7 @@ only an example: the method applies to every subject.
 | `Learner` (`learn`, `score`, `load`, `save`) | same | Tally per approach across chats in `~/Mnemo/Learner/learner.json`; `score` starts neutral (0.5) so one try doesn't decide. |
 | `builds_on`, `set_builds_on`, `foundations`, `needed_by`, `foundations_context` | `teaching.rs`, `mastery.rs` | Prerequisites: the teaching block names up to four ideas this one rests on; they are kept per concept, shown in the You tab, told to Claude when weak (check the weakest first when stuck), and put first on the pick-up card. |
 | `recall::{message, read, parse_block}`, `recall_card`, `record_recall` | `crates/mnemo-core/src/recall.rs`, `chat.rs`, `main.rs` | **Wrap up**: free recall of every idea in the chat. The request is a headed message ("Wrap up · N ideas"); Claude asks without explaining, then grades with a ```` ```recall ```` block; each idea becomes `Evidence::Recall` (signed like a teach-back, not counted towards mastered). |
+| `practice::{pick, message, read}`, `practice_invite`, `practising` | `crates/mnemo-core/src/practice.rs`, `chat.rs` | **Mixed practice** (interleaving): up to three ideas from different lessons, rested an hour or more, weakest first. Claude asks one quick check at a time without naming the idea; the teaching line stays hidden until the check is answered. |
 | `store::load_json` | `crates/mnemo-core/src/store.rs` | How every learner file loads: an unreadable one is copied to `name.unreadable-<seconds>.json` before starting empty, so a save can't wipe the learner's history. New learner files must load through it. |
 | `context(notes, learner)` | same | The "Teaching so far…" text: tries on the latest concept with outcomes, untried ones best-first, a nudge after two misses, and the learner's overall tally. |
 | "Adapting to the learner" section | `crates/mnemo-app/src/tutor.rs` | Signs of being lost or of understanding, the switching rules, the approach list (`approaches()` from `how`), the block format. |
@@ -125,8 +126,9 @@ only an example: the method applies to every subject.
   prompt asks Claude to reuse exact names.
 - A status change is worth an Activity line; ordinary evidence is not.
 - Refreshers start with retrieval, never with re-explaining; keep that in the prompt.
-  Messages with a heading line ("Refresher · ", "Teaching it back · ") are titled by that
-  line (`Conversation::title`); a new kind of headed message should be added there too.
+  Messages with a heading line ("Refresher · ", "Teaching it back · ", "Wrap up · ",
+  "Mixed practice · ") are titled by that line; a new kind of headed message goes in
+  `mnemo_core::chat::headed`, which `Conversation::title`, `ask()` and the bubble use.
 
 ## Changing wrap up
 
@@ -135,6 +137,18 @@ only an example: the method applies to every subject.
   the same concept names, so the evidence reaches the right concepts.
 - "Wrap up · " is a heading line like the refresher's and the teach-back's: it is in
   `Conversation::title`, `ask()`'s Activity title and the chat bubble's label.
+
+## Changing mixed practice
+
+- Never reveal which idea a question tests before it is answered: not in the question,
+  not in the teaching line (hidden by `practising`). Telling ideas apart is the practice.
+- Each check's teaching block uses the idea's exact concept name, so the quiz evidence
+  reaches it; the practice needs no evidence kind of its own.
+- Ideas seen in the last hour (`practice::RESTED`) are left out: practice right after
+  learning feels easy and teaches little. Ideas still at Learning belong to the pick-up
+  card, not here.
+- New headed messages go in `mnemo_core::chat::headed`, which the title, Activity and
+  bubble label all use.
 
 ## Changing prerequisites
 

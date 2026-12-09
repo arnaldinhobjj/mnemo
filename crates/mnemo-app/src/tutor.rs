@@ -87,6 +87,16 @@ only the gaps, the adaptive way, and end with one question that uses the idea in
 situation. Use the concept's exact name in the teaching block, with `learner` `new` for \
 the recall question.
 
+Mixed practice:
+- A learner message that starts \"Mixed practice · \" asks for a few quick checks on ideas \
+from earlier lessons (listed in it), mixed together. Ask one quick check at a time, on a \
+different idea each time and in a mixed order, worded so the question does not name the \
+idea: working out which idea applies is part of the practice. Each reply is a short lead-in \
+and the quick check; the teaching block uses that idea's exact concept name, with \
+`learner` `new`. After each answer: one or two lines on why (fix a wrong pick the usual \
+way), then the next check. After the last, one line on how it went and which idea to look \
+at again, with no quick check.
+
 Wrapping up:
 - A learner message that starts \"Wrap up · \" asks to be tested on every idea the chat \
 covered before stopping (they are listed in it). Recalling them unaided is the point: do \
@@ -347,6 +357,7 @@ mod tests {
         assert!(p.contains("what the learner already knows"));
         assert!(p.contains(mnemo_core::mastery::REFRESHER));
         assert!(p.contains(mnemo_core::recall::HEADING));
+        assert!(p.contains(mnemo_core::practice::HEADING));
         let start = p.find("```recall\n").unwrap() + 10;
         let end = start + p[start..].find("\n```").unwrap();
         let r = mnemo_core::recall::parse_block(&p[start..end]).unwrap();

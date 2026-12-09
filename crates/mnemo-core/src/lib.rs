@@ -7,6 +7,7 @@ pub mod checks;
 pub mod feedback;
 pub mod mastery;
 pub mod palace;
+pub mod practice;
 pub mod project;
 pub mod quiz;
 pub mod recall;

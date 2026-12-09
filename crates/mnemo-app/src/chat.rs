@@ -958,6 +958,7 @@ fn empty_state(app: &App) -> Element<'_, Message> {
             Space::new().height(8),
             review_invite(due),
             pick_up(app),
+            practice_invite(app),
             chips,
         ]
         .spacing(10)
@@ -1242,6 +1243,42 @@ fn pick_up(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// On the empty chat once there are ideas from two or more lessons to mix: a short mixed
+/// practice of quick checks (interleaving).
+fn practice_invite(app: &App) -> Element<'_, Message> {
+    let ideas = mnemo_core::practice::pick(&app.concepts, mnemo_core::chat_store::now_secs());
+    if ideas.is_empty() {
+        return Space::new().height(0).into();
+    }
+    let names: Vec<&str> = ideas.iter().map(|c| c.name.as_str()).collect();
+    container(
+        row![
+            icon(&ui::RETRY, 16.0, ui::ACCENT),
+            column![
+                text("Mixed practice").size(14).color(TEXT),
+                text(format!(
+                    "{} quick checks on ideas from earlier lessons, mixed up.",
+                    names.len()
+                ))
+                .size(12)
+                .color(MUTED),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            button(text("Start").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::ChatSuggest(mnemo_core::practice::message(&names))),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 12])
+    .width(Length::Fill)
+    .style(ui::editor_panel)
+    .into()
+}
+
 /// Reviewing quick checks from earlier lessons, one at a time, on the empty chat.
 fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
     let semibold = Font {
@@ -1479,6 +1516,14 @@ fn recall_card(r: &Recall) -> Element<'_, Message> {
         .into()
 }
 
+/// Whether this chat is a mixed practice (it starts with the practice request).
+fn practising(app: &App) -> bool {
+    app.conversation
+        .messages
+        .first()
+        .is_some_and(|m| mnemo_core::practice::read(&m.text).is_some())
+}
+
 /// The small line saying how a reply teaches.
 fn teaching_line(note: &Note) -> Element<'static, Message> {
     row![
@@ -1642,7 +1687,11 @@ fn messages(app: &App) -> Element<'_, Message> {
                         mastery::read_refresher(&m.text)
                             .map(|(c, t)| (&ui::RETRY, "Refresher", c, t))
                     })
-                    .or_else(|| recall::read(&m.text).map(|(c, t)| (&ui::CHECK, "Wrap up", c, t)));
+                    .or_else(|| recall::read(&m.text).map(|(c, t)| (&ui::CHECK, "Wrap up", c, t)))
+                    .or_else(|| {
+                        mnemo_core::practice::read(&m.text)
+                            .map(|(c, t)| (&ui::RETRY, "Mixed practice", c, t))
+                    });
                 let body: Element<'_, Message> = match labelled {
                     Some((mark, label, concept, explanation)) => column![
                         row![
@@ -1698,6 +1747,10 @@ fn messages(app: &App) -> Element<'_, Message> {
             }
             Speaker::Mnemo => {
                 let mut reply = Column::new().spacing(12);
+                let last = i + 1 == app.conversation.messages.len();
+                // In mixed practice, which idea a question is about stays hidden until it
+                // has been answered.
+                let hide_idea = last && practising(app);
                 if !m.text.is_empty() {
                     for (b, block) in app.chat_blocks.get(i).into_iter().flatten().enumerate() {
                         reply = reply.push(match block {
@@ -1712,6 +1765,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             }
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
+                            ReplyBlock::Teaching(_) if hide_idea => Space::new().height(0).into(),
                             ReplyBlock::Teaching(note) => teaching_line(note),
                             ReplyBlock::Quiz(q) => quiz_card(app, i, q),
                             ReplyBlock::Feedback(f) => feedback_card(f),
@@ -1719,7 +1773,6 @@ fn messages(app: &App) -> Element<'_, Message> {
                         });
                     }
                 }
-                let last = i + 1 == app.conversation.messages.len();
                 if last && !m.streaming && !m.stopped && teaching_note(&m.text).is_some() {
                     reply = reply.push(another_way(app));
                 }
