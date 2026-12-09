@@ -215,6 +215,25 @@ impl std::fmt::Display for AnotherWay {
 /// What the learner says with "I get it".
 pub const GOT_IT: &str = "I get it now.";
 
+/// The hint ladder for the question a reply ends with: a nudge, a narrower nudge, then the
+/// worked answer. Each is an ordinary learner message.
+pub const HINTS: [&str; 3] = [
+    "Give me a hint, not the answer.",
+    "Another hint, please. Still not the answer.",
+    "Show me the answer, step by step.",
+];
+
+/// How many steps of the hint ladder the learner has already used on the current question:
+/// the hint requests since their last other message.
+pub fn hint_step(messages: &[ChatMessage]) -> usize {
+    messages
+        .iter()
+        .rev()
+        .filter(|m| m.speaker == Speaker::User)
+        .take_while(|m| HINTS.contains(&m.text.as_str()))
+        .count()
+}
+
 /// Splits reply text at its ```` ```palace ```` blocks: text pieces, and the lessons the
 /// blocks hold. A block still streaming in is hidden; one that isn't valid is dropped.
 fn split_palace(reply: &str) -> Vec<Result<&str, Lesson>> {
@@ -1356,6 +1375,27 @@ fn another_way(app: &App) -> Element<'_, Message> {
     .padding([5, 10])
     .style(ui::chip)
     .on_press_maybe(notes.last().map(|n| Message::TeachBack(n.concept.clone())));
+    // A hint for the question the reply ends with; not while a quick check is open (its
+    // options are the way to answer it), nor once the answer has been shown.
+    let step = hint_step(&app.conversation.messages);
+    let open_quiz = app
+        .conversation
+        .messages
+        .last()
+        .is_some_and(|m| quiz_of(&m.text).is_some());
+    let hint = (!open_quiz && step < HINTS.len()).then(|| {
+        button(
+            row![
+                icon(&ui::BULB, 13.0, ui::BUSY),
+                text(["Hint", "Another hint", "Show me"][step]).size(13)
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([5, 10])
+        .style(ui::chip)
+        .on_press(Message::ChatSuggest(HINTS[step].into()))
+    });
     let other = row![
         icon(&ui::RETRY, 13.0, MUTED),
         pick_list(ways, None::<AnotherWay>, |w| Message::ChatSuggest(
@@ -1369,9 +1409,19 @@ fn another_way(app: &App) -> Element<'_, Message> {
     ]
     .spacing(2)
     .align_y(Alignment::Center);
-    row![got_it, teach, other]
+    let mut chips = iced::widget::Row::new()
         .spacing(10)
         .align_y(Alignment::Center)
+        .push(got_it);
+    if let Some(hint) = hint {
+        chips = chips.push(hint);
+    }
+    // Wraps in the narrow chat beside the 3D workspace.
+    chips
+        .push(teach)
+        .push(other)
+        .wrap()
+        .vertical_spacing(8)
         .into()
 }
 
@@ -2327,6 +2377,19 @@ mod tests {
             "Intro\n> one  \n> two\n>\n> three\nafter"
         );
         assert_eq!(keep_quote_lines("a\nb"), "a\nb");
+    }
+
+    #[test]
+    fn the_hint_ladder_counts_requests_since_the_last_other_message() {
+        let mut c = mnemo_core::chat::Conversation::default();
+        assert_eq!(hint_step(&c.messages), 0);
+        c.push_user("Why half speed?");
+        assert_eq!(hint_step(&c.messages), 0);
+        c.push_user(HINTS[0]);
+        c.push_user(HINTS[1]);
+        assert_eq!(hint_step(&c.messages), 2);
+        c.push_user("Is it 300?");
+        assert_eq!(hint_step(&c.messages), 0);
     }
 
     #[test]

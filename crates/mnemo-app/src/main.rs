@@ -1967,7 +1967,15 @@ misconception.",
         let selected = self.selected.map(|i| &self.scene.parts[i]);
         let selected_name = selected.map(|p| p.name.clone());
 
-        let mut title: String = question.split_whitespace().collect::<Vec<_>>().join(" ");
+        // A teach-back or a refresher is named by its heading line.
+        let headed = mnemo_core::feedback::read(&question).is_some()
+            || mnemo_core::mastery::read_refresher(&question).is_some();
+        let named = if headed {
+            question.lines().next().unwrap_or_default()
+        } else {
+            question.as_str()
+        };
+        let mut title: String = named.split_whitespace().collect::<Vec<_>>().join(" ");
         if title.chars().count() > 40 {
             title = title.chars().take(40).collect::<String>() + "…";
         }

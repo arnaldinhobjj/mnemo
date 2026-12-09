@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence and status, the sidebar's You tab, the context sent to Claude), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence and status, the sidebar's You tab, the context sent to Claude), the hint ladder (Hint / Another hint / Show me), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -61,6 +61,7 @@ only an example: the method applies to every subject.
 | `App::learn_from_reply`, `learner_dir` | `crates/mnemo-app/src/main.rs` | When a reply ends: updates and saves the profile, logs "Explaining … another way" / "… landed …" in Activity. |
 | `mastery::{Concepts, Concept, Evidence, Status}` | `crates/mnemo-core/src/mastery.rs` | What the learner knows across chats (`Learner/concepts.json`): evidence per concept (teaching signals, quick checks in lessons and reviews, teach-back levels; the last 24) and a status from it: Learning, Shaky, Solid, Mastered (a solid teach-back and a right check with nothing negative since), plus *fading* for solid ones unseen for 21 days. `context(now)` lists the 12 most recent by status for Claude. |
 | `Concepts::to_revisit`, `Revisit`, `refresher_message`, `read_refresher` | `mastery.rs` | Ideas to go back to (shaky, fading, unfinished; not seen for `REVISIT_AFTER` = 12 h) and the learner's "Refresher · concept" message; `chat::pick_up` shows up to three on the empty chat, and `App::ask` marks a refreshed idea as seen. The prompt's "Coming back to an idea" asks Claude to make them recall it before explaining. |
+| `HINTS`, `hint_step`, the hint chip in `another_way` | `chat.rs` | The hint ladder: **Hint**, **Another hint**, **Show me**, each an ordinary message; the step is the number of hint requests since the learner's last other message; hidden while a quick check is open and after "Show me". The prompt's "Hints" section says what each step may give away. |
 | `App::record_concept`, the You tab | `main.rs`, `sidebar.rs` | Records evidence from `learn_from_reply` (not for a teach-back reply, counted from its feedback), quiz answers, review picks and `record_feedback`; logs "“c” is now solid/shaky/mastered" when the status changes. The **You** tab lists concepts by status (a row reopens its lesson) and **How you learn best** (approach tallies with bars, **Start over** with a confirm). |
 | Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`. |
 
@@ -120,6 +121,14 @@ only an example: the method applies to every subject.
 - Refreshers start with retrieval, never with re-explaining; keep that in the prompt.
   Messages with a heading line ("Refresher · ", "Teaching it back · ") are titled by that
   line (`Conversation::title`); a new kind of headed message should be added there too.
+
+## Changing hints
+
+- A hint never contains the answer; each ends by asking the question again. Keep the
+  ladder short (two hints, then the worked answer) so struggle stays productive.
+- The hint messages are matched exactly (`HINTS`), in the app and in the mock; change
+  them together, and the prompt quotes them.
+- The worked answer ends with a similar question, so the learner still produces one.
 
 ## Changing teach-back
 

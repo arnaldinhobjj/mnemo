@@ -201,6 +201,11 @@ back to: shaky first, then fading, then unfinished, never one seen in the last 1
 A refresher starts with a recall question, not an explanation, because retrieving an idea
 strengthens it more than reading it again; Claude then fills only the gaps.
 
+**Built (hints):** a ladder for the question a reply ends with: a nudge, a narrower nudge,
+then the worked answer with a similar question to try. Hints never give the answer, so
+the learner still does the last step; struggling a little first makes it stick, and the
+ladder keeps that struggle from turning into giving up.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

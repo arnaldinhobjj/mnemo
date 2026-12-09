@@ -122,6 +122,21 @@ RECALL = """Good idea to come back to this. Before I explain anything, try it fr
 
 **If the crank turns 600 times, how many times does each intake valve open, and why that number?**"""
 
+HINT1 = """Think about one valve: how many times does it need to open in a full cycle of four strokes?
+
+So: if the crank turns 600 times, how many times does each intake valve open?"""
+
+HINT2 = """One cycle takes **two** crank turns, and the intake valve opens **once** in each cycle. How many cycles fit in 600 crank turns?
+
+So how many times does each intake valve open?"""
+
+WORKED = """1. A four-stroke cycle takes two crank turns (each turn is two strokes).
+2. 600 crank turns is 600 ÷ 2 = **300 cycles**.
+3. Each intake valve opens once per cycle, so it opens **300 times**.
+4. That is why the cam turns at half the crank's speed: 300 cam turns, one opening each.
+
+Your turn: if the crank turns 1,000 times, how many times does each exhaust valve open?"""
+
 def chat_reply(body):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = body['messages'][-1]['content']
@@ -130,6 +145,12 @@ def chat_reply(body):
     last = last.lower()
     if "don't get it" in last or 'another way' in last:
         return SONG + TEACH % ('song', 'confused')
+    if last.startswith('give me a hint'):
+        return HINT1 + TEACH % ('questions', 'partly')
+    if last.startswith('another hint'):
+        return HINT2 + TEACH % ('questions', 'partly')
+    if last.startswith('show me the answer'):
+        return WORKED + TEACH % ('steps', 'confused')
     if last.startswith('refresher'):
         return RECALL + TEACH % ('questions', 'new')
     if last.startswith('teaching it back') and 'crank drives the cam' in last:
