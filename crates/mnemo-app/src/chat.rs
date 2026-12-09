@@ -977,18 +977,7 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     .spacing(8);
     // While it is open: how sure are you? (optional), then the options.
     if open {
-        let mut sure = row![text("How sure are you?").size(12).color(MUTED)]
-            .spacing(6)
-            .align_y(Alignment::Center);
-        for s in quiz::Sure::ALL {
-            sure = sure.push(
-                button(text(s.label()).size(12))
-                    .padding([3, 10])
-                    .style(ui::pill(app.quiz_sure == Some(s)))
-                    .on_press(Message::QuizSure(s)),
-            );
-        }
-        sure = sure.push(Space::new().width(Length::Fill));
+        let mut sure = sure_row(app).push(Space::new().width(Length::Fill));
         // A hint that rules a wrong option out, until two are left.
         if q.rule_out(&app.quiz_ruled, 0).is_some() {
             sure = sure.push(
@@ -1026,6 +1015,22 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
+}
+
+/// "How sure are you?" with the optional Sure / Guessing pills, before an answer.
+fn sure_row(app: &App) -> iced::widget::Row<'_, Message> {
+    let mut sure = row![text("How sure are you?").size(12).color(MUTED)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for s in quiz::Sure::ALL {
+        sure = sure.push(
+            button(text(s.label()).size(12))
+                .padding([3, 10])
+                .style(ui::pill(app.quiz_sure == Some(s)))
+                .on_press(Message::QuizSure(s)),
+        );
+    }
+    sure
 }
 
 /// A quiz's options: buttons that send `pick(k)` while it is open, then, once `chosen`, the
@@ -1270,6 +1275,9 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             );
         }
         col = col.push(text(r.quiz.question.clone()).size(15).color(TEXT));
+        if r.picked.is_none() {
+            col = col.push(sure_row(app));
+        }
         let pick = Message::ReviewPick;
         col = col.push(quiz_options(
             &r.quiz,

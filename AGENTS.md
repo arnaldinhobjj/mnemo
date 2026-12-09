@@ -31,7 +31,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
-| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab), hints, Rule one out and Sure / Guessing confidence on quick checks, or the "I get it" / "Teach it back" / "Explain it another way" controls. |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab), hints, Rule one out, Sure / Guessing confidence and calibration, or the "I get it" / "Teach it back" / "Explain it another way" controls. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -117,6 +117,10 @@ Functions in code meant to be reused:
   `quiz::ruled_out`: **Rule one out** on an open check (`App::quiz_ruled`,
   `Message::QuizRuleOut`); `quiz_options` draws ruled-out options faint with their why.
   A right answer after it is `Evidence::Check { helped: true }`, worth no evidence.
+- `Concepts::calibration()` and `mastery::Calibration` (`note`, `context`): right/all
+  when sure and when guessing, from checks in lessons and reviews (`Evidence::Check {
+  sure }`); the You tab's **How well you judge** (`sidebar::judge_section`) and a line in
+  Claude's context. Reviews reuse the quiz card's `chat::sure_row` and `App::quiz_sure`.
 - `mnemo_core::checks::{Deck, Card, RETRY_AFTER, REVIEW_LIMIT}`: quick checks asked
   again later. `Deck::add(quiz, chat, concept, right, now)` keeps one answered in a lesson
   (same question = same card), `record`, `due(now, limit)`, `due_count`, `load`/`save` in
