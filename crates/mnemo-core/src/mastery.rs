@@ -32,7 +32,12 @@ pub enum Evidence {
     /// How the learner took an explanation (the teaching block's signal).
     Taught { signal: TakenAs },
     /// A quick check in a lesson or a review.
-    Check { right: bool },
+    Check {
+        right: bool,
+        /// They said they were guessing: a right answer then shows little.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        guessed: bool,
+    },
     /// Explaining it back in their own words.
     TeachBack { level: BackLevel },
 }
@@ -85,13 +90,11 @@ impl Evidence {
                 TakenAs::Partly => 0,
                 TakenAs::Confused => -1,
             },
-            Evidence::Check { right } => {
-                if right {
-                    1
-                } else {
-                    -1
-                }
-            }
+            Evidence::Check { right, guessed } => match (right, guessed) {
+                (true, false) => 1,
+                (true, true) => 0,
+                (false, _) => -1,
+            },
             Evidence::TeachBack { level } => match level {
                 BackLevel::Solid => 1,
                 BackLevel::Partial => 0,
@@ -170,10 +173,9 @@ impl Concept {
                             level: BackLevel::Solid,
                         }
                 });
-                let right = self
-                    .seen
-                    .iter()
-                    .rposition(|s| s.evidence == Evidence::Check { right: true });
+                let right = self.seen.iter().rposition(|s| {
+                    s.evidence.sign() > 0 && matches!(s.evidence, Evidence::Check { .. })
+                });
                 match (solid_back, right) {
                     (Some(a), Some(b))
                         if self.seen[a.min(b)..].iter().all(|s| s.evidence.sign() >= 0) =>
@@ -204,7 +206,7 @@ impl Concept {
         let right = self
             .seen
             .iter()
-            .filter(|s| s.evidence == Evidence::Check { right: true })
+            .filter(|s| matches!(s.evidence, Evidence::Check { right: true, .. }))
             .count();
         (right, all)
     }
@@ -226,6 +228,26 @@ impl Concept {
                 "{right} of {all} check{} right",
                 if all == 1 { "" } else { "s" }
             ));
+            let guesses = self
+                .seen
+                .iter()
+                .filter(|s| {
+                    matches!(
+                        s.evidence,
+                        Evidence::Check {
+                            right: true,
+                            guessed: true
+                        }
+                    )
+                })
+                .count();
+            if guesses > 0 {
+                let last = parts.last_mut().expect("just pushed");
+                last.push_str(&format!(
+                    " ({guesses} {})",
+                    if guesses == 1 { "a guess" } else { "guesses" }
+                ));
+            }
         }
         if let Some(level) = self.taught_back() {
             parts.push(format!(
@@ -467,8 +489,18 @@ mod tests {
         cs.get("C").unwrap().clone()
     }
 
-    const RIGHT: Evidence = Evidence::Check { right: true };
-    const WRONG: Evidence = Evidence::Check { right: false };
+    const RIGHT: Evidence = Evidence::Check {
+        right: true,
+        guessed: false,
+    };
+    const WRONG: Evidence = Evidence::Check {
+        right: false,
+        guessed: false,
+    };
+    const LUCKY: Evidence = Evidence::Check {
+        right: true,
+        guessed: true,
+    };
     const CONFUSED: Evidence = Evidence::Taught {
         signal: TakenAs::Confused,
     };
@@ -499,6 +531,12 @@ mod tests {
         assert_eq!(
             concept(&[WRONG, BACK_SOLID, RIGHT]).status(),
             Status::Mastered
+        );
+        assert_eq!(concept(&[LUCKY]).status(), Status::Shaky, "a lucky guess");
+        assert_eq!(concept(&[BACK_SOLID, LUCKY]).status(), Status::Shaky);
+        assert_eq!(
+            concept(&[LUCKY]).summary(),
+            "1 of 1 check right (1 a guess)"
         );
     }
 
@@ -532,6 +570,10 @@ mod tests {
         assert_eq!(
             concept(&[RIGHT, WRONG, BACK_PARTIAL]).summary(),
             "1 of 2 checks right · explained back: getting there"
+        );
+        assert_eq!(
+            concept(&[LUCKY, WRONG]).summary(),
+            "1 of 2 checks right (1 a guess)"
         );
         let c = concept(&[GOT_IT]);
         assert_eq!(c.summary(), "Got it first time");

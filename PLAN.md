@@ -206,6 +206,12 @@ then the worked answer with a similar question to try. Hints never give the answ
 the learner still does the last step; struggling a little first makes it stick, and the
 ladder keeps that struggle from turning into giving up.
 
+**Built (confidence):** before picking an answer in a quick check the learner can say
+**Sure** or **Guessing**. Saying it makes them notice what they actually know. A confident
+wrong answer is the most useful mistake to correct (the hypercorrection effect: confident
+errors that are corrected are remembered best), so Claude names that misconception
+directly; a right guess counts for nothing towards "solid" and is checked again soon.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)
