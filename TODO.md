@@ -119,6 +119,7 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Default layout: the chat fills the window next to the Activity panel; the 3D button opens the workspace (viewer, run panel, editor, file tabs) and narrows the chat to a column. Opening a file opens the workspace; closing it pauses a running engine.
 - [x] Past chats: search (every word must match the title or a message; message hits show a snippet), rename with the pencil (stored in the chat file; an empty title goes back to the first question).
 - [x] Edit an earlier message (hover a message, Edit; Enter sends, Esc cancels): it replaces that message, drops the replies after it and asks again, like claude.ai. Logged in Activity.
+- [x] Chat header: the title is shortened with "…" to the room the buttons leave (measured with the text engine, at a word break when that keeps three quarters of it) instead of being cut mid-letter in the narrow column, and hovering a shortened title shows it whole (`ui::{text_width, ellipsize}`, `chat::header_title`).
 - [ ] Past chats: group by project or date, per-project folders.
 - [ ] Editing a message: keep the replaced branch so the user can flip between versions (claude.ai's ‹ 1/2 ›).
 - [x] API key: **Connect Claude** under the composer (paste a key; masked; remove). Saved in the macOS Keychain (`keyring`), elsewhere in `~/Mnemo/Settings/anthropic.key` (mode 600); `ANTHROPIC_API_KEY` wins when set. Never written to chats or logs.
