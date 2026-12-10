@@ -189,6 +189,8 @@ pub enum Message {
     BlankHint,
     /// Opens or closes an idea's history in the You tab.
     ToggleIdeaHistory(String),
+    /// Closes the offer to teach an idea back (for this session).
+    TeachOfferClose(String),
     /// The hint on the open ordering check: places the first step.
     OrderHint,
     /// Reviewing quick checks from earlier lessons (on the empty chat).
@@ -494,6 +496,8 @@ pub struct App {
     pub check_hint: bool,
     /// The idea whose history is open in the You tab (its name, as shown).
     pub idea_open: Option<String>,
+    /// Ideas whose "explain it back" offer was closed this session.
+    pub teach_offer_closed: Vec<String>,
     /// The steps placed so far in the open ordering check (indices into its steps).
     pub order_draft: Vec<usize>,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
@@ -935,6 +939,7 @@ impl App {
             blank_draft: String::new(),
             check_hint: false,
             idea_open: None,
+            teach_offer_closed: Vec::new(),
             order_draft: Vec::new(),
             checks: Default::default(),
             concepts: Default::default(),
@@ -1823,6 +1828,7 @@ impl App {
             }
             Message::TeachBack(concept) => self.teach_back = Some(concept),
             Message::TeachBackCancel => self.teach_back = None,
+            Message::TeachOfferClose(concept) => self.teach_offer_closed.push(concept),
             Message::QuizSure(s) => {
                 self.quiz_sure = (self.quiz_sure != Some(s)).then_some(s);
             }

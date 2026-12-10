@@ -191,7 +191,9 @@ shows gaps that recognising the right option hides. Claude replies with feedback
 got right, what is missing, what is mixed up, and a level: solid, getting there, not yet),
 judging the idea rather than the wording, then fixes only the most important gap with an
 approach that hasn't failed yet. The level feeds the same learner profile as every other
-reply.
+reply. When an idea has just landed (a right answer, "I get it"), a card under the reply
+offers it straight away, since that is when explaining it back does the most good; it
+stays away once the idea has been taught back in that chat or solidly before, and × hides it.
 
 **Built (what you know):** a record of each concept across chats, built only from
 evidence (how each explanation was taken, quick checks, reviews, teach-backs), with a
