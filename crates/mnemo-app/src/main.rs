@@ -15,6 +15,7 @@ mod engine_captions;
 mod engine_run;
 mod palace_view;
 mod sidebar;
+mod slash;
 mod tutor;
 mod ui;
 
@@ -191,6 +192,15 @@ pub enum Message {
     ToggleIdeaHistory(String),
     /// Folds or unfolds a subject's ideas in the You tab (by its name, any case).
     ToggleSubject(String),
+    /// Moves the highlight in the slash-command menu (Up −1, Down +1).
+    SlashMove(i32),
+    /// Runs the highlighted slash command (Enter or Tab).
+    SlashRun,
+    /// Closes the slash-command menu, clearing the composer (Esc).
+    SlashClose,
+    /// Runs a slash command picked from the menu: clears the composer, leaves teach-back
+    /// mode, then does it.
+    Slash(Box<Message>),
     /// Closes the offer to teach an idea back (for this session).
     TeachOfferClose(String),
     /// The hint on the open ordering check: places the first step.
@@ -500,6 +510,8 @@ pub struct App {
     pub idea_open: Option<String>,
     /// Subjects folded in the You tab this session (lower case).
     pub subjects_closed: Vec<String>,
+    /// The highlighted row of the slash-command menu (among the commands that can run).
+    pub slash_sel: usize,
     /// Ideas whose "explain it back" offer was closed this session.
     pub teach_offer_closed: Vec<String>,
     /// The steps placed so far in the open ordering check (indices into its steps).
@@ -944,6 +956,7 @@ impl App {
             check_hint: false,
             idea_open: None,
             subjects_closed: Vec::new(),
+            slash_sel: 0,
             teach_offer_closed: Vec::new(),
             order_draft: Vec::new(),
             checks: Default::default(),
@@ -1122,6 +1135,27 @@ impl App {
             return None;
         }
         chat::quiz_of(&last.text).map(AnswerTarget::Lesson)
+    }
+
+    /// The slash commands matching the composer, while it holds "/" and a word (also while
+    /// teaching an idea back: an explanation is never a lone "/word").
+    pub fn slash_entries(&self) -> Option<Vec<slash::Entry>> {
+        let q = slash::query(&self.composer.text())?;
+        Some(slash::matches(&slash::Ctx::of(self), &q))
+    }
+
+    /// Sends what the composer holds (wrapped as a teach-back while in that mode).
+    fn send_composer(&mut self) {
+        self.slash_sel = 0;
+        let question = self.composer.text().trim().to_string();
+        if !question.is_empty() && !self.conversation.is_streaming() {
+            self.composer = text_editor::Content::new();
+            let question = match self.teach_back.take() {
+                Some(concept) => mnemo_core::feedback::message(&concept, &question),
+                None => question,
+            };
+            self.ask(question);
+        }
     }
 
     /// Which answer keys would do something now: how many options a digit can pick (0 for
@@ -1819,16 +1853,49 @@ impl App {
                 }
             }
             Message::ToggleChat => self.chat_open = !self.chat_open,
-            Message::ChatAction(action) => self.composer.perform(action),
+            Message::ChatAction(action) => {
+                if action.is_edit() {
+                    self.slash_sel = 0;
+                }
+                self.composer.perform(action);
+            }
+            Message::SlashMove(by) => {
+                let n = self.slash_entries().map_or(0, |e| slash::runnable(&e));
+                if n > 0 {
+                    self.slash_sel = (self.slash_sel as i32 + by).rem_euclid(n as i32) as usize;
+                }
+            }
+            Message::SlashRun => match self.slash_entries() {
+                // Not a command after all ("/etc"): send it as it is.
+                Some(entries) if entries.is_empty() => self.send_composer(),
+                Some(entries) => {
+                    let n = slash::runnable(&entries);
+                    if n > 0 {
+                        let run = entries[self.slash_sel.min(n - 1)].run.clone();
+                        if let Ok(m) = run {
+                            self.apply(Message::Slash(Box::new(m)));
+                        }
+                    }
+                }
+                None => self.send_composer(),
+            },
+            Message::SlashClose => {
+                self.composer = text_editor::Content::new();
+                self.slash_sel = 0;
+            }
+            Message::Slash(m) => {
+                // A command leaves teach-back mode (`/teach` enters it again).
+                self.composer = text_editor::Content::new();
+                self.slash_sel = 0;
+                self.teach_back = None;
+                self.apply(*m);
+            }
             Message::ChatSubmit => {
-                let question = self.composer.text().trim().to_string();
-                if !question.is_empty() && !self.conversation.is_streaming() {
-                    self.composer = text_editor::Content::new();
-                    let question = match self.teach_back.take() {
-                        Some(concept) => mnemo_core::feedback::message(&concept, &question),
-                        None => question,
-                    };
-                    self.ask(question);
+                // "/hint" sent with the button runs the command, as Enter does.
+                if self.slash_entries().is_some() {
+                    self.apply(Message::SlashRun);
+                } else {
+                    self.send_composer();
                 }
             }
             Message::TeachBack(concept) => self.teach_back = Some(concept),

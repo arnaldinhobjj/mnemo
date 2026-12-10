@@ -69,6 +69,10 @@ squeezed before it can burn.\"}}
 taste. `why`: one sentence on what makes the order necessary. Include the `teaching` block \
 as usual. When the learner answers (\"My order: …\"), the context says which steps were \
 swapped: explain why the earlier one must come first.
+- When the learner asks for a check on an idea (\"Give me a quick check on “…”\", \"Give \
+me a fill-in-the-blank on “…”\", \"Ask me to put the steps of “…” in order\"), give that \
+kind of block on that idea after one short line, with no new teaching. If the idea has no \
+sensible order, say so in a sentence and give a quick check instead.
 - Every few lessons, and after a wrong pick has been fixed, use an open question instead \
 (\"explain it back in your own words\", \"what would happen if…\"), since producing the \
 idea teaches more than recognising it.

@@ -26,7 +26,7 @@ use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
-use crate::{App, Message, PlayerPlace, Playing};
+use crate::{slash, App, Message, PlayerPlace, Playing};
 use mnemo_app::animations::{self, Animation, Segment};
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
@@ -606,16 +606,30 @@ fn keys_hint<'a>(options: usize) -> Element<'a, Message> {
 
 /// Enter sends; Shift+Enter starts a new line. While the composer is empty, a digit picks
 /// one of the open check's `picks` options and Enter moves a review on (`next`); any other
-/// key types as usual.
+/// key types as usual. While the slash-command menu is open (`slash`), Up and Down move its
+/// highlight, Enter or Tab runs it and Esc closes it.
 fn composer_keys(
     press: text_editor::KeyPress,
     (picks, next): (usize, bool),
+    slash: bool,
 ) -> Option<text_editor::Binding<Message>> {
     let focused = matches!(press.status, text_editor::Status::Focused { .. });
     let plain = !(press.modifiers.shift()
         || press.modifiers.command()
         || press.modifiers.control()
         || press.modifiers.alt());
+    if focused && plain && slash {
+        let m = match press.key {
+            keyboard::Key::Named(key::Named::ArrowUp) => Some(Message::SlashMove(-1)),
+            keyboard::Key::Named(key::Named::ArrowDown) => Some(Message::SlashMove(1)),
+            keyboard::Key::Named(key::Named::Enter | key::Named::Tab) => Some(Message::SlashRun),
+            keyboard::Key::Named(key::Named::Escape) => Some(Message::SlashClose),
+            _ => None,
+        };
+        if let Some(m) = m {
+            return Some(text_editor::Binding::Custom(m));
+        }
+    }
     if focused && plain {
         let live = answer_key(&press.key, false).filter(|k| match k {
             AnswerKey::Pick(i) => *i < picks,
@@ -2570,7 +2584,7 @@ fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
             if matches!(press.key, keyboard::Key::Named(key::Named::Escape)) {
                 return Some(text_editor::Binding::Custom(Message::EditCancel));
             }
-            composer_keys(press, (0, false)).map(|b| match b {
+            composer_keys(press, (0, false), false).map(|b| match b {
                 text_editor::Binding::Custom(Message::ChatSubmit) => {
                     text_editor::Binding::Custom(Message::EditSubmit)
                 }
@@ -3268,6 +3282,96 @@ fn animation_card(
     .into()
 }
 
+/// The slash-command menu above the composer's text while it holds "/" and a word: the
+/// matching commands (the ones that can run first, the highlighted one marked), each greyed
+/// with why when it can't run now.
+fn slash_menu(app: &App) -> Option<Element<'_, Message>> {
+    const NAME: Font = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let entries = app.slash_entries()?;
+    let q = slash::query(&app.composer.text()).unwrap_or_default();
+    let n = slash::runnable(&entries);
+    let sel = app.slash_sel.min(n.saturating_sub(1));
+    let none = entries.is_empty();
+    let mut list = Column::new().spacing(1);
+    if entries.is_empty() {
+        list = list.push(
+            text(format!("No command “/{q}”. Enter sends it as a message."))
+                .size(12)
+                .color(MUTED),
+        );
+    }
+    for (i, e) in entries.into_iter().enumerate() {
+        let can = e.run.is_ok();
+        let mut line = row![
+            text(format!("/{}", e.name))
+                .size(13)
+                .font(NAME)
+                .color(if can { TEXT } else { FAINT })
+                .width(Length::Fixed(92.0)),
+            text(e.label)
+                .size(13)
+                .color(if can { MUTED } else { FAINT })
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if let Err(why) = e.run {
+            line = line.push(text(why).size(11).color(FAINT));
+        }
+        list = list.push(
+            button(line)
+                .width(Length::Fill)
+                .padding([4, 8])
+                .style(ui::row_button(can && i == sel))
+                .on_press_maybe(e.run.ok().map(|m| Message::Slash(Box::new(m)))),
+        );
+    }
+    // A bare "/" leaves the ways of explaining out of the list and names them here.
+    let mut foot = row![].spacing(12).align_y(Alignment::Center);
+    if q.is_empty() {
+        foot = foot.push(
+            text(slash::ways_hint())
+                .size(11)
+                .color(MUTED)
+                .width(Length::Fill),
+        );
+    } else {
+        foot = foot.push(Space::new().width(Length::Fill));
+    }
+    if !none {
+        foot = foot.push(
+            text("↑ ↓ choose · Enter runs · Esc closes")
+                .size(11)
+                .color(FAINT)
+                .wrapping(text::Wrapping::None),
+        );
+    }
+    Some(
+        column![
+            container(
+                scrollable(list)
+                    .direction(scrollable::Direction::Vertical(
+                        scrollable::Scrollbar::default().width(4).scroller_width(4),
+                    ))
+                    .spacing(4),
+            )
+            .max_height(250.0),
+            foot,
+            container(Space::new().height(1))
+                .width(Length::Fill)
+                .style(|_: &Theme| container::Style {
+                    background: Some(Background::Color(BORDER)),
+                    ..container::Style::default()
+                }),
+        ]
+        .spacing(6)
+        .into(),
+    )
+}
+
 fn composer(app: &App) -> Element<'_, Message> {
     let editor = text_editor(&app.composer)
         .id(COMPOSER)
@@ -3282,7 +3386,8 @@ fn composer(app: &App) -> Element<'_, Message> {
             } else {
                 (0, false)
             };
-            move |press| composer_keys(press, live)
+            let slash = app.slash_entries().is_some();
+            move |press| composer_keys(press, live, slash)
         })
         .size(15)
         .padding(Padding::ZERO)
@@ -3329,9 +3434,12 @@ fn composer(app: &App) -> Element<'_, Message> {
     .spacing(6)
     .align_y(Alignment::Center);
 
-    let mut inner = Column::new().spacing(10);
+    // What sits above the text (the teach-back banner, the slash-command menu) shares one
+    // wrapper that is always there, so the editor keeps its place in the widget tree and
+    // with it its focus when they come and go.
+    let mut above = Column::new().spacing(10);
     if let Some(concept) = &app.teach_back {
-        inner = inner.push(
+        above = above.push(
             row![
                 icon(&ui::PENCIL, 13.0, ui::ACCENT_INK),
                 text(format!("Teaching it back · {concept}"))
@@ -3347,7 +3455,27 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
-    container(inner.push(editor).push(controls))
+    let menu = slash_menu(app);
+    let gap = if app.teach_back.is_some() || menu.is_some() {
+        10.0
+    } else {
+        0.0
+    };
+    if let Some(menu) = menu {
+        above = above.push(menu);
+    }
+    let inner = column![
+        container(above).padding(Padding {
+            bottom: gap,
+            ..Padding::ZERO
+        }),
+        editor,
+        container(controls).padding(Padding {
+            top: 10.0,
+            ..Padding::ZERO
+        }),
+    ];
+    container(inner)
         .padding(Padding {
             top: 14.0,
             right: 10.0,

@@ -66,6 +66,8 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
   animation, palace and video cards (a card's settings open inside it, like the video card's
   **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.
+- `slash.rs`: the composer's slash commands as a pure list (`slash::matches` over a
+  `Ctx`); `chat::slash_menu` draws them inside the composer, above the text.
 - Anything that spends the learner's money (paid video clips today) shows its estimate in
   plain words next to the button that starts it ("Charged to your Gemini account: about
   $1.68 for 24 s of video"), says the estimate's price and when it was checked, and starts
@@ -106,6 +108,12 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 ## iced 0.14 pitfalls already hit
 
 - `Column`/`Row` have no `push_maybe`: use `if let Some(x) = … { col = col.push(x) }`.
+- Widget state (a text editor's focus and cursor, a scrollable's offset) is matched by
+  position among its parent's children. Pushing something before a stateful widget only
+  sometimes (a banner, a menu) moves it and resets that state: the composer lost focus
+  whenever the slash menu opened or closed, and the next keys went nowhere. Put the
+  optional parts in one wrapper that is always there (the composer's `above` column),
+  so the stateful widget keeps its index.
 - `Padding` doesn't take `[a, b, c, d]`: use `Padding { top, right, bottom, left }` or
   `[vertical, horizontal]`.
 - Closures that capture a loop variable for `on_press` or styles need `move`.
