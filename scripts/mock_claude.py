@@ -192,7 +192,8 @@ def chat_reply(body):
         return ("Let's see how the strokes connect." + ORDER
                 + TEACH % ('steps', 'new'))
     if last.startswith('my order:'):
-        if last == 'my order: intake → compression → power → exhaust':
+        # A hinted answer ends " · first step given".
+        if last.split(' · ')[0] == 'my order: intake → compression → power → exhaust':
             return "Exactly right: in, squeeze, bang, out." + TEACH % ('steps', 'understood')
         return ("Close. Compression has to come before power: the spark only gives a big push when the mixture is squeezed tight first." + TEACH % ('steps', 'partly'))
     if last.startswith('filled in:'):

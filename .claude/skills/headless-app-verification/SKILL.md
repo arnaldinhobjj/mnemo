@@ -161,6 +161,15 @@ the mock says "Close…" unless the order is right, the card marks each step wit
 and the request log holds "They put \"Power\" before \"Compression\"". The review card is
 centred, so it moves up about 19 px per placed step: screenshot between taps.
 
+Hints on these: an open blank shows a faint **Hint** pill at the right of the Check row
+(about (771, 469) on a review card); pressing it shows "Starts with “h”, 4 letters" under
+the sentence and hides the pill. An ordering card shows **Hint** next to **Check** until
+every step is placed; it fixes the first step as a row marked "Given as a hint" (no ×)
+and keeps the learner's picks after it. The answers end "· with a hint" / "· first step
+given"; the request log holds "They took a hint first" / "was given to them as a hint",
+Activity "…: right, after a hint", and the deck card `last_half: true` with its wait
+unchanged. A finished review with a hinted right says "(1 with a hint)".
+
 In a review a blank card shows the sentence with a text box at about (576, 404) for the
 first card, **Check** and **I don't know yet** under it; Enter submits. A seeded deck can
 mix `{"blank": {prompt, answers, why}, …}` and `{"quiz": …}` cards (a card's `recall`

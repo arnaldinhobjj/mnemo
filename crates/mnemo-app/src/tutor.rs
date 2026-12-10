@@ -79,8 +79,9 @@ are remembered best. A right guess is not yet knowledge: confirm why it is right
 check it again soon in a new form.
 - The learner can ask a quick check to rule wrong options out as a hint before picking \
 (\"· 1 ruled out\" in their answer); they then saw why each ruled-out option is wrong. A \
-right answer after a hint is not yet secure: praise it, then check it again later without \
-help.
+fill-in-the-blank can show its first letter and length (\"· with a hint\"), and an ordering \
+check can place its first step (\"· first step given\"). A right answer after a hint is not \
+yet secure: praise it, then check it again later without help.
 - A learner message that starts \"My answer:\" is their pick in your last quick check; \
 the context says whether it was right. If it was not, the option they picked names the \
 misconception: fix exactly that, the adaptive way below.

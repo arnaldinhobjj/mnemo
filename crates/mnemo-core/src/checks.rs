@@ -25,6 +25,28 @@ pub const REVIEW_LIMIT: usize = 10;
 
 /// What a card asks. Stored as a `"quiz"` or `"blank"` key on the card, so decks saved
 /// before blanks existed load unchanged.
+/// How a check was answered, for its place on the review ladder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Right, unaided: up one step.
+    Right,
+    /// Right after a hint (a ruled-out option, a first letter, a given first step): back
+    /// after the same wait, without moving up, since help makes it a weaker sign.
+    Helped,
+    /// Not right: back in an hour.
+    Missed,
+}
+
+impl Outcome {
+    pub fn of(right: bool, helped: bool) -> Self {
+        match (right, helped) {
+            (false, _) => Outcome::Missed,
+            (true, true) => Outcome::Helped,
+            (true, false) => Outcome::Right,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Check {
     #[serde(rename = "quiz")]
@@ -92,7 +114,7 @@ impl Deck {
         check: Check,
         chat: Option<String>,
         concept: &str,
-        right: bool,
+        outcome: Outcome,
         now: u64,
     ) -> usize {
         let i = match self
@@ -120,21 +142,23 @@ impl Deck {
                 self.cards.len() - 1
             }
         };
-        self.record(i, right, now);
+        self.record(i, outcome, now);
         i
     }
 
-    /// Records a review answer: right moves it up the ladder, a miss brings it back in
-    /// [`RETRY_AFTER`].
-    pub fn record(&mut self, i: usize, right: bool, now: u64) {
+    /// Records an answer: right moves it up the ladder, right with help brings it back after
+    /// the same wait without moving up, a miss brings it back in [`RETRY_AFTER`].
+    pub fn record(&mut self, i: usize, outcome: Outcome, now: u64) {
         let Some(c) = self.cards.get_mut(i) else {
             return;
         };
-        if right {
-            c.recall.record(Grade::Remembered, now);
-        } else {
-            c.recall.record(Grade::Missed, now);
-            c.recall.due = now + RETRY_AFTER;
+        match outcome {
+            Outcome::Right => c.recall.record(Grade::Remembered, now),
+            Outcome::Helped => c.recall.record(Grade::Half, now),
+            Outcome::Missed => {
+                c.recall.record(Grade::Missed, now);
+                c.recall.due = now + RETRY_AFTER;
+            }
         }
     }
 
@@ -186,8 +210,14 @@ mod tests {
     fn checks_come_back_on_the_ladder() {
         let now = 1_000_000;
         let mut d = Deck::default();
-        let a = d.add(quiz("A?"), Some("chat1".into()), "Idea A", true, now);
-        let b = d.add(quiz("B?"), None, "Idea B", false, now);
+        let a = d.add(
+            quiz("A?"),
+            Some("chat1".into()),
+            "Idea A",
+            Outcome::Right,
+            now,
+        );
+        let b = d.add(quiz("B?"), None, "Idea B", Outcome::Missed, now);
         // Right: back in a day. Missed: back in an hour.
         assert_eq!(d.cards[a].recall.due, now + DAY);
         assert_eq!(d.cards[b].recall.due, now + RETRY_AFTER);
@@ -199,15 +229,30 @@ mod tests {
         assert_eq!(d.due(now + DAY, 10), [b, a], "most overdue first");
         assert_eq!(d.due(now + DAY, 1), [b]);
         // Right again: the next step (3 days).
-        d.record(a, true, now + DAY);
+        d.record(a, Outcome::Right, now + DAY);
         assert_eq!(d.cards[a].recall.due, now + DAY + 3 * DAY);
         // The same question again updates its card and keeps its history.
-        let again = d.add(quiz("a?"), None, "", true, now + 2 * DAY);
+        let again = d.add(quiz("a?"), None, "", Outcome::Right, now + 2 * DAY);
         assert_eq!(again, a);
         assert_eq!(d.cards.len(), 2);
         assert_eq!(d.cards[a].recall.tries, 3);
         assert_eq!(d.cards[a].chat.as_deref(), Some("chat1"));
         assert_eq!(d.cards[a].concept, "Idea A");
+    }
+
+    #[test]
+    fn a_hint_keeps_a_check_on_its_step() {
+        let now = 1_000_000;
+        let mut d = Deck::default();
+        let a = d.add(quiz("A?"), None, "Idea", Outcome::Right, now);
+        assert_eq!(d.cards[a].recall.streak, 1);
+        // Right with help: back after the same wait (a day), not up to three days.
+        d.record(a, Outcome::Helped, now + DAY);
+        assert_eq!(d.cards[a].recall.streak, 1);
+        assert_eq!(d.cards[a].recall.due, now + 2 * DAY);
+        assert_eq!(Outcome::of(true, true), Outcome::Helped);
+        assert_eq!(Outcome::of(false, true), Outcome::Missed);
+        assert_eq!(Outcome::of(true, false), Outcome::Right);
     }
 
     #[test]
@@ -217,15 +262,15 @@ mod tests {
         )
         .unwrap();
         let mut d = Deck::default();
-        let i = d.add(Check::Blank(b.clone()), None, "Cams", false, 10);
-        d.add(quiz("A?"), None, "Idea", true, 10);
+        let i = d.add(Check::Blank(b.clone()), None, "Cams", Outcome::Missed, 10);
+        d.add(quiz("A?"), None, "Idea", Outcome::Right, 10);
         assert_eq!(d.due(10 + RETRY_AFTER, 10), [i]);
         // The same sentence again updates its card.
-        assert_eq!(d.add(Check::Blank(b), None, "", true, 20), i);
+        assert_eq!(d.add(Check::Blank(b), None, "", Outcome::Right, 20), i);
         assert_eq!(d.cards.len(), 2);
         let o = crate::order::parse_block(r#"{"prompt": "Order it.", "steps": ["a", "b", "c"]}"#)
             .unwrap();
-        d.add(Check::Order(o), None, "Steps", true, 10);
+        d.add(Check::Order(o), None, "Steps", Outcome::Right, 10);
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"order\":{"));
         assert!(json.contains("\"blank\":{") && json.contains("\"quiz\":{"));
@@ -245,7 +290,7 @@ mod tests {
     #[test]
     fn saves_and_loads() {
         let mut d = Deck::default();
-        d.add(quiz("A?"), None, "Idea", true, 5);
+        d.add(quiz("A?"), None, "Idea", Outcome::Right, 5);
         let dir = std::env::temp_dir().join(format!("mnemo-checks-{}", std::process::id()));
         d.save(&dir).unwrap();
         assert_eq!(Deck::load(&dir), d);

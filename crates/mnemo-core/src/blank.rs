@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 /// How a learner's message answering a blank starts.
 pub const ANSWER_PREFIX: &str = "Filled in: ";
 
+/// Ends an answer given after the hint (`Blank::hint`).
+pub const HINT_SUFFIX: &str = " · with a hint";
+
 /// The message for "I don't know yet": an honest gap, not a wrong guess.
 pub const DONT_KNOW: &str = "Filled in: I don't know yet";
 
@@ -142,9 +145,42 @@ impl Blank {
         }
     }
 
-    /// The learner's answer message.
-    pub fn answer_message(typed: &str) -> String {
-        format!("{ANSWER_PREFIX}“{}”", typed.trim())
+    /// The learner's answer message, marked when they took the hint first.
+    pub fn answer_message(typed: &str, hinted: bool) -> String {
+        format!(
+            "{ANSWER_PREFIX}“{}”{}",
+            typed.trim(),
+            if hinted { HINT_SUFFIX } else { "" }
+        )
+    }
+
+    /// Whether an answer message was given after the hint.
+    pub fn hinted(message: &str) -> bool {
+        message.trim_end().ends_with(HINT_SUFFIX)
+    }
+
+    /// A hint that narrows the answer without giving it: its first letter and how long it
+    /// is ("Starts with “c”, 11 letters"), or only how many words or digits when the first
+    /// letter would give too much away (a short word, a number).
+    pub fn hint(&self) -> String {
+        let answer = self.answers[0].trim();
+        let plural = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        if number(answer).is_some() {
+            let digits = answer.chars().filter(char::is_ascii_digit).count();
+            return format!("A number with {}", plural(digits, "digit"));
+        }
+        let words = answer.split_whitespace().count();
+        let letters = answer.chars().filter(|c| c.is_alphanumeric()).count();
+        let first = answer.chars().next().map(|c| c.to_lowercase().to_string());
+        match first {
+            Some(first) if words > 1 => {
+                format!("Starts with “{first}”, {}", plural(words, "word"))
+            }
+            Some(first) if letters > 3 => {
+                format!("Starts with “{first}”, {}", plural(letters, "letter"))
+            }
+            _ => plural(letters, "letter"),
+        }
     }
 
     /// What the learner typed, if `message` answers a blank: `Some(None)` for "I don't
@@ -154,6 +190,8 @@ impl Blank {
             return Some(None);
         }
         let rest = message.strip_prefix(ANSWER_PREFIX)?;
+        let rest = rest.trim_end();
+        let rest = rest.strip_suffix(HINT_SUFFIX).unwrap_or(rest);
         Some(Some(
             rest.trim()
                 .trim_start_matches('“')
@@ -282,10 +320,32 @@ mod tests {
     }
 
     #[test]
+    fn hints_narrow_the_answer_without_giving_it() {
+        let hint = |answers: &str| {
+            parse_block(&format!(
+                r#"{{"prompt": "It is ___.", "answers": {answers}}}"#
+            ))
+            .unwrap()
+            .hint()
+        };
+        assert_eq!(hint(r#"["Compression"]"#), "Starts with “c”, 11 letters");
+        assert_eq!(hint(r#"["top dead centre"]"#), "Starts with “t”, 3 words");
+        // A short word or a number: the first letter would give it away.
+        assert_eq!(hint(r#"["cam"]"#), "3 letters");
+        assert_eq!(hint(r#"["4"]"#), "A number with 1 digit");
+        assert_eq!(hint(r#"["1500"]"#), "A number with 4 digits");
+    }
+
+    #[test]
     fn answer_messages_round_trip() {
-        let m = Blank::answer_message(" half ");
+        let m = Blank::answer_message(" half ", false);
         assert_eq!(m, "Filled in: “half”");
         assert_eq!(Blank::typed(&m), Some(Some("half")));
+        assert!(!Blank::hinted(&m));
+        let h = Blank::answer_message("compression", true);
+        assert_eq!(h, "Filled in: “compression” · with a hint");
+        assert_eq!(Blank::typed(&h), Some(Some("compression")));
+        assert!(Blank::hinted(&h));
         assert_eq!(Blank::typed(DONT_KNOW), Some(None));
         assert_eq!(Blank::typed("My answer: “b”"), None);
     }
