@@ -40,6 +40,17 @@ only an example: the method applies to every subject.
    before the pick.
 9. **Verify with the mock and headless** (see below) before saying a change works.
 
+## Evidence to check first
+
+`docs/research/science-of-effective-teaching-and-learning.md` reviews the research on
+teaching and learning and grades each practice (retrieval, spacing, worked examples,
+feedback, hints, ways of explaining, AI tutors). Before adding or changing a teaching
+feature, find the practice in its two tables and build to the condition it names: for
+example, retrieval and spacing are strongly supported, matching a preferred "learning
+style" is not, and a learner's own sense of having understood is weak evidence beside a
+later answer given without help. Say in the pull request which finding the change rests
+on. Gaps already found are open items in `TODO.md` ("From the evidence review").
+
 ## How it fits together
 
 | Piece | Where | What it does |
