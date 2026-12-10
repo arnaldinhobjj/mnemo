@@ -215,6 +215,50 @@ impl WayResult {
 pub struct Way {
     pub approach: Approach,
     pub result: WayResult,
+    /// When it was judged (0 for ways kept before this was recorded).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub at: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// A teach-back or wrap-up level in words, as the feedback card shows it.
+fn back(level: BackLevel) -> String {
+    match level {
+        BackLevel::Solid => "solid",
+        BackLevel::Partial => "getting there",
+        BackLevel::NotYet => "not yet",
+    }
+    .to_string()
+}
+
+/// One line of an idea's history, for the You tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    pub at: u64,
+    /// What happened, in a few words: "Quick check: right, after a hint".
+    pub what: String,
+    /// +1 shows understanding, 0 half, -1 not yet (as the evidence counts).
+    pub sign: i8,
+}
+
+/// "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", "2 weeks ago",
+/// "3 months ago": how long before `now` something happened.
+pub fn ago(at: u64, now: u64) -> String {
+    const HOUR: u64 = 60 * 60;
+    let day = crate::palace::DAY;
+    let d = now.saturating_sub(at);
+    match d {
+        _ if d < 60 => "just now".into(),
+        _ if d < HOUR => format!("{} min ago", d / 60),
+        _ if d < day => format!("{} h ago", d / HOUR),
+        _ if d < 2 * day => "yesterday".into(),
+        _ if d < 14 * day => format!("{} days ago", d / day),
+        _ if d < 60 * day => format!("{} weeks ago", d / (7 * day)),
+        _ => format!("{} months ago", d / (30 * day)),
+    }
 }
 
 /// Most ways kept per concept.
@@ -281,6 +325,78 @@ pub struct Concept {
 }
 
 impl Concept {
+    /// What happened with this idea, newest first: each explanation and how it went,
+    /// quick checks, teach-backs and wrap-ups. How the learner took an explanation is
+    /// shown with the way it was explained when both were kept from the same reply.
+    pub fn history(&self) -> Vec<Event> {
+        let mut events: Vec<Event> = self
+            .ways
+            .iter()
+            .filter(|w| w.at > 0)
+            .map(|w| Event {
+                at: w.at,
+                what: format!(
+                    "Explained {}: {}",
+                    w.approach.label(),
+                    match w.result {
+                        WayResult::Landed => "landed",
+                        WayResult::Partly => "partly landed",
+                        WayResult::Missed => "didn't land",
+                    }
+                ),
+                sign: match w.result {
+                    WayResult::Landed => 1,
+                    WayResult::Partly => 0,
+                    WayResult::Missed => -1,
+                },
+            })
+            .collect();
+        for s in &self.seen {
+            let what = match s.evidence {
+                Evidence::Taught { signal } => {
+                    // Kept with a way from the same reply: that line already says it.
+                    if self
+                        .ways
+                        .iter()
+                        .any(|w| w.at > 0 && w.at.abs_diff(s.at) <= 2)
+                    {
+                        continue;
+                    }
+                    match signal {
+                        TakenAs::Understood => "An explanation made sense",
+                        TakenAs::Partly => "An explanation partly made sense",
+                        TakenAs::Confused => "An explanation was confusing",
+                    }
+                    .to_string()
+                }
+                Evidence::Check {
+                    right,
+                    guessed,
+                    helped,
+                    sure,
+                } => format!(
+                    "Quick check: {}",
+                    match (right, guessed, helped, sure) {
+                        (true, true, _, _) => "right, a guess",
+                        (true, false, true, _) => "right, after a hint",
+                        (true, ..) => "right",
+                        (false, _, _, true) => "not yet (was sure)",
+                        (false, ..) => "not yet",
+                    }
+                ),
+                Evidence::TeachBack { level } => format!("Taught it back: {}", back(level)),
+                Evidence::Recall { level } => format!("Recalled it in a wrap-up: {}", back(level)),
+            };
+            events.push(Event {
+                at: s.at,
+                what,
+                sign: s.evidence.sign(),
+            });
+        }
+        events.sort_by_key(|e| std::cmp::Reverse(e.at));
+        events
+    }
+
     /// The way that last made this idea land (fully, or else partly).
     pub fn landed_way(&self) -> Option<Approach> {
         let last = |r: WayResult| {
@@ -583,7 +699,11 @@ impl Concepts {
         let Some(c) = self.concepts.get_mut(&key(name)) else {
             return false;
         };
-        c.ways.push(Way { approach, result });
+        c.ways.push(Way {
+            approach,
+            result,
+            at: now,
+        });
         if c.ways.len() > KEEP_WAYS {
             c.ways.remove(0);
         }
@@ -823,6 +943,68 @@ pub fn read_refresher(message: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_tells_what_happened_newest_first() {
+        let mut cs = Concepts::default();
+        let check = |right, guessed, helped, sure| {
+            Some(Evidence::Check {
+                right,
+                guessed,
+                helped,
+                sure,
+            })
+        };
+        // A reply's signal and its way come together: one line.
+        cs.record("Cams", Some("c1"), Evidence::taught(Signal::Confused), 100);
+        cs.record_way("Cams", Approach::Analogy, WayResult::Missed, 101);
+        cs.record("Cams", None, check(true, false, true, false), 200);
+        cs.record("Cams", None, check(false, false, false, true), 300);
+        cs.record("Cams", None, check(true, true, false, false), 350);
+        cs.record("Cams", None, Some(Evidence::teach_back(Level::Solid)), 400);
+        cs.record("Cams", None, Evidence::taught(Signal::Understood), 500);
+        cs.record("Cams", None, Some(Evidence::recall(Level::Partial)), 600);
+        let mut c = cs.get("cams").unwrap().clone();
+        // A way kept before ways had times is not placed on the timeline.
+        c.ways.insert(
+            0,
+            Way {
+                approach: Approach::Song,
+                result: WayResult::Landed,
+                at: 0,
+            },
+        );
+        let history = c.history();
+        let lines: Vec<(u64, &str, i8)> = history
+            .iter()
+            .map(|e| (e.at, e.what.as_str(), e.sign))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (600, "Recalled it in a wrap-up: getting there", 0),
+                (500, "An explanation made sense", 1),
+                (400, "Taught it back: solid", 1),
+                (350, "Quick check: right, a guess", 0),
+                (300, "Quick check: not yet (was sure)", -1),
+                (200, "Quick check: right, after a hint", 0),
+                (101, "Explained with an analogy: didn't land", -1),
+            ]
+        );
+    }
+
+    #[test]
+    fn ago_reads_like_speech() {
+        let day = crate::palace::DAY;
+        assert_eq!(ago(1000, 1030), "just now");
+        assert_eq!(ago(0, 300), "5 min ago");
+        assert_eq!(ago(0, 3 * 3600 + 5), "3 h ago");
+        assert_eq!(ago(0, day + 5), "yesterday");
+        assert_eq!(ago(0, 4 * day), "4 days ago");
+        assert_eq!(ago(0, 15 * day), "2 weeks ago");
+        assert_eq!(ago(0, 90 * day), "3 months ago");
+        assert_eq!(ago(50, 10), "just now", "a clock set back reads as now");
+    }
 
     #[test]
     fn remembers_which_way_landed_on_each_idea() {

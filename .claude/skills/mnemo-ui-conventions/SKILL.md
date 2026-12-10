@@ -115,6 +115,10 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
   the composer, return `text_editor::Binding::Custom(..)` from its `key_binding` closure,
   only for keys that would act right now and only while it is empty, so typing is never
   eaten. Subscribe the listener only while there is something to act on.
+- A small button inside a row that is itself a button (the You tab's history clock in a
+  row that opens the lesson): iced's button lets its content handle the press first and
+  stops if it was captured, so the inner button acts alone. It still works when the
+  outer button is disabled (`on_press_maybe(None)`).
 - Focusing an input after a message: give it an id (`text_input(..).id(ID)`,
   `text_editor(..).id(ID)`) and return `iced::widget::operation::focus(ID)` from `update`.
 - A large enum variant (e.g. `markdown::Content`) inside a `Vec` triggers clippy's

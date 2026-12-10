@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use iced::font::Weight;
 use iced::widget::{
-    button, column, container, row, scrollable, text, text_input, Column, Row, Space,
+    button, column, container, row, scrollable, text, text_input, tooltip, Column, Row, Space,
 };
 use iced::{border, Alignment, Background, Border, Color, Element, Font, Length, Theme};
 use mnemo_core::activity::{format_ago, format_elapsed, Activity, Status as StepStatus};
@@ -464,8 +464,13 @@ learning to mastered as you answer quick checks and explain it back.",
                     .align_y(Alignment::Center),
                 );
             }
-            // Rows with a lesson to reopen get a chevron.
+            // Its history behind a small toggle; rows with a lesson to reopen get a chevron.
+            let history = c.history();
+            let open = app.idea_open.as_deref() == Some(c.name.as_str());
             let mut line = row![body].spacing(6).align_y(Alignment::Center);
+            if !history.is_empty() {
+                line = line.push(history_toggle(&c.name, open));
+            }
             if c.chat.is_some() {
                 line = line.push(icon(&ui::CHEVRON_RIGHT, 13.0, FAINT));
             }
@@ -476,10 +481,83 @@ learning to mastered as you answer quick checks and explain it back.",
                     .style(ui::row_button(false))
                     .on_press_maybe(c.chat.clone().map(Message::OpenChat)),
             );
+            if open {
+                list = list.push(idea_history(&history, now));
+            }
         }
         col = col.push(list);
     }
     col.into()
+}
+
+/// The small clock on an idea's row that opens or closes its history.
+fn history_toggle<'a>(name: &str, open: bool) -> Element<'a, Message> {
+    let toggle = button(icon(&ui::HISTORY, 13.0, if open { TEXT } else { FAINT }))
+        .padding(3)
+        .style(ui::icon_button)
+        .on_press(Message::ToggleIdeaHistory(name.to_string()));
+    tooltip(
+        toggle,
+        container(
+            text(if open {
+                "Hide its history"
+            } else {
+                "Its history"
+            })
+            .size(12),
+        )
+        .padding([4, 8])
+        .style(ui::tooltip_box),
+        tooltip::Position::Left,
+    )
+    .gap(4)
+    .into()
+}
+
+/// Most lines of an idea's history shown at once.
+const HISTORY_LINES: usize = 10;
+
+/// An idea's history under its row, newest first: a dot for how it went (green showed
+/// understanding, amber half, red not yet), what happened and when.
+fn idea_history<'a>(history: &[mnemo_core::mastery::Event], now: u64) -> Element<'a, Message> {
+    let mut col = column![].spacing(5);
+    for e in history.iter().take(HISTORY_LINES) {
+        col = col.push(
+            row![
+                dot(match e.sign {
+                    1.. => OK,
+                    0 => BUSY,
+                    _ => BAD,
+                }),
+                text(e.what.clone())
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                text(mnemo_core::mastery::ago(e.at, now))
+                    .size(11)
+                    .color(FAINT)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        );
+    }
+    if history.len() > HISTORY_LINES {
+        col = col.push(
+            text(format!("{} earlier", history.len() - HISTORY_LINES))
+                .size(11)
+                .color(FAINT),
+        );
+    }
+    container(col)
+        .padding(iced::Padding {
+            top: 2.0,
+            right: 6.0,
+            bottom: 8.0,
+            left: 16.0,
+        })
+        .width(Length::Fill)
+        .into()
 }
 
 /// How often the learner is right when sure and when guessing (calibration).

@@ -109,7 +109,11 @@ Functions in code meant to be reused:
   and `chat::pick_up` offers them on the empty chat.
 - `mastery::{Way, WayResult, KEEP_WAYS}`, `Concepts::{record_way, ways_context}` and
   `Concept::{ways, landed_way, missed_ways}`: which ways of explaining landed on each idea
-  across chats. `App::learn_from_reply` records the previous try's outcome on its concept;
+  across chats (`Way::at`: when; 0 for older ones). `Concept::history()` gives the
+  idea's timeline (`mastery::Event { at, what, sign }`, newest first; an explanation's
+  signal merged with its way), `mastery::ago(at, now)` says when; the You tab opens it
+  with `Message::ToggleIdeaHistory` (`App::idea_open`, `sidebar::{history_toggle,
+  idea_history}`). `App::learn_from_reply` records the previous try's outcome on its concept;
   `ask()` adds `ways_context` for the latest concept (or a refresher's) to the teaching
   context; the You tab shows "Landed …". `Concepts::past(name)` gives a `teaching::Past`
   that `teaching::{untried_with, context_with}` and `chat::another_ways` rank by (the

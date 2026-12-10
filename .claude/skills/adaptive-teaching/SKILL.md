@@ -147,7 +147,9 @@ only an example: the method applies to every subject.
 - Keep `Concepts::context` short (12 concepts) and in the per-request context, never in
   the system prompt. Concept names are matched without case or extra spaces, so the
   prompt asks Claude to reuse exact names.
-- A status change is worth an Activity line; ordinary evidence is not.
+- A status change is worth an Activity line; ordinary evidence is not: it goes in the
+  idea's history in the You tab (`Concept::history`). A new kind of evidence needs a
+  line there too, in the learner's words, with the same sign as `Evidence::sign`.
 - Refreshers start with retrieval, never with re-explaining; keep that in the prompt.
   Messages with a heading line ("Refresher · ", "Teaching it back · ", "Wrap up · ",
   "Mixed practice · ") are titled by that line; a new kind of headed message goes in

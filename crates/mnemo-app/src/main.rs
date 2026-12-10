@@ -187,6 +187,8 @@ pub enum Message {
     ReviewOrder,
     /// The hint on the open fill-in-the-blank check (its first letter and length).
     BlankHint,
+    /// Opens or closes an idea's history in the You tab.
+    ToggleIdeaHistory(String),
     /// The hint on the open ordering check: places the first step.
     OrderHint,
     /// Reviewing quick checks from earlier lessons (on the empty chat).
@@ -490,6 +492,8 @@ pub struct App {
     /// The hint was taken on the open fill-in-the-blank or ordering check (lesson or
     /// review); cleared with the drafts.
     pub check_hint: bool,
+    /// The idea whose history is open in the You tab (its name, as shown).
+    pub idea_open: Option<String>,
     /// The steps placed so far in the open ordering check (indices into its steps).
     pub order_draft: Vec<usize>,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
@@ -930,6 +934,7 @@ impl App {
             quiz_ruled: Vec::new(),
             blank_draft: String::new(),
             check_hint: false,
+            idea_open: None,
             order_draft: Vec::new(),
             checks: Default::default(),
             concepts: Default::default(),
@@ -1868,6 +1873,9 @@ impl App {
                 }
             }
             Message::BlankHint => self.check_hint = true,
+            Message::ToggleIdeaHistory(name) => {
+                self.idea_open = (self.idea_open.as_ref() != Some(&name)).then_some(name);
+            }
             Message::OrderHint => {
                 self.check_hint = true;
                 self.order_draft.retain(|&k| k != 0);
