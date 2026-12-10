@@ -58,7 +58,7 @@ only an example: the method applies to every subject.
 | `context(notes, learner)` | same | The "Teaching so far…" text: tries on the latest concept with outcomes, untried ones best-first, a nudge after two misses, and the learner's overall tally. |
 | "Adapting to the learner" section | `crates/mnemo-app/src/tutor.rs` | Signs of being lost or of understanding, the switching rules, the approach list (`approaches()` from `how`), the block format. |
 | `teaching_notes`, `teaching_note`, `ReplyBlock::Teaching`, `teaching_line` | `crates/mnemo-app/src/chat.rs` | Reads notes from finished replies; shows "💡 Explained as a song · concept". |
-| `AnotherWay`, `another_way`, `GOT_IT` | same | **I get it** chip and **Explain it another way ▾** picker under the latest finished reply. |
+| `AnotherWay` (`Any`, `Way`, `Worked`), `another_ways`, `another_way`, `GOT_IT` | same | **I get it** chip and **Explain it another way ▾** picker under the latest finished reply. Its order comes from `teaching::untried_with` and `Concepts::past`: the way that made this idea land before first ("· worked before"), ways that didn't land on it last. |
 | `keep_quote_lines` | same | Hard breaks between blockquote lines so lyrics and poems keep their lines. |
 | `Quiz`, `parse_block`, `answer_message`, `chosen` | `crates/mnemo-core/src/quiz.rs` | Quick checks: 2 to 5 distinct options, one right, a `why` each; the pick is the learner's next message ("My answer: “…”"). |
 | `rule_out`, `ruled_out`, `answer_message_full` | `crates/mnemo-core/src/quiz.rs` | **Rule one out** on an open check: strikes a random wrong option (never below two left) and shows its why; the answer says "· N ruled out" and is recorded with `helped: true`, which counts for nothing towards solid. |

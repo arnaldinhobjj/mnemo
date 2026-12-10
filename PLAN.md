@@ -241,7 +241,7 @@ an honest answer that gets the idea taught as new rather than corrected as a mis
 learner in general, Mnemo remembers which way made each idea land and which didn't. When
 the learner comes back to an idea, in a refresher or a later chat, Claude is told to use
 the kind of way that worked for that idea and to avoid the ones that didn't. The You tab
-shows "Landed as a song" under the idea.
+shows "Landed as a song" under the idea, and **Explain it another way** lists that way first, marked "worked before", with the ways that didn't land on it last.
 
 **Built (put in order):** for a process or a chain of cause and effect, a quick check can
 ask the learner to tap shuffled steps into order. It tests how the parts of an idea
