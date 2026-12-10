@@ -194,6 +194,8 @@ pub enum Message {
     ReviewAsk,
     /// Open the lesson a reviewed check came from.
     ReviewOpenLesson(String),
+    /// A key for the open quick check or review: pick an option, move on, close.
+    AnswerKey(chat::AnswerKey),
     ChatStop,
     ChatNew,
     /// Show or hide the Connect Claude card (API key).
@@ -550,6 +552,13 @@ fn palace_dir(projects_dir: &Path) -> PathBuf {
 }
 
 /// A review of due quick checks: one at a time, options shuffled; blanks are typed.
+/// Where the answer keys go (`App::answer_target`).
+pub enum AnswerTarget {
+    Review,
+    /// The latest reply's open multiple-choice check.
+    Lesson(mnemo_core::quiz::Quiz),
+}
+
 pub struct Review {
     /// Deck indices, in the order asked.
     pub queue: Vec<usize>,
@@ -992,9 +1001,107 @@ impl App {
         } else {
             Subscription::none()
         };
+        // Answer keys with nothing focused (the composer handles its own, see
+        // `chat::composer_keys`), only while a quick check or review is open.
+        let answer_keys = if self.answer_target().is_some() {
+            iced::event::listen_with(|event, status, _| {
+                if status == iced::event::Status::Captured {
+                    return None;
+                }
+                match event {
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key,
+                        modifiers,
+                        ..
+                    }) if !(modifiers.command() || modifiers.control() || modifiers.alt()) => {
+                        chat::answer_key(&key, true).map(Message::AnswerKey)
+                    }
+                    _ => None,
+                }
+            })
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
-            tick, stream, engine, anims, palace, due, focus, videos, player, marking,
+            tick,
+            stream,
+            engine,
+            anims,
+            palace,
+            due,
+            focus,
+            videos,
+            player,
+            marking,
+            answer_keys,
         ])
+    }
+
+    /// What the answer keys act on now, if anything: the review on the empty chat, or the
+    /// open multiple-choice check in the latest reply. Both only while the chat is shown.
+    pub fn answer_target(&self) -> Option<AnswerTarget> {
+        if !self.chat_open || self.history_open || self.editing.is_some() {
+            return None;
+        }
+        if self.conversation.is_empty() {
+            return self.review.as_ref().map(|_| AnswerTarget::Review);
+        }
+        let last = self.conversation.messages.last()?;
+        if last.speaker != Speaker::Mnemo || last.streaming || last.stopped {
+            return None;
+        }
+        chat::quiz_of(&last.text).map(AnswerTarget::Lesson)
+    }
+
+    /// Which answer keys would do something now: how many options a digit can pick (0 for
+    /// none) and whether Enter moves the review on. The composer takes only these, so any
+    /// other key still types.
+    pub fn live_answer_keys(&self) -> (usize, bool) {
+        use mnemo_core::checks::Check;
+        match (self.answer_target(), &self.review) {
+            (Some(AnswerTarget::Review), Some(r)) if r.finished() || r.answered() => (0, true),
+            (Some(AnswerTarget::Review), Some(r)) => match &r.check {
+                Check::Choice(q) => (q.options.len(), false),
+                _ => (0, false),
+            },
+            (Some(AnswerTarget::Lesson(q)), _) => (q.options.len(), false),
+            _ => (0, false),
+        }
+    }
+
+    /// Acts on an answer key (`chat::answer_key`): the same messages the buttons send, so
+    /// keys and clicks are recorded alike.
+    fn answer_key(&mut self, key: chat::AnswerKey) {
+        use chat::AnswerKey;
+        use mnemo_core::checks::Check;
+        match (self.answer_target(), key) {
+            (Some(AnswerTarget::Review), AnswerKey::Pick(k)) => {
+                if let Some(r) = &self.review {
+                    if let Check::Choice(q) = &r.check {
+                        if !r.answered() && k < q.options.len() {
+                            self.apply(Message::ReviewPick(k));
+                        }
+                    }
+                }
+            }
+            (Some(AnswerTarget::Review), AnswerKey::Next) => {
+                if let Some(r) = &self.review {
+                    if r.finished() {
+                        self.apply(Message::ReviewEnd);
+                    } else if r.answered() {
+                        self.apply(Message::ReviewNext);
+                    }
+                }
+            }
+            (Some(AnswerTarget::Review), AnswerKey::Close) => self.apply(Message::ReviewEnd),
+            (Some(AnswerTarget::Lesson(q)), AnswerKey::Pick(k))
+                if k < q.options.len() && !self.quiz_ruled.contains(&k) =>
+            {
+                let answer = q.answer_message_full(k, self.quiz_sure, self.quiz_ruled.len());
+                self.apply(Message::ChatSuggest(answer));
+            }
+            _ => {}
+        }
     }
 
     /// Review reminders are switched on (the palace's bell).
@@ -1775,6 +1882,7 @@ impl App {
                     }
                 }
             }
+            Message::AnswerKey(k) => self.answer_key(k),
             Message::ReviewOpenLesson(id) => {
                 self.leave_review();
                 self.open_chat(&id);

@@ -181,7 +181,9 @@ due; options are shuffled so position can't be remembered, and a miss offers to 
 Mnemo about it or reopen the lesson. Reviews cost nothing: the card keeps its answer and
 every option's why. Mid-conversation, the Chats button counts the checks due and Past
 chats offers the same review; the review reminder counts them with the palace's objects,
-and a review left part-way is logged in Activity with how far it got.
+and a review left part-way is logged in Activity with how far it got. Checks and
+reviews can be answered from the keyboard: digits (letters when nothing has focus) pick,
+Enter moves on, Esc closes a review.
 
 **Built (teach it back):** the Feynman technique. Under a reply, **Teach it back** asks the
 learner to explain the idea in their own words, as if to a friend. Producing an explanation

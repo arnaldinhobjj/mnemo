@@ -115,6 +115,12 @@ only an example: the method applies to every subject.
   review reminder counts them with the palace's objects (`Reminders::message`), and the
   minute tick runs while `Deck::due_later` is true. Close a review only through
   `App::leave_review`, so one left part-way is logged in Activity.
+- Keyboard answers go through `App::answer_key`, which sends the same messages as the
+  buttons (`ReviewPick`, `ReviewNext`, `ReviewEnd`, or the lesson pick's `ChatSuggest`), so
+  keys and clicks are recorded alike. `App::answer_target` says what is open and
+  `App::live_answer_keys` which keys would act; the composer takes only those (letters
+  never: a message may start with one). A new kind of check that wants keys adds them
+  there, not in a second listener.
 
 - What makes a good check lives in the prompt (`tutor.rs`, the bullets after "End a
   lesson"); the example block there must parse (a test checks it).
