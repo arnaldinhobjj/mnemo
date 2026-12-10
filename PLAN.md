@@ -232,6 +232,11 @@ honest gap tells Claude more than a guess: the idea is taught again as new, a di
 way, instead of correcting a misconception the learner never held, and a lucky guess no
 longer passes for knowledge. The check comes back soon, like a miss.
 
+**Built (mixed reviews):** a review of due checks takes the most overdue ones, then mixes
+their ideas so two checks on the same idea are never back to back while another is left.
+Answering one right after a check on the same idea is recall from what was just seen;
+interleaving makes each answer come from memory and trains telling similar ideas apart.
+
 **Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
 how often they are right when sure and when guessing, with one piece of advice. Knowing
 what you don't know is a skill of its own: a learner who is often confidently wrong is

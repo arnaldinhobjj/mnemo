@@ -178,6 +178,11 @@ given"; the request log holds "They took a hint first" / "was given to them as a
 Activity "…: right, after a hint", and the deck card `last_half: true` with its wait
 unchanged. A finished review with a hinted right says "(1 with a hint)".
 
+Reviews mix ideas: with due cards on several concepts the invite says "3 ideas, mixed
+together." and each card's "From “…”" line changes from one card to the next (seed
+`recall.due` so one idea's cards are the most overdue to see it). Edit `checks.json` only
+while the app is stopped.
+
 In a review a blank card shows the sentence with a text box at about (576, 404) for the
 first card, **Check** and **I don't know yet** under it; Enter submits. A seeded deck can
 mix `{"blank": {prompt, answers, why}, …}` and `{"quiz": …}` cards (a card's `recall`
