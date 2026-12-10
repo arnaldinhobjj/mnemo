@@ -192,6 +192,8 @@ pub enum Message {
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
     ReviewPick(usize),
+    /// "I don't know yet" on a multiple-choice check in a review.
+    ReviewDontKnow,
     ReviewNext,
     ReviewEnd,
     /// Ask Mnemo about the check just missed in a review.
@@ -580,6 +582,8 @@ pub struct Review {
     pub ordered: Option<Vec<usize>>,
     /// How sure the learner said they were about the current check's pick.
     pub sure: Option<mnemo_core::quiz::Sure>,
+    /// The learner said they don't know the current multiple-choice check yet.
+    pub dont_know: bool,
     /// The current check was answered after its hint (`App::check_hint`).
     pub hinted: bool,
     pub right: usize,
@@ -596,13 +600,25 @@ fn plural(n: usize) -> &'static str {
     }
 }
 
-/// A review's score for Activity: "2 of 3 right", and how many of those took a hint.
-fn review_tally(r: &Review, answered: usize) -> Vec<String> {
-    let mut lines = vec![format!("{} of {answered} right", r.right)];
+/// A review's Activity entry once `done` checks are answered: "Reviewed 3 quick checks",
+/// or "Reviewed 1 of 3…" with how many are still due when it was left part-way; then the
+/// score and how many of the right ones took a hint.
+fn review_summary(r: &Review, done: usize) -> (String, Vec<String>) {
+    let total = r.queue.len();
+    let mut detail = vec![format!("{} of {done} right", r.right)];
     if r.helped > 0 {
-        lines.push(format!("{} after a hint", r.helped));
+        detail.push(format!("{} after a hint", r.helped));
     }
-    lines
+    let title = if done >= total {
+        format!("Reviewed {total} quick check{}", plural(total))
+    } else {
+        detail.push(format!(
+            "Stopped part-way: {} still due for next time",
+            total - done
+        ));
+        format!("Reviewed {done} of {total} quick check{}", plural(total))
+    };
+    (title, detail)
 }
 
 impl Review {
@@ -616,6 +632,7 @@ impl Review {
             typed: None,
             ordered: None,
             sure: None,
+            dont_know: false,
             hinted: false,
             right: 0,
             helped: 0,
@@ -641,7 +658,7 @@ impl Review {
     }
 
     pub fn answered(&self) -> bool {
-        self.picked.is_some() || self.typed.is_some() || self.ordered.is_some()
+        self.picked.is_some() || self.dont_know || self.typed.is_some() || self.ordered.is_some()
     }
 
     /// Whether the current check was answered right (a misspelt blank counts).
@@ -661,6 +678,7 @@ impl Review {
         self.typed = None;
         self.ordered = None;
         self.sure = None;
+        self.dont_know = false;
         self.hinted = false;
         if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
             self.check = Self::shown(&c.check, now.wrapping_add(self.at as u64));
@@ -676,6 +694,11 @@ impl Review {
             ""
         };
         match (&self.check, self.picked, &self.typed) {
+            (Check::Choice(q), None, _) if self.dont_know => Some(format!(
+                "I didn't know a quick check in my review: “{}” (the answer is “{}”). Can you \
+help me understand it?",
+                q.question, q.options[q.answer].text
+            )),
             (Check::Choice(q), Some(k), _) => Some(format!(
                 "I got a quick check wrong in my review: “{}” I picked “{}”, but the answer is “{}”.\
 {sure} Can you explain it another way?",
@@ -1885,6 +1908,14 @@ impl App {
                     }
                 }
             }
+            Message::ReviewDontKnow => {
+                if let Some(r) = &mut self.review {
+                    if !r.answered() {
+                        r.dont_know = true;
+                        self.review_answered();
+                    }
+                }
+            }
             Message::ReviewFill(know) => {
                 if let Some(r) = &mut self.review {
                     let typed = std::mem::take(&mut self.blank_draft);
@@ -1904,12 +1935,8 @@ impl App {
                     self.check_hint = false;
                     self.order_draft.clear();
                     if r.finished() {
-                        let total = r.queue.len();
-                        self.activity.record(
-                            ActivityKind::Brain,
-                            format!("Reviewed {total} quick check{}", plural(total)),
-                            review_tally(r, total),
-                        );
+                        let (title, detail) = review_summary(r, r.queue.len());
+                        self.activity.record(ActivityKind::Brain, title, detail);
                     }
                 }
             }
@@ -2249,15 +2276,8 @@ impl App {
         if r.finished() || done == 0 {
             return;
         }
-        let total = r.queue.len();
-        let left = total - done;
-        let mut detail = review_tally(&r, done);
-        detail.push(format!("Stopped part-way: {left} still due for next time"));
-        self.activity.record(
-            ActivityKind::Brain,
-            format!("Reviewed {done} of {total} quick check{}", plural(total)),
-            detail,
-        );
+        let (title, detail) = review_summary(&r, done);
+        self.activity.record(ActivityKind::Brain, title, detail);
     }
 
     /// Records the review's current answer: in the deck, and as evidence for its concept.
@@ -2292,6 +2312,135 @@ impl App {
                 }),
             );
         }
+    }
+
+    /// When the learner's message answers the quick check in the last reply: tells Claude
+    /// how it went, logs it, keeps it for reviews and records it for the concept. "I don't
+    /// know yet" is an honest gap: taught as new, and asked again soon like a miss.
+    fn record_quiz(&mut self, question: &str) -> String {
+        use mnemo_core::quiz::Sure;
+        let Some(q) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::quiz_of(&m.text))
+        else {
+            return String::new();
+        };
+        if mnemo_core::quiz::dont_know(question) {
+            let answer = q.options[q.answer].text.clone();
+            self.activity.record(
+                ActivityKind::Brain,
+                "Quick check: didn't know yet".to_string(),
+                vec![q.question.clone(), "Picked: (I don't know yet)".to_string()],
+            );
+            let note = format!(
+                "The learner said they don't know the answer to the quick check \"{}\" yet (it \
+is \"{answer}\"). That is honest, not a mistake: teach the idea briefly as new, a different \
+way from before, then check it again in a new form.",
+                q.question
+            );
+            self.keep_quiz(q, false, false, None);
+            return note;
+        }
+        let Some(k) = q.chosen(question) else {
+            return String::new();
+        };
+        let right = q.is_right(k);
+        let sure = mnemo_core::quiz::confidence(question);
+        let ruled = mnemo_core::quiz::ruled_out(question);
+        let mut quiz_note = if right {
+            format!(
+                "The learner just answered the quick check \"{}\" with \"{}\": right.",
+                q.question, q.options[k].text
+            )
+        } else {
+            format!(
+                "The learner just answered the quick check \"{}\" with \"{}\": not \
+right (that option shows: {}). The right answer is \"{}\". Address that exact \
+misconception.",
+                q.question, q.options[k].text, q.options[k].why, q.options[q.answer].text
+            )
+        };
+        match (right, sure) {
+            (false, Some(Sure::Sure)) => quiz_note.push_str(
+                " They were sure of it: a confident error. Say warmly that it is a \
+common, understandable mistake, show plainly why that option fails, then why the right one \
+works; a confident error that is corrected well is remembered best.",
+            ),
+            (true, Some(Sure::Guessing)) => quiz_note.push_str(
+                " But they were guessing, so treat it as not known yet: explain briefly \
+why it is right, and check it again soon in a new form.",
+            ),
+            (true, Some(Sure::Sure)) => quiz_note.push_str(" They were sure, and right: move on."),
+            (false, Some(Sure::Guessing)) => quiz_note.push_str(
+                " They said they were guessing, so teach it as new rather than as a \
+mistake to undo.",
+            ),
+            (_, None) => {}
+        }
+        if ruled > 0 {
+            quiz_note.push_str(&format!(
+                " They used a hint first that ruled out {ruled} wrong option{}, so a \
+right answer shows less than an unaided one: check it again later without help.",
+                if ruled == 1 { "" } else { "s" }
+            ));
+        }
+        let how = match (right, sure) {
+            (true, Some(Sure::Guessing)) => "right (a guess)",
+            (true, _) => "right",
+            (false, Some(Sure::Sure)) => "not yet (was sure)",
+            (false, _) => "not yet",
+        };
+        let how = if ruled > 0 {
+            format!("{how}, after a hint")
+        } else {
+            how.to_string()
+        };
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Quick check: {how}"),
+            vec![q.question.clone(), format!("Picked: {}", q.options[k].text)],
+        );
+        self.keep_quiz(q, right, ruled > 0, sure);
+        quiz_note
+    }
+
+    /// Keeps an answered lesson quick check: in the review deck (pointing back to this
+    /// chat) and as evidence for the reply's concept.
+    fn keep_quiz(
+        &mut self,
+        q: mnemo_core::quiz::Quiz,
+        right: bool,
+        helped: bool,
+        sure: Option<mnemo_core::quiz::Sure>,
+    ) {
+        use mnemo_core::quiz::Sure;
+        let concept = chat::teaching_notes(&self.conversation.messages)
+            .last()
+            .map(|n| n.concept.clone())
+            .unwrap_or_default();
+        // Save first so the card can point back to this chat.
+        self.save_chat();
+        self.checks.add(
+            mnemo_core::checks::Check::Choice(q),
+            self.chat_id.clone(),
+            &concept,
+            mnemo_core::checks::Outcome::of(right, helped),
+            mnemo_core::chat_store::now_secs(),
+        );
+        self.save_checks();
+        self.record_concept(
+            &concept,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::Check {
+                right,
+                guessed: sure == Some(Sure::Guessing),
+                helped,
+                sure: sure == Some(Sure::Sure),
+            }),
+        );
     }
 
     /// When the learner's message answers the ordering check in the last reply: tells
@@ -2491,102 +2640,9 @@ check it again later without help.",
             let concept = concept.to_string();
             self.record_concept(&concept, None, None);
         }
-        // An answer to the latest reply's quick check: log it, and say plainly to Claude
-        // whether it was right.
-        let mut quiz_note = String::new();
-        if let Some(q) = self
-            .conversation
-            .messages
-            .last()
-            .filter(|m| m.speaker == Speaker::Mnemo)
-            .and_then(|m| chat::quiz_of(&m.text))
-        {
-            if let Some(k) = q.chosen(&question) {
-                use mnemo_core::quiz::Sure;
-                let right = q.is_right(k);
-                let sure = mnemo_core::quiz::confidence(&question);
-                let ruled = mnemo_core::quiz::ruled_out(&question);
-                quiz_note = if right {
-                    format!(
-                        "The learner just answered the quick check \"{}\" with \"{}\": right.",
-                        q.question, q.options[k].text
-                    )
-                } else {
-                    format!(
-                        "The learner just answered the quick check \"{}\" with \"{}\": not \
-right (that option shows: {}). The right answer is \"{}\". Address that exact \
-misconception.",
-                        q.question, q.options[k].text, q.options[k].why, q.options[q.answer].text
-                    )
-                };
-                match (right, sure) {
-                    (false, Some(Sure::Sure)) => quiz_note.push_str(
-                        " They were sure of it: a confident error. Say warmly that it is a \
-common, understandable mistake, show plainly why that option fails, then why the right one \
-works; a confident error that is corrected well is remembered best.",
-                    ),
-                    (true, Some(Sure::Guessing)) => quiz_note.push_str(
-                        " But they were guessing, so treat it as not known yet: explain briefly \
-why it is right, and check it again soon in a new form.",
-                    ),
-                    (true, Some(Sure::Sure)) => {
-                        quiz_note.push_str(" They were sure, and right: move on.")
-                    }
-                    (false, Some(Sure::Guessing)) => quiz_note.push_str(
-                        " They said they were guessing, so teach it as new rather than as a \
-mistake to undo.",
-                    ),
-                    (_, None) => {}
-                }
-                if ruled > 0 {
-                    quiz_note.push_str(&format!(
-                        " They used a hint first that ruled out {ruled} wrong option{}, so a \
-right answer shows less than an unaided one: check it again later without help.",
-                        if ruled == 1 { "" } else { "s" }
-                    ));
-                }
-                let how = match (right, sure) {
-                    (true, Some(Sure::Guessing)) => "right (a guess)",
-                    (true, _) => "right",
-                    (false, Some(Sure::Sure)) => "not yet (was sure)",
-                    (false, _) => "not yet",
-                };
-                let how = if ruled > 0 {
-                    format!("{how}, after a hint")
-                } else {
-                    how.to_string()
-                };
-                self.activity.record(
-                    ActivityKind::Brain,
-                    format!("Quick check: {how}"),
-                    vec![q.question.clone(), format!("Picked: {}", q.options[k].text)],
-                );
-                let concept = chat::teaching_notes(&self.conversation.messages)
-                    .last()
-                    .map(|n| n.concept.clone())
-                    .unwrap_or_default();
-                // Keep it to ask again later; save first so it can point back to this chat.
-                self.save_chat();
-                self.checks.add(
-                    mnemo_core::checks::Check::Choice(q),
-                    self.chat_id.clone(),
-                    &concept,
-                    mnemo_core::checks::Outcome::of(right, ruled > 0),
-                    mnemo_core::chat_store::now_secs(),
-                );
-                self.save_checks();
-                self.record_concept(
-                    &concept,
-                    self.chat_id.clone(),
-                    Some(mnemo_core::mastery::Evidence::Check {
-                        right,
-                        guessed: sure == Some(Sure::Guessing),
-                        helped: ruled > 0,
-                        sure: sure == Some(Sure::Sure),
-                    }),
-                );
-            }
-        }
+        // An answer to the latest reply's check: log it, and say plainly to Claude whether
+        // it was right.
+        let mut quiz_note = self.record_quiz(&question);
         if quiz_note.is_empty() {
             quiz_note = self.record_blank(&question);
         }
@@ -4124,5 +4180,60 @@ mod code_colour_tests {
             Some(ui::CODE_STRING)
         );
         assert_eq!(colour_of("42"), Some(ui::CODE_NUMBER));
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    fn review(total: usize, at: usize, right: usize, helped: usize) -> Review {
+        let blank = mnemo_core::blank::parse_block(
+            r#"{"prompt": "The cam turns at ___ speed.", "answers": ["half"]}"#,
+        )
+        .unwrap();
+        Review {
+            queue: (0..total).collect(),
+            at,
+            check: mnemo_core::checks::Check::Blank(blank),
+            picked: None,
+            typed: None,
+            ordered: None,
+            sure: None,
+            dont_know: false,
+            hinted: false,
+            right,
+            helped,
+        }
+    }
+
+    /// Finished, or left after the last answer, reads as a whole review; left earlier, it
+    /// says how many are still due. Hinted rights are counted.
+    #[test]
+    fn review_summary_counts_what_was_done() {
+        assert_eq!(
+            review_summary(&review(1, 1, 1, 0), 1),
+            (
+                "Reviewed 1 quick check".to_string(),
+                vec!["1 of 1 right".to_string()]
+            )
+        );
+        assert_eq!(
+            review_summary(&review(3, 2, 2, 1), 3),
+            (
+                "Reviewed 3 quick checks".to_string(),
+                vec!["2 of 3 right".to_string(), "1 after a hint".to_string()]
+            )
+        );
+        assert_eq!(
+            review_summary(&review(3, 0, 1, 0), 1),
+            (
+                "Reviewed 1 of 3 quick checks".to_string(),
+                vec![
+                    "1 of 1 right".to_string(),
+                    "Stopped part-way: 2 still due for next time".to_string()
+                ]
+            )
+        );
     }
 }

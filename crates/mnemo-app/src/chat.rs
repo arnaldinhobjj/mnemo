@@ -1175,15 +1175,15 @@ fn empty_state(app: &App) -> Element<'_, Message> {
 }
 
 /// A check question: its options as buttons while it can be answered (the latest reply,
-/// finished); once answered (the next message is "My answer: …"), the picked option in
-/// green or red with why, and the right one in green.
+/// finished), with **I don't know yet** under them; once answered (the next message is
+/// "My answer: …"), the picked option in green or red with why, and the right one in green.
 fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> {
     let messages = &app.conversation.messages;
-    let chosen = messages
-        .get(msg + 1)
-        .filter(|m| m.speaker == Speaker::User)
-        .and_then(|m| q.chosen(&m.text));
+    let next = messages.get(msg + 1).filter(|m| m.speaker == Speaker::User);
+    let chosen = next.and_then(|m| q.chosen(&m.text));
+    let passed = next.is_some_and(|m| quiz::dont_know(&m.text));
     let open = chosen.is_none()
+        && !passed
         && msg + 1 == messages.len()
         && !messages[msg].streaming
         && !messages[msg].stopped;
@@ -1232,10 +1232,17 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     col = col.push(quiz_options(
         q,
         chosen,
+        passed,
         ruled,
         open.then_some(&pick as &dyn Fn(usize) -> Message),
     ));
-    if chosen.is_none() && !open && !messages[msg].streaming {
+    if open {
+        col = col.push(dont_know_button(Message::ChatSuggest(
+            quiz::DONT_KNOW.to_string(),
+        )));
+    } else if passed {
+        col = col.push(dont_know_line());
+    } else if chosen.is_none() && !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
     }
     container(col)
@@ -1582,6 +1589,24 @@ fn order_outcome<'a>(o: &Order, given: &[usize], hinted: bool) -> Element<'a, Me
     col.into()
 }
 
+/// **I don't know yet** under an open multiple-choice check: an honest answer, better
+/// than a guess (the right option is then shown, and the check comes back soon).
+fn dont_know_button<'a>(on_press: Message) -> Element<'a, Message> {
+    button(text("I don't know yet").size(13))
+        .padding([5, 12])
+        .style(ui::chip)
+        .on_press(on_press)
+        .into()
+}
+
+/// Under a check answered with "I don't know yet".
+fn dont_know_line<'a>() -> Element<'a, Message> {
+    text("You didn't know this one yet: the answer is marked, and it comes back soon.")
+        .size(12)
+        .color(MUTED)
+        .into()
+}
+
 /// "How sure are you?" with the optional Sure / Guessing pills, before an answer.
 fn sure_row(app: &App) -> iced::widget::Row<'_, Message> {
     let mut sure = row![text("How sure are you?").size(12).color(MUTED)]
@@ -1599,13 +1624,16 @@ fn sure_row(app: &App) -> iced::widget::Row<'_, Message> {
 }
 
 /// A quiz's options: buttons that send `pick(k)` while it is open, then, once `chosen`, the
-/// picked option in green or red with why and the right one in green.
+/// picked option in green or red with why and the right one in green. `passed` ("I don't
+/// know yet") shows the right one with why, nothing picked.
 fn quiz_options<'a>(
     q: &Quiz,
     chosen: Option<usize>,
+    passed: bool,
     ruled: &[usize],
     pick: Option<&dyn Fn(usize) -> Message>,
 ) -> Column<'a, Message> {
+    let answered = chosen.is_some() || passed;
     let mut col = Column::new().spacing(8);
     for (k, option) in q.options.iter().enumerate() {
         // Ruled out by a hint: faint, with why it is wrong, and no longer a button.
@@ -1640,15 +1668,16 @@ fn quiz_options<'a>(
         let picked = chosen == Some(k);
         let right = q.is_right(k);
         // After an answer: the picked one and the right one stand out, with why.
-        let mark: Option<(Color, &std::sync::LazyLock<iced::widget::svg::Handle>)> = match chosen {
-            Some(_) if right => Some((ui::OK, &ui::CHECK)),
-            Some(_) if picked => Some((ui::BAD, &ui::CLOSE)),
+        let mark: Option<(Color, &std::sync::LazyLock<iced::widget::svg::Handle>)> = match answered
+        {
+            true if right => Some((ui::OK, &ui::CHECK)),
+            true if picked => Some((ui::BAD, &ui::CLOSE)),
             _ => None,
         };
-        let colour = match (chosen, mark) {
+        let colour = match (answered, mark) {
             (_, Some((c, _))) => c,
-            (Some(_), None) => FAINT,
-            (None, _) => TEXT,
+            (true, None) => FAINT,
+            (false, _) => TEXT,
         };
         let mut line = row![text(format!("{letter}")).size(14).color(match mark {
             Some((c, _)) => c,
@@ -1666,7 +1695,7 @@ fn quiz_options<'a>(
             line = line.push(icon(i, 15.0, c));
         }
         let mut body = column![line].spacing(3);
-        let show_why = picked || (right && chosen.is_some_and(|c| c != k));
+        let show_why = picked || (right && answered);
         if show_why && !option.why.is_empty() {
             body = body.push(
                 container(text(option.why.clone()).size(12).color(MUTED))
@@ -1675,7 +1704,7 @@ fn quiz_options<'a>(
         }
         let tint = mark.filter(|_| picked || right).map(|(c, _)| c);
         col = col.push(match pick {
-            Some(pick) if chosen.is_none() => Element::from(
+            Some(pick) if !answered => Element::from(
                 button(body)
                     .width(Length::Fill)
                     .padding([7, 10])
@@ -1885,7 +1914,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
         match &r.check {
             Check::Choice(q) => {
                 col = col.push(text(q.question.clone()).size(15).color(TEXT));
-                if r.picked.is_none() {
+                if !r.answered() {
                     col = col.push(
                         sure_row(app)
                             .push(Space::new().width(Length::Fill))
@@ -1896,9 +1925,15 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 col = col.push(quiz_options(
                     q,
                     r.picked,
+                    r.dont_know,
                     &[],
                     Some(&pick as &dyn Fn(usize) -> Message),
                 ));
+                if r.dont_know {
+                    col = col.push(dont_know_line());
+                } else if r.picked.is_none() {
+                    col = col.push(dont_know_button(Message::ReviewDontKnow));
+                }
             }
             Check::Blank(b) => match &r.typed {
                 None => {

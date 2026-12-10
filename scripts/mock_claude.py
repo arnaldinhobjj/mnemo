@@ -235,6 +235,10 @@ def chat_reply(body):
     if last.startswith('teaching it back'):
         return FEEDBACK + TAUGHT + TEACH % ('picture', 'partly')
     if last.startswith('my answer:'):
+        if "don't know" in last:
+            return ("Good call saying so. Fresh angle: the cam opens each valve once per "
+                    "cycle, and a cycle takes two crank turns, so 100 crank turns give **50** "
+                    "cam turns." + TEACH % ('analogy', 'partly'))
         if '“50”' in last and 'guessing' in last:
             return LUCKY + TEACH % ('steps', 'partly')
         if 'sure' in last and '“50”' not in last:

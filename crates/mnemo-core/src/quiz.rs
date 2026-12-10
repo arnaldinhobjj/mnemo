@@ -31,6 +31,15 @@ pub const MAX_OPTIONS: usize = 5;
 /// How a quiz answer starts in the learner's message.
 pub const ANSWER_PREFIX: &str = "My answer: ";
 
+/// The learner's message for "I don't know yet" on a quick check: an honest gap, not a
+/// wrong pick. It names no option, so `Quiz::chosen` reads nothing from it.
+pub const DONT_KNOW: &str = "My answer: I don't know yet";
+
+/// Whether a learner's message says they don't know a quick check's answer yet.
+pub fn dont_know(message: &str) -> bool {
+    message.trim() == DONT_KNOW
+}
+
 /// How sure the learner said they were before picking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sure {
@@ -168,6 +177,9 @@ impl Quiz {
 
     /// Which option a learner's message picked, if it is an answer to this quiz.
     pub fn chosen(&self, message: &str) -> Option<usize> {
+        if dont_know(message) {
+            return None;
+        }
         let mut message = message.trim();
         if let Some(sure) = confidence(message) {
             message = message.strip_suffix(sure.suffix()).unwrap_or(message);
@@ -220,6 +232,20 @@ mod tests {
           {"text": "To save fuel", "why": "Speed doesn't change fuel use here."},
           {"text": "Because the cam is lighter", "why": "Weight doesn't set its speed; the gears do."}
         ], "answer": 0}"#;
+
+    #[test]
+    fn i_dont_know_yet_picks_nothing() {
+        let q = parse_block(
+            r#"{"question": "Q?", "options": [{"text": "I don't know yet"}, {"text": "B"}],
+                "answer": 1}"#,
+        )
+        .unwrap();
+        assert!(dont_know(DONT_KNOW) && dont_know(&format!(" {DONT_KNOW}\n")));
+        // Even an option worded like it is not picked by the button's message.
+        assert_eq!(q.chosen(DONT_KNOW), None);
+        assert!(!dont_know(&q.answer_message(0)));
+        assert_eq!(q.chosen(&q.answer_message(0)), Some(0));
+    }
 
     #[test]
     fn answers_can_say_how_sure() {

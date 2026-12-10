@@ -227,6 +227,11 @@ of giving up. A right answer after a hint is half evidence: it does not move the
 towards solid, and in reviews the check keeps its gap instead of stepping up, so it comes
 back to be done without help.
 
+**Built (I don't know yet):** every quick check can be answered "I don't know yet". An
+honest gap tells Claude more than a guess: the idea is taught again as new, a different
+way, instead of correcting a misconception the learner never held, and a lucky guess no
+longer passes for knowledge. The check comes back soon, like a miss.
+
 **Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
 how often they are right when sure and when guessing, with one piece of advice. Knowing
 what you don't know is a skill of its own: a learner who is often confidently wrong is
