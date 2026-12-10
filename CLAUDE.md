@@ -45,7 +45,7 @@ Current skills:
 - `adaptive-teaching`: adding or changing ways of explaining (song, story, abstract rule…),
   how confusion is spotted and the next approach chosen, the learner profile, the
   one-click quick checks and their spaced reviews, teaching it back (`feedback` blocks),
-  what the learner knows (the You tab), hints, Rule one out, Sure / Guessing confidence
+  what the learner knows (the You tab, grouped by subject), hints, Rule one out, Sure / Guessing confidence
   and calibration, prerequisites (`builds_on`), fill-in-the-blank and put-in-order checks, Wrap up (free recall), Mixed practice
   (interleaving), the "I get it" / "Teach it back" / "Explain it another way" controls,
   and the Teach it back offer when an idea lands.

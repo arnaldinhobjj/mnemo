@@ -245,6 +245,12 @@ wrap-ups. Seeing progress over time (a shaky start, a hinted answer, then unaide
 shows the learner that struggle turns into knowing, and shows which way of explaining
 finally worked for them.
 
+**Built (ideas by subject):** Claude names the subject of each idea it teaches, and once a
+learner has studied more than one, the You tab groups what they know by subject, each
+with how much of it is solid and a bar of its ideas' statuses. Seeing "Biology: 1 of 4
+solid" next to "Engineering: 5 of 6" shows where to spend the next study session, and
+lets a growing list of ideas stay readable.
+
 **Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
 how often they are right when sure and when guessing, with one piece of advice. Knowing
 what you don't know is a skill of its own: a learner who is often confidently wrong is

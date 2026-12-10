@@ -189,6 +189,8 @@ pub enum Message {
     BlankHint,
     /// Opens or closes an idea's history in the You tab.
     ToggleIdeaHistory(String),
+    /// Folds or unfolds a subject's ideas in the You tab (by its name, any case).
+    ToggleSubject(String),
     /// Closes the offer to teach an idea back (for this session).
     TeachOfferClose(String),
     /// The hint on the open ordering check: places the first step.
@@ -496,6 +498,8 @@ pub struct App {
     pub check_hint: bool,
     /// The idea whose history is open in the You tab (its name, as shown).
     pub idea_open: Option<String>,
+    /// Subjects folded in the You tab this session (lower case).
+    pub subjects_closed: Vec<String>,
     /// Ideas whose "explain it back" offer was closed this session.
     pub teach_offer_closed: Vec<String>,
     /// The steps placed so far in the open ordering check (indices into its steps).
@@ -939,6 +943,7 @@ impl App {
             blank_draft: String::new(),
             check_hint: false,
             idea_open: None,
+            subjects_closed: Vec::new(),
             teach_offer_closed: Vec::new(),
             order_draft: Vec::new(),
             checks: Default::default(),
@@ -1881,6 +1886,15 @@ impl App {
             Message::BlankHint => self.check_hint = true,
             Message::ToggleIdeaHistory(name) => {
                 self.idea_open = (self.idea_open.as_ref() != Some(&name)).then_some(name);
+            }
+            Message::ToggleSubject(subject) => {
+                let k = subject.to_lowercase();
+                match self.subjects_closed.iter().position(|s| *s == k) {
+                    Some(i) => {
+                        self.subjects_closed.remove(i);
+                    }
+                    None => self.subjects_closed.push(k),
+                }
             }
             Message::OrderHint => {
                 self.check_hint = true;
@@ -3493,6 +3507,9 @@ check it again later without help.",
         if !last.builds_on.is_empty() {
             self.concepts.set_builds_on(&last.concept, &last.builds_on);
             changed = true;
+        }
+        if let Some(subject) = &last.subject {
+            changed |= self.concepts.set_subject(&last.concept, subject);
         }
         if changed {
             if let Err(e) = self.concepts.save(&learner_dir(&self.projects_dir)) {

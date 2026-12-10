@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::feedback::Level;
-use crate::teaching::MAX_BUILDS_ON;
+use crate::teaching::{subject_name, MAX_BUILDS_ON};
 use crate::teaching::{Approach, Outcome, Signal};
 
 const FILE: &str = "concepts.json";
@@ -322,6 +322,27 @@ pub struct Concept {
     /// first, the last [`KEEP_WAYS`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ways: Vec<Way>,
+    /// The subject it belongs to, as Claude last named it (the teaching block's `subject`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+}
+
+/// The ideas of one subject ([`Concepts::by_subject`]).
+#[derive(Debug, Clone)]
+pub struct SubjectGroup<'a> {
+    /// `None` for ideas with no subject named yet.
+    pub subject: Option<&'a str>,
+    pub concepts: Vec<&'a Concept>,
+}
+
+impl SubjectGroup<'_> {
+    /// How many of its ideas are solid or mastered.
+    pub fn known(&self) -> usize {
+        self.concepts
+            .iter()
+            .filter(|c| matches!(c.status(), Status::Solid | Status::Mastered))
+            .count()
+    }
 }
 
 impl Concept {
@@ -612,6 +633,7 @@ impl Concepts {
             seen: Vec::new(),
             builds_on: Vec::new(),
             ways: Vec::new(),
+            subject: None,
         });
         c.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         if chat.is_some() {
@@ -660,6 +682,71 @@ impl Concepts {
         }
         list.truncate(MAX_BUILDS_ON);
         c.builds_on = list;
+    }
+
+    /// Notes the subject `name` belongs to (tidied with [`subject_name`]). Returns whether
+    /// it changed; does nothing for an unknown concept or an empty subject.
+    pub fn set_subject(&mut self, name: &str, subject: &str) -> bool {
+        let Some(subject) = subject_name(subject) else {
+            return false;
+        };
+        let Some(c) = self.concepts.get_mut(&key(name)) else {
+            return false;
+        };
+        if c.subject.as_deref() == Some(subject.as_str()) {
+            return false;
+        }
+        c.subject = Some(subject);
+        true
+    }
+
+    /// The subject an idea belongs to: its own, or else the one most recently given to
+    /// another idea from the same chat (ideas kept before subjects were named).
+    pub fn subject_of<'a>(&'a self, c: &'a Concept) -> Option<&'a str> {
+        if let Some(s) = c.subject.as_deref() {
+            return Some(s);
+        }
+        let chat = c.chat.as_deref()?;
+        self.concepts
+            .values()
+            .filter(|o| o.chat.as_deref() == Some(chat))
+            .filter_map(|o| o.subject.as_deref().map(|s| (o.last, s)))
+            .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(a.1)))
+            .map(|(_, s)| s)
+    }
+
+    /// Every subject named so far, most recently studied first.
+    pub fn subjects(&self) -> Vec<&str> {
+        self.by_subject()
+            .into_iter()
+            .filter_map(|g| g.subject)
+            .collect()
+    }
+
+    /// The ideas grouped by subject ([`Concepts::subject_of`], the same subject however
+    /// it is capitalised): the most recently studied subject first and ideas with no
+    /// subject last; inside each, by status (mastered first, as [`Status::ALL`]) and then
+    /// most recently seen.
+    pub fn by_subject(&self) -> Vec<SubjectGroup<'_>> {
+        let mut groups: Vec<SubjectGroup<'_>> = Vec::new();
+        for c in self.by_recent() {
+            let subject = self.subject_of(c);
+            let k = subject.map(key);
+            match groups.iter_mut().find(|g| g.subject.map(key) == k) {
+                Some(g) => g.concepts.push(c),
+                None => groups.push(SubjectGroup {
+                    subject,
+                    concepts: vec![c],
+                }),
+            }
+        }
+        // `by_recent` put each group where its most recent idea is; the unnamed one goes last.
+        groups.sort_by_key(|g| g.subject.is_none());
+        let rank = |s: Status| Status::ALL.iter().position(|a| *a == s).unwrap_or(0);
+        for g in &mut groups {
+            g.concepts.sort_by_key(|c| rank(c.status()));
+        }
+        groups
     }
 
     /// What `name` builds on, each with its status (`None`: not taught yet).
@@ -835,6 +922,13 @@ and when one marked shaky or fading comes up, check it briefly):"
             if !names.is_empty() {
                 lines.push(format!("- {}: {}", status.label(), names.join("; ")));
             }
+        }
+        let subjects = self.subjects();
+        if !subjects.is_empty() {
+            lines.push(format!(
+                "Subjects so far (give a related idea's `subject` the same name): {}.",
+                subjects.join("; ")
+            ));
         }
         if let Some(line) = self.calibration().context() {
             lines.push(line);
@@ -1311,5 +1405,43 @@ there). Ask me first, before explaining."
         assert_eq!(order, ["Cam timing", "Four-stroke cycle", "Firing order"]);
         let (c, why) = cs.to_revisit(now, 5)[1];
         assert!(refresher_message_for(&cs, c, why).ends_with("“Cam timing” builds on it."));
+    }
+
+    #[test]
+    fn groups_ideas_by_subject() {
+        let mut cs = Concepts::default();
+        let solid = Evidence::taught(Signal::Understood);
+        cs.record("Four-stroke cycle", Some("engine"), None, 100);
+        cs.record("Cam timing", Some("engine"), solid, 200);
+        cs.record("Photosynthesis", Some("plants"), None, 300);
+        cs.record("Old idea", None, None, 50);
+        assert!(!cs.set_subject("Unknown", "Physics"), "unknown idea");
+        assert!(!cs.set_subject("Cam timing", "  "), "empty subject");
+        assert!(cs.set_subject("cam timing", "engineering"));
+        assert!(!cs.set_subject("Cam timing", "Engineering"), "no change");
+        assert!(cs.set_subject("Photosynthesis", "biology"));
+        // The four-stroke cycle has none of its own, but shares a chat with cam timing.
+        let four = cs.get("Four-stroke cycle").unwrap();
+        assert_eq!(four.subject, None);
+        assert_eq!(cs.subject_of(four), Some("Engineering"));
+
+        let groups = cs.by_subject();
+        let names: Vec<Option<&str>> = groups.iter().map(|g| g.subject).collect();
+        assert_eq!(names, [Some("Biology"), Some("Engineering"), None]);
+        let engine: Vec<&str> = groups[1].concepts.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            engine,
+            ["Cam timing", "Four-stroke cycle"],
+            "solid before learning"
+        );
+        assert_eq!(groups[1].known(), 1);
+        assert_eq!(cs.subjects(), ["Biology", "Engineering"]);
+        assert!(cs
+            .context(400)
+            .contains("Subjects so far (give a related idea's `subject` the same name): Biology; Engineering."));
+
+        // Older concepts.json files have no subjects and still load.
+        let old: Concept = serde_json::from_str(r#"{"name": "X", "first": 1, "last": 2}"#).unwrap();
+        assert_eq!(old.subject, None);
     }
 }
