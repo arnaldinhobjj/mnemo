@@ -151,6 +151,12 @@ impl Deck {
     pub fn due_count(&self, now: u64) -> usize {
         self.cards.iter().filter(|c| c.recall.is_due(now)).count()
     }
+
+    /// Whether a card will come due after `now` (so a due count needs refreshing as time
+    /// passes).
+    pub fn due_later(&self, now: u64) -> bool {
+        self.cards.iter().any(|c| !c.recall.is_due(now))
+    }
 }
 
 #[cfg(test)]
@@ -186,8 +192,10 @@ mod tests {
         assert_eq!(d.cards[a].recall.due, now + DAY);
         assert_eq!(d.cards[b].recall.due, now + RETRY_AFTER);
         assert!(d.due(now, 10).is_empty());
+        assert!(d.due_later(now));
         assert_eq!(d.due(now + RETRY_AFTER, 10), [b]);
         assert_eq!(d.due_count(now + DAY), 2);
+        assert!(!d.due_later(now + DAY), "nothing left to come due");
         assert_eq!(d.due(now + DAY, 10), [b, a], "most overdue first");
         assert_eq!(d.due(now + DAY, 1), [b]);
         // Right again: the next step (3 days).

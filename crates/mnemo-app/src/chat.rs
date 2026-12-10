@@ -594,21 +594,45 @@ fn header_title<'a>(title: String) -> Element<'a, Message> {
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let history_button = button(
-        row![
-            icon(
-                &ui::HISTORY,
-                15.0,
-                if app.history_open { TEXT } else { MUTED }
-            ),
-            text("Chats").size(13),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([5, 10])
-    .style(ui::toggle_chip(app.history_open))
-    .on_press(Message::ToggleHistory);
+    // Quick checks due for review: counted on the Chats button, whose panel offers them.
+    let checks_due = app.checks.due_count(mnemo_core::chat_store::now_secs());
+    let mut history_label = row![
+        icon(
+            &ui::HISTORY,
+            15.0,
+            if app.history_open { TEXT } else { MUTED }
+        ),
+        text("Chats").size(13),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if checks_due > 0 {
+        history_label = history_label.push(ui::count_badge(checks_due));
+    }
+    let history_button: Element<'_, Message> = button(history_label)
+        .padding([5, 10])
+        .style(ui::toggle_chip(app.history_open))
+        .on_press(Message::ToggleHistory)
+        .into();
+    let history_button: Element<'_, Message> = if checks_due > 0 {
+        tooltip(
+            history_button,
+            container(
+                text(format!(
+                    "{checks_due} quick check{} due for review",
+                    if checks_due == 1 { "" } else { "s" }
+                ))
+                .size(12),
+            )
+            .padding([4, 8])
+            .style(ui::tooltip_box),
+            tooltip::Position::Bottom,
+        )
+        .gap(4)
+        .into()
+    } else {
+        history_button
+    };
     let palace_on = app.workspace_open && app.palace_shown && app.active.is_none();
     let due = app.palace.due_now();
     let mut palace_label = row![
@@ -877,6 +901,19 @@ fn history(app: &App) -> Element<'_, Message> {
             left: 6.0,
         }),
     );
+    // Quick checks due: the same invite as on a new chat (the count on the Chats button
+    // leads here). Hidden while searching, to keep the results together.
+    if app.chat_search.trim().is_empty() {
+        let due = app.checks.due_count(now);
+        if due > 0 {
+            list = list.push(container(review_invite(due)).padding(Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 10.0,
+                left: 6.0,
+            }));
+        }
+    }
     if app.chat_history.is_empty() {
         list = list.push(
             container(

@@ -115,8 +115,9 @@ pub enum Message {
     AnimFrame(iced::time::Instant),
     /// Every screen refresh while the palace camera glides between walk stops.
     PalaceFrame(iced::time::Instant),
-    /// A minute passed: redraw so the due-for-review badge counts objects that came due.
-    PalaceDueTick,
+    /// A minute passed: redraw so the due badges count palace objects and quick checks that
+    /// came due, and send a review reminder if one is due.
+    DueTick,
     /// Mnemo's window came to the front (true) or went behind another (false).
     WindowFocus(bool),
     /// Turn review reminders on or off.
@@ -949,14 +950,18 @@ impl App {
         } else {
             Subscription::none()
         };
-        // Objects come due as time passes: redraw now and then so the due badge keeps up,
-        // and check whether a review reminder should go out.
-        let due =
-            if self.palace.due_later() || (self.reminders.enabled && self.palace.due_now() > 0) {
-                iced::time::every(Duration::from_secs(60)).map(|_| Message::PalaceDueTick)
-            } else {
-                Subscription::none()
-            };
+        // Objects and quick checks come due as time passes: redraw now and then so the due
+        // badges keep up, and check whether a review reminder should go out.
+        let now = chat_store::now_secs();
+        let due_now = self.palace.due_now() + self.checks.due_count(now);
+        let due = if self.palace.due_later()
+            || self.checks.due_later(now)
+            || (self.reminders.enabled && due_now > 0)
+        {
+            iced::time::every(Duration::from_secs(60)).map(|_| Message::DueTick)
+        } else {
+            Subscription::none()
+        };
         // Whether Mnemo is in front, for review reminders.
         let focus = iced::event::listen_with(|event, _, _| match event {
             iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocus(true)),
@@ -997,15 +1002,19 @@ impl App {
         self.reminders.enabled
     }
 
-    /// Sends a review reminder when palace objects are due and Mnemo is in the background
-    /// (at most about once a day; see `Reminders::should_send`), and logs it in Activity.
+    /// Sends a review reminder when palace objects or quick checks are due and Mnemo is in
+    /// the background (at most about once a day; see `Reminders::should_send`), and logs it
+    /// in Activity.
     fn remind_if_due(&mut self) {
-        let due = self.palace.due_now();
         let now = chat_store::now_secs();
-        if !self.reminders.should_send(due, self.focused, now) {
+        let (objects, checks) = (self.palace.due_now(), self.checks.due_count(now));
+        if !self
+            .reminders
+            .should_send(objects + checks, self.focused, now)
+        {
             return;
         }
-        let (title, body) = Reminders::message(due);
+        let (title, body) = Reminders::message(objects, checks);
         let id = self.activity.start(ActivityKind::Brain, "Review reminder");
         self.activity.note(id, body.clone());
         match notify::send(&title, &body) {
@@ -1414,7 +1423,7 @@ impl App {
                 self.sync_engine(false);
             }
             Message::PalaceFrame(now) => self.palace.frame(now),
-            Message::PalaceDueTick => self.remind_if_due(),
+            Message::DueTick => self.remind_if_due(),
             Message::WindowFocus(f) => self.focused = f,
             Message::ToggleReminders => {
                 self.reminders.enabled = !self.reminders.enabled;
@@ -1706,6 +1715,12 @@ impl App {
                 }
             }
             Message::ReviewStart => {
+                // The review card lives on the empty chat: started from Past chats or from
+                // the middle of a conversation, it gets a new chat (the old one is saved).
+                self.history_open = false;
+                if !self.conversation.is_empty() {
+                    self.apply(Message::ChatNew);
+                }
                 let now = mnemo_core::chat_store::now_secs();
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
                 self.review = Review::start(&self.checks, queue, now);
@@ -1738,7 +1753,6 @@ impl App {
                     self.quiz_sure = None;
                     self.blank_draft.clear();
                     self.order_draft.clear();
-                    self.order_draft.clear();
                     if r.finished() {
                         self.activity.record(
                             ActivityKind::Brain,
@@ -1749,18 +1763,20 @@ impl App {
                 }
             }
             Message::ReviewEnd => {
-                self.review = None;
+                self.leave_review();
                 self.quiz_sure = None;
             }
             Message::ReviewAsk => {
-                if let Some(question) = self.review.take().and_then(|r| r.ask_about()) {
+                let question = self.review.as_ref().and_then(Review::ask_about);
+                self.leave_review();
+                if let Some(question) = question {
                     if !self.conversation.is_streaming() {
                         self.ask(question);
                     }
                 }
             }
             Message::ReviewOpenLesson(id) => {
-                self.review = None;
+                self.leave_review();
                 self.open_chat(&id);
             }
             Message::ChatSuggest(question) => {
@@ -2071,8 +2087,28 @@ impl App {
             .any(|k| !self.anim_clocks.get(k).is_some_and(|c| c.paused))
     }
 
-    /// If `question` answers the latest reply's fill-in-the-blank check: grade it, log it,
-    /// record it for the concept, and return what to tell Claude about it.
+    /// Closes the review. One left part-way (some checks answered, others not) is logged in
+    /// Activity with how far it got, like a finished one; the unanswered checks stay due.
+    fn leave_review(&mut self) {
+        let Some(r) = self.review.take() else {
+            return;
+        };
+        let done = r.at + usize::from(r.answered());
+        if r.finished() || done == 0 {
+            return;
+        }
+        let total = r.queue.len();
+        let left = total - done;
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Reviewed {done} of {total} quick checks"),
+            vec![
+                format!("{} of {done} right", r.right),
+                format!("Stopped part-way: {left} still due for next time",),
+            ],
+        );
+    }
+
     /// Records the review's current answer: in the deck, and as evidence for its concept.
     fn review_answered(&mut self) {
         use mnemo_core::quiz::Sure;
@@ -2180,6 +2216,8 @@ let them try the order again in their head.",
         note
     }
 
+    /// If `question` answers the latest reply's fill-in-the-blank check: grade it, log it,
+    /// record it for the concept, and return what to tell Claude about it.
     fn record_blank(&mut self, question: &str) -> String {
         use mnemo_core::blank::{Blank, Grade};
         let Some(b) = self
@@ -2265,7 +2303,7 @@ remember it by, and check it again later.",
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
         self.teach_back = None;
-        self.review = None;
+        self.leave_review();
         self.quiz_sure = None;
         self.quiz_ruled.clear();
         self.blank_draft.clear();
