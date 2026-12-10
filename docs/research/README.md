@@ -16,9 +16,13 @@ the app are listed as open items in [`TODO.md`](../../TODO.md) under Milestone 2
 
 ### Limits
 
-- Journal sites could not be opened when it was written, so every figure comes from an
-  abstract or from someone else's summary, as shown in web search results. Each citation
-  says which. Check a number against the paper before quoting it outside this project.
+- Journal sites could not be opened when it was written, so almost every figure comes
+  from an abstract or from someone else's summary. Each citation says which. A later pass
+  compared the main figures with the papers' own abstracts in four open research databases
+  (135 abstracts read) and with a few open full texts, and corrected the ones that
+  differed. [`notes/abstract_check.md`](notes/abstract_check.md) lists what was confirmed,
+  what was corrected and what could not be checked. Check a number against the paper
+  before quoting it outside this project.
 - Results from 2026 (the AI-tutor field trials in particular) are working papers and
   preprints that may change.
 - No trial tests the whole recommended loop with a single learner; applying classroom and
@@ -30,4 +34,5 @@ the app are listed as open items in [`TODO.md`](../../TODO.md) under Milestone 2
 each finding with its source link. They are unedited working notes. A file ending
 `_part2` or `_full` continues the file of the same name from a second pass;
 `ai_tutors_2023_2026.md` is a provisional first version that `ai_tutors_2023_2026_full.md`
-replaces.
+replaces. `abstract_check.md` was written last: it records the check of the report's
+figures against the papers' own abstracts.
