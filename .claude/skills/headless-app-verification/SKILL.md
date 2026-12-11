@@ -133,7 +133,7 @@ becomes solid, and the row "Landed today · 1 of 1 check right"; a teach-back co
 "crank drives the cam" gets a `solid` feedback block (still landed: nothing on the day of
 the lesson makes an idea solid). Each concept row reopens its lesson (so click the small
 clock on the row, not the row, to open its history; the row moves up when the line under
-the tally goes); **Start over** under "How you learn best" asks "Forget these?" (Forget at
+the tally goes); **Start over** under "What has worked so far" asks "Forget these?" (Forget at
 about 1340, Keep to its right) and empties `Learner/learner.json`. To see every status at
 once, stop the app and add concepts to `Learner/concepts.json` in the same shape. Check
 "What the learner already knows" in the request log.
@@ -150,6 +150,39 @@ pick-up card then offers the idea with **Lock in** (about 695, 432). It sends "R
 "300" is tagged `understood` and logs "is now solid" (`"kind": "recall"` with a `rested`
 of about 172800 in `concepts.json`); any other answer is tagged `partly` and leaves it
 shaky.
+
+After watching: ask "Show me it moving: the cam and valve"; the mock replies with only an
+animation, whose card ends with **Try a question on it** (about 828, 491). It sends "Give
+me a quick check on “…”." (the mock answers that with its usual lesson).
+
+Checking the checks: start the mock with `MOCK_WRONG="crank turns 100"` in its
+environment and it answers that check wrongly when the app re-asks it without the key:
+after the lesson's right pick the card ends "Taken out of reviews: Claude, answering it
+without the key, said “100”." and Activity has "A quick check may be wrong". Without it
+the mock agrees and nothing is logged. **Report a mistake** sits at the card's bottom right
+(about 738, 542 on an unanswered review card with three options).
+
+Complete the solution: ask "Give me a solution to complete on valve openings"; the mock
+replies with a three-step worked solution whose step 2 has the gap (the text box at about
+495, 306). Type "300" and press Return: "You wrote “300”: right." Aged two days, the
+review shows the same numbered steps under "Complete the solution".
+
+Research first: with the mock connected, press **Research first** by the depth picker
+(about 372, 807; it turns yellow) or type `/res` and Return, then ask "Why does the
+camshaft turn at half speed?". The chat shows the question and a card with three lines
+(Researcher, Reviewer, Tutor): about 2.5 s in "Searching the web… · 2 pages found", about
+12 s in the reviewer is checking, about 17 s in "Revising from the reviewer's notes (1 of
+2)" with the notes under it (the mock's first draft cites a page no search returned), and
+after about 30 s the lesson streams under a **Research paper** card ("Passed review · 3
+sources · 1 revision"); **Read** (about 876, 62 once scrolled down, 878, 85 at the top)
+opens the paper in the card. Check the request log: researcher (8 searches), reviewer (one
+turn, 4 searches), researcher again (three turns), reviewer, then the tutor with "Research
+paper for this chat" in its context; and `Papers/papers.json` beside `Projects`, whose
+`chat` is set. Reopen the chat after a restart: the card is still there. A question with
+"perpetual" never passes (about 45 s): the card ends in red with **Try again** and **Teach
+without a paper** (about 383, 349), the paper card says "Did not pass review", and the
+tutor's request then has no paper. **Cancel** (about 872, 145 under a one-line question)
+returns to the empty chat and no further request is logged.
 
 Pick up where you left off: seed `Learner/concepts.json` with concepts whose `last` is
 more than 12 hours ago (shaky, landed, fading at 30 days, learning) before starting. The
@@ -259,7 +292,9 @@ ruled out", and Activity shows "Quick check: right, after a hint".
 
 Hints: a reply without a quick check (a refresher's recall question is easiest) shows
 **Hint** between **I get it** and **Teach it back**. Each reply moves it to **Another
-hint**, then **Show me**, then hides it; the mock answers each step. With the 3D
+hint**, then **Show me**, then hides it; the mock answers each step. **Show me** puts the
+composer in attempt mode (a banner with **I can't start**); type a try and press Return,
+or press **I can't start**, and the mock answers with the worked steps. With the 3D
 workspace open the chips wrap onto two lines.
 
 Before a lesson (asking what the learner already knows): the depth picker is at the left
@@ -409,7 +444,11 @@ slider's middle to seek (about 0:03 of 0:06), **Pause** must hold the time. `pgr
 ffmpeg` is 1 while playing headless (the sound process needs an audio device, which the
 container lacks) and 0 after closing the player or its tab. For a video file in Files, write
 `mnemo-project.json` (`{"name":…,"created":0}`) in a folder under the projects dir, put an
-MP4 in it and start with `--project <folder>`.
+MP4 in it and start with `--project <folder>`. Keys: call `_mnemo_env` first (it sets
+`DISPLAY`), `xdotool windowfocus --sync $(mnemo_window)`, then `xdotool key space` (the
+button turns to **Play**), `f` (the player fills the window on black, hint ends "Esc back
+to the chat"), `Right` (the time jumps 5 s), `Left`, `Escape`. Then click the message box and
+type: the text must appear there and the video must not move.
 
 Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a
 log (`printf '%s|' "$@" >> log`), `export PATH=…` before `mnemo_start`, seed due objects

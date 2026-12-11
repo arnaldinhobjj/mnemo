@@ -29,6 +29,7 @@ use mnemo_core::Depth;
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
 use crate::{slash, App, Message, PlayerPlace, Playing};
 use mnemo_app::animations::{self, Animation, Segment};
+use mnemo_app::research;
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
 /// put in the memory palace.
@@ -98,38 +99,50 @@ fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                         &|t, out| {
                             fenced(
                                 t,
-                                ORDER_FENCE,
-                                order::parse_block,
-                                ReplyBlock::Order,
+                                COMPLETE_FENCE,
+                                blank::parse_complete,
+                                ReplyBlock::Blank,
                                 out,
-                                &|t, out| {
-                                    fenced(
-                                        t,
-                                        FEEDBACK_FENCE,
-                                        feedback::parse_block,
-                                        ReplyBlock::Feedback,
-                                        out,
-                                        &|t, out| {
-                                            fenced(
-                                                t,
-                                                RECALL_FENCE,
-                                                recall::parse_block,
-                                                ReplyBlock::Recall,
-                                                out,
-                                                &|t, out| {
-                                                    fenced(
-                                                        t,
-                                                        DIAGNOSE_FENCE,
-                                                        diagnosis::parse_block,
-                                                        ReplyBlock::Diagnose,
-                                                        out,
-                                                        &plain_blocks,
-                                                    )
-                                                },
-                                            )
-                                        },
-                                    )
-                                },
+                                &rest_blocks,
+                            )
+                        },
+                    )
+                },
+            )
+        },
+    );
+}
+
+/// Ordering checks, teach-back feedback, wrap-up grades, then animations and Markdown.
+fn rest_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    fenced(
+        text,
+        ORDER_FENCE,
+        order::parse_block,
+        ReplyBlock::Order,
+        out,
+        &|t, out| {
+            fenced(
+                t,
+                FEEDBACK_FENCE,
+                feedback::parse_block,
+                ReplyBlock::Feedback,
+                out,
+                &|t, out| {
+                    fenced(
+                        t,
+                        RECALL_FENCE,
+                        recall::parse_block,
+                        ReplyBlock::Recall,
+                        out,
+                        &|t, out| {
+                            fenced(
+                                t,
+                                DIAGNOSE_FENCE,
+                                diagnosis::parse_block,
+                                ReplyBlock::Diagnose,
+                                out,
+                                &plain_blocks,
                             )
                         },
                     )
@@ -173,6 +186,7 @@ const QUIZ_FENCE: &str = "```quiz";
 const FEEDBACK_FENCE: &str = "```feedback";
 const RECALL_FENCE: &str = "```recall";
 const BLANK_FENCE: &str = "```blank";
+const COMPLETE_FENCE: &str = "```complete";
 const ORDER_FENCE: &str = "```order";
 const DIAGNOSE_FENCE: &str = "```diagnose";
 
@@ -326,6 +340,27 @@ pub const HINTS: [&str; 3] = [
     "Show me the answer, step by step.",
 ];
 
+/// How a learner's try before the worked answer starts ([`attempt_message`]).
+pub const ATTEMPT_PREFIX: &str = "My try: ";
+
+/// What **Show me** sends with the learner's try: the try, then the request for the worked
+/// answer against it. Trying first, however roughly, helps when the answer follows.
+pub fn attempt_message(attempt: &str) -> String {
+    format!(
+        "{ATTEMPT_PREFIX}{}\n\nShow me the answer, step by step, against my try.",
+        attempt.trim()
+    )
+}
+
+/// What **I can't start** sends instead of a try.
+pub const CANT_START: &str = "I can't start. Show me the answer, step by step.";
+
+/// Whether a learner message is a step of the hint ladder: a hint request, a try with the
+/// worked answer, or "I can't start".
+fn is_hint_step(text: &str) -> bool {
+    HINTS.contains(&text) || text == CANT_START || text.starts_with(ATTEMPT_PREFIX)
+}
+
 /// Whether a learner message answers a quick check (a pick, a filled blank or an order).
 fn check_answer(text: &str) -> bool {
     [
@@ -410,7 +445,7 @@ pub fn hint_step(messages: &[ChatMessage]) -> usize {
         .iter()
         .rev()
         .filter(|m| m.speaker == Speaker::User)
-        .take_while(|m| HINTS.contains(&m.text.as_str()))
+        .take_while(|m| is_hint_step(&m.text))
         .count()
 }
 
@@ -930,6 +965,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     let body: Element<'_, Message> = if app.history_open {
         history(app)
+    } else if app.conversation.is_empty() && app.research.is_some() {
+        research_screen(app)
     } else if app.conversation.is_empty() {
         reading(app, empty_state(app))
     } else {
@@ -1377,6 +1414,9 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     } else if chosen.is_none() && !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
     }
+    if !open {
+        col = col.extend(report_line(app, &q.question));
+    }
     container(col)
         .padding(12)
         .width(Length::Fill)
@@ -1570,7 +1610,7 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
     };
     let mut col = column![row![
         icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
-        text("Fill in the blank").size(13).font(semibold),
+        text(blank_title(b)).size(13).font(semibold),
     ]
     .spacing(8)
     .align_y(Alignment::Center)]
@@ -1584,7 +1624,13 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
         ));
     } else {
         let shown = &b.answers[0];
-        col = col.push(text(b.filled(&format!("“{shown}”"))).size(15).color(TEXT));
+        col = col.push(worked_steps(
+            b,
+            text(b.filled(&format!("“{shown}”")))
+                .size(15)
+                .color(TEXT)
+                .into(),
+        ));
         match typed {
             Some(t) => {
                 let hinted = messages
@@ -1597,6 +1643,9 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
             }
             None => {}
         }
+    }
+    if !open {
+        col = col.extend(report_line(app, &b.prompt));
     }
     container(col)
         .padding(12)
@@ -1671,18 +1720,75 @@ fn blank_input<'a>(
             .push(Space::new().width(Length::Fill))
             .push(hint_button(Message::BlankHint));
     }
-    let mut col = column![iced::widget::Row::new()
+    let gap = iced::widget::Row::new()
         .push(text(before.trim_end().to_string()).size(15).color(TEXT))
         .push(input)
         .push(text(after.trim_start().to_string()).size(15).color(TEXT))
         .spacing(8)
         .align_y(Alignment::Center)
-        .wrap(),]
-    .spacing(10);
+        .wrap();
+    let mut col = column![worked_steps(b, gap.into())].spacing(10);
     if app.check_hint {
         col = col.push(hint_line(b.hint()));
     }
     col.push(actions).into()
+}
+
+/// Under a check kept for reviews: **Report a mistake**, which takes it out of reviews
+/// (`Message::ReportCheck`), or, once it is out, why. Nothing for a check not in the deck.
+fn report_line<'a>(app: &'a App, question: &str) -> Option<Element<'a, Message>> {
+    let i = app.checks.find(question)?;
+    let line: Element<'a, Message> = match &app.checks.cards[i].flagged {
+        Some(why) => text(format!("Taken out of reviews: {why}."))
+            .size(12)
+            .color(MUTED)
+            .into(),
+        None => button(text("Report a mistake").size(12).color(MUTED))
+            .padding([3, 10])
+            .style(ui::pill(false))
+            .on_press(Message::ReportCheck(i))
+            .into(),
+    };
+    Some(
+        row![Space::new().width(Length::Fill), line]
+            .align_y(Alignment::Center)
+            .into(),
+    )
+}
+
+/// A blank's card title: a single sentence, or a worked solution to complete.
+fn blank_title(b: &Blank) -> &'static str {
+    if b.is_complete() {
+        "Complete the solution"
+    } else {
+        "Fill in the blank"
+    }
+}
+
+/// The line with the gap (`gap`: typed into, or filled in); for a worked solution, the
+/// problem above it and the steps shown around it, numbered.
+fn worked_steps<'a>(b: &Blank, gap: Element<'a, Message>) -> Element<'a, Message> {
+    if !b.is_complete() {
+        return gap;
+    }
+    let step = |n: usize, body: Element<'a, Message>| -> Element<'a, Message> {
+        row![
+            text(format!("{n}.")).size(14).color(MUTED).width(22),
+            container(body).width(Length::Fill)
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    };
+    let mut col = column![text(b.task.clone()).size(15).color(TEXT)].spacing(8);
+    for (i, s) in b.before.iter().enumerate() {
+        col = col.push(step(i + 1, text(s.clone()).size(14).color(TEXT).into()));
+    }
+    col = col.push(step(b.before.len() + 1, gap));
+    for (i, s) in b.after.iter().enumerate() {
+        let n = b.before.len() + 2 + i;
+        col = col.push(step(n, text(s.clone()).size(14).color(TEXT).into()));
+    }
+    col.into()
 }
 
 /// The **Hint** pill on a fill-in-the-blank or ordering check (one per check; the answer
@@ -1748,6 +1854,9 @@ fn order_card<'a>(app: &'a App, msg: usize, o: &'a Order) -> Element<'a, Message
         col = col.push(order_outcome(o, given, hinted));
     } else if !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    if !open {
+        col = col.extend(report_line(app, &o.prompt));
     }
     container(col)
         .padding(12)
@@ -2135,24 +2244,29 @@ fn practice_invite(app: &App) -> Element<'_, Message> {
         return Space::new().height(0).into();
     }
     let names: Vec<&str> = ideas.iter().map(|c| c.name.as_str()).collect();
+    let close = mnemo_core::practice::close(&app.concepts, &ideas);
+    let what = if close {
+        "ideas that are easy to mix up"
+    } else {
+        "ideas from earlier lessons, mixed up"
+    };
     container(
         row![
             icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
             column![
                 text("Mixed practice").size(14).color(TEXT),
-                text(format!(
-                    "{} quick checks on ideas from earlier lessons, mixed up.",
-                    names.len()
-                ))
-                .size(12)
-                .color(MUTED),
+                text(format!("{} quick checks on {what}.", names.len()))
+                    .size(12)
+                    .color(MUTED),
             ]
             .spacing(2)
             .width(Length::Fill),
             button(text("Start").size(13))
                 .padding([5, 12])
                 .style(ui::chip)
-                .on_press(Message::ChatSuggest(mnemo_core::practice::message(&names))),
+                .on_press(Message::ChatSuggest(mnemo_core::practice::message(
+                    &names, close
+                ))),
         ]
         .spacing(10)
         .align_y(Alignment::Center),
@@ -2289,7 +2403,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             }
             Check::Blank(b) => match &r.typed {
                 None => {
-                    col = col.push(text("Fill in the blank").size(12).color(MUTED));
+                    col = col.push(text(blank_title(b)).size(12).color(MUTED));
                     col = col.push(blank_input(
                         app,
                         b,
@@ -2298,11 +2412,13 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                     ));
                 }
                 Some(t) => {
-                    col = col.push(
+                    col = col.push(worked_steps(
+                        b,
                         text(b.filled(&format!("“{}”", b.answers[0])))
                             .size(15)
-                            .color(TEXT),
-                    );
+                            .color(TEXT)
+                            .into(),
+                    ));
                     col = col.push(blank_outcome(b, t.as_deref(), r.hinted));
                 }
             },
@@ -2362,6 +2478,9 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 .push(Space::new().width(Length::Fill))
                 .push(text("Enter").size(11).color(FAINT));
             col = col.push(actions);
+        }
+        if let Some(i) = r.card() {
+            col = col.extend(report_line(app, app.checks.cards[i].check.question()));
         }
     }
     container(col)
@@ -2659,7 +2778,12 @@ fn another_way(app: &App) -> Element<'_, Message> {
         )
         .padding([5, 10])
         .style(ui::chip)
-        .on_press(Message::ChatSuggest(HINTS[step].into()))
+        // "Show me" asks for the learner's try first (the composer's attempt mode).
+        .on_press(if step + 1 == HINTS.len() {
+            Message::AttemptFirst
+        } else {
+            Message::ChatSuggest(HINTS[step].into())
+        })
     });
     let other = row![
         icon(&ui::RETRY, 13.0, MUTED),
@@ -2793,6 +2917,10 @@ fn messages(app: &App) -> Element<'_, Message> {
         bottom: 16.0,
         left: 16.0,
     });
+    // The reviewed paper this chat is taught from sits above the conversation.
+    if let Some(card) = paper_card(app) {
+        col = col.push(card);
+    }
     for (i, m) in app.conversation.messages.iter().enumerate() {
         match m.speaker {
             Speaker::User => {
@@ -2885,7 +3013,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Animation(a) => {
                                 let clock =
                                     app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
-                                animation_card(*a, clock, i, b)
+                                animation_card(*a, clock, i, b, attempt_after_watching(app, i))
                             }
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
@@ -3266,6 +3394,9 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         }
         col = col.push(row![note, make].spacing(8).align_y(Alignment::Center));
     }
+    if let Some(m) = attempt_after_watching(app, msg) {
+        col = col.push(attempt_row(m));
+    }
     container(col)
         .padding(12)
         .width(Length::Fill)
@@ -3273,19 +3404,72 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         .into()
 }
 
+/// After an animation or a video: a quick check on the idea straight away, on the latest
+/// finished reply when it has no check of its own. Watching a demonstration makes an idea
+/// feel clear without making it more usable; an attempt shows which it is.
+fn attempt_after_watching(app: &App, msg: usize) -> Option<Message> {
+    let messages = &app.conversation.messages;
+    let m = messages.get(msg)?;
+    if msg + 1 != messages.len() || m.streaming || m.stopped || m.speaker != Speaker::Mnemo {
+        return None;
+    }
+    let has_check = blocks(&m.text).iter().any(|b| {
+        matches!(
+            b,
+            ReplyBlock::Quiz(_) | ReplyBlock::Blank(_) | ReplyBlock::Order(_)
+        )
+    });
+    if has_check {
+        return None;
+    }
+    let concept = teaching_note(&m.text)?.concept;
+    Some(Message::ChatSuggest(slash::check_request("quiz", &concept)))
+}
+
+/// The line under an animation or video that offers the attempt.
+fn attempt_row(on_press: Message) -> Element<'static, Message> {
+    row![
+        text("Seeing it is not the same as using it.")
+            .size(12)
+            .color(MUTED)
+            .width(Length::Fill),
+        button(
+            row![
+                icon(&ui::CHECK, 12.0, ui::ACCENT_INK),
+                text("Try a question on it").size(12)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center)
+        )
+        .padding([4, 10])
+        .style(ui::chip)
+        .on_press(on_press),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
 /// The in-app video player: the picture, then play/pause, the time, a slider to seek,
 /// open in the system's player, and close.
 pub fn player_view(p: &Playing) -> Element<'_, Message> {
     use mnemo_app::video_player::clock_text;
     let player = &p.player;
+    // Full window: the picture takes all the height the controls leave.
+    let tall = if p.full { Length::Fill } else { Length::Shrink };
     let picture: Element<'_, Message> = match &p.image {
         Some(handle) => iced::widget::image(handle.clone())
             .width(Length::Fill)
+            .height(tall)
             .content_fit(iced::ContentFit::Contain)
             .into(),
         None => container(text("Loading…").size(12).color(FAINT))
             .center_x(Length::Fill)
-            .center_y(Length::Fixed(160.0))
+            .center_y(if p.full {
+                Length::Fill
+            } else {
+                Length::Fixed(160.0)
+            })
             .style(|_: &Theme| container::Style {
                 background: Some(Background::Color(Color::BLACK)),
                 ..container::Style::default()
@@ -3319,6 +3503,27 @@ pub fn player_view(p: &Playing) -> Element<'_, Message> {
             .step(0.05_f32)
             .width(Length::Fill),
         tooltip(
+            button(icon(
+                if p.full { &ui::SHRINK } else { &ui::EXPAND },
+                14.0,
+                MUTED
+            ))
+            .padding(4)
+            .style(ui::icon_button)
+            .on_press(Message::PlayerFull(!p.full)),
+            container(
+                text(if p.full {
+                    "Back to the chat (Esc)"
+                } else {
+                    "Full window (F)"
+                })
+                .size(12)
+            )
+            .padding([4, 8]),
+            tooltip::Position::Top,
+        )
+        .style(ui::tooltip_box),
+        tooltip(
             button(icon(&ui::EXTERNAL, 14.0, MUTED))
                 .padding(4)
                 .style(ui::icon_button)
@@ -3334,16 +3539,41 @@ pub fn player_view(p: &Playing) -> Element<'_, Message> {
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    // On the black full-window backdrop, the controls sit on a light strip.
+    let controls: Element<'_, Message> = if p.full {
+        container(controls)
+            .padding([6, 10])
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(ui::BG)),
+                border: iced::border::rounded(8),
+                ..container::Style::default()
+            })
+            .into()
+    } else {
+        controls.into()
+    };
     column![
-        text(&p.label).size(12).color(MUTED),
-        container(picture).style(|_: &Theme| container::Style {
-            background: Some(Background::Color(Color::BLACK)),
-            border: iced::border::rounded(6),
-            ..container::Style::default()
-        }),
+        text(&p.label)
+            .size(12)
+            .color(if p.full { FAINT } else { MUTED }),
+        container(picture)
+            .height(tall)
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                border: iced::border::rounded(6),
+                ..container::Style::default()
+            }),
         controls,
+        text(if p.full {
+            "Space plays or pauses · ← → jump 5 s · Esc back to the chat"
+        } else {
+            "Space plays or pauses · ← → jump 5 s · F full window"
+        })
+        .size(11)
+        .color(FAINT),
     ]
     .spacing(6)
+    .height(tall)
     .into()
 }
 
@@ -3590,6 +3820,7 @@ fn animation_card(
     clock: AnimClock,
     msg: usize,
     block: usize,
+    attempt: Option<Message>,
 ) -> Element<'static, Message> {
     let control = |label: &'static str, m: Message| {
         button(text(label).size(12))
@@ -3618,6 +3849,7 @@ fn animation_card(
                 .height(Length::Fixed(210.0)),
             text(a.caption(clock.t)).size(13).color(MUTED),
         ]
+        .extend(attempt.map(attempt_row))
         .spacing(8),
     )
     .padding(12)
@@ -3721,11 +3953,12 @@ fn composer(app: &App) -> Element<'_, Message> {
         .id(COMPOSER)
         .placeholder(match &app.teach_back {
             Some(concept) => format!("Explain “{concept}” in your own words, as if to a friend…"),
+            None if app.attempting => "Your best try, however rough…".to_string(),
             None => "Ask Mnemo anything…".to_string(),
         })
         .on_action(Message::ChatAction)
         .key_binding({
-            let live = if app.composer.is_empty() && app.teach_back.is_none() {
+            let live = if app.composer.is_empty() && app.teach_back.is_none() && !app.attempting {
                 app.live_answer_keys()
             } else {
                 (0, false)
@@ -3767,6 +4000,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             .padding([5, 8])
             .style(ui::quiet_pick)
             .menu_style(ui::quiet_menu),
+        research_toggle(app),
         Space::new().width(Length::Fill),
         pick_list(&ModelChoice::ALL[..], Some(app.model), Message::SetModel)
             .text_size(13)
@@ -3799,8 +4033,31 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    if app.attempting {
+        above = above.push(
+            row![
+                icon(&ui::BULB, 13.0, ui::BUSY),
+                text("Your try first, then the steps against it")
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                button(text("I can't start").size(12))
+                    .padding([3, 10])
+                    .style(ui::chip)
+                    .on_press_maybe(
+                        (!app.conversation.is_streaming()).then_some(Message::AttemptCantStart)
+                    ),
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::AttemptCancel),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
     let menu = slash_menu(app);
-    let gap = if app.teach_back.is_some() || menu.is_some() {
+    let gap = if app.teach_back.is_some() || app.attempting || menu.is_some() {
         10.0
     } else {
         0.0
@@ -3828,6 +4085,294 @@ fn composer(app: &App) -> Element<'_, Message> {
         })
         .style(ui::composer_box)
         .into()
+}
+
+/// **Research first**, by the depth picker while a chat is still empty: with it on, the
+/// first question goes to the research agent and its reviewer before the tutor. Always
+/// an element, so the pickers beside it keep their place.
+fn research_toggle(app: &App) -> Element<'_, Message> {
+    if !app.conversation.is_empty() || app.research.is_some() {
+        return Space::new().width(0).into();
+    }
+    let on = app.research_first;
+    let can = app.can_research();
+    let pill = button(
+        row![
+            icon(&ui::SEARCH, 13.0, if on { ui::ON_ACCENT } else { MUTED }),
+            text("Research first")
+                .size(12)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 10])
+    .style(ui::pill(on))
+    // It can always be turned off.
+    .on_press_maybe((on || can.is_ok()).then_some(Message::ResearchToggle));
+    tooltip(
+        pill,
+        container(
+            text(match can {
+                Err(why) if !on => why.to_string(),
+                _ => "A research agent searches the web and writes a paper with its sources. \
+A separate reviewer checks it, and the lesson is taught from it only if it passes. Runs \
+on your Claude key: web searches and several long requests."
+                    .to_string(),
+            })
+            .size(12),
+        )
+        .padding([4, 8])
+        .max_width(330)
+        .style(ui::tooltip_box),
+        tooltip::Position::Top,
+    )
+    .gap(4)
+    .into()
+}
+
+/// The chat while the research runs (or after it ended without a paper to teach from):
+/// the learner's question and the card.
+fn research_screen(app: &App) -> Element<'_, Message> {
+    let Some(r) = &app.research else {
+        return Space::new().height(0).into();
+    };
+    let bubble = row![
+        Space::new().width(Length::Fill),
+        container(text(r.question.clone()).size(15))
+            .padding([10, 14])
+            .max_width(WIDTH * 0.78)
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(ui::USER_BUBBLE)),
+                border: Border {
+                    radius: 14.0.into(),
+                    ..Border::default()
+                },
+                text_color: Some(TEXT),
+                ..container::Style::default()
+            }),
+    ]
+    .width(Length::Fill);
+    let mut col = column![bubble, research_card(r)]
+        .spacing(20)
+        .padding(Padding {
+            top: 16.0,
+            right: 18.0,
+            bottom: 16.0,
+            left: 16.0,
+        });
+    if let Some(card) = paper_card(app) {
+        col = col.push(card);
+    }
+    scrollable(reading(app, col)).height(Length::Fill).into()
+}
+
+/// Where a research run stands: the researcher, the reviewer, then the tutor.
+fn research_card(r: &crate::Research) -> Element<'_, Message> {
+    use mnemo_core::paper::MAX_REVISIONS;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let running = r.ended.is_none();
+    let mut head = row![
+        icon(&ui::SEARCH, 16.0, ui::ACCENT_INK),
+        text("Research first")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if running {
+        head = head.push(
+            button(text("Cancel").size(12))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::ResearchCancel),
+        );
+    }
+    // One line per role: a dot for its state, its name, and what it is doing.
+    let step = |state: Color, name: &'static str, what: String| {
+        row![
+            container(Space::new().width(8).height(8)).style(move |_: &Theme| container::Style {
+                background: Some(Background::Color(state)),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            }),
+            text(name).size(13).font(semibold).width(96),
+            text(what).size(13).color(MUTED).width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+    };
+    let pages = match r.pages {
+        0 => String::new(),
+        1 => " · 1 page found".to_string(),
+        n => format!(" · {n} pages found"),
+    };
+    let researcher = if running && !r.reviewing {
+        (
+            ui::BUSY,
+            if r.round == 0 {
+                format!("Searching the web and writing the paper…{pages}")
+            } else {
+                format!(
+                    "Revising from the reviewer's notes ({} of {MAX_REVISIONS})…{pages}",
+                    r.round
+                )
+            },
+        )
+    } else {
+        match &r.title {
+            Some(title) => (ui::OK, format!("Wrote “{title}”{pages}")),
+            None => (ui::BAD, "Did not finish a paper".to_string()),
+        }
+    };
+    let passed = r.reviews.last().is_some_and(|(_, _, passed)| *passed);
+    let reviewer = if running && r.reviewing {
+        (
+            ui::BUSY,
+            "Checking accuracy, sources and clarity…".to_string(),
+        )
+    } else {
+        match r.reviews.last() {
+            Some((review, _, true)) => (ui::OK, format!("Passed · {}", research::marks(review))),
+            Some((review, _, false)) => (
+                if running { ui::FAINT } else { ui::BAD },
+                format!("Sent it back · {}", research::marks(review)),
+            ),
+            None => (ui::FAINT, "Waits for the paper".to_string()),
+        }
+    };
+    let tutor = if passed {
+        (ui::OK, "Teaching from the paper".to_string())
+    } else if running {
+        (
+            ui::FAINT,
+            "Waits for a paper that passes review".to_string(),
+        )
+    } else {
+        (ui::FAINT, "Was not given the paper".to_string())
+    };
+    let mut col = column![
+        head,
+        step(researcher.0, "Researcher", researcher.1),
+        step(reviewer.0, "Reviewer", reviewer.1),
+        step(tutor.0, "Tutor", tutor.1),
+    ]
+    .spacing(8);
+    // What the reviewer last asked for: while the researcher revises, and when it ends.
+    if let Some((review, citations, false)) = r.reviews.last() {
+        let mut notes: Vec<String> = citations.problems();
+        notes.extend(review.issues.iter().map(|i| {
+            if i.place.trim().is_empty() {
+                i.problem.clone()
+            } else {
+                format!("{}: {}", i.place.trim(), i.problem)
+            }
+        }));
+        if !notes.is_empty() {
+            let mut list = column![text("The reviewer's notes").size(12).font(semibold)].spacing(3);
+            for n in notes.iter().take(4) {
+                list = list.push(text(format!("• {n}")).size(12).color(MUTED));
+            }
+            if notes.len() > 4 {
+                list = list.push(
+                    text(format!("and {} more", notes.len() - 4))
+                        .size(12)
+                        .color(FAINT),
+                );
+            }
+            col = col.push(list);
+        }
+    }
+    if let Some(why) = &r.ended {
+        col = col.push(text(why.clone()).size(13).color(ui::BAD));
+        let actions = row![
+            button(text("Try again").size(13).color(ui::ON_ACCENT))
+                .padding([6, 12])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::ResearchRetry),
+            button(text("Teach without a paper").size(13))
+                .padding([6, 12])
+                .style(ui::chip)
+                .on_press(Message::ResearchSkip),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        col = col.push(actions);
+    } else {
+        col = col.push(
+            text("Runs on your Claude key: web searches and several long requests.")
+                .size(12)
+                .color(FAINT),
+        );
+    }
+    container(col)
+        .padding([12, 14])
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// The chat's research paper: its title, how the review went, and **Read**, which opens
+/// the whole paper inside the card. `None` when the chat has no paper.
+fn paper_card(app: &App) -> Option<Element<'_, Message>> {
+    let p = app.shown_paper()?;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![
+        row![
+            icon(&ui::DOC, 16.0, ui::ACCENT_INK),
+            text(format!("Research paper · {}", p.paper.title))
+                .size(13)
+                .font(semibold)
+                .width(Length::Fill),
+            button(text(if app.paper_open { "Hide" } else { "Read" }).size(12))
+                .padding([3, 10])
+                .style(ui::toggle_chip(app.paper_open))
+                .on_press(Message::PaperToggle),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(format!("{} · {}", p.line(), research::marks(&p.review)))
+            .size(12)
+            .color(if p.passed { MUTED } else { ui::BAD }),
+        text(if p.passed {
+            "The lesson is taught from this paper. Numbers in square brackets point to its \
+references."
+        } else {
+            "Not used for teaching. You can still read it, with care."
+        })
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(6);
+    if app.paper_open {
+        col = col.push(ui::line(Length::Fill, Length::Fixed(1.0), BORDER));
+        for block in &app.paper_blocks {
+            if let ReplyBlock::Markdown(content) = block {
+                col = col.push(markdown::view_with(
+                    content.items(),
+                    markdown_settings(),
+                    &PaperCode,
+                ));
+            }
+        }
+    }
+    Some(
+        container(col)
+            .padding([12, 14])
+            .width(Length::Fill)
+            .style(ui::editor_panel)
+            .into(),
+    )
 }
 
 #[cfg(test)]
@@ -3972,6 +4517,22 @@ come back tomorrow; the other a little later each time."
         assert_eq!(hint_step(&c.messages), 2);
         c.push_user("Is it 300?");
         assert_eq!(hint_step(&c.messages), 0);
+        // "Show me" sends the learner's try with the request, or "I can't start": either
+        // ends the ladder.
+        c.push_user(HINTS[0]);
+        c.push_user(HINTS[1]);
+        let tried = attempt_message("  half of 100?  ");
+        assert_eq!(
+            tried,
+            "My try: half of 100?\n\nShow me the answer, step by step, against my try."
+        );
+        c.push_user(&tried);
+        assert_eq!(hint_step(&c.messages), HINTS.len());
+        c.push_user("Thanks");
+        c.push_user(HINTS[0]);
+        c.push_user(HINTS[1]);
+        c.push_user(CANT_START);
+        assert_eq!(hint_step(&c.messages), HINTS.len());
     }
 
     #[test]
@@ -4032,7 +4593,7 @@ come back tomorrow; the other a little later each time."
         ));
         // In a mixed practice each check only asks; a question of the learner's own
         // afterwards gets an explanation.
-        let practice = mnemo_core::practice::message(&["A", "B"]);
+        let practice = mnemo_core::practice::message(&["A", "B"], false);
         let m = chat(&[
             &practice,
             "First:",

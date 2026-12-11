@@ -16,7 +16,7 @@ tables before adding or changing a way Mnemo teaches).
 | Crate | Contents |
 |---|---|
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine; the memory palace's houses and objects in `templates/palace.rs`), reusable parts library (`library.rs`). |
-| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `marking` (Claude marks a typed walk answer: `request`, `parse`, `spawn` → `Marking`), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
+| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `marking` (Claude marks a typed walk answer: `request`, `parse`, `spawn` → `Marking`), `research` (Research first: the research agent, its reviewer and the background run), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
 | `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`), the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser) and explainer video plans (`video.rs`: the subjects that get videos, the ```` ```video ```` storyboard parser, the art style and negative prompt, `video.json` settings, clip paths). |
 | `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video API (`video.rs`: Gemini Omni Flash through the Interactions API: start, poll, download, price per second) and the per-provider API key store (`keys.rs`, `Service`). |
 | `crates/mnemo-brain` | Stub for now. |
@@ -33,7 +33,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
-| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), proof of learning (landed, then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, the questions asked before a lesson (`diagnose` blocks, the Before we start card), or the slash commands in the composer. |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), proof of learning (landed, then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), Coming back (days with a review in the You tab), the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, the questions asked before a lesson (`diagnose` blocks, the Before we start card), or the slash commands in the composer. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -143,6 +143,9 @@ Functions in code meant to be reused:
   way that landed first, marked `AnotherWay::Worked`; missed ways last).
 - `chat::{HINTS, hint_step}`: the hint ladder under the latest reply (**Hint**, **Another
   hint**, **Show me**); the prompt's "Hints" section says what each step may give away.
+  **Show me** asks for a try first: `App::attempting` (`Message::AttemptFirst`) puts the
+  composer in attempt mode, `chat::attempt_message` sends the try with the request, and
+  `chat::CANT_START` is the way out; both end the ladder.
 - `quiz::{Sure, confidence}` and `Quiz::answer_message_with(k, sure)`: the quick check's
   optional **Sure** / **Guessing** pills (`App::quiz_sure`, `Message::QuizSure`). `ask()`
   adds the confidence to the quiz note (confident error / lucky guess) and records
@@ -165,7 +168,8 @@ Functions in code meant to be reused:
   placed steps (`Message::{OrderPlace, OrderTakeBack, OrderSubmit, ReviewOrder}`);
   `App::record_order` (called from `ask`) tells Claude the swapped pair, logs it, records
   `Evidence::Check` and adds `checks::Check::Order` to the deck.
-- `mnemo_core::practice` (`pick`, `message`, `read`, `HEADING`) and
+- `mnemo_core::practice` (`pick`, `close`, `message`, `read`, `HEADING`; related ideas by
+  `Concepts::related`) and
   `chat::{practice_invite, practising}`: **Mixed practice** on the empty chat; the
   teaching line of the newest reply is hidden in a practice chat until it is answered.
   `mnemo_core::chat::headed` says whether a message has a heading line (teach-back,
@@ -194,6 +198,10 @@ Functions in code meant to be reused:
   plain messages), `App::record_diagnosis` tells Claude how each answer went, and the
   lesson's teaching block carries `start` (`Note::start`: `basics`, `gaps`, `ahead`), shown
   on the teaching line and in Activity. Not evidence, not kept for reviews.
+- `mnemo_core::rhythm` (`review_times`, `week`, `summary`, `TARGET`) and
+  `sidebar::rhythm_section`: **Coming back** at the top of the You tab, days with a review
+  in the last week, worked out from concept evidence (an answer after an hour out of
+  sight) and each palace object's last walk.
 - `mnemo_core::store::load_json(path)`: how learner files load; an unreadable file is
   copied to `name.unreadable-<seconds>.json` before the empty default is used. Use it
   for any new learner file.
@@ -208,7 +216,7 @@ Functions in code meant to be reused:
   `~/Mnemo/Learner`. `Quiz::shuffled(seed)` reorders options for a review. In the app,
   `App::ask` and `App::record_blank` add the card when a check is answered, `Review` (in
   `main.rs`: `check`, `picked`, `typed`, `was_right`, `ask_about`) runs a review
-  (`Message::{ReviewPick, ReviewFill}`, then `App::review_answered`; `App::leave_review` closes it and logs one left part-way; `Card::asked` gives the version a review asks, another of the quiz's `variants` once the question went right; `Review::count` brings a missed check back at the end of the same review until it is right once, at most `Review::MAX_ASKS` asks, with second tries counted in `relearnt`, not the score), and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat. The Chats button counts due checks and Past chats shows `review_invite` too; `Message::ReviewStart` opens a new chat for the review when the current one has messages. Keyboard answers: `chat::answer_key` maps keys to `chat::AnswerKey` (`Pick`, `Next`, `Close`), `App::answer_target` says what is open (`AnswerTarget::{Review, Lesson}`), `App::live_answer_keys` which keys would act (the composer's `composer_keys` takes only those), and `App::answer_key` sends the buttons' messages. Slash commands: `slash::{query, matches, Ctx, Entry, runnable, check_request, ways_hint}` (`slash.rs`) list the commands for the composer's "/word" from a `Ctx` read off the app (pure, so tested without a window); `App::slash_entries`, `App::slash_sel` and `Message::{SlashMove, SlashRun, SlashClose, Slash}` drive them, `chat::slash_menu` draws the menu above the text and `composer_keys` gives it Up, Down, Enter, Tab and Esc. A new action under a reply gets a command there too, running the same message as its button. "I don't know yet" on multiple choice: `quiz::{DONT_KNOW, dont_know}`, `App::{record_quiz, keep_quiz}` (lesson answers), `Review::dont_know` and `Message::ReviewDontKnow`, `chat::{dont_know_button, dont_know_line}`; `quiz_options` takes `passed` to show the right option with nothing picked. Hints on recall checks: `Blank::hint()` (first letter and length), `blank::HINT_SUFFIX` / `order::HINT_SUFFIX` on the answer, `Blank::hinted` / `Order::hinted` to read them back; in the app `App::check_hint` (set by `Message::{BlankHint, OrderHint}`, cleared with the drafts), `Review::{hinted, helped}`, and `chat::{blank_outcome, order_outcome}` say "after a hint".
+  (`Message::{ReviewPick, ReviewFill}`, then `App::review_answered`; `verify.rs` has Claude answer each new check without its key (`App::verify_new`, `App::poll_verdicts`); `Deck::flag` and `Card::flagged` take a doubtful or reported check out of reviews; `blank::parse_complete` reads a ```` ```complete ```` block (a worked solution with one step left out) into a `Blank` with `task`, `before` and `after`, drawn by `chat::worked_steps`; `App::leave_review` closes it and logs one left part-way; `Card::asked` gives the version a review asks, another of the quiz's `variants` once the question went right; `Review::count` brings a missed check back at the end of the same review until it is right once, at most `Review::MAX_ASKS` asks, with second tries counted in `relearnt`, not the score), and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat. The Chats button counts due checks and Past chats shows `review_invite` too; `Message::ReviewStart` opens a new chat for the review when the current one has messages. Keyboard answers: `chat::answer_key` maps keys to `chat::AnswerKey` (`Pick`, `Next`, `Close`), `App::answer_target` says what is open (`AnswerTarget::{Review, Lesson}`), `App::live_answer_keys` which keys would act (the composer's `composer_keys` takes only those), and `App::answer_key` sends the buttons' messages. Slash commands: `slash::{query, matches, Ctx, Entry, runnable, check_request, ways_hint}` (`slash.rs`) list the commands for the composer's "/word" from a `Ctx` read off the app (pure, so tested without a window); `App::slash_entries`, `App::slash_sel` and `Message::{SlashMove, SlashRun, SlashClose, Slash}` drive them, `chat::slash_menu` draws the menu above the text and `composer_keys` gives it Up, Down, Enter, Tab and Esc. A new action under a reply gets a command there too, running the same message as its button. "I don't know yet" on multiple choice: `quiz::{DONT_KNOW, dont_know}`, `App::{record_quiz, keep_quiz}` (lesson answers), `Review::dont_know` and `Message::ReviewDontKnow`, `chat::{dont_know_button, dont_know_line}`; `quiz_options` takes `passed` to show the right option with nothing picked. Hints on recall checks: `Blank::hint()` (first letter and length), `blank::HINT_SUFFIX` / `order::HINT_SUFFIX` on the answer, `Blank::hinted` / `Order::hinted` to read them back; in the app `App::check_hint` (set by `Message::{BlankHint, OrderHint}`, cleared with the drafts), `Review::{hinted, helped}`, and `chat::{blank_outcome, order_outcome}` say "after a hint".
 - `mnemo_core::teaching::{Approach, Note, parse_block, tries, untried, Learner, context}`:
   adaptive teaching. `Approach::ALL` (key, label, `how` for the prompt); a reply's
   ```` ```teaching ```` block parses to a `Note` (concept, approach, learner `Signal`);
@@ -219,6 +227,18 @@ Functions in code meant to be reused:
   conversation, `ReplyBlock::Teaching` shows the "Explained …" line, `chat::AnotherWay`
   is the picker under the latest reply (it sends `ChatSuggest`), `App::learn_from_reply`
   updates the profile when a reply ends, and `chat::keep_quote_lines` keeps lyrics' lines.
+- Research first: `mnemo_core::paper::{Paper, Source, Citations, Review, Verdict, Stored,
+  Papers}` (read the researcher's and reviewer's replies, check citations against the pages
+  the search returned, decide a pass, store papers in `~/Mnemo/Papers`) and
+  `mnemo_app::research::{researcher_prompt, reviewer_prompt, research_request,
+  revise_request, review_request, spawn, Progress, Outcome}` (the two roles' requests and the
+  background run). `anthropic::Request::web_search` turns Claude's web search on and
+  `Event::{Searching, Source}` report it. In the app: `App::{begin, start_research,
+  research_step, stop_research, can_research, shown_paper}`, `Message::{ResearchToggle,
+  ResearchCancel, ResearchRetry, ResearchSkip, PaperToggle}`, and `chat::{research_toggle,
+  research_card, paper_card}`. Only a paper whose review passes is put in the tutor's
+  context. Test it only against `scripts/mock_claude.py`: real runs search the web and cost
+  the user money.
 - `mnemo_app::marking::{request, parse, spawn, Mark, Marking}`: Claude marks a typed walk
   answer (one Haiku request; `parse` reads the `GRADE:` and `WHY:` lines). The app sends it
   on reveal (`App::mark_answer`, from `PalaceView::answer_to_mark`), polls the channel on
@@ -238,6 +258,7 @@ Functions in code meant to be reused:
   reports `News` over a channel and returns the flag that cancels them; `video_jobs::{join, spawn_join, ffmpeg}` join clips into
   one MP4 with ffmpeg (stream copy, re-encode fallback) and find ffmpeg;
   `mnemo_core::video::video_path` is where the joined video goes.
+  `mnemo_app::video_player::{PlayerKey::from_press, skip_target}` map key presses to the player's shortcuts and clamp jumps;
   `mnemo_app::video_player::Player::{open, tick, frame, play, pause, position, duration}`
   plays an MP4 (RGBA frames of `FRAME_W` × `FRAME_H`, sound on the default device); the app
   wraps it in `Playing` and shows it with `chat::player_view`.

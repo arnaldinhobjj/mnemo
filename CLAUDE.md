@@ -19,6 +19,10 @@ read its two tables before adding or changing a way Mnemo teaches).
   and `checks.rs`: quick checks and their reviews; `diagnosis.rs`: the questions asked
   before a lesson; `feedback.rs`: teaching it back;
   `mastery.rs`: what the learner knows).
+  `paper.rs`: research papers (Research first: a research agent writes a cited paper, a
+  separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
+  `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on
+  the user's key.
   `mnemo-llm`: Claude (Messages API over SSE), Gemini's video model (Interactions API), and the
   per-provider API key store. `mnemo-brain`: stub.
 - Explainer videos: `video_jobs.rs` (background clips) and the video card in `chat.rs`.
@@ -51,7 +55,7 @@ Current skills:
   what the learner knows (the You tab, grouped by subject), proof of learning (landed,
   then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence
   and calibration, prerequisites (`builds_on`), fill-in-the-blank and put-in-order checks, Wrap up (free recall), Mixed practice
-  (interleaving), the "I get it" / "Teach it back" / "Explain it another way" controls,
+  (interleaving), Coming back (days with a review in the You tab), the "I get it" / "Teach it back" / "Explain it another way" controls,
   the Teach it back offer when an idea lands, the questions asked before a lesson (the
   Before we start card), and the composer's slash commands.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for

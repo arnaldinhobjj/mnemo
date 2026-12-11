@@ -917,6 +917,21 @@ impl Concepts {
         groups
     }
 
+    /// Whether two ideas are easily confused: the same subject (however capitalised), one
+    /// building on the other, or both building on the same idea.
+    pub fn related(&self, a: &Concept, b: &Concept) -> bool {
+        let same_subject = match (self.subject_of(a), self.subject_of(b)) {
+            (Some(x), Some(y)) => key(x) == key(y),
+            _ => false,
+        };
+        let builds = |x: &Concept, y: &Concept| x.builds_on.iter().any(|f| key(f) == key(&y.name));
+        let shared = a
+            .builds_on
+            .iter()
+            .any(|f| b.builds_on.iter().any(|g| key(f) == key(g)));
+        same_subject || builds(a, b) || builds(b, a) || shared
+    }
+
     /// What `name` builds on, each with its status (`None`: not taught yet).
     pub fn foundations(&self, name: &str) -> Vec<(String, Option<Status>)> {
         self.get(name).map_or_else(Vec::new, |c| {

@@ -368,11 +368,13 @@ fn dot<'a>(colour: Color) -> Element<'a, Message> {
 
 fn you(app: &App) -> Element<'_, Message> {
     let content = column![
+        section("Coming back", rhythm_section(app)),
+        separator(),
         section("What you know", known_section(app)),
         separator(),
         section("How well you judge", judge_section(app)),
         separator(),
-        section("How you learn best", ways_section(app)),
+        section("What has worked so far", ways_section(app)),
     ]
     .spacing(16)
     .padding(iced::Padding {
@@ -701,6 +703,58 @@ fn idea_history<'a>(
         .into()
 }
 
+/// The last week: one square per day, filled on days with a review, and a line on the
+/// rhythm to aim for (`mnemo_core::rhythm`).
+fn rhythm_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::rhythm;
+    let now = mnemo_core::chat_store::now_secs();
+    let days = rhythm::week(
+        &rhythm::review_times(&app.concepts, &app.palace.palace),
+        now,
+    );
+    let square = |done: bool| -> Element<'_, Message> {
+        container(Space::new().width(Length::Fill).height(14))
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: done.then_some(Background::Color(OK)),
+                border: Border {
+                    color: if done { OK } else { BORDER },
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    };
+    column![
+        row(days.iter().map(|&d| square(d))).spacing(4),
+        row![
+            text(format!("{} days ago", rhythm::DAYS - 1))
+                .size(12)
+                .color(FAINT)
+                .width(Length::Fill),
+            text("Today").size(12).color(FAINT),
+        ],
+        text(if app.concepts.by_recent().is_empty() {
+            format!(
+                "Days you come back to review show here. A few minutes on {} days a week \
+is what makes ideas last.",
+                rhythm::TARGET
+            )
+        } else {
+            rhythm::summary(&days)
+        })
+        .size(13)
+        .color(MUTED),
+    ]
+    .spacing(6)
+    .padding(iced::Padding {
+        right: 6.0,
+        ..iced::Padding::ZERO
+    })
+    .into()
+}
+
 /// How often the learner is right when sure and when guessing (calibration).
 fn judge_section(app: &App) -> Element<'_, Message> {
     let c = app.concepts.calibration();
@@ -747,7 +801,9 @@ fn ways_section(app: &App) -> Element<'_, Message> {
     if ways.is_empty() {
         return text(
             "When an explanation doesn't land, Mnemo tries another kind (a story, a \
-picture, a song…) and remembers here which kinds work for you.",
+picture, a song…) and keeps a record here of which kinds have landed for you. It picks a \
+way by what the idea is first, and uses this record only to choose between ways that suit \
+it.",
         )
         .size(13)
         .color(MUTED)
@@ -759,7 +815,14 @@ picture, a song…) and remembers here which kinds work for you.",
             .total_cmp(&app.learner.score(*a.0))
             .then(a.0.cmp(b.0))
     });
-    let mut col = Column::new().spacing(8);
+    let mut col = Column::new().spacing(8).push(
+        text(
+            "What has landed so far, not a fixed style: Mnemo picks a way by what the idea \
+is, and uses this to choose between ways that suit it.",
+        )
+        .size(12)
+        .color(MUTED),
+    );
     for (approach, t) in ways {
         let share = (t.landed as f32 + 0.5 * t.partly as f32) / t.tried as f32;
         let words = match (t.landed, t.partly) {

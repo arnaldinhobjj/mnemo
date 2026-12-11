@@ -174,6 +174,22 @@ misconception it shows, so the next reply fixes exactly that, the adaptive way. 
 "explain it back" questions alternate with them, since producing an idea teaches more than
 recognising it.
 
+**Built (attempt after watching):** an animation or video with no check after it offers
+**Try a question on it**; storyboards leave out decoration and point at the part that
+matters.
+
+**Built (content first):** the way of explaining is chosen by what the idea is (process,
+structure, concept, procedure); what has landed for this learner only breaks ties, and the
+You tab shows it as **What has worked so far**, a record rather than a style.
+
+**Built (checking the checks):** a new quick check is answered again by Claude without
+its key before reviews ask it; a disagreement, or the learner's **Report a mistake**, takes
+it out of reviews and says so in Activity.
+
+**Built (lesson shape):** longer lessons come in small steps that each end with a "why"
+or "what next" question, and procedures fade from a worked example to **Complete the
+solution** (a ```` ```complete ```` block: the steps with one left out) to a whole problem.
+
 **Built (spaced quick checks):** every quick check answered in a lesson is kept with its
 lesson and asked again on the palace's review ladder (a miss comes back at the end of the same review until it
 is right once and then the next day, or an hour later when the review is closed first; a
@@ -226,7 +242,11 @@ strengthens it more than reading it again; Claude then fills only the gaps.
 **Built (hints):** a ladder for the question a reply ends with: a nudge, a narrower nudge,
 then the worked answer with a similar question to try. Hints never give the answer, so
 the learner still does the last step; struggling a little first makes it stick, and the
-ladder keeps that struggle from turning into giving up.
+ladder keeps that struggle from turning into giving up. **Show me** first asks for the
+learner's best try, however rough, and shows the steps against it straight after (with
+**I can't start** as the way out): making an attempt before seeing the answer helps when
+the answer follows promptly, and open access to answers left students 17% behind once it
+was taken away.
 
 **Built (confidence):** before picking an answer in a quick check the learner can say
 **Sure** or **Guessing**. Saying it makes them notice what they actually know. A confident
@@ -266,6 +286,13 @@ learner has studied more than one, the You tab groups what they know by subject,
 with how much of it is solid and a bar of its ideas' statuses. Seeing "Biology: 1 of 4
 solid" next to "Engineering: 5 of 6" shows where to spend the next study session, and
 lets a growing list of ideas stay readable.
+
+**Built (coming back):** the You tab opens with the last week, one square per day,
+filled on days the learner reviewed from memory, and a line aiming for three days a week.
+Coming back is what limits learning with a tutor: students used one in only 17% of the
+sessions where they made a mistake, and tutoring works best at three or more sessions a
+week. It counts days with a review, not lessons read, because practice from memory is
+what makes ideas last.
 
 **Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
 how often they are right when sure and when guessing, with one piece of advice. Knowing
@@ -307,7 +334,9 @@ time, so a review asks for recall, not just recognition.
 different earlier lessons, one quick check at a time, without saying which idea each
 question is about. Mixing topics (interleaving) makes the learner work out which idea
 applies, which is what real problems ask of them and makes learning last longer than
-practising one topic at a time.
+practising one topic at a time. It helps most when the ideas are easy to confuse, so the
+practice picks ideas from the same subject, or linked by what they build on, when there
+are some, and then asks questions whose wrong options are the other ideas.
 
 **Built (diagnose before teaching):** when a chat opens with a lesson at Working depth or
 deeper on a subject the learner has no ideas recorded for, Mnemo first asks one or two
