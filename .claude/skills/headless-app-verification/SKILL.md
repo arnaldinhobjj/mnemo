@@ -153,6 +153,14 @@ in the sentence, **Check** disabled until something is typed). Type "double" and
 "not quite" with the answer and why, and "Fill in the blank: not yet" in Activity. "hlaf"
 counts as right (misspelt); **I don't know yet** shows the answer as new. The You tab counts
 each as a check, and `checks.json` gains a card with a `blank` key (due in a day if right).
+Put in order: ask "put the strokes in order" and the mock replies with a **Put in order**
+card: four chips (Intake, Exhaust, Compression, Power at about y 284), **Check** disabled
+until all are placed. Each tap adds a numbered row above the chips (rows are about 38 px
+tall, so the chips move down), and tapping a row takes it back. Check sends "My order: …";
+the mock says "Close…" unless the order is right, the card marks each step with "goes N",
+and the request log holds "They put \"Power\" before \"Compression\"". The review card is
+centred, so it moves up about 19 px per placed step: screenshot between taps.
+
 In a review a blank card shows the sentence with a text box at about (576, 404) for the
 first card, **Check** and **I don't know yet** under it; Enter submits. A seeded deck can
 mix `{"blank": {prompt, answers, why}, …}` and `{"quiz": …}` cards (a card's `recall`

@@ -83,6 +83,12 @@ BLANK = """
 {"prompt": "The camshaft turns at ___ the speed of the crankshaft.", "answers": ["half", "1/2", "one half"], "why": "Each valve opens once every two crank turns, so the cam needs half the crank's speed."}
 ```
 """
+ORDER = """
+
+```order
+{"prompt": "Put the four strokes in the order they happen.", "steps": ["Intake", "Compression", "Power", "Exhaust"], "why": "The mixture has to be drawn in and squeezed before the spark can burn it, and burnt gas has to leave before fresh air comes in."}
+```
+"""
 TEACH = '\n\n```teaching\n{"concept": "Why the camshaft turns at half speed", "approach": "%s", "learner": "%s", "builds_on": ["The four-stroke cycle"]}\n```'
 
 CYCLE = """An engine breathes in four strokes: **intake** (the piston goes down and pulls in air and fuel), **compression** (up, squeezing it), **power** (the spark fires and pushes the piston down) and **exhaust** (up, pushing the burnt gas out).
@@ -182,6 +188,13 @@ def chat_reply(body):
     if last.startswith('fill in') or 'blank' in last:
         return ("Let's see if you can recall it without options." + BLANK
                 + TEACH % ('questions', 'new'))
+    if 'in order' in last and not last.startswith('my order:'):
+        return ("Let's see how the strokes connect." + ORDER
+                + TEACH % ('steps', 'new'))
+    if last.startswith('my order:'):
+        if last == 'my order: intake → compression → power → exhaust':
+            return "Exactly right: in, squeeze, bang, out." + TEACH % ('steps', 'understood')
+        return ("Close. Compression has to come before power: the spark only gives a big push when the mixture is squeezed tight first." + TEACH % ('steps', 'partly'))
     if last.startswith('filled in:'):
         if "don't know" in last:
             return "No problem: it's **half**. Think \"two crank turns, one cam turn\"." + TEACH % ('questions', 'partly')

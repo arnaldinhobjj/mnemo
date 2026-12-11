@@ -237,6 +237,12 @@ check asks the learner to type the missing word from memory. Recalling an answer
 stronger memory than recognising it among options. The app grades the answer kindly but
 honestly (small typos and other ways of writing a number count), and "I don't know yet" is
 an honest answer that gets the idea taught as new rather than corrected as a mistake.
+**Built (put in order):** for a process or a chain of cause and effect, a quick check can
+ask the learner to tap shuffled steps into order. It tests how the parts of an idea
+connect, which single facts can't. Each step is marked in or out of place, and Claude is
+told which two were swapped so it can explain why the earlier one must come first.
+Ordering checks come back in the reviews, freshly shuffled.
+
 Blanks come back in the spaced reviews like the multiple-choice checks, typed again each
 time, so a review asks for recall, not just recognition.
 

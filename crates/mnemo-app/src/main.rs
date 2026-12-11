@@ -177,6 +177,13 @@ pub enum Message {
     /// Answers the blank in a review: `true` with what is typed, `false` for "I don't
     /// know yet".
     ReviewFill(bool),
+    /// Putting the open ordering check's steps in order: place a step (its index), take
+    /// back the step at a position, send the finished order.
+    OrderPlace(usize),
+    OrderTakeBack(usize),
+    OrderSubmit,
+    /// Sends the finished order in a review.
+    ReviewOrder,
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
     ReviewPick(usize),
@@ -471,6 +478,8 @@ pub struct App {
     pub quiz_ruled: Vec<usize>,
     /// What the learner is typing into the open fill-in-the-blank check.
     pub blank_draft: String,
+    /// The steps placed so far in the open ordering check (indices into its steps).
+    pub order_draft: Vec<usize>,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
     pub checks: mnemo_core::checks::Deck,
     /// Every concept taught, with how well it is known (`~/Mnemo/Learner/concepts.json`).
@@ -550,6 +559,8 @@ pub struct Review {
     pub picked: Option<usize>,
     /// What was typed on a blank, once answered (`Some(None)`: "I don't know yet").
     pub typed: Option<Option<String>>,
+    /// The order given on an ordering check, once answered.
+    pub ordered: Option<Vec<usize>>,
     /// How sure the learner said they were about the current check's pick.
     pub sure: Option<mnemo_core::quiz::Sure>,
     pub right: usize,
@@ -564,6 +575,7 @@ impl Review {
             at: 0,
             picked: None,
             typed: None,
+            ordered: None,
             sure: None,
             right: 0,
         })
@@ -574,7 +586,7 @@ impl Review {
         use mnemo_core::checks::Check;
         match check {
             Check::Choice(q) => Check::Choice(q.shuffled(seed)),
-            Check::Blank(b) => Check::Blank(b.clone()),
+            other => other.clone(),
         }
     }
 
@@ -588,7 +600,7 @@ impl Review {
     }
 
     pub fn answered(&self) -> bool {
-        self.picked.is_some() || self.typed.is_some()
+        self.picked.is_some() || self.typed.is_some() || self.ordered.is_some()
     }
 
     /// Whether the current check was answered right (a misspelt blank counts).
@@ -597,6 +609,7 @@ impl Review {
         match (&self.check, self.picked, &self.typed) {
             (Check::Choice(q), Some(k), _) => q.is_right(k),
             (Check::Blank(b), _, Some(Some(t))) => b.grade(t).counts(),
+            (Check::Order(o), _, _) => self.ordered.as_ref().is_some_and(|k| o.is_right(k)),
             _ => false,
         }
     }
@@ -605,6 +618,7 @@ impl Review {
         self.at += 1;
         self.picked = None;
         self.typed = None;
+        self.ordered = None;
         self.sure = None;
         if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
             self.check = Self::shown(&c.check, now.wrapping_add(self.at as u64));
@@ -635,6 +649,23 @@ is “{}”. Can you explain it another way?",
 help me remember it?",
                 b.prompt, b.answers[0]
             )),
+            (Check::Order(o), _, _) => {
+                let given = self.ordered.as_ref()?;
+                let names = |k: &[usize]| {
+                    k.iter()
+                        .map(|&i| o.steps[i].as_str())
+                        .collect::<Vec<_>>()
+                        .join(" → ")
+                };
+                let right: Vec<usize> = (0..o.steps.len()).collect();
+                Some(format!(
+                    "I got the order wrong in my review: “{}” I put {}, but it is {}. Can you \
+explain why it goes in that order?",
+                    o.prompt,
+                    names(given),
+                    names(&right)
+                ))
+            }
             _ => None,
         }
     }
@@ -833,6 +864,7 @@ impl App {
             quiz_sure: None,
             quiz_ruled: Vec::new(),
             blank_draft: String::new(),
+            order_draft: Vec::new(),
             checks: Default::default(),
             concepts: Default::default(),
             confirm_forget: false,
@@ -1639,12 +1671,47 @@ impl App {
                     self.quiz_ruled.push(k);
                 }
             }
+            Message::OrderPlace(k) => {
+                if !self.order_draft.contains(&k) {
+                    self.order_draft.push(k);
+                }
+            }
+            Message::OrderTakeBack(at) => {
+                if at < self.order_draft.len() {
+                    self.order_draft.remove(at);
+                }
+            }
+            Message::OrderSubmit => {
+                let answer = self
+                    .conversation
+                    .messages
+                    .last()
+                    .filter(|m| m.speaker == Speaker::Mnemo)
+                    .and_then(|m| chat::order_of(&m.text))
+                    .filter(|o| o.steps.len() == self.order_draft.len())
+                    .map(|o| o.answer_message(&self.order_draft));
+                if let Some(answer) = answer {
+                    self.order_draft.clear();
+                    self.apply(Message::ChatSuggest(answer));
+                }
+            }
+            Message::ReviewOrder => {
+                if let Some(r) = &mut self.review {
+                    if let mnemo_core::checks::Check::Order(o) = &r.check {
+                        if !r.answered() && o.steps.len() == self.order_draft.len() {
+                            r.ordered = Some(std::mem::take(&mut self.order_draft));
+                            self.review_answered();
+                        }
+                    }
+                }
+            }
             Message::ReviewStart => {
                 let now = mnemo_core::chat_store::now_secs();
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
                 self.review = Review::start(&self.checks, queue, now);
                 self.quiz_sure = None;
                 self.blank_draft.clear();
+                self.order_draft.clear();
             }
             Message::ReviewPick(k) => {
                 if let Some(r) = &mut self.review {
@@ -1670,6 +1737,8 @@ impl App {
                     r.next(&self.checks, mnemo_core::chat_store::now_secs());
                     self.quiz_sure = None;
                     self.blank_draft.clear();
+                    self.order_draft.clear();
+                    self.order_draft.clear();
                     if r.finished() {
                         self.activity.record(
                             ActivityKind::Brain,
@@ -2034,6 +2103,83 @@ impl App {
         }
     }
 
+    /// When the learner's message answers the ordering check in the last reply: tells
+    /// Claude how it went, logs it, keeps it for reviews and records it for the concept.
+    fn record_order(&mut self, question: &str) -> String {
+        use mnemo_core::order::Order;
+        let Some(o) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::order_of(&m.text))
+        else {
+            return String::new();
+        };
+        let Some(given) = o.read(question) else {
+            return String::new();
+        };
+        let right = o.is_right(&given);
+        let note = match Order::mix_up(&given) {
+            None => format!(
+                "The learner just put the steps of \"{}\" in the right order. They see how the \
+steps connect: move on.",
+                o.prompt
+            ),
+            Some((a, b)) => format!(
+                "The learner just put the steps of \"{}\" in this order: {}. {} of {} are in \
+the right place; the right order is {}. They put \"{}\" before \"{}\": explain why \"{}\" has \
+to come first (what it makes possible, or what would go wrong the other way round), then \
+let them try the order again in their head.",
+                o.prompt,
+                given
+                    .iter()
+                    .map(|&k| o.steps[k].as_str())
+                    .collect::<Vec<_>>()
+                    .join(" → "),
+                Order::in_place(&given),
+                o.steps.len(),
+                o.steps.join(" → "),
+                o.steps[b],
+                o.steps[a],
+                o.steps[a],
+            ),
+        };
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Put in order: {}", if right { "right" } else { "not yet" }),
+            vec![
+                o.prompt.clone(),
+                format!("{} of {} in place", Order::in_place(&given), o.steps.len()),
+            ],
+        );
+        let concept = chat::teaching_notes(&self.conversation.messages)
+            .last()
+            .map(|n| n.concept.clone())
+            .unwrap_or_default();
+        // Keep it to ask again later; save first so it can point back to this chat.
+        self.save_chat();
+        self.checks.add(
+            mnemo_core::checks::Check::Order(o),
+            self.chat_id.clone(),
+            &concept,
+            right,
+            mnemo_core::chat_store::now_secs(),
+        );
+        self.save_checks();
+        self.record_concept(
+            &concept,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::Check {
+                right,
+                guessed: false,
+                helped: false,
+                sure: false,
+            }),
+        );
+        note
+    }
+
     fn record_blank(&mut self, question: &str) -> String {
         use mnemo_core::blank::{Blank, Grade};
         let Some(b) = self
@@ -2123,6 +2269,7 @@ remember it by, and check it again later.",
         self.quiz_sure = None;
         self.quiz_ruled.clear();
         self.blank_draft.clear();
+        self.order_draft.clear();
         // Going back over an idea counts as seeing it, so it leaves "Pick up where you left
         // off" at once.
         if let Some((concept, _)) = mnemo_core::mastery::read_refresher(&question) {
@@ -2227,6 +2374,9 @@ right answer shows less than an unaided one: check it again later without help."
         }
         if quiz_note.is_empty() {
             quiz_note = self.record_blank(&question);
+        }
+        if quiz_note.is_empty() {
+            quiz_note = self.record_order(&question);
         }
         let selected = self.selected.map(|i| &self.scene.parts[i]);
         let selected_name = selected.map(|p| p.name.clone());

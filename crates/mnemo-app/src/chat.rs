@@ -17,6 +17,7 @@ use mnemo_core::chat::{ChatMessage, Speaker};
 use mnemo_core::checks::Check;
 use mnemo_core::feedback::{self, Feedback};
 use mnemo_core::mastery;
+use mnemo_core::order::{self, Order};
 use mnemo_core::palace::{self, Lesson};
 use mnemo_core::quiz::{self, Quiz};
 use mnemo_core::recall::{self, Recall};
@@ -42,6 +43,8 @@ pub enum ReplyBlock {
     Quiz(Quiz),
     /// A fill-in-the-blank check: the learner types the missing word.
     Blank(Blank),
+    /// A "put these in order" check: the learner taps the steps into place.
+    Order(Order),
     /// Feedback on the learner's own explanation (teaching it back).
     Feedback(Feedback),
     /// How well each idea was recalled when wrapping up.
@@ -92,18 +95,27 @@ fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                         &|t, out| {
                             fenced(
                                 t,
-                                FEEDBACK_FENCE,
-                                feedback::parse_block,
-                                ReplyBlock::Feedback,
+                                ORDER_FENCE,
+                                order::parse_block,
+                                ReplyBlock::Order,
                                 out,
                                 &|t, out| {
                                     fenced(
                                         t,
-                                        RECALL_FENCE,
-                                        recall::parse_block,
-                                        ReplyBlock::Recall,
+                                        FEEDBACK_FENCE,
+                                        feedback::parse_block,
+                                        ReplyBlock::Feedback,
                                         out,
-                                        &plain_blocks,
+                                        &|t, out| {
+                                            fenced(
+                                                t,
+                                                RECALL_FENCE,
+                                                recall::parse_block,
+                                                ReplyBlock::Recall,
+                                                out,
+                                                &plain_blocks,
+                                            )
+                                        },
                                     )
                                 },
                             )
@@ -149,6 +161,18 @@ const QUIZ_FENCE: &str = "```quiz";
 const FEEDBACK_FENCE: &str = "```feedback";
 const RECALL_FENCE: &str = "```recall";
 const BLANK_FENCE: &str = "```blank";
+const ORDER_FENCE: &str = "```order";
+
+/// The last ordering check in a reply, if any (the one a "My order" message answers).
+pub fn order_of(reply: &str) -> Option<Order> {
+    blocks(reply)
+        .into_iter()
+        .filter_map(|b| match b {
+            ReplyBlock::Order(o) => Some(o),
+            _ => None,
+        })
+        .last()
+}
 
 /// The last fill-in-the-blank check in a reply, if any (the one a "Filled in" message
 /// answers).
@@ -1187,6 +1211,148 @@ fn blank_input<'a>(
     .into()
 }
 
+/// A "put these in order" check in a reply: tap the steps into place, then Check; once
+/// answered, the learner's order marked step by step, the right order and why.
+fn order_card<'a>(app: &'a App, msg: usize, o: &'a Order) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let given = messages
+        .get(msg + 1)
+        .filter(|m| m.speaker == Speaker::User)
+        .and_then(|m| o.read(&m.text));
+    let open = given.is_none()
+        && msg + 1 == messages.len()
+        && !messages[msg].streaming
+        && !messages[msg].stopped;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![
+        row![
+            icon(&ui::LIST, 16.0, ui::ACCENT_INK),
+            text("Put in order").size(13).font(semibold),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(o.prompt.clone()).size(15).color(TEXT),
+    ]
+    .spacing(10);
+    if open {
+        col = col.push(order_input(app, o, o.seed(), Message::OrderSubmit));
+    } else if let Some(given) = &given {
+        col = col.push(order_outcome(o, given));
+    } else if !messages[msg].streaming {
+        col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// The steps placed so far (tap one to take it back), the ones left as chips in a shuffled
+/// order (tap to place next), and Check once all are placed.
+fn order_input<'a>(app: &'a App, o: &'a Order, seed: u64, submit: Message) -> Element<'a, Message> {
+    let placed = &app.order_draft;
+    let mut col = column![].spacing(8);
+    for (at, &k) in placed.iter().enumerate() {
+        col = col.push(
+            button(
+                row![
+                    text(format!("{}", at + 1)).size(13).color(MUTED).width(18),
+                    text(o.steps[k].clone())
+                        .size(14)
+                        .color(TEXT)
+                        .width(Length::Fill),
+                    icon(&ui::CLOSE, 12.0, MUTED),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 12])
+            .width(Length::Fill)
+            .style(ui::chip)
+            .on_press(Message::OrderTakeBack(at)),
+        );
+    }
+    let left: Vec<usize> = o
+        .shuffled(seed)
+        .into_iter()
+        .filter(|k| !placed.contains(k))
+        .collect();
+    if !left.is_empty() {
+        col = col.push(
+            text(if placed.is_empty() {
+                "Tap the steps in the order they happen.".to_string()
+            } else {
+                format!("Step {}: tap the next one.", placed.len() + 1)
+            })
+            .size(12)
+            .color(MUTED),
+        );
+        let mut chips = iced::widget::Row::new().spacing(8);
+        for k in left {
+            chips = chips.push(
+                button(text(o.steps[k].clone()).size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::OrderPlace(k)),
+            );
+        }
+        col = col.push(chips.wrap());
+    }
+    let ready = placed.len() == o.steps.len();
+    col.push(
+        button(text("Check").size(13).color(ui::ON_ACCENT))
+            .padding([5, 14])
+            .style(ui::round(ui::ACCENT, ready))
+            .on_press_maybe(ready.then_some(submit)),
+    )
+    .into()
+}
+
+/// The learner's order with each step marked, then the right order (when it differs) and
+/// why.
+fn order_outcome<'a>(o: &Order, given: &[usize]) -> Element<'a, Message> {
+    let right = o.is_right(given);
+    let mut col = column![].spacing(6);
+    for (at, &k) in given.iter().enumerate() {
+        let ok = at == k;
+        let colour = if ok { ui::OK } else { ui::BAD };
+        let mut line = row![
+            text(format!("{}", at + 1)).size(13).color(MUTED).width(18),
+            icon(if ok { &ui::CHECK } else { &ui::CLOSE }, 13.0, colour),
+            text(o.steps[k].clone()).size(14).color(colour),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if !ok {
+            line = line.push(text(format!("goes {}", k + 1)).size(12).color(MUTED));
+        }
+        col = col.push(line);
+    }
+    let summary = if right {
+        "All in the right order.".to_string()
+    } else {
+        format!(
+            "{} of {} in the right place. In order: {}.",
+            Order::in_place(given),
+            o.steps.len(),
+            o.steps.join(" → ")
+        )
+    };
+    col = col.push(
+        text(summary)
+            .size(13)
+            .color(if right { ui::OK } else { TEXT }),
+    );
+    if !o.why.is_empty() {
+        col = col.push(text(o.why.clone()).size(13).color(MUTED));
+    }
+    col.into()
+}
+
 /// "How sure are you?" with the optional Sure / Guessing pills, before an answer.
 fn sure_row(app: &App) -> iced::widget::Row<'_, Message> {
     let mut sure = row![text("How sure are you?").size(12).color(MUTED)]
@@ -1520,6 +1686,18 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                     col = col.push(blank_outcome(b, t.as_deref()));
                 }
             },
+            Check::Order(o) => {
+                col = col.push(text(o.prompt.clone()).size(15).color(TEXT));
+                col = col.push(match &r.ordered {
+                    None => order_input(
+                        app,
+                        o,
+                        o.seed() ^ u64::from(card.recall.tries),
+                        Message::ReviewOrder,
+                    ),
+                    Some(given) => order_outcome(o, given),
+                });
+            }
         }
         if r.answered() {
             let last = r.at + 1 == total;
@@ -1744,11 +1922,9 @@ fn another_way(app: &App) -> Element<'_, Message> {
     // A hint for the question the reply ends with; not while a quick check is open (its
     // options are the way to answer it), nor once the answer has been shown.
     let step = hint_step(&app.conversation.messages);
-    let open_quiz = app
-        .conversation
-        .messages
-        .last()
-        .is_some_and(|m| quiz_of(&m.text).is_some() || blank_of(&m.text).is_some());
+    let open_quiz = app.conversation.messages.last().is_some_and(|m| {
+        quiz_of(&m.text).is_some() || blank_of(&m.text).is_some() || order_of(&m.text).is_some()
+    });
     let hint = (!open_quiz && step < HINTS.len()).then(|| {
         button(
             row![
@@ -1991,6 +2167,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Teaching(note) => teaching_line(note),
                             ReplyBlock::Quiz(q) => quiz_card(app, i, q),
                             ReplyBlock::Blank(b) => blank_card(app, i, b),
+                            ReplyBlock::Order(o) => order_card(app, i, o),
                             ReplyBlock::Feedback(f) => feedback_card(f),
                             ReplyBlock::Recall(r) => recall_card(r),
                         });
@@ -2912,6 +3089,16 @@ mod tests {
     }
 
     #[test]
+    fn order_blocks_become_cards() {
+        let reply = "Order them.\n\n```order\n{\"prompt\": \"Put the strokes in order.\", \
+                     \"steps\": [\"Intake\", \"Compression\", \"Power\"]}\n```\n\nGo.";
+        let o = order_of(reply).unwrap();
+        assert_eq!(o.steps[2], "Power");
+        assert_eq!(blocks(reply).len(), 3, "text, card, text");
+        assert!(order_of(&reply[..30]).is_none());
+    }
+
+    #[test]
     fn palace_blocks_become_cards_and_lessons() {
         let block = "```palace\n{\"topic\": \"Physics\", \"items\": [{\"title\": \"Radio waves\", \
                      \"base\": \"bed\", \"covering\": \"chocolate\", \"on_top\": \"radio\"}]}\n```";
@@ -2926,6 +3113,7 @@ mod tests {
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
                 ReplyBlock::Blank(_) => "blank",
+                ReplyBlock::Order(_) => "order",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
             })
@@ -2960,6 +3148,7 @@ mod tests {
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
                 ReplyBlock::Blank(_) => "blank",
+                ReplyBlock::Order(_) => "order",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
             })
