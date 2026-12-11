@@ -593,9 +593,12 @@ pub enum AnswerTarget {
 }
 
 pub struct Review {
-    /// Deck indices, in the order asked.
+    /// Deck indices, in the order asked. A missed check is added again at the end, so it
+    /// can be got right once before the review ends (at most [`Review::MAX_ASKS`] times).
     pub queue: Vec<usize>,
     pub at: usize,
+    /// How many checks the review started with; the rest of the queue are second tries.
+    pub first: usize,
     /// The current check, a quiz's options shuffled.
     pub check: mnemo_core::checks::Check,
     /// The option picked on a multiple-choice check.
@@ -610,9 +613,12 @@ pub struct Review {
     pub dont_know: bool,
     /// The current check was answered after its hint (`App::check_hint`).
     pub hinted: bool,
+    /// First tries answered right.
     pub right: usize,
     /// Of the right answers, those given after a hint: they keep their wait.
     pub helped: usize,
+    /// Checks missed at first and answered right on another try in this review.
+    pub relearnt: usize,
 }
 
 /// "s" unless there is exactly one.
@@ -624,14 +630,18 @@ fn plural(n: usize) -> &'static str {
     }
 }
 
-/// A review's Activity entry once `done` checks are answered: "Reviewed 3 quick checks",
-/// or "Reviewed 1 of 3…" with how many are still due when it was left part-way; then the
-/// score and how many of the right ones took a hint.
+/// A review's Activity entry once `done` of its checks have had a first try: "Reviewed 3
+/// quick checks", or "Reviewed 1 of 3…" with how many are still due when it was left
+/// part-way; then the score, how many of the right ones took a hint, and how many missed
+/// ones came right on another try.
 fn review_summary(r: &Review, done: usize) -> (String, Vec<String>) {
-    let total = r.queue.len();
+    let total = r.first;
     let mut detail = vec![format!("{} of {done} right", r.right)];
     if r.helped > 0 {
         detail.push(format!("{} after a hint", r.helped));
+    }
+    if r.relearnt > 0 {
+        detail.push(format!("{} right on another try", r.relearnt));
     }
     let title = if done >= total {
         format!("Reviewed {total} quick check{}", plural(total))
@@ -650,6 +660,7 @@ impl Review {
         let first = *queue.first()?;
         Some(Review {
             check: Self::shown(&deck.cards[first].check, now),
+            first: queue.len(),
             queue,
             at: 0,
             picked: None,
@@ -660,7 +671,47 @@ impl Review {
             hinted: false,
             right: 0,
             helped: 0,
+            relearnt: 0,
         })
+    }
+
+    /// Most times one check is asked in a review. After two misses in a row the answer on
+    /// the card is not helping: it is left for the hour-later retry, or for asking Mnemo.
+    pub const MAX_ASKS: usize = 3;
+
+    /// Whether the check shown is another try at one missed earlier in this review.
+    pub fn retry(&self) -> bool {
+        self.at >= self.first
+    }
+
+    /// Whether the check shown will be asked again before the review ends.
+    pub fn comes_back(&self) -> bool {
+        self.card()
+            .is_some_and(|c| self.queue.iter().skip(self.at + 1).any(|&q| q == c))
+    }
+
+    /// How many of the review's checks have had their first try.
+    pub fn done(&self) -> usize {
+        (self.at + usize::from(self.answered())).min(self.first)
+    }
+
+    /// Counts the answer to the check shown, and brings a missed check back at the end of
+    /// the review until it is right once: one right recall in each sitting is what makes
+    /// the next sitting's recall hold. If the review is closed first, the deck's
+    /// hour-later retry still stands.
+    fn count(&mut self, right: bool, hinted: bool) {
+        if self.retry() {
+            self.relearnt += usize::from(right);
+        } else {
+            self.right += usize::from(right);
+            self.helped += usize::from(right && hinted);
+        }
+        let Some(card) = self.card() else {
+            return;
+        };
+        if !right && self.queue.iter().filter(|&&c| c == card).count() < Self::MAX_ASKS {
+            self.queue.push(card);
+        }
     }
 
     /// How a card is shown: a quiz with its options shuffled, a blank as it is.
@@ -2030,7 +2081,7 @@ impl App {
                     self.check_hint = false;
                     self.order_draft.clear();
                     if r.finished() {
-                        let (title, detail) = review_summary(r, r.queue.len());
+                        let (title, detail) = review_summary(r, r.first);
                         self.activity.record(ActivityKind::Brain, title, detail);
                     }
                 }
@@ -2367,7 +2418,7 @@ impl App {
         let Some(r) = self.review.take() else {
             return;
         };
-        let done = r.at + usize::from(r.answered());
+        let done = r.done();
         if r.finished() || done == 0 {
             return;
         }
@@ -2383,8 +2434,7 @@ impl App {
         };
         let right = r.was_right();
         let (sure, hinted) = (r.sure, r.hinted);
-        r.right += usize::from(right);
-        r.helped += usize::from(right && hinted);
+        r.count(right, hinted);
         let Some(card) = r.card() else {
             return;
         };
@@ -4344,6 +4394,7 @@ mod review_tests {
         Review {
             queue: (0..total).collect(),
             at,
+            first: total,
             check: mnemo_core::checks::Check::Blank(blank),
             picked: None,
             typed: None,
@@ -4353,6 +4404,7 @@ mod review_tests {
             hinted: false,
             right,
             helped,
+            relearnt: 0,
         }
     }
 
@@ -4384,5 +4436,63 @@ mod review_tests {
                 ]
             )
         );
+    }
+
+    /// A missed check comes back at the end of the review until it is right once, and at
+    /// most three times in all; second tries are counted apart from the score.
+    #[test]
+    fn a_missed_check_comes_back_until_it_is_right() {
+        let mut r = review(3, 0, 0, 0);
+        r.count(false, false);
+        assert_eq!(r.queue, [0, 1, 2, 0]);
+        assert!(r.comes_back() && !r.retry());
+        r.at = 1;
+        r.count(true, false);
+        r.at = 2;
+        r.count(true, true);
+        assert_eq!((r.right, r.helped, r.queue.len()), (2, 1, 4));
+        assert!(!r.comes_back());
+        // The second try: missed again, so once more; then it is left for later.
+        r.at = 3;
+        assert!(r.retry());
+        assert_eq!(r.done(), 3, "every check has had its first try");
+        r.count(false, false);
+        assert_eq!(r.queue, [0, 1, 2, 0, 0]);
+        r.at = 4;
+        r.count(false, false);
+        assert_eq!(r.queue.len(), 5, "asked three times at most");
+        assert!(!r.comes_back());
+        assert_eq!(
+            (r.right, r.relearnt),
+            (2, 0),
+            "second tries don't change the score"
+        );
+        r.at = 5;
+        assert!(r.finished());
+
+        // Right on the second try: counted as relearnt, and not asked again.
+        let mut r = review(2, 0, 0, 0);
+        r.count(false, false);
+        r.at = 1;
+        r.count(false, false);
+        assert_eq!(r.queue, [0, 1, 0, 1]);
+        r.at = 2;
+        r.count(true, false);
+        r.at = 3;
+        r.count(true, true);
+        assert_eq!((r.right, r.helped, r.relearnt, r.queue.len()), (0, 0, 2, 4));
+        assert_eq!(
+            review_summary(&r, r.first),
+            (
+                "Reviewed 2 quick checks".to_string(),
+                vec![
+                    "0 of 2 right".to_string(),
+                    "2 right on another try".to_string()
+                ]
+            )
+        );
+        // Left during the second tries, it still reads as a whole review.
+        r.at = 2;
+        assert_eq!(r.done(), 2);
     }
 }

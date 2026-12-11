@@ -133,6 +133,11 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
   review reminder counts them with the palace's objects (`Reminders::message`), and the
   minute tick runs while `Deck::due_later` is true. Close a review only through
   `App::leave_review`, so one left part-way is logged in Activity.
+- A missed check is asked again at the end of the same review until it is right once
+  (`Review::count`, at most `Review::MAX_ASKS` asks): successive relearning. Second tries
+  (`Review::retry`) stay out of the score and the calibration row (`Review::relearnt`),
+  and are never proof of learning: the answer was on screen a minute before. Leave the
+  deck's `record` as it is, so a review closed early still retries in an hour.
 - A review takes the most overdue checks, then interleaves their ideas (`Deck::due`):
   never two on the same idea in a row while another is left, so no answer comes from
   the check just before it. Keep the selection by overdue and the mixing separate: the

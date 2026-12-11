@@ -645,19 +645,31 @@ pub fn answer_key(key: &keyboard::Key, letters: bool) -> Option<AnswerKey> {
 }
 
 /// A faint reminder that the options can be picked from the keyboard.
-/// When a finished review's checks come back: missed ones in an hour, ones answered after a
-/// hint at the same gap (they have to be got without it to move on), the rest later.
-fn review_finish_note(total: usize, right: usize, helped: usize) -> String {
+/// When a finished review's checks come back: ones still missed in an hour, ones missed
+/// and then got right on another try (`relearnt`) the next day, ones answered after a hint
+/// at the same gap (they have to be got without it to move on), the rest later.
+fn review_finish_note(total: usize, right: usize, helped: usize, relearnt: usize) -> String {
     let missed = total - right;
+    let still = missed.saturating_sub(relearnt);
     let clean = right - helped;
     if missed == 0 && helped == 0 {
         return "Each comes back a little later next time, so it sticks.".to_string();
     }
     let the = |n: usize| if n == 1 { ("one", "s") } else { ("ones", "") };
     let mut parts = Vec::new();
-    if missed > 0 {
-        let (w, s) = the(missed);
-        parts.push(format!("the {w} you missed come{s} back in an hour"));
+    if still > 0 {
+        let (w, s) = the(still);
+        parts.push(if relearnt > 0 {
+            format!("the {w} still missed come{s} back in an hour")
+        } else {
+            format!("the {w} you missed come{s} back in an hour")
+        });
+    }
+    if relearnt > 0 {
+        let (w, s) = the(relearnt);
+        parts.push(format!(
+            "the {w} you got on another try come{s} back tomorrow"
+        ));
     }
     if helped > 0 {
         let (w, s) = the(helped);
@@ -1963,11 +1975,17 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
         weight: Weight::Semibold,
         ..Font::DEFAULT
     };
-    let total = r.queue.len();
+    let total = r.first;
     let mut head = row![
         icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
         text(if r.finished() {
             "Review finished".to_string()
+        } else if r.retry() {
+            format!(
+                "Try again · {} of {}",
+                r.at - r.first + 1,
+                r.queue.len() - r.first
+            )
         } else {
             format!("Review · {} of {total}", r.at + 1)
         })
@@ -1993,8 +2011,23 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             String::new()
         };
         col = col.push(text(format!("You got {} of {total} right{helped}.", r.right)).size(15));
+        if r.relearnt > 0 {
+            let missed = total - r.right;
+            col = col.push(
+                text(match (r.relearnt == missed, missed) {
+                    (true, 1) => "The one you missed came right on another try.".to_string(),
+                    (true, n) => format!("The {n} you missed came right on another try."),
+                    (false, n) => format!(
+                        "{} of the {n} you missed came right on another try.",
+                        r.relearnt
+                    ),
+                })
+                .size(14)
+                .color(TEXT),
+            );
+        }
         col = col.push(
-            text(review_finish_note(total, r.right, r.helped))
+            text(review_finish_note(total, r.right, r.helped, r.relearnt))
                 .size(13)
                 .color(MUTED),
         );
@@ -2010,6 +2043,13 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             .align_y(Alignment::Center),
         );
     } else if let Some(card) = r.card().and_then(|i| app.checks.cards.get(i)) {
+        if r.retry() && !r.answered() {
+            col = col.push(
+                text("You missed this one earlier. Get it right once before you stop.")
+                    .size(12)
+                    .color(MUTED),
+            );
+        }
         if !card.concept.is_empty() {
             col = col.push(
                 text(format!("From “{}”", card.concept))
@@ -2021,9 +2061,15 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             Check::Choice(q) => {
                 col = col.push(text(q.question.clone()).size(15).color(TEXT));
                 if !r.answered() {
-                    col = col.push(
+                    // How sure they are is asked on a first try only: after seeing the
+                    // answer it says nothing about how well they judge what they know.
+                    let lead = if r.retry() {
+                        iced::widget::Row::new().align_y(Alignment::Center)
+                    } else {
                         sure_row(app)
-                            .push(Space::new().width(Length::Fill))
+                    };
+                    col = col.push(
+                        lead.push(Space::new().width(Length::Fill))
                             .push(keys_hint(q.options.len())),
                     );
                 }
@@ -2074,7 +2120,18 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             }
         }
         if r.answered() {
-            let last = r.at + 1 == total;
+            if !r.was_right() {
+                col = col.push(
+                    text(if r.comes_back() {
+                        "It comes back at the end of this review."
+                    } else {
+                        "It comes back in an hour."
+                    })
+                    .size(12)
+                    .color(MUTED),
+                );
+            }
+            let last = r.at + 1 == r.queue.len();
             let mut actions = row![button(
                 text(if last { "Finish" } else { "Next" })
                     .size(14)
@@ -3576,25 +3633,35 @@ mod tests {
     #[test]
     fn review_finish_note_says_when_each_comes_back() {
         assert_eq!(
-            review_finish_note(3, 3, 0),
+            review_finish_note(3, 3, 0, 0),
             "Each comes back a little later next time, so it sticks."
         );
         assert_eq!(
-            review_finish_note(1, 0, 0),
+            review_finish_note(1, 0, 0, 0),
             "The one you missed comes back in an hour."
         );
         assert_eq!(
-            review_finish_note(3, 1, 0),
+            review_finish_note(3, 1, 0, 0),
             "The ones you missed come back in an hour; the other a little later each time."
         );
         assert_eq!(
-            review_finish_note(1, 1, 1),
+            review_finish_note(1, 1, 1, 0),
             "The one you needed a hint for comes back at the same gap, to try without it."
         );
         assert_eq!(
-            review_finish_note(4, 3, 2),
+            review_finish_note(4, 3, 2, 0),
             "The one you missed comes back in an hour; the ones you needed a hint for come \
 back at the same gap, to try without it; the other a little later each time."
+        );
+        // Missed, then right on another try in the same review: back the next day.
+        assert_eq!(
+            review_finish_note(1, 0, 0, 1),
+            "The one you got on another try comes back tomorrow."
+        );
+        assert_eq!(
+            review_finish_note(4, 1, 0, 2),
+            "The one still missed comes back in an hour; the ones you got on another try \
+come back tomorrow; the other a little later each time."
         );
     }
 
