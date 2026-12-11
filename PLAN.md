@@ -309,6 +309,16 @@ question is about. Mixing topics (interleaving) makes the learner work out which
 applies, which is what real problems ask of them and makes learning last longer than
 practising one topic at a time.
 
+**Built (diagnose before teaching):** when a chat opens with a lesson at Working depth or
+deeper on a subject the learner has no ideas recorded for, Mnemo first asks one or two
+one-click questions on a **Before we start** card (each with **I don't know yet**, and a
+**Skip**). The answers are marked at once and the lesson is pitched to them: from the
+basics with full guidance, only the gaps (a wrong belief is named and corrected), or
+straight to the harder parts with less guidance. What a learner already knows decides
+which way of teaching works, and a question shows it where a self-rating does not; when
+the level is unknown, Mnemo explains first, because too much help costs a beginner less
+than too little. These answers are not evidence of learning and never enter the reviews.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

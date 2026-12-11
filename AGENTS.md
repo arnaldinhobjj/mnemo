@@ -33,7 +33,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
-| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), proof of learning (landed, then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, or the slash commands in the composer. |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), proof of learning (landed, then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, the questions asked before a lesson (`diagnose` blocks, the Before we start card), or the slash commands in the composer. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -184,6 +184,16 @@ Functions in code meant to be reused:
   tab draws `sidebar::subject_block` per group (folded by `Message::ToggleSubject`, kept in
   `App::subjects_closed`) and `sidebar::idea_row` for each idea; otherwise it groups by
   status as before.
+- `mnemo_core::diagnosis` (`parse_block`, `Diagnosis::{answer_message, read, right, note}`,
+  `Pick`, `Start`, `HEADING`, `SKIP`, `applies`, `context`, `skip_note`): the questions asked
+  before a lesson. A chat's first message at Working depth or deeper gets `context(..)` in
+  the request (which subjects have ideas); Claude may then reply with a ```` ```diagnose ````
+  block (one or two questions in the quick-check shape) and no teaching block.
+  `chat::{diagnosis_of, diagnose_card}` show the **Before we start** card
+  (`Message::DiagnosePick`, `App::diagnose_picks`; **Start the lesson** and **Skip** send
+  plain messages), `App::record_diagnosis` tells Claude how each answer went, and the
+  lesson's teaching block carries `start` (`Note::start`: `basics`, `gaps`, `ahead`), shown
+  on the teaching line and in Activity. Not evidence, not kept for reviews.
 - `mnemo_core::store::load_json(path)`: how learner files load; an unreadable file is
   copied to `name.unreadable-<seconds>.json` before the empty default is used. Use it
   for any new learner file.

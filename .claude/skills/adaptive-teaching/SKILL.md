@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence, status and subject, the sidebar's You tab and its subject groups, the context sent to Claude), proof of learning (an idea lands in its lesson and becomes solid only on a right answer from memory on a later day), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), the "I get it" / "Teach it back" / "Explain it another way" controls under a reply, and the card that offers Teach it back when an idea has just landed, and the slash commands typed in the composer (slash.rs). Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence, status and subject, the sidebar's You tab and its subject groups, the context sent to Claude), proof of learning (an idea lands in its lesson and becomes solid only on a right answer from memory on a later day), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), the "I get it" / "Teach it back" / "Explain it another way" controls under a reply, and the card that offers Teach it back when an idea has just landed, the slash commands typed in the composer (slash.rs), and the questions asked before a lesson to find out what the learner already knows (diagnosis.rs, the ```diagnose block, the Before we start card, the teaching block's start). Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -91,6 +91,7 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 | `Concepts::to_revisit_but`, `Revisit`, `refresher_message`, `read_refresher` | `mastery.rs` | Ideas to go back to (shaky; unproven, that is landed and rested with no check waiting in the deck (`Deck::covers`), offered as **Lock in**; fading; unfinished; not seen for `REVISIT_AFTER` = 12 h) and the learner's "Refresher · concept" message; `chat::pick_up` shows up to three on the empty chat, and `App::ask` marks a refreshed idea as seen. The prompt's "Coming back to an idea" asks Claude to make them recall it before explaining. |
 | `HINTS`, `hint_step`, the hint chip in `another_way` | `chat.rs` | The hint ladder: **Hint**, **Another hint**, **Show me**, each an ordinary message; the step is the number of hint requests since the learner's last other message; hidden while a quick check is open and after "Show me". The prompt's "Hints" section says what each step may give away. |
 | `App::record_concept`, the You tab | `main.rs`, `sidebar.rs` | Records evidence from `learn_from_reply` (not for a teach-back reply, counted from its feedback), quiz answers, review picks and `record_feedback`; logs "“c” landed" or "“c” is now solid/shaky/mastered" when the status changes, with what would move it up next. The **You** tab lists concepts by status (a row reopens its lesson) and **How you learn best** (approach tallies with bars, **Start over** with a confirm). |
+| `diagnosis::{parse_block, Diagnosis::{answer_message, read, right, note}, Pick, Start, applies, context, HEADING, SKIP}`, `chat::{diagnosis_of, diagnose_card}`, `App::record_diagnosis`, `Note::start` | `crates/mnemo-core/src/diagnosis.rs`, `chat.rs`, `main.rs`, `teaching.rs` | **Before a lesson**: when a chat opens at Working depth or deeper, the app tells Claude so and which subjects have ideas; for a new subject Claude replies with a ```` ```diagnose ```` block (one or two questions in the quick-check shape) and no teaching. The **Before we start** card takes a pick or **I don't know yet** per question (changeable until **Start the lesson**; **Skip** beside it); the answers are one plain message, marked at once on the card. Claude is told how each went and pitches the lesson, naming the pitch in the teaching block's `start` (`basics`, `gaps`, `ahead`), shown on the teaching line and in Activity. |
 | Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`; an answer typed after a "Refresher · " question → `understood` when it contains "300", else `partly`. |
 
 ## Adding a new approach, step by step
@@ -171,6 +172,40 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
   way, never "corrects" it; it counts as a miss in the deck and in the evidence, and
   carries no sure / guessing, so calibration ignores it. Keep it one calm click, never
   hidden behind a confirmation.
+
+## Changing the questions before a lesson
+
+Rests on the evidence review's "Diagnose first": prior knowledge decides which method
+works (more help suits a beginner, less help suits someone who knows the basics), an
+attempt before the explanation helps when the answer follows promptly, and when the
+level is unknown too much guidance costs less than too little.
+
+- The app states facts, Claude decides (rule 1). `diagnosis::applies` and `context` only
+  say that a deeper lesson opens a chat and which subjects have ideas; whether the message
+  starts a lesson on a new subject, what to ask and how to pitch from the answers all live
+  in the prompt's "Before a lesson" section. Never grade a level in Rust: the card's
+  "1 of 2 known already" is a count, not a judgement.
+- The asking reply teaches nothing: no explanation, no teaching block. `chat::teaching_note`
+  returns none for a reply with a `diagnose` block even if Claude wrote one, so no concept
+  is recorded, no way of explaining is tallied and no chips show under it.
+- These answers are not evidence and are not kept for reviews: nothing was taught yet, so a
+  miss is not a mistake and must never make an idea shaky or enter the deck. Do not route
+  them through `record_quiz` or `Concepts::record`.
+- **I don't know yet** and **Skip** stay calm, first-class answers: one click, no
+  confirmation. A skipped or unanswered card means the level is unknown, which is taught
+  like a beginner (`basics`).
+- The answer follows the attempt at once: the card marks every question as soon as the
+  answers are sent (through `quiz_options`, like a quick check), and the lesson follows.
+- Keep it short: at most `diagnosis::MAX_QUESTIONS` (2), only on a chat's first message,
+  only at Working depth or deeper, and never when the subject already has ideas (the
+  statuses in the context then say what the learner knows).
+- The answers are a plain learner message (rule 5): `HEADING` then a numbered line per
+  question, read back by `Diagnosis::read`; `SKIP` is matched exactly. Both are matched in
+  the mock and quoted in the prompt; change them together. `Start` keys are stored in
+  saved chats: never rename one.
+- Check it headless with the mock at Working depth (the headless skill's "Before a
+  lesson"): the three pitches, skip, a restart, and that a second lesson on the same
+  subject and an Overview lesson start at once.
 
 ## Changing what the learner knows
 

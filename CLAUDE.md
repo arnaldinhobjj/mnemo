@@ -16,7 +16,8 @@ read its two tables before adding or changing a way Mnemo teaches).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
   review reminders, explainer video storyboards (`video.rs`) and adaptive teaching
   (`teaching.rs`: approaches, the reply's `teaching` block, the learner profile; `quiz.rs`
-  and `checks.rs`: quick checks and their reviews; `feedback.rs`: teaching it back;
+  and `checks.rs`: quick checks and their reviews; `diagnosis.rs`: the questions asked
+  before a lesson; `feedback.rs`: teaching it back;
   `mastery.rs`: what the learner knows).
   `mnemo-llm`: Claude (Messages API over SSE), Gemini's video model (Interactions API), and the
   per-provider API key store. `mnemo-brain`: stub.
@@ -51,7 +52,8 @@ Current skills:
   then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence
   and calibration, prerequisites (`builds_on`), fill-in-the-blank and put-in-order checks, Wrap up (free recall), Mixed practice
   (interleaving), the "I get it" / "Teach it back" / "Explain it another way" controls,
-  the Teach it back offer when an idea lands, and the composer's slash commands.
+  the Teach it back offer when an idea lands, the questions asked before a lesson (the
+  Before we start card), and the composer's slash commands.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
   any screen, panel, card or button.
 - `headless-app-verification`: running and screenshotting the app headless before saying a

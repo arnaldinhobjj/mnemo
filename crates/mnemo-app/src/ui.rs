@@ -565,6 +565,19 @@ pub fn chip(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// One of a set of answers the learner can still change (the questions before a lesson):
+/// a chip that stays filled with the accent while it is the chosen one.
+pub fn choice(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let mut style = chip(theme, status);
+        if chosen {
+            style.background = Some(Background::Color(ACCENT));
+            style.text_color = ON_ACCENT;
+        }
+        style
+    }
+}
+
 /// A slider: an ink rail (filled part black, the rest a quiet line) and a yellow handle
 /// with a black outline that grows when hovered or dragged.
 pub fn slider(_: &Theme, status: iced::widget::slider::Status) -> iced::widget::slider::Style {

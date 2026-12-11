@@ -15,6 +15,7 @@ use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding,
 use mnemo_core::blank::{self, Blank};
 use mnemo_core::chat::{ChatMessage, Speaker};
 use mnemo_core::checks::Check;
+use mnemo_core::diagnosis::{self, Diagnosis, Pick};
 use mnemo_core::feedback::{self, Feedback};
 use mnemo_core::mastery;
 use mnemo_core::order::{self, Order};
@@ -49,6 +50,8 @@ pub enum ReplyBlock {
     Feedback(Feedback),
     /// How well each idea was recalled when wrapping up.
     Recall(Recall),
+    /// The questions asked before a lesson, to find out what the learner already knows.
+    Diagnose(Diagnosis),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -113,7 +116,16 @@ fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                                                 recall::parse_block,
                                                 ReplyBlock::Recall,
                                                 out,
-                                                &plain_blocks,
+                                                &|t, out| {
+                                                    fenced(
+                                                        t,
+                                                        DIAGNOSE_FENCE,
+                                                        diagnosis::parse_block,
+                                                        ReplyBlock::Diagnose,
+                                                        out,
+                                                        &plain_blocks,
+                                                    )
+                                                },
                                             )
                                         },
                                     )
@@ -162,6 +174,16 @@ const FEEDBACK_FENCE: &str = "```feedback";
 const RECALL_FENCE: &str = "```recall";
 const BLANK_FENCE: &str = "```blank";
 const ORDER_FENCE: &str = "```order";
+const DIAGNOSE_FENCE: &str = "```diagnose";
+
+/// The questions a reply asks before a lesson, if any (the ones a "Before we start:"
+/// message answers).
+pub fn diagnosis_of(reply: &str) -> Option<Diagnosis> {
+    split_fence(reply, DIAGNOSE_FENCE, diagnosis::parse_block)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
+}
 
 /// The last ordering check in a reply, if any (the one a "My order" message answers).
 pub fn order_of(reply: &str) -> Option<Order> {
@@ -246,8 +268,12 @@ pub fn teaching_notes(messages: &[ChatMessage]) -> Vec<Note> {
         .collect()
 }
 
-/// The teaching note of one reply.
+/// The teaching note of one reply. A reply that only asks what the learner already knows
+/// teaches nothing yet, so it has none, whatever it holds.
 pub fn teaching_note(reply: &str) -> Option<Note> {
+    if diagnosis_of(reply).is_some() {
+        return None;
+    }
     split_fence(reply, TEACHING_FENCE, teaching::parse_block)
         .into_iter()
         .filter_map(Result::err)
@@ -356,6 +382,7 @@ pub fn own_words(text: &str) -> bool {
         || check_answer(t)
         || HINTS.contains(&t)
         || t == GOT_IT
+        || diagnosis::skipped(t)
         || t.starts_with(NOT_YET)
         || crate::slash::is_check_request(t))
 }
@@ -1357,6 +1384,173 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
         .into()
 }
 
+/// The questions asked before a lesson. While open (the latest reply, finished): each
+/// question's options and **I don't know yet** as choices the learner can change, then
+/// **Start the lesson** once each has one, and **Skip** beside it. Once answered (the next
+/// message is "Before we start: …"), every question is marked like a quick check, so the
+/// answer follows the attempt at once.
+fn diagnose_card<'a>(app: &'a App, msg: usize, d: &'a Diagnosis) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let next = messages.get(msg + 1).filter(|m| m.speaker == Speaker::User);
+    let answered = next.and_then(|m| d.read(&m.text));
+    let skipped = next.is_some_and(|m| diagnosis::skipped(&m.text));
+    let open = next.is_none()
+        && msg + 1 == messages.len()
+        && !messages[msg].streaming
+        && !messages[msg].stopped;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let many = d.questions.len() > 1;
+    let mut col = column![row![
+        icon(&ui::BULB, 16.0, ui::ACCENT_INK),
+        text("Before we start").size(13).font(semibold),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center),]
+    .spacing(14);
+    if open {
+        col = col.push(
+            text(format!(
+                "{} so the lesson starts at your level. This isn't a test: “I don't know \
+                 yet” is a useful answer.",
+                if many {
+                    "Two quick questions"
+                } else {
+                    "One quick question"
+                }
+            ))
+            .size(12)
+            .color(MUTED),
+        );
+    }
+    for (k, q) in d.questions.iter().enumerate() {
+        let question = if many {
+            format!("{}. {}", k + 1, q.question)
+        } else {
+            q.question.clone()
+        };
+        let mut block = column![text(question).size(15).color(TEXT)].spacing(8);
+        match &answered {
+            Some(picks) => {
+                let (chosen, passed) = match picks.get(k) {
+                    Some(Pick::Option(i)) => (Some(*i), false),
+                    _ => (None, true),
+                };
+                block = block.push(quiz_options(q, chosen, passed, &[], None));
+                if passed {
+                    block = block.push(text("You didn't know this one yet.").size(12).color(MUTED));
+                }
+            }
+            None if open => {
+                let picked = app.diagnose_picks.get(k).copied().flatten();
+                for (i, option) in q.options.iter().enumerate() {
+                    let letter = (b'A' + i as u8) as char;
+                    block = block.push(
+                        button(
+                            row![
+                                text(format!("{letter}")).size(14).color(MUTED),
+                                text(option.text.clone()).size(14).width(Length::Fill),
+                            ]
+                            .spacing(10),
+                        )
+                        .width(Length::Fill)
+                        .padding([7, 10])
+                        .style(ui::choice(picked == Some(Pick::Option(i))))
+                        .on_press(Message::DiagnosePick(k, Pick::Option(i))),
+                    );
+                }
+                block = block.push(
+                    button(text("I don't know yet").size(13))
+                        .padding([5, 12])
+                        .style(ui::choice(picked == Some(Pick::DontKnow)))
+                        .on_press(Message::DiagnosePick(k, Pick::DontKnow)),
+                );
+            }
+            // Skipped, or the chat moved on: the questions stay readable, unmarked.
+            None => {
+                for (i, option) in q.options.iter().enumerate() {
+                    let letter = (b'A' + i as u8) as char;
+                    block = block.push(
+                        container(
+                            row![
+                                text(format!("{letter}")).size(14).color(FAINT),
+                                text(option.text.clone())
+                                    .size(14)
+                                    .color(FAINT)
+                                    .width(Length::Fill),
+                            ]
+                            .spacing(10),
+                        )
+                        .width(Length::Fill)
+                        .padding([7, 10])
+                        .style(|_: &Theme| quiz_option(None)),
+                    );
+                }
+            }
+        }
+        col = col.push(block);
+    }
+    if open {
+        let picks: Option<Vec<Pick>> = (0..d.questions.len())
+            .map(|k| app.diagnose_picks.get(k).copied().flatten())
+            .collect();
+        let ready = picks.is_some();
+        col = col.push(
+            row![
+                button(
+                    text("Start the lesson")
+                        .size(14)
+                        .color(ui::ON_ACCENT)
+                        .wrapping(text::Wrapping::None)
+                )
+                .padding([6, 14])
+                .style(ui::round(ui::ACCENT, ready))
+                .on_press_maybe(picks.map(|p| Message::ChatSuggest(d.answer_message(&p)))),
+                button(text("Skip").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::ChatSuggest(diagnosis::SKIP.to_string())),
+                text(if ready {
+                    ""
+                } else if many {
+                    "Answer both to start, or skip."
+                } else {
+                    "Pick an answer to start, or skip."
+                })
+                .size(12)
+                .color(FAINT),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    } else if let Some(picks) = &answered {
+        col = col.push(
+            text(format!(
+                "{} of {} known already. The lesson is pitched to that.",
+                d.right(picks),
+                d.questions.len()
+            ))
+            .size(12)
+            .color(MUTED),
+        );
+    } else if skipped {
+        col = col.push(
+            text("Skipped: the lesson starts from the basics.")
+                .size(12)
+                .color(FAINT),
+        );
+    } else if !messages[msg].streaming {
+        col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// A fill-in-the-blank check: the sentence with a text box in the gap while it is open
 /// (Enter or **Check** sends it, **I don't know yet** is an honest answer), then what was
 /// typed, in green or red, with the answer and why.
@@ -2318,9 +2512,12 @@ fn teaching_line(note: &Note) -> Element<'static, Message> {
     row![
         icon(&ui::BULB, 13.0, FAINT),
         text(format!(
-            "Explained {} · {}",
+            "Explained {} · {}{}",
             note.approach.label(),
-            note.concept
+            note.concept,
+            note.start
+                .map(|s| format!(" · {}", s.label()))
+                .unwrap_or_default()
         ))
         .size(12)
         .color(FAINT),
@@ -2676,7 +2873,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                 let last = i + 1 == app.conversation.messages.len();
                 // In mixed practice, which idea a question is about stays hidden until it
                 // has been answered.
-                let hide_idea = last && practising(app);
+                let hide_idea = (last && practising(app)) || diagnosis_of(&m.text).is_some();
                 if !m.text.is_empty() {
                     for (b, block) in app.chat_blocks.get(i).into_iter().flatten().enumerate() {
                         reply = reply.push(match block {
@@ -2699,6 +2896,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Order(o) => order_card(app, i, o),
                             ReplyBlock::Feedback(f) => feedback_card(f),
                             ReplyBlock::Recall(r) => recall_card(r),
+                            ReplyBlock::Diagnose(d) => diagnose_card(app, i, d),
                         });
                     }
                 }
@@ -3697,6 +3895,44 @@ come back tomorrow; the other a little later each time."
     }
 
     #[test]
+    fn questions_before_a_lesson_become_a_card_and_teach_nothing_yet() {
+        let reply = "Two quick questions first.\n\n```diagnose\n{\"questions\": [{\"question\": \
+\"Q1?\", \"options\": [{\"text\": \"A\"}, {\"text\": \"B\"}], \"answer\": 1}, {\"question\": \
+\"Q2?\", \"options\": [{\"text\": \"C\"}, {\"text\": \"D\"}], \"answer\": 0}]}\n```\n\n\
+```teaching\n{\"concept\": \"X\", \"approach\": \"questions\"}\n```";
+        let kinds: Vec<&str> = blocks(reply)
+            .iter()
+            .map(|b| match b {
+                ReplyBlock::Markdown(_) => "md",
+                ReplyBlock::Diagnose(_) => "diagnose",
+                ReplyBlock::Teaching(_) => "teaching",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["md", "diagnose", "teaching"]);
+        let d = diagnosis_of(reply).unwrap();
+        assert_eq!(d.questions.len(), 2);
+        // Nothing was taught, so the reply has no teaching note even if Claude wrote one:
+        // no concept is recorded and no "I get it" row shows under it.
+        assert!(teaching_note(reply).is_none());
+        assert!(diagnosis_of("A lesson.").is_none());
+
+        // The lesson that follows is pitched, and says so on its teaching line.
+        let lesson = "Lesson.\n\n```teaching\n{\"concept\": \"X\", \"approach\": \"steps\", \
+\"start\": \"gaps\"}\n```";
+        assert_eq!(
+            teaching_note(lesson).unwrap().start,
+            Some(diagnosis::Start::Gaps)
+        );
+
+        // The card's messages are not the learner's own words.
+        assert!(!own_words(diagnosis::SKIP));
+        assert!(!own_words(
+            &d.answer_message(&[Pick::Option(1), Pick::DontKnow])
+        ));
+    }
+
+    #[test]
     fn quizzes_become_cards_and_are_found_for_answers() {
         let reply = "Lesson.\n\n```quiz\n{\"question\": \"Q?\", \"options\": [{\"text\": \"A\"}, \
 {\"text\": \"B\"}], \"answer\": 1}\n```\n\n```teaching\n{\"concept\": \"C\", \"approach\": \
@@ -3941,6 +4177,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Order(_) => "order",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
+                ReplyBlock::Diagnose(_) => "diagnose",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -3976,6 +4213,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Order(_) => "order",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
+                ReplyBlock::Diagnose(_) => "diagnose",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

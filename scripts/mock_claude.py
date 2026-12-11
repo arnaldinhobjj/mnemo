@@ -8,6 +8,11 @@ appended to the log file as JSON (path, headers, body) so you can check what the
 The reply streams slowly (SSE, like the real API) and includes an animation block, a
 memory palace and an explainer video storyboard.
 
+Before a lesson: when the app's context says "This message opens a new chat at" Working
+depth or deeper and names no Engineering ideas, the reply is two questions in a `diagnose`
+block; the answers ("Before we start: …", or "Skip the questions…") get a lesson pitched
+from the basics, to the gaps or ahead, with `start` in its teaching block.
+
 Videos: also set GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765 (key test-gemini-key) and
 MNEMO_VIDEO_POLL_MS=1000 so the app polls quickly. Each clip is "made" after 3 polls (set
 MOCK_VIDEO_POLLS on the mock for slower clips, e.g. to test Cancel) and is
@@ -186,6 +191,36 @@ WRAP_ASK = """Good idea: let's see what stuck. No scrolling back! In a sentence 
 1. **The four-stroke cycle:** what are the strokes, and in what order?
 2. **Why the camshaft turns at half speed:** how fast does it turn, and why?"""
 
+DIAGNOSE = """Happy to. Two quick questions first, so I start in the right place for you.
+
+```diagnose
+{"questions": [
+ {"question": "How many times does the crankshaft turn in one full four-stroke cycle?", "options": [{"text": "Once", "why": "One turn is only two strokes: down and up."}, {"text": "Twice", "why": "Right: four strokes, two per turn."}, {"text": "Four times", "why": "That counts each stroke as a whole turn."}], "answer": 1},
+ {"question": "What do you think opens an engine's valves?", "options": [{"text": "Bumps on a turning shaft", "why": "Right: the lobes of the camshaft."}, {"text": "The spark plug firing", "why": "The spark only lights the mixture; it moves nothing."}, {"text": "Pressure inside the cylinder", "why": "Pressure holds the valves shut; it does not open them."}], "answer": 0}
+]}
+```"""
+
+BASICS = """Good, that tells me where to begin: **from the ground up**, one small step at a time.
+
+1. An engine works in a cycle of **four strokes**: intake, compression, power, exhaust. Each stroke is the piston going once down or once up.
+2. Two strokes make one turn of the crank, so a full cycle is **two crank turns**.
+3. Air gets in and burnt gas gets out through **valves**. A turning rod with bumps on it, the **camshaft**, pushes each valve open as a bump (a **lobe**) comes round; a spring shuts it again.
+4. **Worked example:** each valve must open once per cycle. One cycle is two crank turns. So the camshaft has to turn once while the crank turns twice: **half speed**.
+
+Now you try one."""
+
+GAPS = """You already have the cycle right: **two crank turns** for the four strokes. So I'll skip that and fill the one gap.
+
+It is a common idea that pressure in the cylinder opens the valves. It is **not so**: pressure pushes the valves *shut* against their seats. What opens them is the **camshaft**, a turning rod with bumps (**lobes**) that push each valve down as they come round; a spring closes it again.
+
+Put the two together: each valve opens once per cycle, and a cycle is two crank turns, so the camshaft turns at **half** the crank's speed."""
+
+AHEAD = """You know the basics already (two crank turns per cycle, and lobes on the camshaft open the valves), so I'll skip them and go to the harder part.
+
+Try this before I explain it: on a real engine the intake valve opens a little **before** the exhaust valve has closed. Why might a designer want both open at once for a moment?
+
+That moment is **valve overlap**: the outgoing exhaust gas helps pull the fresh charge in. How long it lasts is set by the shape and spacing of the lobes, which is why cam timing is specified in degrees of crank rotation: the cam turns at half speed, so 1° on the cam is 2° on the crank."""
+
 RECALLED = '```recall\n{"ideas": [{"concept": "The four-stroke cycle", "level": "solid", "note": "All four strokes, in the right order."}, {"concept": "Why the camshaft turns at half speed", "level": "partial", "note": "You had half speed, but not why: each valve opens once per cycle."}]}\n```' + """
 
 Nice recall on the cycle. The one gap: the cam turns at half speed **because** each valve must open once per cycle, and a cycle takes two crank turns.
@@ -193,12 +228,33 @@ Nice recall on the cycle. The one gap: the cam turns at half speed **because** e
 Try that one again: why can't the camshaft turn as fast as the crank?"""
 
 
-def chat_reply(body):
+def start_block(start):
+    """The lesson's teaching block, saying where it starts after the questions before it."""
+    return TEACH % ('steps', 'new" , "start": "' + start)
+
+
+def chat_reply(body, system=''):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = body['messages'][-1]['content']
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
     last = last.lower()
+    # Before a lesson: the app says when a deeper lesson opens a chat. The mock asks its two
+    # questions unless Engineering already has ideas recorded, then pitches the lesson.
+    opens = system.split('This message opens a new chat at', 1)
+    recorded = opens[1].split(')', 1)[0] if len(opens) > 1 else None
+    if recorded is not None and 'Engineering' not in recorded \
+            and 'four-stroke' not in last and 'photosynthesis' not in last:
+        return DIAGNOSE
+    if last.startswith('before we start:'):
+        known = ('“twice”' in last) + ('“bumps on a turning shaft”' in last)
+        if known == 2:
+            return AHEAD + QUIZ + start_block('ahead')
+        if known == 1:
+            return GAPS + QUIZ + start_block('gaps')
+        return BASICS + QUIZ + start_block('basics')
+    if last.startswith('skip the questions'):
+        return BASICS + QUIZ + start_block('basics')
     if last.startswith('fill in') or 'blank' in last:
         return ("Let's see if you can recall it without options." + BLANK
                 + TEACH % ('questions', 'new'))
@@ -282,7 +338,7 @@ def reply_for(body):
     if isinstance(system, list):
         system = ' '.join(b.get('text', '') for b in system)
     if 'You mark one answer on a memory palace walk.' not in system:
-        return chat_reply(body)
+        return chat_reply(body, system)
     text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)
                     for c in (m['content'] for m in body['messages']))
     answer = text.split('<answer>')[-1].split('</answer>')[0].lower()
