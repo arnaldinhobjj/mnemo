@@ -31,6 +31,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length, Padding, Point};
 use mnemo_3d::templates::{self, PalaceHouse, PalaceObject, PalacePick};
 use mnemo_3d::{Pose, Scene};
+use mnemo_app::marking::{self, Marking};
 use mnemo_app::viewer::{next_scene_key, CameraMove, Viewer, ViewerMessage};
 use mnemo_core::chat_store::now_secs;
 use mnemo_core::palace::{Grade, Item, ItemEdit, Object, Palace, Placed, REVIEW_LIMIT};
@@ -123,7 +124,7 @@ pub enum Editing {
 pub const WALK_INPUT: &str = "palace-walk-answer";
 
 /// A stop on a walk: (house, item).
-type Stop = (usize, usize);
+pub type Stop = (usize, usize);
 
 /// A walk through the palace, one object at a time.
 pub struct Walk {
@@ -137,6 +138,8 @@ pub struct Walk {
     revealed: Option<Box<markdown::Content>>,
     /// How each stop answered so far went.
     results: Vec<(Stop, Grade)>,
+    /// Claude's mark for the typed answer at this stop, if it was asked.
+    mark: Option<Marking>,
 }
 
 impl Walk {
@@ -453,6 +456,32 @@ impl PalaceView {
         }
     }
 
+    /// The walk's current stop while its answer isn't shown yet, with what Claude needs to
+    /// mark a typed answer: (stop, title, picture in words, lesson, answer). `None` when
+    /// nothing was typed.
+    pub fn answer_to_mark(&self) -> Option<(Stop, String, String, String, String)> {
+        let w = self.walk.as_ref()?;
+        if w.revealed.is_some() || w.answer.trim().is_empty() {
+            return None;
+        }
+        let stop = w.current()?;
+        let it = self.palace.houses.get(stop.0)?.items.get(stop.1)?;
+        Some((
+            stop,
+            it.title.clone(),
+            it.image.clone(),
+            it.content.clone(),
+            w.answer.clone(),
+        ))
+    }
+
+    /// Records Claude's mark for `stop`, if the walk is still there.
+    pub fn set_mark(&mut self, stop: Stop, mark: Marking) {
+        if let Some(w) = self.walk.as_mut().filter(|w| w.current() == Some(stop)) {
+            w.mark = Some(mark);
+        }
+    }
+
     pub fn open_item(&mut self, house: usize, item: usize) {
         if self
             .palace
@@ -547,6 +576,7 @@ impl PalaceView {
             answer: String::new(),
             revealed: None,
             results: Vec::new(),
+            mark: None,
         });
         // Rebuild even if this house was already shown: the roof comes off.
         self.focus = Some(first);
@@ -801,6 +831,7 @@ impl PalaceView {
                 w.step += 1;
                 w.answer.clear();
                 w.revealed = None;
+                w.mark = None;
                 let finished = w.finished();
                 self.palace.record_recall(stop.0, stop.1, grade);
                 self.save();
@@ -1267,6 +1298,37 @@ impl PalaceView {
                             .color(MUTED),
                     );
                 }
+                match &w.mark {
+                    None => {}
+                    Some(Marking::Asking) => {
+                        col =
+                            col.push(text("Claude is marking your answer…").size(13).color(FAINT));
+                    }
+                    Some(Marking::Ready(m)) => {
+                        let colour = match m.grade {
+                            Grade::Remembered => ui::OK,
+                            Grade::Half => ui::BUSY,
+                            Grade::Missed => ui::BAD,
+                        };
+                        col = col.push(
+                            column![
+                                text(format!("Claude: {}", marking::grade_word(m.grade)))
+                                    .size(13)
+                                    .font(semibold)
+                                    .color(colour),
+                                text(&m.why).size(13).color(TEXT),
+                            ]
+                            .spacing(2),
+                        );
+                    }
+                    Some(Marking::Failed(e)) => {
+                        col = col.push(
+                            text(format!("Claude couldn't mark it: {e}"))
+                                .size(12)
+                                .color(FAINT),
+                        );
+                    }
+                }
                 col = col
                     .push(ui::line(Length::Fill, Length::Fixed(1.0), ui::BORDER))
                     .push(
@@ -1282,15 +1344,27 @@ impl PalaceView {
                         )
                         .height(Length::Shrink),
                     )
-                    .push(
-                        row![
-                            primary("I remembered it", PalaceMsg::WalkGrade(Grade::Remembered)),
-                            secondary("Half", PalaceMsg::WalkGrade(Grade::Half)),
-                            secondary("I missed it", PalaceMsg::WalkGrade(Grade::Missed)),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                    );
+                    .push({
+                        // Claude's suggestion, once it has one, is the highlighted button.
+                        let suggested = match &w.mark {
+                            Some(Marking::Ready(m)) => m.grade,
+                            _ => Grade::Remembered,
+                        };
+                        let grades = [
+                            ("I remembered it", Grade::Remembered),
+                            ("Half", Grade::Half),
+                            ("I missed it", Grade::Missed),
+                        ];
+                        let mut buttons = row![].spacing(8).align_y(Alignment::Center);
+                        for (label, g) in grades {
+                            buttons = buttons.push(if g == suggested {
+                                primary(label, PalaceMsg::WalkGrade(g))
+                            } else {
+                                secondary(label, PalaceMsg::WalkGrade(g))
+                            });
+                        }
+                        buttons
+                    });
             }
         }
         Some(side_card(col.into()))

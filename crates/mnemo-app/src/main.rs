@@ -179,6 +179,8 @@ pub enum Message {
     PlayerSeek,
     PlayerClose,
     PlayerFrame(iced::time::Instant),
+    /// Check whether Claude has marked the walk's typed answer.
+    MarkTick,
     /// Join the finished scenes of the video in this message into one file (again).
     VideoJoin(usize),
     /// Open or close the video AI settings in this message's video card.
@@ -428,6 +430,11 @@ pub struct App {
     video_cancels: HashMap<String, Arc<AtomicBool>>,
     video_tx: mpsc::Sender<News>,
     video_rx: mpsc::Receiver<News>,
+    /// Claude marking a typed answer on a palace walk: the stop, and where the mark arrives.
+    marking: Option<(
+        palace_view::Stop,
+        mpsc::Receiver<mnemo_app::marking::Marking>,
+    )>,
     /// For each storyboard being made: every scene's clip, the joined video's file and the
     /// title, fixed when it started (the learner may switch chats meanwhile).
     video_files: HashMap<String, (Vec<PathBuf>, PathBuf, String)>,
@@ -663,6 +670,7 @@ impl App {
             video_cancels: HashMap::new(),
             video_tx,
             video_rx,
+            marking: None,
             video_files: HashMap::new(),
             video_joins: HashMap::new(),
             video_join_activity: HashMap::new(),
@@ -773,8 +781,13 @@ impl App {
         } else {
             Subscription::none()
         };
+        let marking = if self.marking.is_some() {
+            iced::time::every(Duration::from_millis(150)).map(|_| Message::MarkTick)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
-            tick, stream, engine, anims, palace, due, focus, videos, player,
+            tick, stream, engine, anims, palace, due, focus, videos, player, marking,
         ])
     }
 
@@ -1302,6 +1315,9 @@ impl App {
                 self.palace_shown = true;
             }
             Message::Palace(m) => {
+                if matches!(m, PalaceMsg::WalkReveal) {
+                    self.mark_answer();
+                }
                 if let Some(r) = self.palace.update(m) {
                     let mut lines = vec![format!("{} of {} remembered", r.remembered, r.total)];
                     if r.half > 0 {
@@ -1604,6 +1620,18 @@ impl App {
                 }
             }
             Message::PlayerClose => self.player = None,
+            Message::MarkTick => {
+                if let Some((stop, rx)) = &self.marking {
+                    match rx.try_recv() {
+                        Ok(mark) => {
+                            self.palace.set_mark(*stop, mark);
+                            self.marking = None;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {}
+                        Err(mpsc::TryRecvError::Disconnected) => self.marking = None,
+                    }
+                }
+            }
             Message::PlayerFrame(_) => {
                 if let Some(p) = &mut self.player {
                     p.tick();
@@ -1936,6 +1964,22 @@ impl App {
                 self.make_video(i);
             }
         }
+    }
+
+    /// Asks Claude to mark the answer typed at the walk's current stop, when there is one and
+    /// Claude is connected. The mark shows on the walk card when it arrives.
+    fn mark_answer(&mut self) {
+        let Some((key, _)) = &self.api_key else {
+            return;
+        };
+        let Some((stop, title, image, lesson, answer)) = self.palace.answer_to_mark() else {
+            return;
+        };
+        let request = mnemo_app::marking::request(&title, &image, &lesson, &answer);
+        let rx = mnemo_app::marking::spawn(anthropic::Config::new(key.clone()), request);
+        self.palace
+            .set_mark(stop, mnemo_app::marking::Marking::Asking);
+        self.marking = Some((stop, rx));
     }
 
     /// Plays `path` in the app at `place`, from `at` seconds. Without ffmpeg, opens it in
