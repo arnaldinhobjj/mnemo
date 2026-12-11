@@ -122,6 +122,14 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 - Thresholds (e.g. "after two misses, check the basics or offer a choice") live in both the
   prompt and `context`; change them together.
 
+## Choosing a way of explaining
+
+- The kind of content decides first (process → steps or animation, structure → picture,
+  abstract concept → examples and a contrast, procedure → worked example); the learner's
+  tally (`Learner::approaches`, the You tab's **What has worked so far**) only breaks ties.
+  Never word it as a learning style: there is no adequate evidence for matching teaching
+  to one. When switching, the reply maps the new form onto the old one.
+
 ## Checking the checks
 
 - Every new deck card (and each other version of a quiz) is answered by Claude without

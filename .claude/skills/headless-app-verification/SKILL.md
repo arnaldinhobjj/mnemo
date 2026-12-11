@@ -133,7 +133,7 @@ becomes solid, and the row "Landed today · 1 of 1 check right"; a teach-back co
 "crank drives the cam" gets a `solid` feedback block (still landed: nothing on the day of
 the lesson makes an idea solid). Each concept row reopens its lesson (so click the small
 clock on the row, not the row, to open its history; the row moves up when the line under
-the tally goes); **Start over** under "How you learn best" asks "Forget these?" (Forget at
+the tally goes); **Start over** under "What has worked so far" asks "Forget these?" (Forget at
 about 1340, Keep to its right) and empties `Learner/learner.json`. To see every status at
 once, stop the app and add concepts to `Learner/concepts.json` in the same shape. Check
 "What the learner already knows" in the request log.
