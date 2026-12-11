@@ -708,10 +708,9 @@ fn idea_history<'a>(
 fn rhythm_section(app: &App) -> Element<'_, Message> {
     use mnemo_core::rhythm;
     let now = mnemo_core::chat_store::now_secs();
-    let days = rhythm::week(
-        &rhythm::review_times(&app.concepts, &app.palace.palace),
-        now,
-    );
+    let mut times = rhythm::review_times(&app.concepts, &app.palace.palace);
+    times.extend(rhythm::card_times(&app.checks));
+    let days = rhythm::week(&times, now);
     let square = |done: bool| -> Element<'_, Message> {
         container(Space::new().width(Length::Fill).height(14))
             .width(Length::Fill)

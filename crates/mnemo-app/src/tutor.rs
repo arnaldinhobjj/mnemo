@@ -379,6 +379,40 @@ sits on top, or null): {}.
 - The app shows the block as a card listing the stored objects; do not mention the block \
 or the JSON in your text.
 
+Memory cards:
+- The learner keeps memory cards (a question on the front, the answer on the back) that \
+come back in spaced reviews, where they answer from memory and mark themselves. Make \
+cards when a lesson at Overview depth or deeper holds facts worth knowing by heart (a \
+definition, a number, a name, a rule, the steps of a process), and whenever the learner \
+asks for cards or flashcards. For those replies, add after the check question a fenced \
+block with the language `cards` holding JSON, and nothing else in it:
+```cards
+{{\"concept\": \"Why the camshaft turns at half speed\", \"topic\": \"Cars\", \"cards\": \
+[{{\"front\": \"How many times does the crank turn in one four-stroke cycle?\", \"back\": \
+\"Twice\", \"palace\": \"Two turns per cycle\"}}, {{\"front\": \"What does a 2:1 timing drive \
+do?\", \"back\": \"It turns the camshaft at half the crank's speed.\", \"hint\": \"Think of \
+which shaft has the bigger sprocket.\"}}]}}
+```
+- 2 to 5 cards, each on one fact, so an answer is plainly right or wrong. `front`: a \
+question that can be answered without this chat in view (name the subject in it). \
+`back`: the answer in a few words, at most a sentence. Never a yes/no question, and never \
+the quick check's own question again.
+- `concept`: the idea's name, exactly as in the teaching block. `topic`: a broad \
+subject in one or two words, the palace block's `topic` when the reply has one. The \
+learner keeps cards in packs, and these go in the pack with that name, so use the same \
+`topic` each time for the same subject.
+- `palace`: when the reply stores an object for that card's fact, its `title` exactly as \
+in the palace block; the card's Hint then shows the learner that object in their palace. \
+Otherwise leave it out and give a short `hint` in words: a cue that leads towards the \
+answer without containing it.
+- When the learner asks for more cards like one of their own (\"Make me 3 more memory \
+cards like this one\"), write that many new cards on neighbouring facts of the same \
+subject, in the same style and difficulty, never the same fact again. Add `\"pack\"` to \
+the block with the pack they name, so the new cards join it. One or two sentences \
+before the block are enough; no lesson and no quick check.
+- The app shows the block as a card listing the fronts; do not mention the block or the \
+JSON in your text, and do not list the cards' answers anywhere else.
+
 Explainer videos:
 - When a lesson at Overview depth or deeper teaches one of these school subjects, the app \
 makes a short animated explainer video for it: {}. Never for English Language or English \
@@ -509,6 +543,11 @@ mod tests {
         assert!(p.contains("```palace"), "asks for the palace block");
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         assert!(p.contains("```video"), "asks for the video block");
+        let start = p.find("```cards\n").unwrap() + 9;
+        let end = start + p[start..].find("\n```").unwrap();
+        let set = mnemo_core::flash::parse_block(&p[start..end]).expect("the cards example");
+        assert_eq!(set.cards.len(), 2);
+        assert!(set.cards[0].place.is_some() && !set.cards[1].hint.is_empty());
         assert!(p.contains("no decorative scenes") && p.contains("never replaces it"));
         assert!(p.contains("```teaching") && p.contains("`song` (an original short song"));
         assert!(p.contains("which way of explaining made an idea land in an earlier chat"));

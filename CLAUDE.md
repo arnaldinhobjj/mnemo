@@ -16,8 +16,9 @@ read its two tables before adding or changing a way Mnemo teaches).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
   review reminders, explainer video storyboards (`video.rs`) and adaptive teaching
   (`teaching.rs`: approaches, the reply's `teaching` block, the learner profile; `quiz.rs`
-  and `checks.rs`: quick checks and their reviews; `diagnosis.rs`: the questions asked
-  before a lesson; `feedback.rs`: teaching it back;
+  and `checks.rs`: quick checks and their reviews; `flash.rs`: memory cards, kept in the
+  same review deck (the Cards panel and the card's faces are `mnemo-app`'s `cards.rs`);
+  `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
   `mastery.rs`: what the learner knows).
   `paper.rs`: research papers (Research first: a research agent writes a cited paper, a
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
@@ -51,7 +52,8 @@ Current skills:
   subject.
 - `adaptive-teaching`: adding or changing ways of explaining (song, story, abstract rule…),
   how confusion is spotted and the next approach chosen, the learner profile, the
-  one-click quick checks and their spaced reviews, teaching it back (`feedback` blocks),
+  one-click quick checks and their spaced reviews, memory cards (front and back, with a
+  hint from the memory palace), teaching it back (`feedback` blocks),
   what the learner knows (the You tab, grouped by subject), proof of learning (landed,
   then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence
   and calibration, prerequisites (`builds_on`), fill-in-the-blank and put-in-order checks, Wrap up (free recall), Mixed practice

@@ -7,6 +7,7 @@
 #   mnemo_ask "How does the engine work?" 12   # types into the chat, sends, waits 12 s
 #   mnemo_chats                      # show or hide the list of past chats
 #   mnemo_3d                         # open or close the 3D workspace (closed at start)
+#   mnemo_cards                      # show or hide the memory cards panel
 #   mnemo_palace                     # show the memory palace (opens the workspace)
 #   mnemo_shot out/chat.png          # whole screen (1440x860)
 #   mnemo_shot out/card.png 420x340+0+400      # a crop: WIDTHxHEIGHT+X+Y
@@ -77,9 +78,9 @@ mnemo_scroll() {
 # Where the chat's controls are in the current layout: composer, new chat, Chats, 3D.
 _mnemo_at() {
   if [ "${MNEMO_LAYOUT:-chat}" = workspace ]; then
-    case $1 in composer) echo "200 772" ;; new) echo "399 22" ;; chats) echo "200 22" ;; palace) echo "286 22" ;; 3d) echo "356 22" ;; esac
+    case $1 in composer) echo "200 772" ;; new) echo "399 22" ;; chats) echo "115 22" ;; cards) echo "200 22" ;; palace) echo "286 22" ;; 3d) echo "356 22" ;; esac
   else
-    case $1 in composer) echo "555 772" ;; new) echo "1042 22" ;; chats) echo "843 22" ;; palace) echo "929 22" ;; 3d) echo "999 22" ;; esac
+    case $1 in composer) echo "555 772" ;; new) echo "1042 22" ;; chats) echo "759 22" ;; cards) echo "844 22" ;; palace) echo "929 22" ;; 3d) echo "999 22" ;; esac
   fi
 }
 
@@ -99,6 +100,10 @@ mnemo_new_chat() { mnemo_click $(_mnemo_at new) 1; }
 # Show or hide the list of past chats.
 # shellcheck disable=SC2046
 mnemo_chats() { mnemo_click $(_mnemo_at chats) 1; }
+
+# Show or hide the memory cards panel.
+# shellcheck disable=SC2046
+mnemo_cards() { mnemo_click $(_mnemo_at cards) 1; }
 
 # Open the memory palace in the workspace (opens the workspace too).
 mnemo_palace() {

@@ -66,6 +66,26 @@ impl Reminders {
     /// The notification's title and body for `objects` due in the palace and `checks`
     /// quick checks due in the deck.
     pub fn message(objects: usize, checks: usize) -> (String, String) {
+        Self::message_for(objects, checks, 0)
+    }
+
+    /// [`Self::message`] when some of what is due in the deck are memory cards.
+    pub fn message_for(objects: usize, checks: usize, cards: usize) -> (String, String) {
+        if cards > 0 {
+            let deck = crate::checks::due_words(checks, cards);
+            let body = if objects == 0 && checks + cards == 1 {
+                format!("{deck} is due. A minute now keeps it for months.")
+            } else if objects == 0 {
+                format!("{deck} are due. A minute now keeps them for months.")
+            } else {
+                format!(
+                    "{deck} and {objects} palace object{} are due. A few minutes now keeps \
+them for months.",
+                    if objects == 1 { "" } else { "s" }
+                )
+            };
+            return ("Time for a quick review".to_string(), body);
+        }
         let count = |n: usize, one: &str, many: &str| {
             if n == 1 {
                 format!("1 {one}")
@@ -153,6 +173,15 @@ mod tests {
         assert_eq!(
             Reminders::message(0, 1).1,
             "1 quick check is due. A minute now keeps it for months."
+        );
+        assert_eq!(
+            Reminders::message_for(0, 0, 1).1,
+            "1 memory card is due. A minute now keeps it for months."
+        );
+        assert_eq!(
+            Reminders::message_for(2, 1, 3).1,
+            "1 quick check and 3 memory cards and 2 palace objects are due. A few minutes \
+now keeps them for months."
         );
         assert_eq!(
             Reminders::message(1, 2).1,

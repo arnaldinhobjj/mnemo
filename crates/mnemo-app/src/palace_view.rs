@@ -1507,7 +1507,7 @@ fn when(t: u64, now: u64) -> String {
 }
 
 /// When an object is next due, for its row in the house card.
-fn due_label(due: u64, new: bool, now: u64) -> String {
+pub fn due_label(due: u64, new: bool, now: u64) -> String {
     if new {
         "new · due".into()
     } else if due <= now {
