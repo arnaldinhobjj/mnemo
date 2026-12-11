@@ -333,9 +333,15 @@ describing it again.
 objects, diagrams-without-words and small cute characters. No written words, numbers, \
 labels or logos on screen, and no real or famous people. The app adds the art style \
 itself, so do not describe it.
+- Every scene shows only what carries the idea: no decorative scenes, scenery or extra \
+characters, and in each `visual` say which part to look at and make it stand out (it \
+glows, grows or is the only thing moving). Details that are only there to be interesting \
+pull attention away from the idea.
 - `narration`: one or two short spoken sentences (under 25 words) said over that scene.
 - The app shows the block as a video card; do not mention the block or the JSON in your \
-text.
+text. A video or an animation adds to your explanation, never replaces it; after one, ask \
+the learner to use what it showed (predict, explain why, apply it), since watching makes \
+an idea feel clearer than it is.
 
 {}",
         approaches(),
@@ -454,6 +460,7 @@ mod tests {
         assert!(p.contains("```palace"), "asks for the palace block");
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         assert!(p.contains("```video"), "asks for the video block");
+        assert!(p.contains("no decorative scenes") && p.contains("never replaces it"));
         assert!(p.contains("```teaching") && p.contains("`song` (an original short song"));
         assert!(p.contains("which way of explaining made an idea land in an earlier chat"));
         assert!(p.contains("Choose a way of explaining by what the idea is, first"));

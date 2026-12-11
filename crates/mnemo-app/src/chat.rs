@@ -2778,7 +2778,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Animation(a) => {
                                 let clock =
                                     app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
-                                animation_card(*a, clock, i, b)
+                                animation_card(*a, clock, i, b, attempt_after_watching(app, i))
                             }
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
@@ -3158,11 +3158,60 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         }
         col = col.push(row![note, make].spacing(8).align_y(Alignment::Center));
     }
+    if let Some(m) = attempt_after_watching(app, msg) {
+        col = col.push(attempt_row(m));
+    }
     container(col)
         .padding(12)
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
+}
+
+/// After an animation or a video: a quick check on the idea straight away, on the latest
+/// finished reply when it has no check of its own. Watching a demonstration makes an idea
+/// feel clear without making it more usable; an attempt shows which it is.
+fn attempt_after_watching(app: &App, msg: usize) -> Option<Message> {
+    let messages = &app.conversation.messages;
+    let m = messages.get(msg)?;
+    if msg + 1 != messages.len() || m.streaming || m.stopped || m.speaker != Speaker::Mnemo {
+        return None;
+    }
+    let has_check = blocks(&m.text).iter().any(|b| {
+        matches!(
+            b,
+            ReplyBlock::Quiz(_) | ReplyBlock::Blank(_) | ReplyBlock::Order(_)
+        )
+    });
+    if has_check {
+        return None;
+    }
+    let concept = teaching_note(&m.text)?.concept;
+    Some(Message::ChatSuggest(slash::check_request("quiz", &concept)))
+}
+
+/// The line under an animation or video that offers the attempt.
+fn attempt_row(on_press: Message) -> Element<'static, Message> {
+    row![
+        text("Seeing it is not the same as using it.")
+            .size(12)
+            .color(MUTED)
+            .width(Length::Fill),
+        button(
+            row![
+                icon(&ui::CHECK, 12.0, ui::ACCENT_INK),
+                text("Try a question on it").size(12)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center)
+        )
+        .padding([4, 10])
+        .style(ui::chip)
+        .on_press(on_press),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// The in-app video player: the picture, then play/pause, the time, a slider to seek,
@@ -3482,6 +3531,7 @@ fn animation_card(
     clock: AnimClock,
     msg: usize,
     block: usize,
+    attempt: Option<Message>,
 ) -> Element<'static, Message> {
     let control = |label: &'static str, m: Message| {
         button(text(label).size(12))
@@ -3510,6 +3560,7 @@ fn animation_card(
                 .height(Length::Fixed(210.0)),
             text(a.caption(clock.t)).size(13).color(MUTED),
         ]
+        .extend(attempt.map(attempt_row))
         .spacing(8),
     )
     .padding(12)

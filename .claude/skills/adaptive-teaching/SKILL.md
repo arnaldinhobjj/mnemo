@@ -122,6 +122,15 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 - Thresholds (e.g. "after two misses, check the basics or offer a choice") live in both the
   prompt and `context`; change them together.
 
+## After watching
+
+- An animation or video card on the latest reply with no check of its own offers **Try a
+  question on it** (`chat::attempt_after_watching`, `attempt_row`): it sends
+  `slash::check_request("quiz", concept)`, the same as `/quiz`. Don't add a second
+  attempt button where the reply already has a check.
+- Storyboards carry the idea only: no decorative scenes, and each scene cues the part that
+  matters. Keep that rule when changing the video prompt.
+
 ## Choosing a way of explaining
 
 - The kind of content decides first (process → steps or animation, structure → picture,
