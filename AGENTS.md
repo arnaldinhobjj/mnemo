@@ -120,6 +120,11 @@ Functions in code meant to be reused:
 - `mnemo_core::recall` (`HEADING`, `message`, `read`, `parse_block`, `Recall`) and
   `chat::{recall_of, recall_card}`: **Wrap up** (a chip once a chat has two or more
   concepts); `App::record_recall` records each idea as `Evidence::Recall` and logs it.
+- `mnemo_core::practice` (`pick`, `message`, `read`, `HEADING`) and
+  `chat::{practice_invite, practising}`: **Mixed practice** on the empty chat; the
+  teaching line of the newest reply is hidden in a practice chat until it is answered.
+  `mnemo_core::chat::headed` says whether a message has a heading line (teach-back,
+  refresher, wrap-up, practice); add new headed kinds there.
 - Prerequisites: the teaching block's `builds_on` (`teaching::Note::builds_on`) is kept
   by `Concepts::set_builds_on`; `foundations(name)`, `needed_by(name)` and
   `foundations_context(name)` (added to Claude's context for the chat's current concept)

@@ -232,6 +232,12 @@ chat covered. They write what they remember of each without looking back (free r
 one of the strongest ways to make learning last), and Claude grades each idea on a card
 and fixes the biggest gap; the grades count as evidence of what they know.
 
+**Built (mixed practice):** the empty chat offers a short practice mixing ideas from
+different earlier lessons, one quick check at a time, without saying which idea each
+question is about. Mixing topics (interleaving) makes the learner work out which idea
+applies, which is what real problems ask of them and makes learning last longer than
+practising one topic at a time.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)
