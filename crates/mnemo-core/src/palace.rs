@@ -323,6 +323,115 @@ impl Palace {
         }
         Some(removed)
     }
+
+    /// Changes an item's words and object, and moves it to the house for `topic` when that
+    /// is another topic (an existing house, or a new one). Its recall history goes with it.
+    /// Returns where it is now. Refuses an empty title, or a title another item already has
+    /// in the house it would end up in (that one would be replaced).
+    pub fn edit_item(
+        &mut self,
+        (house, item): (usize, usize),
+        edit: ItemEdit,
+    ) -> Result<(usize, usize), String> {
+        let title = tidy(&edit.title);
+        let topic = tidy(&edit.topic);
+        if title.is_empty() {
+            return Err("Give it a title.".into());
+        }
+        if topic.is_empty() {
+            return Err("Give it a house (a topic).".into());
+        }
+        let here = self.houses.get(house).ok_or("That house is gone.")?;
+        here.items.get(item).ok_or("That object is gone.")?;
+        let stays = same(&here.topic, &topic);
+        let target = self.houses.iter().position(|h| same(&h.topic, &topic));
+        if let Some(t) = target {
+            let clash = self.houses[t]
+                .items
+                .iter()
+                .enumerate()
+                .any(|(i, it)| same(&it.title, &title) && !(t == house && i == item));
+            if clash {
+                return Err(format!(
+                    "The {} house already has “{title}”.",
+                    self.houses[t].topic
+                ));
+            }
+        }
+        let it = &mut self.houses[house].items[item];
+        it.title = title;
+        it.image = edit.image.trim().to_string();
+        it.content = edit.content.trim().to_string();
+        it.object = Object {
+            base: edit.object.base.trim().to_string(),
+            covering: edit.object.covering.filter(|c| !c.trim().is_empty()),
+            on_top: edit.object.on_top.filter(|c| !c.trim().is_empty()),
+        };
+        if stays {
+            return Ok((house, item));
+        }
+        let moved = self.remove(house, item).ok_or("That object is gone.")?;
+        let placed = self.add(&topic, moved);
+        Ok((placed.house, placed.item))
+    }
+
+    /// Renames house `h`. Refuses an empty name or one another house has.
+    pub fn rename_house(&mut self, h: usize, topic: &str) -> Result<(), String> {
+        let topic = tidy(topic);
+        if topic.is_empty() {
+            return Err("Give the house a topic.".into());
+        }
+        if let Some(other) = self
+            .houses
+            .iter()
+            .enumerate()
+            .find(|(i, o)| *i != h && same(&o.topic, &topic))
+        {
+            return Err(format!("There is already a {} house.", other.1.topic));
+        }
+        self.houses.get_mut(h).ok_or("That house is gone.")?.topic = topic;
+        Ok(())
+    }
+
+    /// Builds house `h` in another style (an index into the 3D catalogue's styles).
+    pub fn set_style(&mut self, h: usize, style: usize) -> bool {
+        match self.houses.get_mut(h) {
+            Some(house) => {
+                house.style = style;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// What the learner can change about an item: its words, its object and its house.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ItemEdit {
+    pub title: String,
+    pub image: String,
+    pub object: Object,
+    pub content: String,
+    /// The topic of the house it goes in.
+    pub topic: String,
+}
+
+impl ItemEdit {
+    /// The item in house `topic` as it is now, to start editing from.
+    pub fn of(item: &Item, topic: &str) -> Self {
+        ItemEdit {
+            title: item.title.clone(),
+            image: item.image.clone(),
+            object: item.object.clone(),
+            content: item.content.clone(),
+            topic: topic.to_string(),
+        }
+    }
+}
+
+/// Text on one line with single spaces.
+fn tidy(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// What a chat reply asks to store: a topic and its items.
@@ -448,6 +557,52 @@ mod tests {
         // Items saved before recall existed still load.
         let old: Item = serde_json::from_str(r#"{"title":"x","object":{"base":"bed"}}"#).unwrap();
         assert!(old.recall.is_new());
+    }
+
+    #[test]
+    fn edits_moves_and_renames() {
+        let mut p = Palace::default();
+        p.add("Physics", item("Waves"));
+        p.add("Physics", item("Light"));
+        p.add("Biology", item("Cells"));
+        p.record_recall(0, 0, Grade::Remembered);
+        let mut e = ItemEdit::of(&p.houses[0].items[0], "Physics");
+        e.title = "  Radio   waves ".into();
+        e.object.on_top = Some("radio".into());
+        e.object.covering = Some(" ".into());
+        assert_eq!(p.edit_item((0, 0), e.clone()), Ok((0, 0)));
+        let it = &p.houses[0].items[0];
+        assert_eq!(
+            (it.title.as_str(), it.object.on_top.as_deref()),
+            ("Radio waves", Some("radio"))
+        );
+        assert_eq!(it.object.covering, None);
+        // A title the house already has, or none, is refused and changes nothing.
+        let mut dup = e.clone();
+        dup.title = "light".into();
+        assert!(p
+            .edit_item((0, 0), dup)
+            .unwrap_err()
+            .contains("already has"));
+        let mut blank = e.clone();
+        blank.title = " ".into();
+        assert!(p.edit_item((0, 0), blank).is_err());
+        assert_eq!(p.houses[0].items[0].title, "Radio waves");
+        // Moving to another house keeps its recall; moving the last one out removes the house.
+        e.topic = "biology".into();
+        assert_eq!(p.edit_item((0, 0), e.clone()), Ok((1, 1)));
+        assert_eq!(p.houses[1].items[1].recall.tries, 1);
+        let mut last = ItemEdit::of(&p.houses[0].items[0], "Physics");
+        last.topic = "Chemistry".into();
+        assert_eq!(p.edit_item((0, 0), last), Ok((1, 0)));
+        let topics: Vec<&str> = p.houses.iter().map(|h| h.topic.as_str()).collect();
+        assert_eq!(topics, ["Biology", "Chemistry"]);
+        // Renaming.
+        assert!(p.rename_house(0, "chemistry").is_err());
+        assert!(p.rename_house(0, "").is_err());
+        assert_eq!(p.rename_house(0, " Life  science "), Ok(()));
+        assert_eq!(p.houses[0].topic, "Life science");
+        assert!(p.set_style(0, 3) && p.houses[0].style == 3 && !p.set_style(9, 0));
     }
 
     #[test]
