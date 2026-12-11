@@ -271,6 +271,48 @@ impl Deck {
         all
     }
 
+    /// The pack memory card `i` is kept in ("" for none, and for anything else).
+    pub fn pack_of(&self, i: usize) -> &str {
+        match self.cards.get(i).map(|c| &c.check) {
+            Some(Check::Flash(f)) => &f.pack,
+            _ => "",
+        }
+    }
+
+    /// The packs memory cards are kept in, by name (each as first spelt).
+    pub fn packs(&self) -> Vec<String> {
+        let mut packs: Vec<String> = Vec::new();
+        for i in 0..self.cards.len() {
+            let pack = self.pack_of(i);
+            if !pack.is_empty() && !packs.iter().any(|p| crate::flash::same_pack(p, pack)) {
+                packs.push(pack.to_string());
+            }
+        }
+        packs.sort_by_key(|p| p.to_lowercase());
+        packs
+    }
+
+    /// The memory cards in `pack` ("" for the ones in none), newest first.
+    pub fn in_pack(&self, pack: &str) -> Vec<usize> {
+        self.flash_cards()
+            .into_iter()
+            .filter(|&i| crate::flash::same_pack(self.pack_of(i), pack))
+            .collect()
+    }
+
+    /// The cards for a review of one pack: its `limit` most overdue cards, mixed like
+    /// [`Self::due`].
+    pub fn due_in_pack(&self, pack: &str, now: u64, limit: usize) -> Vec<usize> {
+        let mut due: Vec<usize> = self
+            .in_pack(pack)
+            .into_iter()
+            .filter(|&i| self.cards[i].asked_in_reviews() && self.cards[i].recall.is_due(now))
+            .collect();
+        due.sort_by_key(|&i| self.cards[i].recall.due);
+        due.truncate(limit);
+        self.interleave(due)
+    }
+
     /// How many quick checks and how many memory cards are due.
     pub fn due_kinds(&self, now: u64) -> (usize, usize) {
         let due = self
@@ -632,6 +674,24 @@ mod tests {
         assert!(!d.remove_card(0), "a quick check is not removed this way");
         assert!(d.remove_card(mine));
         assert_eq!(d.flash_cards(), [1]);
+        // Packs: by name whatever the case, a review of one takes only its due cards.
+        let mut p = Deck::default();
+        let bio = p
+            .add_card(card("Cell?").in_pack("Biology"), None, "", now, now)
+            .unwrap();
+        let later = p
+            .add_card(card("Leaf?").in_pack(" biology"), None, "", now + DAY, now)
+            .unwrap();
+        let cars = p
+            .add_card(card("Cam?").in_pack("Cars"), None, "", now, now)
+            .unwrap();
+        let loose = p.add_card(card("Loose?"), None, "", now, now).unwrap();
+        assert_eq!(p.packs(), ["Biology", "Cars"]);
+        assert_eq!(p.in_pack("BIOLOGY"), [later, bio]);
+        assert_eq!(p.in_pack(""), [loose]);
+        assert_eq!(p.due_in_pack("Biology", now, 10), [bio]);
+        assert_eq!(p.due_in_pack("Cars", now, 10), [cars]);
+        assert_eq!(p.due(now, 10).len(), 3);
         assert_eq!(due_words(2, 0), "2 quick checks");
         assert_eq!(due_words(0, 1), "1 memory card");
         assert_eq!(due_words(1, 3), "1 quick check and 3 memory cards");

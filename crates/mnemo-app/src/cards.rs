@@ -30,6 +30,9 @@ pub struct Form {
     pub back: String,
     pub hint: String,
     pub place: Option<Place>,
+    /// The pack typed for the card; `None` until touched (a new card then goes in the
+    /// pack the panel is showing).
+    pub pack: Option<String>,
     pub editing: Option<usize>,
     /// The card waiting for a second press to be deleted.
     pub deleting: Option<usize>,
@@ -43,6 +46,7 @@ impl Form {
             back: card.back.clone(),
             hint: card.hint.clone(),
             place: card.place.clone(),
+            pack: Some(card.pack.clone()),
             editing: Some(i),
             ..Form::default()
         }
@@ -54,6 +58,7 @@ pub enum FormMsg {
     Front(String),
     Back(String),
     Hint(String),
+    Pack(String),
     Place(PlaceChoice),
     Save,
     Edit(usize),
@@ -108,7 +113,16 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     );
     col = col.push(crate::chat::review_invite(app, app.checks.due_count(now)));
     col = col.push(form(app));
-    let all = app.checks.flash_cards();
+    let packs = app.checks.packs();
+    let loose = app.checks.in_pack("").len();
+    let shown = app.card_pack.as_deref();
+    if !packs.is_empty() {
+        col = col.push(pack_pills(app, &packs, loose, shown));
+    }
+    let all = match shown {
+        Some(pack) => app.checks.in_pack(pack),
+        None => app.checks.flash_cards(),
+    };
     if all.is_empty() {
         col = col.push(
             text("No cards yet. Add your first one above, or ask Mnemo to teach you something.")
@@ -116,15 +130,36 @@ pub fn panel(app: &App) -> Element<'_, Message> {
                 .color(MUTED),
         );
     } else {
-        col = col.push(
-            text(format!(
-                "{} card{}",
-                all.len(),
-                if all.len() == 1 { "" } else { "s" }
-            ))
-            .size(13)
-            .font(SEMIBOLD),
+        let count = format!(
+            "{} card{}",
+            all.len(),
+            if all.len() == 1 { "" } else { "s" }
         );
+        let mut head = row![text(match shown {
+            Some("") => format!("No pack · {count}"),
+            Some(pack) => format!("{pack} · {count}"),
+            None => count,
+        })
+        .size(13)
+        .font(SEMIBOLD)
+        .width(Length::Fill)]
+        .align_y(Alignment::Center);
+        // One pack at a time can be reviewed on its own.
+        if let Some(pack) = shown {
+            let due = app
+                .checks
+                .due_in_pack(pack, now, mnemo_core::checks::REVIEW_LIMIT)
+                .len();
+            if due > 0 {
+                head = head.push(
+                    button(text(format!("Review {due} in this pack")).size(13))
+                        .padding([5, 12])
+                        .style(ui::chip)
+                        .on_press(Message::ReviewPack(pack.to_string())),
+                );
+            }
+        }
+        col = col.push(head);
         for i in all {
             col = col.push(card_row(app, i, &app.checks.cards[i], now));
         }
@@ -132,6 +167,46 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     scrollable(crate::chat::reading(app, col))
         .height(Length::Fill)
         .into()
+}
+
+/// The packs as pills: every card, each pack with its count, and the cards in none.
+fn pack_pills<'a>(
+    app: &'a App,
+    packs: &[String],
+    loose: usize,
+    shown: Option<&str>,
+) -> Element<'a, Message> {
+    let pill = |label: String, pack: Option<String>, active: bool| {
+        button(text(label).size(13).wrapping(text::Wrapping::None))
+            .padding([5, 12])
+            .style(ui::pill(active))
+            .on_press(Message::CardPack(pack))
+    };
+    let mut pills = row![
+        text("Packs").size(13).color(MUTED),
+        pill(
+            format!("All {}", app.checks.flash_cards().len()),
+            None,
+            shown.is_none()
+        ),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    for p in packs {
+        pills = pills.push(pill(
+            format!("{p} {}", app.checks.in_pack(p).len()),
+            Some(p.clone()),
+            shown.is_some_and(|s| mnemo_core::flash::same_pack(s, p)),
+        ));
+    }
+    if loose > 0 {
+        pills = pills.push(pill(
+            format!("No pack {loose}"),
+            Some(String::new()),
+            shown == Some(""),
+        ));
+    }
+    pills.wrap().into()
 }
 
 fn form(app: &App) -> Element<'_, Message> {
@@ -196,6 +271,35 @@ fn form(app: &App) -> Element<'_, Message> {
         &f.hint,
         FormMsg::Hint,
     ));
+    // The pack: typed, or picked from the ones there are.
+    let pack = f
+        .pack
+        .clone()
+        .or_else(|| app.card_pack.clone())
+        .unwrap_or_default();
+    let mut pack_row = row![
+        icon(&ui::FOLDER, 15.0, MUTED),
+        text_input("Pack (optional), for example Biology", &pack)
+            .on_input(|v| msg(FormMsg::Pack(v)))
+            .on_submit(msg(FormMsg::Save))
+            .size(14)
+            .padding([8, 10])
+            .style(ui::filter_input),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    for p in app.checks.packs().into_iter().take(4) {
+        if mnemo_core::flash::same_pack(&p, &pack) {
+            continue;
+        }
+        pack_row = pack_row.push(
+            button(text(p.clone()).size(12).wrapping(text::Wrapping::None))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press(msg(FormMsg::Pack(p))),
+        );
+    }
+    col = col.push(pack_row);
     if let Some(e) = &f.error {
         col = col.push(text(e.clone()).size(12).color(ui::BAD));
     }
@@ -239,6 +343,9 @@ fn card_row<'a>(app: &'a App, i: usize, card: &'a Card, now: u64) -> Element<'a,
         card.recall.is_new() && card.recall.is_due(now),
         now,
     )];
+    if app.card_pack.is_none() && !f.pack.is_empty() {
+        notes.push(format!("in {}", f.pack));
+    }
     if !card.concept.is_empty() {
         notes.push(format!("from “{}”", card.concept));
     }

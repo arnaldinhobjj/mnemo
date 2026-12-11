@@ -253,7 +253,10 @@ only) and Activity shows "Made 3 memory cards"; `Learner/checks.json` gains thre
 `"card"` entries due an hour later. **Cards** in the header (`mnemo_cards`; a due badge
 on Cards or Palace moves the buttons left of it by about 26 px) opens the panel: Front at about
 (550, 194), Back (550, 236), the palace picker (640, 274; its menu lists "Cars house · …"
-once the palace has objects), **Add card** (250, 354); a card's bin asks **Delete** /
+once the palace has objects), the **Pack** field (500, 355) with the existing packs as chips beside it, **Add card**
+(250, 396); once a pack exists, pills under the form (**All**, each pack, **No pack**) show
+one pack, pre-fill the form's pack and offer **Review N in this pack** at the right of the
+list's heading (the mock's cards are in a "Cars" pack); a card's bin asks **Delete** /
 **Keep**. A card added by hand is due at once: the invite at the top reads "1 memory card
 is due" and the Cards button carries the count. To review the lesson's cards, stop the
 app and set their `recall.due` to 0. The review card shows the front with **Show answer**

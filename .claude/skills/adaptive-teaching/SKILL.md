@@ -323,6 +323,11 @@ a delayed test taken without help is the only proof of it.
 - Due counts: `Deck::due_count` is everything a review would ask; `due_kinds` splits it
   for the words (`checks::due_words`) and the two badges (Chats: quick checks, Cards:
   memory cards). They are not checked by Claude (`verify`) and have no Report a mistake.
+- Packs only sort cards for the learner (`Flash::pack`, `Deck::{packs, in_pack,
+  due_in_pack}`); they never change a card's schedule. Compare names with
+  `flash::same_pack` and keep the first spelling. The full review still takes every due
+  card; **Review N in this pack** takes one pack's. Claude's cards go in the pack named
+  after the block's `topic`, so the prompt asks for the same topic each time.
 - The mock's lesson ends with three cards (two with palace objects, one with a hint in
   words); the prompt's example block must parse (a test checks it).
 

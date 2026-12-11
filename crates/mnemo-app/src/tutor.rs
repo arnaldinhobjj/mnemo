@@ -336,8 +336,10 @@ which shaft has the bigger sprocket.\"}}]}}
 question that can be answered without this chat in view (name the subject in it). \
 `back`: the answer in a few words, at most a sentence. Never a yes/no question, and never \
 the quick check's own question again.
-- `concept`: the idea's name, exactly as in the teaching block. `topic`: the palace \
-block's `topic` when the reply has one.
+- `concept`: the idea's name, exactly as in the teaching block. `topic`: a broad \
+subject in one or two words, the palace block's `topic` when the reply has one. The \
+learner keeps cards in packs, and these go in the pack with that name, so use the same \
+`topic` each time for the same subject.
 - `palace`: when the reply stores an object for that card's fact, its `title` exactly as \
 in the palace block; the card's Hint then shows the learner that object in their palace. \
 Otherwise leave it out and give a short `hint` in words: a cue that leads towards the \

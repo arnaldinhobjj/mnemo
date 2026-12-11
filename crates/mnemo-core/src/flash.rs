@@ -39,6 +39,19 @@ pub struct Flash {
     pub hint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
+    /// The pack the learner keeps it in ("Biology", "Exam week"); empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pack: String,
+}
+
+/// A pack's name as kept: on one line with single spaces.
+pub fn pack_name(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether two pack names are the same pack (case and spacing don't matter).
+pub fn same_pack(a: &str, b: &str) -> bool {
+    pack_name(a).to_lowercase() == pack_name(b).to_lowercase()
 }
 
 /// What the Hint button shows.
@@ -59,7 +72,14 @@ impl Flash {
             back: back.to_string(),
             hint: hint.trim().to_string(),
             place,
+            pack: String::new(),
         })
+    }
+
+    /// The same card, kept in `pack`.
+    pub fn in_pack(mut self, pack: &str) -> Flash {
+        self.pack = pack_name(pack);
+        self
     }
 
     /// The card's hint: its palace object when it has one that is still in the palace
@@ -97,6 +117,8 @@ struct RawSet {
     #[serde(default)]
     topic: String,
     #[serde(default)]
+    pack: String,
+    #[serde(default)]
     cards: Vec<RawCard>,
 }
 
@@ -113,12 +135,18 @@ struct RawCard {
 }
 
 /// Reads the JSON inside a ```` ```cards ```` block:
-/// `{"concept": "...", "topic": "...", "cards": [{"front", "back", "palace", "hint"}]}`.
-/// `palace` is the title of the palace object for that card (in the `topic` house).
+/// `{"concept": "...", "topic": "...", "pack": "...", "cards": [{"front", "back", "palace",
+/// "hint"}]}`. `palace` is the title of the palace object for that card (in the `topic`
+/// house). The cards go in `pack`, or in a pack named after `topic` when there is none.
 /// Cards missing a side, and repeats of a front, are dropped; `None` when none is left.
 pub fn parse_block(json: &str) -> Option<Set> {
     let raw: RawSet = serde_json::from_str(json.trim()).ok()?;
     let topic = raw.topic.trim().to_string();
+    let pack = if raw.pack.trim().is_empty() {
+        pack_name(&topic)
+    } else {
+        pack_name(&raw.pack)
+    };
     let mut cards: Vec<Flash> = Vec::new();
     for c in raw.cards {
         let place = c
@@ -138,7 +166,7 @@ pub fn parse_block(json: &str) -> Option<Set> {
         {
             continue;
         }
-        cards.push(card);
+        cards.push(card.in_pack(&pack));
         if cards.len() == MAX_PER_REPLY {
             break;
         }
@@ -201,6 +229,14 @@ mod tests {
         );
         assert_eq!(set.cards[1].place, None);
         assert_eq!(set.cards[1].hint, "Count them");
+        // With no pack named, the cards go in one named after the topic.
+        assert_eq!(set.cards[0].pack, "Cars");
+        let named = parse_block(
+            r#"{"topic": "Cars", "pack": " Engine  basics ", "cards": [{"front": "Q", "back": "A"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(named.cards[0].pack, "Engine basics");
+        assert!(same_pack("engine basics", " Engine  Basics") && !same_pack("Cars", "Car"));
         assert!(parse_block("not json").is_none());
         assert!(parse_block(r#"{"cards": []}"#).is_none());
         let many: Vec<String> = (0..20)

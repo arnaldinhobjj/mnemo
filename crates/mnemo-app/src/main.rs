@@ -222,6 +222,10 @@ pub enum Message {
     ToggleCards,
     /// The memory card form (a new card, or the one being edited).
     Card(cards::FormMsg),
+    /// Shows one pack in the cards panel (`None`: every card; "" the cards in no pack).
+    CardPack(Option<String>),
+    /// Reviews the due cards of one pack.
+    ReviewPack(String),
     ReviewPick(usize),
     /// "I don't know yet" on a multiple-choice check in a review.
     ReviewDontKnow,
@@ -474,6 +478,8 @@ pub struct App {
     /// The memory cards panel is showing, with its form.
     pub cards_open: bool,
     pub card_form: cards::Form,
+    /// The pack the cards panel shows (`None`: every card).
+    pub card_pack: Option<String>,
     /// Chat waiting for a second press to be deleted.
     confirm_delete: Option<String>,
     /// The open chat's own title, if the user renamed it.
@@ -1078,6 +1084,7 @@ impl App {
             history_open: false,
             cards_open: false,
             card_form: Default::default(),
+            card_pack: None,
             confirm_delete: None,
             chat_title: None,
             chat_search: String::new(),
@@ -2165,20 +2172,20 @@ impl App {
                 }
             }
             Message::ReviewStart => {
-                // The review card lives on the empty chat: started from Past chats or from
-                // the middle of a conversation, it gets a new chat (the old one is saved).
-                self.history_open = false;
-                self.cards_open = false;
-                if !self.conversation.is_empty() {
-                    self.apply(Message::ChatNew);
-                }
                 let now = mnemo_core::chat_store::now_secs();
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
-                self.review = Review::start(&self.checks, queue, now);
-                self.quiz_sure = None;
-                self.blank_draft.clear();
-                self.check_hint = false;
-                self.order_draft.clear();
+                self.start_review(queue, now);
+            }
+            Message::ReviewPack(pack) => {
+                let now = mnemo_core::chat_store::now_secs();
+                let queue = self
+                    .checks
+                    .due_in_pack(&pack, now, mnemo_core::checks::REVIEW_LIMIT);
+                self.start_review(queue, now);
+            }
+            Message::CardPack(pack) => {
+                self.card_pack = pack;
+                self.card_form = Default::default();
             }
             Message::ReviewPick(k) => {
                 if let Some(r) = &mut self.review {
@@ -3856,6 +3863,22 @@ check it again later without help.",
         );
     }
 
+    /// Starts a review of the deck cards in `queue`.
+    fn start_review(&mut self, queue: Vec<usize>, now: u64) {
+        // The review card lives on the empty chat: started from Past chats, the cards
+        // panel or the middle of a conversation, it gets a new chat (the old one is saved).
+        self.history_open = false;
+        self.cards_open = false;
+        if !self.conversation.is_empty() {
+            self.apply(Message::ChatNew);
+        }
+        self.review = Review::start(&self.checks, queue, now);
+        self.quiz_sure = None;
+        self.blank_draft.clear();
+        self.check_hint = false;
+        self.order_draft.clear();
+    }
+
     /// The memory card form: typing, saving a new or edited card, deleting one.
     fn card_form_update(&mut self, m: cards::FormMsg) {
         use cards::FormMsg;
@@ -3864,6 +3887,7 @@ check it again later without help.",
             FormMsg::Front(v) => form.front = v,
             FormMsg::Back(v) => form.back = v,
             FormMsg::Hint(v) => form.hint = v,
+            FormMsg::Pack(v) => form.pack = Some(v),
             FormMsg::Place(p) => form.place = p.0,
             FormMsg::Edit(i) => {
                 if let Some(mnemo_core::checks::Check::Flash(f)) =
@@ -3895,6 +3919,11 @@ check it again later without help.",
                     .map(|c| c.check.question().to_string());
                 self.card_form = Default::default();
                 if self.checks.remove_card(i) {
+                    if let Some(shown) = &self.card_pack {
+                        if self.checks.in_pack(shown).is_empty() {
+                            self.card_pack = None;
+                        }
+                    }
                     self.save_checks();
                     self.activity.record(
                         ActivityKind::Brain,
@@ -3905,6 +3934,12 @@ check it again later without help.",
                 return;
             }
             FormMsg::Save => {
+                // A new card goes in the pack being shown unless another was typed.
+                let pack = form
+                    .pack
+                    .clone()
+                    .or_else(|| self.card_pack.clone())
+                    .unwrap_or_default();
                 let Some(card) = mnemo_core::flash::Flash::new(
                     &form.front,
                     &form.back,
@@ -3914,6 +3949,14 @@ check it again later without help.",
                     form.error = Some("A card needs a front and a back.".to_string());
                     return;
                 };
+                // Spelt as the pack already is, so "biology" joins "Biology".
+                let pack = self
+                    .checks
+                    .packs()
+                    .into_iter()
+                    .find(|p| mnemo_core::flash::same_pack(p, &pack))
+                    .unwrap_or(pack);
+                let card = card.in_pack(&pack);
                 let front = card.front.clone();
                 let now = chat_store::now_secs();
                 let (saved, title) = match form.editing {
@@ -3928,6 +3971,12 @@ check it again later without help.",
                     return;
                 }
                 self.card_form = Default::default();
+                // A pack left empty (its last card moved out) is no longer shown.
+                if let Some(shown) = &self.card_pack {
+                    if self.checks.in_pack(shown).is_empty() {
+                        self.card_pack = None;
+                    }
+                }
                 self.save_checks();
                 self.activity
                     .record(ActivityKind::Brain, title.to_string(), vec![front]);
