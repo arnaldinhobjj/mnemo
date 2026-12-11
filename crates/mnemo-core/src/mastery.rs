@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::feedback::Level;
-use crate::teaching::Signal;
 use crate::teaching::MAX_BUILDS_ON;
+use crate::teaching::{Approach, Outcome, Signal};
 
 const FILE: &str = "concepts.json";
 /// Evidence kept per concept (the oldest goes first).
@@ -189,6 +189,37 @@ impl Evidence {
     }
 }
 
+/// How one way of explaining went for one idea.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WayResult {
+    Landed,
+    Partly,
+    Missed,
+}
+
+impl WayResult {
+    /// From a try's outcome; None while there is no answer yet.
+    pub fn from_outcome(o: Outcome) -> Option<WayResult> {
+        match o {
+            Outcome::Landed => Some(WayResult::Landed),
+            Outcome::Partly => Some(WayResult::Partly),
+            Outcome::Missed => Some(WayResult::Missed),
+            Outcome::Open => None,
+        }
+    }
+}
+
+/// A way of explaining tried on an idea, and how it went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Way {
+    pub approach: Approach,
+    pub result: WayResult,
+}
+
+/// Most ways kept per concept.
+pub const KEEP_WAYS: usize = 12;
+
 /// Evidence with when it happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
@@ -243,9 +274,40 @@ pub struct Concept {
     /// Ideas this one rests on, as Claude named them (the teaching block's `builds_on`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub builds_on: Vec<String>,
+    /// Ways of explaining tried on this idea, across chats, and how each went (oldest
+    /// first, the last [`KEEP_WAYS`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ways: Vec<Way>,
 }
 
 impl Concept {
+    /// The way that last made this idea land (fully, or else partly).
+    pub fn landed_way(&self) -> Option<Approach> {
+        let last = |r: WayResult| {
+            self.ways
+                .iter()
+                .rev()
+                .find(|w| w.result == r)
+                .map(|w| w.approach)
+        };
+        last(WayResult::Landed).or_else(|| last(WayResult::Partly))
+    }
+
+    /// Ways that didn't land on this idea and haven't landed on it since, in the order
+    /// first tried.
+    pub fn missed_ways(&self) -> Vec<Approach> {
+        let mut out: Vec<Approach> = Vec::new();
+        for (i, w) in self.ways.iter().enumerate() {
+            let later_good = self.ways[i..]
+                .iter()
+                .any(|v| v.approach == w.approach && v.result != WayResult::Missed);
+            if w.result == WayResult::Missed && !later_good && !out.contains(&w.approach) {
+                out.push(w.approach);
+            }
+        }
+        out
+    }
+
     pub fn status(&self) -> Status {
         let Some(latest) = self.seen.last() else {
             return Status::Learning;
@@ -433,6 +495,7 @@ impl Concepts {
             last: now,
             seen: Vec::new(),
             builds_on: Vec::new(),
+            ways: Vec::new(),
         });
         c.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         if chat.is_some() {
@@ -504,6 +567,65 @@ impl Concepts {
             .filter(|c| c.builds_on.iter().any(|b| key(b) == k))
             .map(|c| c.name.as_str())
             .collect()
+    }
+
+    /// Notes how a way of explaining went on `name`. Returns whether it was recorded.
+    pub fn record_way(
+        &mut self,
+        name: &str,
+        approach: Approach,
+        result: WayResult,
+        now: u64,
+    ) -> bool {
+        if !self.record(name, None, None, now) {
+            return false;
+        }
+        let Some(c) = self.concepts.get_mut(&key(name)) else {
+            return false;
+        };
+        c.ways.push(Way { approach, result });
+        if c.ways.len() > KEEP_WAYS {
+            c.ways.remove(0);
+        }
+        true
+    }
+
+    /// What Claude is told about the ways tried on `name` in earlier chats: what made it
+    /// land, and what didn't. Empty when nothing is known.
+    pub fn ways_context(&self, name: &str) -> String {
+        let Some(c) = self.get(name) else {
+            return String::new();
+        };
+        let landed = c.landed_way();
+        let missed: Vec<&str> = c
+            .missed_ways()
+            .into_iter()
+            .filter(|a| Some(*a) != landed)
+            .map(Approach::label)
+            .collect();
+        let missed = (!missed.is_empty()).then(|| missed.join(" or "));
+        match (landed, missed) {
+            (None, None) => String::new(),
+            (Some(a), m) => format!(
+                "What has worked for “{}” across chats: it landed explained {}{}. When \
+going back over it, use that kind of way again (a fresh version, not the same words){}.",
+                c.name,
+                a.label(),
+                m.as_ref()
+                    .map(|m| format!("; it did not land explained {m}"))
+                    .unwrap_or_default(),
+                if m.is_some() {
+                    ", and don't repeat what didn't land"
+                } else {
+                    ""
+                }
+            ),
+            (None, Some(m)) => format!(
+                "“{}” did not land explained {m} in earlier chats: try a different kind of \
+way this time.",
+                c.name
+            ),
+        }
     }
 
     /// What Claude is told about the idea being taught when what it builds on is weak:
@@ -690,6 +812,38 @@ pub fn read_refresher(message: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembers_which_way_landed_on_each_idea() {
+        let mut cs = Concepts::default();
+        assert_eq!(cs.ways_context("Cams"), "");
+        assert!(!cs.record_way("  ", Approach::Song, WayResult::Landed, 1));
+        cs.record_way("Cams", Approach::Analogy, WayResult::Missed, 1);
+        let ctx = cs.ways_context("cams");
+        assert!(
+            ctx.contains("did not land explained with an analogy"),
+            "{ctx}"
+        );
+        cs.record_way("Cams", Approach::Steps, WayResult::Missed, 2);
+        cs.record_way("Cams", Approach::Song, WayResult::Landed, 3);
+        let c = cs.get("Cams").unwrap();
+        assert_eq!(c.landed_way(), Some(Approach::Song));
+        assert_eq!(c.missed_ways(), [Approach::Analogy, Approach::Steps]);
+        let ctx = cs.ways_context("Cams");
+        assert!(ctx.contains("landed explained as a song"), "{ctx}");
+        assert!(ctx.contains("with an analogy or step by step"), "{ctx}");
+        // A way that missed once and landed later is no longer a miss.
+        cs.record_way("Cams", Approach::Analogy, WayResult::Partly, 4);
+        assert_eq!(cs.get("Cams").unwrap().missed_ways(), [Approach::Steps]);
+        // Kept short, and saved with the concept.
+        for i in 0..20 {
+            cs.record_way("Cams", Approach::Story, WayResult::Partly, 5 + i);
+        }
+        assert_eq!(cs.get("Cams").unwrap().ways.len(), KEEP_WAYS);
+        let json = serde_json::to_string(&cs).unwrap();
+        assert!(json.contains("\"result\":\"partly\""));
+        assert_eq!(serde_json::from_str::<Concepts>(&json).unwrap(), cs);
+    }
 
     const DAY: u64 = crate::palace::DAY;
 

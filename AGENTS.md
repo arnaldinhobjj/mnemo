@@ -107,6 +107,11 @@ Functions in code meant to be reused:
   `Concepts::to_revisit(now, limit)` picks ideas to go back to (`Revisit`: shaky, fading,
   unfinished), `refresher_message`/`read_refresher` build and read "Refresher · concept",
   and `chat::pick_up` offers them on the empty chat.
+- `mastery::{Way, WayResult, KEEP_WAYS}`, `Concepts::{record_way, ways_context}` and
+  `Concept::{ways, landed_way, missed_ways}`: which ways of explaining landed on each idea
+  across chats. `App::learn_from_reply` records the previous try's outcome on its concept;
+  `ask()` adds `ways_context` for the latest concept (or a refresher's) to the teaching
+  context; the You tab shows "Landed …".
 - `chat::{HINTS, hint_step}`: the hint ladder under the latest reply (**Hint**, **Another
   hint**, **Show me**); the prompt's "Hints" section says what each step may give away.
 - `quiz::{Sure, confidence}` and `Quiz::answer_message_with(k, sure)`: the quick check's

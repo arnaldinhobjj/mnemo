@@ -2454,6 +2454,17 @@ right answer shows less than an unaided one: check it again later without help."
                             .last()
                             .map(|n| self.concepts.foundations_context(&n.concept))
                             .unwrap_or_default(),
+                        // What worked on this idea before: the latest one taught here, or
+                        // the one a refresher goes back to.
+                        chat::teaching_notes(&self.conversation.messages)
+                            .last()
+                            .map(|n| n.concept.clone())
+                            .or_else(|| {
+                                mnemo_core::mastery::read_refresher(&question)
+                                    .map(|(c, _)| c.to_string())
+                            })
+                            .map(|c| self.concepts.ways_context(&c))
+                            .unwrap_or_default(),
                     ]
                     .iter()
                     .filter(|s| !s.is_empty())
@@ -3172,8 +3183,29 @@ right answer shows less than an unaided one: check it again later without help."
                 mnemo_core::mastery::Evidence::taught(last.learner)
             },
         );
+        // How the explanation before this reply went, for that idea across chats.
+        let way = (notes.len() >= 2)
+            .then(|| {
+                let prev = &notes[notes.len() - 2];
+                let outcome = mnemo_core::teaching::outcomes(&notes)[notes.len() - 2];
+                mnemo_core::mastery::WayResult::from_outcome(outcome)
+                    .map(|r| (prev.concept.clone(), prev.approach, r))
+            })
+            .flatten();
+        let mut changed = false;
+        if let Some((concept, approach, result)) = way {
+            changed |= self.concepts.record_way(
+                &concept,
+                approach,
+                result,
+                mnemo_core::chat_store::now_secs(),
+            );
+        }
         if !last.builds_on.is_empty() {
             self.concepts.set_builds_on(&last.concept, &last.builds_on);
+            changed = true;
+        }
+        if changed {
             if let Err(e) = self.concepts.save(&learner_dir(&self.projects_dir)) {
                 let id = self
                     .activity
