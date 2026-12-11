@@ -159,6 +159,15 @@ pub enum Message {
     ChatAction(text_editor::Action),
     ChatSubmit,
     ChatSuggest(String),
+    /// Reviewing quick checks from earlier lessons (on the empty chat).
+    ReviewStart,
+    ReviewPick(usize),
+    ReviewNext,
+    ReviewEnd,
+    /// Ask Mnemo about the check just missed in a review.
+    ReviewAsk,
+    /// Open the lesson a reviewed check came from.
+    ReviewOpenLesson(String),
     ChatStop,
     ChatNew,
     /// Show or hide the Connect Claude card (API key).
@@ -433,6 +442,10 @@ pub struct App {
     /// Claude marking a typed answer on a palace walk: the stop, and where the mark arrives.
     /// Which ways of explaining tend to work for this learner (`~/Mnemo/Learner`).
     pub learner: mnemo_core::teaching::Learner,
+    /// Quick checks answered in lessons, asked again on a spaced schedule.
+    pub checks: mnemo_core::checks::Deck,
+    /// A review of due quick checks in progress.
+    pub review: Option<Review>,
     marking: Option<(
         palace_view::Stop,
         mpsc::Receiver<mnemo_app::marking::Marking>,
@@ -491,6 +504,58 @@ fn settings_dir(projects_dir: &Path) -> PathBuf {
 /// Where the memory palace is kept (`~/Mnemo/Palace`).
 fn palace_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Palace")
+}
+
+/// A review of due quick checks: one at a time, options shuffled.
+pub struct Review {
+    /// Deck indices, in the order asked.
+    pub queue: Vec<usize>,
+    pub at: usize,
+    /// The current check, options shuffled.
+    pub quiz: mnemo_core::quiz::Quiz,
+    pub picked: Option<usize>,
+    pub right: usize,
+}
+
+impl Review {
+    fn start(deck: &mnemo_core::checks::Deck, queue: Vec<usize>, now: u64) -> Option<Review> {
+        let first = *queue.first()?;
+        Some(Review {
+            quiz: deck.cards[first].quiz.shuffled(now),
+            queue,
+            at: 0,
+            picked: None,
+            right: 0,
+        })
+    }
+
+    /// The deck index of the check shown, until the review is finished.
+    pub fn card(&self) -> Option<usize> {
+        self.queue.get(self.at).copied()
+    }
+
+    pub fn finished(&self) -> bool {
+        self.at >= self.queue.len()
+    }
+
+    fn next(&mut self, deck: &mnemo_core::checks::Deck, now: u64) {
+        self.at += 1;
+        self.picked = None;
+        if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
+            self.quiz = c.quiz.shuffled(now.wrapping_add(self.at as u64));
+        }
+    }
+
+    /// What the learner asks Mnemo about a check they just missed.
+    fn ask_about(&self) -> Option<String> {
+        let k = self.picked?;
+        let q = &self.quiz;
+        Some(format!(
+            "I got a quick check wrong in my review: “{}” I picked “{}”, but the answer is “{}”. \
+Can you explain it another way?",
+            q.question, q.options[k].text, q.options[q.answer].text
+        ))
+    }
 }
 
 /// Where the learner profile is kept (`~/Mnemo/Learner`): which ways of explaining work.
@@ -682,6 +747,8 @@ impl App {
             video_rx,
             marking: None,
             learner: Default::default(),
+            checks: Default::default(),
+            review: None,
             video_files: HashMap::new(),
             video_joins: HashMap::new(),
             video_join_activity: HashMap::new(),
@@ -695,6 +762,7 @@ impl App {
         app.palace = PalaceView::new(palace_dir(&app.projects_dir));
         app.reminders = Reminders::load(&palace_dir(&app.projects_dir));
         app.learner = mnemo_core::teaching::Learner::load(&learner_dir(&app.projects_dir));
+        app.checks = mnemo_core::checks::Deck::load(&learner_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
@@ -1449,6 +1517,49 @@ impl App {
                     self.ask(question);
                 }
             }
+            Message::ReviewStart => {
+                let now = mnemo_core::chat_store::now_secs();
+                let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
+                self.review = Review::start(&self.checks, queue, now);
+            }
+            Message::ReviewPick(k) => {
+                if let Some(r) = &mut self.review {
+                    if r.picked.is_none() {
+                        r.picked = Some(k);
+                        let right = r.quiz.is_right(k);
+                        r.right += usize::from(right);
+                        if let Some(&card) = r.queue.get(r.at) {
+                            self.checks
+                                .record(card, right, mnemo_core::chat_store::now_secs());
+                            self.save_checks();
+                        }
+                    }
+                }
+            }
+            Message::ReviewNext => {
+                if let Some(r) = &mut self.review {
+                    r.next(&self.checks, mnemo_core::chat_store::now_secs());
+                    if r.finished() {
+                        self.activity.record(
+                            ActivityKind::Brain,
+                            format!("Reviewed {} quick checks", r.queue.len()),
+                            vec![format!("{} of {} right", r.right, r.queue.len())],
+                        );
+                    }
+                }
+            }
+            Message::ReviewEnd => self.review = None,
+            Message::ReviewAsk => {
+                if let Some(question) = self.review.take().and_then(|r| r.ask_about()) {
+                    if !self.conversation.is_streaming() {
+                        self.ask(question);
+                    }
+                }
+            }
+            Message::ReviewOpenLesson(id) => {
+                self.review = None;
+                self.open_chat(&id);
+            }
             Message::ChatSuggest(question) => {
                 if !self.conversation.is_streaming() {
                     self.ask(question);
@@ -1740,6 +1851,7 @@ impl App {
     /// Sends a question to the main chat and starts streaming the reply: from Claude when a
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
+        self.review = None;
         // An answer to the latest reply's quick check: log it, and say plainly to Claude
         // whether it was right.
         let mut quiz_note = String::new();
@@ -1770,6 +1882,20 @@ misconception.",
                     format!("Quick check: {}", if right { "right" } else { "not yet" }),
                     vec![q.question.clone(), format!("Picked: {}", q.options[k].text)],
                 );
+                let concept = chat::teaching_notes(&self.conversation.messages)
+                    .last()
+                    .map(|n| n.concept.clone())
+                    .unwrap_or_default();
+                // Keep it to ask again later; save first so it can point back to this chat.
+                self.save_chat();
+                self.checks.add(
+                    q,
+                    self.chat_id.clone(),
+                    &concept,
+                    right,
+                    mnemo_core::chat_store::now_secs(),
+                );
+                self.save_checks();
             }
         }
         let selected = self.selected.map(|i| &self.scene.parts[i]);
@@ -2408,6 +2534,15 @@ misconception.",
                     format!("{bad} scene{} not made", if bad == 1 { "" } else { "s" }),
                 );
             }
+        }
+    }
+
+    fn save_checks(&mut self) {
+        if let Err(e) = self.checks.save(&learner_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::Brain, "Save the quick checks");
+            self.activity.fail(id, e.to_string());
         }
     }
 

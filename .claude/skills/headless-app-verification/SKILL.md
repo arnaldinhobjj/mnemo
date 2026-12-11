@@ -110,6 +110,15 @@ reply is a story aimed at that misconception; "50" gets a "Yes" reply tagged `un
 Check the "Quick check: not yet" step in Activity and "The learner just answered the quick
 check" in the request log.
 
+Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
+later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a
+card in the same shape), and start it again: the empty chat shows "N quick checks are due"
+with **Review N** at about (685, 389). The review card is centred; options are shuffled,
+so take a crop (`520x330+295+220`) before clicking one. After a pick: **Next**/**Finish**,
+then **Ask Mnemo about it** (misses only) and **Open the lesson** (cards with a chat) in a
+row under the options. Check the new `due` in `checks.json` (an hour after a miss, the next
+ladder step after a right answer) and "Reviewed N quick checks" in Activity.
+
 An empty answer sends nothing (count `<answer>` in the request log); with the mock stopped
 the card shows a grey "Claude couldn't mark it" line and the walk goes on. Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.

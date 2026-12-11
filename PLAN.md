@@ -174,6 +174,13 @@ misconception it shows, so the next reply fixes exactly that, the adaptive way. 
 "explain it back" questions alternate with them, since producing an idea teaches more than
 recognising it.
 
+**Built (spaced quick checks):** every quick check answered in a lesson is kept with its
+lesson and asked again on the palace's review ladder (a miss comes back an hour later, a
+right answer after 1, 3, 7, 14… days). The empty chat invites a short review of what is
+due; options are shuffled so position can't be remembered, and a miss offers to ask
+Mnemo about it or reopen the lesson. Reviews cost nothing: the card keeps its answer and
+every option's why.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

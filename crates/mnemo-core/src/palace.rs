@@ -89,7 +89,8 @@ pub struct Item {
 /// repeats.
 pub const INTERVAL_DAYS: [u64; 7] = [1, 3, 7, 14, 30, 60, 120];
 
-const DAY: u64 = 24 * 60 * 60;
+/// One day in seconds.
+pub const DAY: u64 = 24 * 60 * 60;
 
 /// Most objects one review walk visits, so a long break doesn't turn into an hour's walk.
 pub const REVIEW_LIMIT: usize = 20;

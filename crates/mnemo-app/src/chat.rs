@@ -839,6 +839,13 @@ fn history(app: &App) -> Element<'_, Message> {
 }
 
 fn empty_state(app: &App) -> Element<'_, Message> {
+    if let Some(r) = &app.review {
+        return container(container(review_card(app, r)).max_width(520))
+            .center(Length::Fill)
+            .padding(16)
+            .into();
+    }
+    let due = app.checks.due_count(mnemo_core::chat_store::now_secs());
     let mut chips = Column::new().spacing(8).width(Length::Fill);
     for s in suggestions(app) {
         chips = chips.push(
@@ -863,6 +870,7 @@ fn empty_state(app: &App) -> Element<'_, Message> {
             .color(MUTED)
             .align_x(Alignment::Center),
             Space::new().height(8),
+            review_invite(due),
             chips,
         ]
         .spacing(10)
@@ -901,6 +909,30 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
         text(q.question.clone()).size(15).color(TEXT),
     ]
     .spacing(8);
+    let pick = |k: usize| Message::ChatSuggest(q.answer_message(k));
+    col = col.push(quiz_options(
+        q,
+        chosen,
+        open.then_some(&pick as &dyn Fn(usize) -> Message),
+    ));
+    if chosen.is_none() && !open && !messages[msg].streaming {
+        col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// A quiz's options: buttons that send `pick(k)` while it is open, then, once `chosen`, the
+/// picked option in green or red with why and the right one in green.
+fn quiz_options<'a>(
+    q: &Quiz,
+    chosen: Option<usize>,
+    pick: Option<&dyn Fn(usize) -> Message>,
+) -> Column<'a, Message> {
+    let mut col = Column::new().spacing(8);
     for (k, option) in q.options.iter().enumerate() {
         let letter = (b'A' + k as u8) as char;
         let picked = chosen == Some(k);
@@ -940,27 +972,161 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
             );
         }
         let tint = mark.filter(|_| picked || right).map(|(c, _)| c);
-        col = col.push(if open {
-            Element::from(
+        col = col.push(match pick {
+            Some(pick) if chosen.is_none() => Element::from(
                 button(body)
                     .width(Length::Fill)
                     .padding([7, 10])
                     .style(ui::chip)
-                    .on_press(Message::ChatSuggest(q.answer_message(k))),
-            )
-        } else {
-            container(body)
+                    .on_press(pick(k)),
+            ),
+            _ => container(body)
                 .width(Length::Fill)
                 .padding([7, 10])
                 .style(move |_: &Theme| quiz_option(tint))
-                .into()
+                .into(),
         });
     }
-    if chosen.is_none() && !open && !messages[msg].streaming {
-        col = col.push(text("Not answered").size(12).color(FAINT));
+    col
+}
+
+/// On the empty chat when quick checks are due: how many, and a button to review them.
+fn review_invite<'a>(due: usize) -> Element<'a, Message> {
+    if due == 0 {
+        return Space::new().height(0).into();
+    }
+    let n = due.min(mnemo_core::checks::REVIEW_LIMIT);
+    container(
+        row![
+            icon(&ui::RETRY, 16.0, ui::ACCENT),
+            column![
+                text(if due == 1 {
+                    "1 quick check is due".to_string()
+                } else {
+                    format!("{due} quick checks are due")
+                })
+                .size(14)
+                .color(TEXT),
+                text("From earlier lessons. A minute now keeps them for months.")
+                    .size(12)
+                    .color(MUTED),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            button(text(format!("Review {n}")).size(13).color(Color::WHITE))
+                .padding([6, 12])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::ReviewStart),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 12])
+    .width(Length::Fill)
+    .style(ui::editor_panel)
+    .into()
+}
+
+/// Reviewing quick checks from earlier lessons, one at a time, on the empty chat.
+fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let total = r.queue.len();
+    let mut head = row![
+        icon(&ui::RETRY, 16.0, ui::ACCENT),
+        text(if r.finished() {
+            "Review finished".to_string()
+        } else {
+            format!("Review · {} of {total}", r.at + 1)
+        })
+        .size(13)
+        .font(semibold)
+        .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if !r.finished() {
+        head = head.push(
+            button(icon(&ui::CLOSE, 14.0, MUTED))
+                .padding(4)
+                .style(ui::icon_button)
+                .on_press(Message::ReviewEnd),
+        );
+    }
+    let mut col = column![head].spacing(10);
+    if r.finished() {
+        let missed = total - r.right;
+        col = col.push(text(format!("You got {} of {total} right.", r.right)).size(15));
+        col = col.push(
+            text(if missed == 0 {
+                "Each comes back a little later next time, so it sticks.".to_string()
+            } else {
+                format!(
+                    "The {} you missed come{} back in an hour; the others a little later \
+                     each time.",
+                    if missed == 1 { "one" } else { "ones" },
+                    if missed == 1 { "s" } else { "" }
+                )
+            })
+            .size(13)
+            .color(MUTED),
+        );
+        col = col.push(
+            button(text("Done").size(14).color(Color::WHITE))
+                .padding([7, 16])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::ReviewEnd),
+        );
+    } else if let Some(card) = r.card().and_then(|i| app.checks.cards.get(i)) {
+        if !card.concept.is_empty() {
+            col = col.push(
+                text(format!("From “{}”", card.concept))
+                    .size(12)
+                    .color(FAINT),
+            );
+        }
+        col = col.push(text(r.quiz.question.clone()).size(15).color(TEXT));
+        let pick = Message::ReviewPick;
+        col = col.push(quiz_options(
+            &r.quiz,
+            r.picked,
+            Some(&pick as &dyn Fn(usize) -> Message),
+        ));
+        if let Some(k) = r.picked {
+            let last = r.at + 1 == total;
+            let mut actions = row![button(
+                text(if last { "Finish" } else { "Next" })
+                    .size(14)
+                    .color(Color::WHITE)
+            )
+            .padding([7, 16])
+            .style(ui::round(ui::ACCENT, true))
+            .on_press(Message::ReviewNext)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            if !r.quiz.is_right(k) {
+                actions = actions.push(
+                    button(text("Ask Mnemo about it").size(13))
+                        .padding([6, 12])
+                        .style(ui::chip)
+                        .on_press(Message::ReviewAsk),
+                );
+            }
+            if let Some(chat) = &card.chat {
+                actions = actions.push(
+                    button(text("Open the lesson").size(13))
+                        .padding([6, 12])
+                        .style(ui::chip)
+                        .on_press(Message::ReviewOpenLesson(chat.clone())),
+                );
+            }
+            col = col.push(actions);
+        }
     }
     container(col)
-        .padding(12)
+        .padding(14)
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()

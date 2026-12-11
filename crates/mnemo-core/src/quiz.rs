@@ -6,17 +6,17 @@
 //!
 //! What was picked is not stored separately: it is the learner's next message.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// One option of a quiz.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub text: String,
     /// Why it is right, or the misconception it shows.
     pub why: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quiz {
     pub question: String,
     pub options: Vec<Choice>,
@@ -104,6 +104,26 @@ impl Quiz {
     pub fn is_right(&self, i: usize) -> bool {
         i == self.answer
     }
+
+    /// The same quiz with its options in another order (chosen by `seed`), so a review
+    /// can't be answered by remembering where the right one sat.
+    pub fn shuffled(&self, seed: u64) -> Quiz {
+        let mut order: Vec<usize> = (0..self.options.len()).collect();
+        let mut s = seed ^ 0x9e37_79b9_7f4a_7c15;
+        for i in (1..order.len()).rev() {
+            // xorshift64*
+            s ^= s >> 12;
+            s ^= s << 25;
+            s ^= s >> 27;
+            let r = s.wrapping_mul(0x2545_f491_4f6c_dd1d);
+            order.swap(i, (r % (i as u64 + 1)) as usize);
+        }
+        Quiz {
+            question: self.question.clone(),
+            options: order.iter().map(|&i| self.options[i].clone()).collect(),
+            answer: order.iter().position(|&i| i == self.answer).unwrap_or(0),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +157,19 @@ mod tests {
         )
         .is_none());
         assert!(parse_block("not json").is_none());
+    }
+
+    #[test]
+    fn shuffling_keeps_the_right_answer() {
+        let q = parse_block(BLOCK).unwrap();
+        let mut moved = false;
+        for seed in 0..20 {
+            let s = q.shuffled(seed);
+            assert_eq!(s.options.len(), 3);
+            assert_eq!(s.options[s.answer], q.options[q.answer]);
+            moved |= s.answer != q.answer;
+        }
+        assert!(moved, "the right one changes place for some seeds");
     }
 
     #[test]
