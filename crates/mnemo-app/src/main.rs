@@ -601,6 +601,8 @@ pub struct Review {
     pub first: usize,
     /// The current check, a quiz's options shuffled.
     pub check: mnemo_core::checks::Check,
+    /// The current check is another version of its card's question (`Card::asked`).
+    pub fresh: bool,
     /// The option picked on a multiple-choice check.
     pub picked: Option<usize>,
     /// What was typed on a blank, once answered (`Some(None)`: "I don't know yet").
@@ -658,8 +660,10 @@ fn review_summary(r: &Review, done: usize) -> (String, Vec<String>) {
 impl Review {
     fn start(deck: &mnemo_core::checks::Deck, queue: Vec<usize>, now: u64) -> Option<Review> {
         let first = *queue.first()?;
+        let (check, fresh) = Self::shown(&deck.cards[first], now);
         Some(Review {
-            check: Self::shown(&deck.cards[first].check, now),
+            check,
+            fresh,
             first: queue.len(),
             queue,
             at: 0,
@@ -714,12 +718,13 @@ impl Review {
         }
     }
 
-    /// How a card is shown: a quiz with its options shuffled, a blank as it is.
-    fn shown(check: &mnemo_core::checks::Check, seed: u64) -> mnemo_core::checks::Check {
+    /// How a card is shown: the version to ask (`Card::asked`), a quiz with its options
+    /// shuffled, a blank as it is. The flag says whether it is another version.
+    fn shown(card: &mnemo_core::checks::Card, seed: u64) -> (mnemo_core::checks::Check, bool) {
         use mnemo_core::checks::Check;
-        match check {
-            Check::Choice(q) => Check::Choice(q.shuffled(seed)),
-            other => other.clone(),
+        match card.asked() {
+            (Check::Choice(q), fresh) => (Check::Choice(q.shuffled(seed)), fresh),
+            other => other,
         }
     }
 
@@ -756,7 +761,7 @@ impl Review {
         self.dont_know = false;
         self.hinted = false;
         if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
-            self.check = Self::shown(&c.check, now.wrapping_add(self.at as u64));
+            (self.check, self.fresh) = Self::shown(c, now.wrapping_add(self.at as u64));
         }
     }
 
@@ -4396,6 +4401,7 @@ mod review_tests {
             at,
             first: total,
             check: mnemo_core::checks::Check::Blank(blank),
+            fresh: false,
             picked: None,
             typed: None,
             ordered: None,

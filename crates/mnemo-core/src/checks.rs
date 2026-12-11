@@ -57,6 +57,21 @@ pub enum Check {
     Order(Order),
 }
 
+impl Card {
+    /// What a review asks: once a multiple-choice question has been answered right, one
+    /// of its other versions if it has any ([`Quiz::fresh`]), so the answer can't come
+    /// from remembering the question. The flag says whether it is such a version.
+    pub fn asked(&self) -> (Check, bool) {
+        match &self.check {
+            Check::Choice(q) => match q.fresh(self.recall.remembered) {
+                Some(v) => (Check::Choice(v.clone()), true),
+                None => (self.check.clone(), false),
+            },
+            _ => (self.check.clone(), false),
+        }
+    }
+}
+
 impl Check {
     /// The question, or the blank's sentence: what makes two checks the same one.
     pub fn question(&self) -> &str {
@@ -124,7 +139,17 @@ impl Deck {
         {
             Some(i) => {
                 let c = &mut self.cards[i];
+                // The same question asked again without other versions keeps the ones it had.
+                let kept = match (&mut c.check, &check) {
+                    (Check::Choice(old), Check::Choice(new)) if new.variants.is_empty() => {
+                        std::mem::take(&mut old.variants)
+                    }
+                    _ => Vec::new(),
+                };
                 c.check = check;
+                if let (Check::Choice(q), false) = (&mut c.check, kept.is_empty()) {
+                    q.variants = kept;
+                }
                 c.chat = chat.or(c.chat.take());
                 if !concept.is_empty() {
                     c.concept = concept.to_string();
@@ -277,7 +302,42 @@ mod tests {
                 },
             ],
             answer: 0,
+            variants: Vec::new(),
         })
+    }
+
+    #[test]
+    fn a_review_asks_another_version_once_the_question_went_right() {
+        let version = |q: &str| match quiz(q) {
+            Check::Choice(q) => q,
+            _ => unreachable!(),
+        };
+        let mut with = version("Q?");
+        with.variants = vec![version("Same idea, new case?")];
+        let mut d = Deck::default();
+        // Missed in the lesson: the review asks the question itself.
+        let i = d.add(
+            Check::Choice(with.clone()),
+            None,
+            "Idea",
+            Outcome::Missed,
+            10,
+        );
+        assert_eq!(d.cards[i].asked(), (Check::Choice(with.clone()), false));
+        // Got right: next time the other version, then the question itself again.
+        d.record(i, Outcome::Right, 20);
+        let (asked, fresh) = d.cards[i].asked();
+        assert!(fresh);
+        assert_eq!(asked.question(), "Same idea, new case?");
+        // A right answer after a hint doesn't move it on: the same version comes back.
+        d.record(i, Outcome::Helped, 30);
+        assert!(d.cards[i].asked().1);
+        d.record(i, Outcome::Right, 40);
+        assert_eq!(d.cards[i].asked(), (Check::Choice(with.clone()), false));
+        // The same question asked again in a lesson without versions keeps the ones it had.
+        let j = d.add(quiz("q?"), None, "Idea", Outcome::Right, 50);
+        assert_eq!((i, d.cards.len()), (j, 1));
+        assert!(matches!(&d.cards[i].check, Check::Choice(q) if q.variants.len() == 1));
     }
 
     #[test]

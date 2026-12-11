@@ -138,6 +138,11 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
   (`Review::retry`) stay out of the score and the calibration row (`Review::relearnt`),
   and are never proof of learning: the answer was on screen a minute before. Leave the
   deck's `record` as it is, so a review closed early still retries in an hour.
+- A quiz may carry `variants` (other questions on the same idea, written with the lesson,
+  at most `quiz::MAX_VARIANTS`). Reviews ask through `Card::asked`, never `card.check`
+  directly: the question itself until it has gone right once, then each version in turn
+  (`Quiz::fresh`). Mark and explain from the version shown (`Review::check`), and keep
+  the card matched by the question itself, so `variants` never make a second card.
 - A review takes the most overdue checks, then interleaves their ideas (`Deck::due`):
   never two on the same idea in a row while another is left, so no answer comes from
   the check just before it. Keep the selection by overdue and the mixing separate: the

@@ -22,7 +22,15 @@ pub struct Quiz {
     pub options: Vec<Choice>,
     /// Index of the right option.
     pub answer: usize,
+    /// Other questions on the same idea (a new case or new wording), written with the
+    /// lesson. A review asks one of these once the question itself has been answered
+    /// right, so a right answer shows the idea and not a remembered question.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<Quiz>,
 }
+
+/// Most other versions of a question that are kept.
+pub const MAX_VARIANTS: usize = 2;
 
 /// Fewest and most options a quiz may have.
 pub const MIN_OPTIONS: usize = 2;
@@ -110,8 +118,25 @@ pub fn parse_block(json: &str) -> Option<Quiz> {
         question: String,
         options: Vec<RawChoice>,
         answer: usize,
+        #[serde(default)]
+        variants: Vec<serde_json::Value>,
     }
     let raw: Raw = serde_json::from_str(json.trim()).ok()?;
+    // A version that doesn't hold up is dropped; the question itself still stands.
+    let mut variants: Vec<Quiz> = Vec::new();
+    for v in &raw.variants {
+        let Some(mut v) = parse_block(&v.to_string()) else {
+            continue;
+        };
+        v.variants.clear();
+        let new = !v.question.eq_ignore_ascii_case(&clean(&raw.question, 300))
+            && variants
+                .iter()
+                .all(|o| !o.question.eq_ignore_ascii_case(&v.question));
+        if new && variants.len() < MAX_VARIANTS {
+            variants.push(v);
+        }
+    }
     let question = clean(&raw.question, 300);
     let options: Vec<Choice> = raw
         .options
@@ -135,6 +160,7 @@ pub fn parse_block(json: &str) -> Option<Quiz> {
         question,
         options,
         answer: raw.answer,
+        variants,
     })
 }
 
@@ -201,6 +227,14 @@ impl Quiz {
         i == self.answer
     }
 
+    /// The version to ask in a review after `right` right answers so far: the question
+    /// itself until it has gone right once (and when it has no other versions), then each
+    /// other version in turn, then round again. `None` means the question itself.
+    pub fn fresh(&self, right: u32) -> Option<&Quiz> {
+        let k = right as usize % (self.variants.len() + 1);
+        k.checked_sub(1).and_then(|k| self.variants.get(k))
+    }
+
     /// The same quiz with its options in another order (chosen by `seed`), so a review
     /// can't be answered by remembering where the right one sat.
     pub fn shuffled(&self, seed: u64) -> Quiz {
@@ -218,6 +252,7 @@ impl Quiz {
             question: self.question.clone(),
             options: order.iter().map(|&i| self.options[i].clone()).collect(),
             answer: order.iter().position(|&i| i == self.answer).unwrap_or(0),
+            variants: self.variants.clone(),
         }
     }
 }
@@ -288,6 +323,43 @@ mod tests {
         )
         .is_none());
         assert!(parse_block("not json").is_none());
+    }
+
+    #[test]
+    fn other_versions_are_read_and_asked_in_turn() {
+        let with = BLOCK.replace(
+            "\"answer\": 0}",
+            r#""answer": 0, "variants": [
+              {"question": "The cam has turned 30 times. How many crank turns is that?",
+               "options": [{"text": "60", "why": "Right."}, {"text": "15", "why": "Halved the wrong way."}],
+               "answer": 0, "variants": [{"question": "Nested?", "options": [{"text": "A"}, {"text": "B"}], "answer": 0}]},
+              {"question": "why does the cam turn at half speed?",
+               "options": [{"text": "A"}, {"text": "B"}], "answer": 0},
+              {"question": "Broken", "options": [{"text": "A"}], "answer": 0},
+              {"question": "A twin-cam engine: how fast does each cam turn?",
+               "options": [{"text": "Half crank speed"}, {"text": "Crank speed"}], "answer": 0},
+              {"question": "One too many?", "options": [{"text": "A"}, {"text": "B"}], "answer": 0}
+            ]}"#,
+        );
+        let q = parse_block(&with).unwrap();
+        // The repeat of the question itself and the broken one are dropped, a version's
+        // own versions are not kept, and at most two stay.
+        assert_eq!(q.variants.len(), MAX_VARIANTS);
+        assert!(q.variants.iter().all(|v| v.variants.is_empty()));
+        assert!(q.variants[1].question.starts_with("A twin-cam"));
+        // Not yet right: the question itself. Then each version, then round again.
+        assert_eq!(q.fresh(0), None);
+        assert_eq!(q.fresh(1), Some(&q.variants[0]));
+        assert_eq!(q.fresh(2), Some(&q.variants[1]));
+        assert_eq!(q.fresh(3), None);
+        assert_eq!(q.fresh(4), Some(&q.variants[0]));
+        // Without versions it is always the question itself, and nothing extra is stored.
+        let plain = parse_block(BLOCK).unwrap();
+        assert!((0..4).all(|n| plain.fresh(n).is_none()));
+        assert!(!serde_json::to_string(&plain).unwrap().contains("variants"));
+        let json = serde_json::to_string(&q).unwrap();
+        assert_eq!(serde_json::from_str::<Quiz>(&json).unwrap(), q);
+        assert_eq!(q.shuffled(3).variants, q.variants);
     }
 
     #[test]

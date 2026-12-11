@@ -120,7 +120,7 @@ Does the chorus make it click? Why does the cam turn once while the crank turns 
 
 GOT_IT = """Great, you've got it. Say it back in one line: what would go wrong if the cam turned at the same speed as the crank?"""
 
-QUIZ = '\n\n```quiz\n{"question": "The crank turns 100 times. How many times does the camshaft turn?", "options": [{"text": "100", "why": "That would open each valve twice per cycle."}, {"text": "50", "why": "Right: it turns once for every two crank turns."}, {"text": "200", "why": "That mixes up which shaft is the faster one."}], "answer": 1}\n```'
+QUIZ = '\n\n```quiz\n{"question": "The crank turns 100 times. How many times does the camshaft turn?", "options": [{"text": "100", "why": "That would open each valve twice per cycle."}, {"text": "50", "why": "Right: it turns once for every two crank turns."}, {"text": "200", "why": "That mixes up which shaft is the faster one."}], "answer": 1, "variants": [{"question": "A camshaft has turned 30 times. How many turns has the crank made?", "options": [{"text": "15", "why": "That halves it the wrong way round."}, {"text": "60", "why": "Right: two crank turns for each cam turn."}, {"text": "30", "why": "That would mean both shafts turn at the same speed."}], "answer": 1}]}\n```'
 
 MISCONCEPTION = """Close, but that would open every valve twice in each cycle. Let's look at it as a story.
 
