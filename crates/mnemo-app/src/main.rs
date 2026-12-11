@@ -179,6 +179,9 @@ pub enum Message {
     QuizSure(mnemo_core::quiz::Sure),
     /// Rule a wrong option out of the open quick check, as a hint.
     QuizRuleOut,
+    /// Choose an answer to one of the questions asked before a lesson (question, pick);
+    /// it can be changed until the lesson is started.
+    DiagnosePick(usize, mnemo_core::diagnosis::Pick),
     /// Typing into the open fill-in-the-blank check.
     BlankInput(String),
     /// Send the typed answer to the open fill-in-the-blank check.
@@ -568,6 +571,8 @@ pub struct App {
     pub quiz_sure: Option<mnemo_core::quiz::Sure>,
     /// Options of the open quick check that hints ruled out, in order.
     pub quiz_ruled: Vec<usize>,
+    /// What the learner has chosen so far on the open "Before we start" card, per question.
+    pub diagnose_picks: Vec<Option<mnemo_core::diagnosis::Pick>>,
     /// What the learner is typing into the open fill-in-the-blank check.
     pub blank_draft: String,
     /// The hint was taken on the open fill-in-the-blank or ordering check (lesson or
@@ -1126,6 +1131,7 @@ impl App {
             attempting: false,
             quiz_sure: None,
             quiz_ruled: Vec::new(),
+            diagnose_picks: Vec::new(),
             blank_draft: String::new(),
             check_hint: false,
             idea_open: None,
@@ -2109,6 +2115,12 @@ impl App {
             Message::QuizSure(s) => {
                 self.quiz_sure = (self.quiz_sure != Some(s)).then_some(s);
             }
+            Message::DiagnosePick(k, pick) => {
+                if self.diagnose_picks.len() <= k {
+                    self.diagnose_picks.resize(k + 1, None);
+                }
+                self.diagnose_picks[k] = Some(pick);
+            }
             Message::BlankInput(s) => self.blank_draft = s,
             Message::BlankSubmit => {
                 let typed = std::mem::take(&mut self.blank_draft);
@@ -2976,6 +2988,59 @@ check it again later without help.",
         note
     }
 
+    /// When the learner's message answers (or skips) the questions the last reply asked
+    /// before a lesson: logs it and tells Claude how each went, so the lesson can be
+    /// pitched. Nothing was taught yet, so it is neither evidence of learning nor kept
+    /// for reviews.
+    fn record_diagnosis(&mut self, question: &str) -> String {
+        let Some(d) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::diagnosis_of(&m.text))
+        else {
+            return String::new();
+        };
+        if mnemo_core::diagnosis::skipped(question) {
+            self.activity.record(
+                ActivityKind::Brain,
+                "Before the lesson: questions skipped".to_string(),
+                vec!["The lesson starts from the basics".to_string()],
+            );
+            return mnemo_core::diagnosis::skip_note();
+        }
+        let Some(picks) = d.read(question) else {
+            return String::new();
+        };
+        let lines = d
+            .questions
+            .iter()
+            .zip(&picks)
+            .map(|(q, p)| match p {
+                mnemo_core::diagnosis::Pick::Option(i) => format!(
+                    "{} {} ({})",
+                    q.question,
+                    q.options[*i].text,
+                    if q.is_right(*i) { "right" } else { "not yet" }
+                ),
+                mnemo_core::diagnosis::Pick::DontKnow => {
+                    format!("{} (didn't know yet)", q.question)
+                }
+            })
+            .collect();
+        self.activity.record(
+            ActivityKind::Brain,
+            format!(
+                "Before the lesson: {} of {} known already",
+                d.right(&picks),
+                d.questions.len()
+            ),
+            lines,
+        );
+        d.note(&picks)
+    }
+
     /// Sends a question to the main chat and starts streaming the reply: from Claude when a
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
@@ -2988,6 +3053,7 @@ check it again later without help.",
         self.leave_review();
         self.quiz_sure = None;
         self.quiz_ruled.clear();
+        self.diagnose_picks.clear();
         self.blank_draft.clear();
         self.check_hint = false;
         self.order_draft.clear();
@@ -3005,6 +3071,20 @@ check it again later without help.",
         }
         if quiz_note.is_empty() {
             quiz_note = self.record_order(&question);
+        }
+        if quiz_note.is_empty() {
+            quiz_note = self.record_diagnosis(&question);
+        }
+        // A deeper lesson opening a chat: Claude is told so, and asks what the learner
+        // already knows first when the subject is new to them.
+        if mnemo_core::diagnosis::applies(self.depth, self.conversation.is_empty())
+            && chat::own_words(&question)
+        {
+            quiz_note = mnemo_core::diagnosis::context(
+                self.depth,
+                &self.concepts.subjects(),
+                !self.concepts.concepts.is_empty(),
+            );
         }
         let selected = self.selected.map(|i| &self.scene.parts[i]);
         let selected_name = selected.map(|p| p.name.clone());
@@ -3073,17 +3153,6 @@ check it again later without help.",
                     project: self.project.as_ref().map(|p| p.meta.name.as_str()),
                     teaching: [
                         quiz_note,
-                        // A lesson's first message on a subject that may be new: ask
-                        // what they know first. Not for refreshers, practice or wrap-ups,
-                        // which go back to ideas already taught.
-                        tutor::opening_note(
-                            self.depth,
-                            chat::teaching_notes(&self.conversation.messages).is_empty()
-                                && mnemo_core::mastery::read_refresher(&question).is_none()
-                                && !question.starts_with(mnemo_core::practice::HEADING)
-                                && !question.starts_with(mnemo_core::recall::HEADING),
-                            &self.concepts.subjects(),
-                        ),
                         {
                             let notes = chat::teaching_notes(&self.conversation.messages);
                             let past = notes
@@ -4327,6 +4396,13 @@ given to the tutor.",
                     .start(ActivityKind::Brain, "Save the learner profile");
                 self.activity.fail(id, e.to_string());
             }
+        }
+        if let Some(start) = last.start {
+            self.activity.record(
+                ActivityKind::Brain,
+                format!("Lesson on “{}”: {}", last.concept, start.label()),
+                vec!["Pitched by your answers before the lesson".to_string()],
+            );
         }
         if last.learner != mnemo_core::teaching::Signal::New {
             let tries = mnemo_core::teaching::tries(&notes);

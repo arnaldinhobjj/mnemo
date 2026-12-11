@@ -184,11 +184,6 @@ without a paper** (about 383, 349), the paper card says "Did not pass review", a
 tutor's request then has no paper. **Cancel** (about 872, 145 under a one-line question)
 returns to the empty chat and no further request is logged.
 
-Diagnose first: pick **Working** in the depth menu (about 250, 807, then 241, 726) and ask
-"How do gear ratios work?" in a new chat: the mock asks two questions instead of teaching
-(only when the request's context has "This message opens a lesson at"), and any answer
-gets a problem to try first. Overview depth sends no such note.
-
 Pick up where you left off: seed `Learner/concepts.json` with concepts whose `last` is
 more than 12 hours ago (shaky, landed, fading at 30 days, learning) before starting. The
 empty chat shows the card under the review invite with **Strengthen**/**Lock in**/**Refresh**/**Continue**
@@ -301,6 +296,28 @@ hint**, then **Show me**, then hides it; the mock answers each step. **Show me**
 composer in attempt mode (a banner with **I can't start**); type a try and press Return,
 or press **I can't start**, and the mock answers with the worked steps. With the 3D
 workspace open the chips wrap onto two lines.
+
+Before a lesson (asking what the learner already knows): the depth picker is at the left
+of the composer's bottom row (about 255, 807; **Working** is then at about 241, 726). On a
+fresh projects folder at Working depth, `mnemo_ask "Teach me how valve timing works" 6`
+gets one line and the **Before we start** card with two questions (options about 40 px
+apart from y 295 and y 484, **I don't know yet** at about (266, 412) and (266, 601),
+**Start the lesson** at about (271, 644), greyed until both have an answer, **Skip** at
+about (376, 644)). A pick turns yellow and can be changed. **Start the lesson** sends
+"Before we start:" with a numbered line each; the card then marks every question like a
+quick check and says "1 of 2 known already" (scroll up, button 4, to see it). The mock
+pitches the lesson by the picks: "Twice" and "Bumps on a turning shaft" (both right) get
+the harder part (`start` `ahead`), one of them the gap only (`gaps`), anything else or
+**Skip** the full lesson from the basics (`basics`); the line under the lesson ends
+"· filling the gaps in what you know" and Activity has "Before the lesson: 1 of 2 known
+already" and "Lesson on “…”: filling the gaps in what you know". The request log holds
+"This message opens a new chat at Working depth (nothing is recorded for this learner
+yet)" with the first message and "The learner answered the questions asked before the
+lesson (1 of 2 right)" with the answers. Nothing from the card may reach
+`Learner/checks.json` or `concepts.json`. A second lesson in a new chat (the mock tags its
+lessons Engineering, now recorded) and any lesson at Overview depth start at once, with
+no card. The key is not kept between projects folders: connect again after each fresh
+start.
 
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
 later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a

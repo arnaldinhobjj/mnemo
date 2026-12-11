@@ -31,12 +31,14 @@ pub struct Conversation {
 }
 
 /// Whether a learner message starts with a heading line (a teach-back, a refresher, a
-/// wrap-up or mixed practice): such a message is named by that line alone.
+/// wrap-up, mixed practice or the answers given before a lesson): such a message is named
+/// by that line alone.
 pub fn headed(text: &str) -> bool {
     crate::feedback::read(text).is_some()
         || crate::mastery::read_refresher(text).is_some()
         || crate::recall::read(text).is_some()
         || crate::practice::read(text).is_some()
+        || crate::diagnosis::is_answer(text)
 }
 
 impl Conversation {
