@@ -14,6 +14,7 @@ pub mod project;
 pub mod quiz;
 pub mod recall;
 pub mod reminders;
+pub mod rhythm;
 pub mod store;
 pub mod teaching;
 pub mod video;

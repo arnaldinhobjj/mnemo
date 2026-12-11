@@ -368,6 +368,8 @@ fn dot<'a>(colour: Color) -> Element<'a, Message> {
 
 fn you(app: &App) -> Element<'_, Message> {
     let content = column![
+        section("Coming back", rhythm_section(app)),
+        separator(),
         section("What you know", known_section(app)),
         separator(),
         section("How well you judge", judge_section(app)),
@@ -699,6 +701,58 @@ fn idea_history<'a>(
         })
         .width(Length::Fill)
         .into()
+}
+
+/// The last week: one square per day, filled on days with a review, and a line on the
+/// rhythm to aim for (`mnemo_core::rhythm`).
+fn rhythm_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::rhythm;
+    let now = mnemo_core::chat_store::now_secs();
+    let days = rhythm::week(
+        &rhythm::review_times(&app.concepts, &app.palace.palace),
+        now,
+    );
+    let square = |done: bool| -> Element<'_, Message> {
+        container(Space::new().width(Length::Fill).height(14))
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: done.then_some(Background::Color(OK)),
+                border: Border {
+                    color: if done { OK } else { BORDER },
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    };
+    column![
+        row(days.iter().map(|&d| square(d))).spacing(4),
+        row![
+            text(format!("{} days ago", rhythm::DAYS - 1))
+                .size(12)
+                .color(FAINT)
+                .width(Length::Fill),
+            text("Today").size(12).color(FAINT),
+        ],
+        text(if app.concepts.by_recent().is_empty() {
+            format!(
+                "Days you come back to review show here. A few minutes on {} days a week \
+is what makes ideas last.",
+                rhythm::TARGET
+            )
+        } else {
+            rhythm::summary(&days)
+        })
+        .size(13)
+        .color(MUTED),
+    ]
+    .spacing(6)
+    .padding(iced::Padding {
+        right: 6.0,
+        ..iced::Padding::ZERO
+    })
+    .into()
 }
 
 /// How often the learner is right when sure and when guessing (calibration).
