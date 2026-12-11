@@ -7,14 +7,16 @@ of task, and which commands check the result, so any assistant can reach the sam
 
 Mnemo is a native desktop AI tutor in Rust: a chat on the left, a 3D model you can explode
 and run in the middle, project files and an activity log on the right. Product design:
-`PLAN.md`. Open work: `TODO.md` (update it when you finish or discover work).
+`PLAN.md`. Open work: `TODO.md` (update it when you finish or discover work). Evidence for
+how to teach: `docs/research/` (a review of the learning-science research; read its two
+tables before adding or changing a way Mnemo teaches).
 
 ## Workspace
 
 | Crate | Contents |
 |---|---|
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine; the memory palace's houses and objects in `templates/palace.rs`), reusable parts library (`library.rs`). |
-| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
+| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `marking` (Claude marks a typed walk answer: `request`, `parse`, `spawn` → `Marking`), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
 | `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`), the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser) and explainer video plans (`video.rs`: the subjects that get videos, the ```` ```video ```` storyboard parser, the art style and negative prompt, `video.json` settings, clip paths). |
 | `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video API (`video.rs`: Gemini Omni Flash through the Interactions API: start, poll, download, price per second) and the per-provider API key store (`keys.rs`, `Service`). |
 | `crates/mnemo-brain` | Stub for now. |
@@ -31,6 +33,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), proof of learning (landed, then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), Coming back (days with a review in the You tab), the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, or the slash commands in the composer. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -51,6 +54,7 @@ the result, and the mistakes made before.
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. |
 | `cargo run -q -p mnemo-app --example engine_sound -- <out.wav>` | The synthesised engine sound as a WAV file. |
 | `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API and Google's Interactions API (video): start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. For videos also set `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` (key `test-gemini-key`) and `MNEMO_VIDEO_POLL_MS=1000`; clips are ffmpeg test patterns, odd jobs inline and even ones by link. |
+| `python3 scripts/age_learner.py <Learner folder> <seconds>` | Moves a throwaway learner's saved times into the past (172800 = two days), to check what only shows on a later day: a landed idea turning solid, quick checks coming due. Stop the app first. |
 | `source scripts/headless.sh` | Shell functions to drive the real app under Xvfb: `mnemo_start`, `mnemo_ask`, `mnemo_palace`, `mnemo_click`, `mnemo_type`, `mnemo_key`, `mnemo_scroll`, `mnemo_shot`, `mnemo_frames`, `mnemo_stop`. |
 
 Functions in code meant to be reused:
@@ -77,11 +81,148 @@ Functions in code meant to be reused:
   `renderer::blend_cameras`. Drive it from `iced::window::frames()` and wall-clock time.
 - `mnemo_core::palace::{Palace, parse_block}`: load, add to (one house per topic, same
   title replaces) and save the palace; read the JSON a reply puts in a ```` ```palace ````
-  block. `Palace::record_recall(house, item, remembered)` keeps walk results in the
-  item's `Recall` (tries, remembered, last, last_ok, and the spaced-repetition `streak` and
-  `due`); `Palace::due(now, house, limit)` lists the due items in walking order and
+  block. `Palace::record_recall(house, item, grade)` (a `Grade`: Missed, Half or
+  Remembered) keeps walk results in the item's `Recall` (tries, remembered, half, last,
+  last_ok, last_half, and the spaced-repetition `streak` and `due`); `Palace::locate(chat, topic, title)` finds what a chat's lesson stored even after a rename or move (by the chat id and `first_title`); `Object::describe` puts an object in words; `Palace::{edit_item, rename_house, set_style}` change an item (an `ItemEdit`; a new topic moves it, keeping its recall) or a house, refusing empty names and clashes; `Palace::due(now, house, limit)` lists the due items in walking order and
   `next_due(now)` says when the next one comes due.
-- `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule
+- `mnemo_core::quiz::{Quiz, Choice, parse_block, ANSWER_PREFIX}`: quick checks.
+  `Quiz::answer_message(i)` is the learner's message for a pick and `Quiz::chosen(msg)`
+  reads it back (the pick isn't stored anywhere else). In the app, `ReplyBlock::Quiz` and
+  `chat::quiz_card` show it (buttons only on the latest finished reply), `chat::quiz_of`
+  finds a reply's quiz, and `App::ask` logs the pick and adds a right/wrong note to the
+  request context.
+- `mnemo_core::feedback::{Feedback, Level, parse_block, message, read, HEADING}`: teaching
+  it back. `message(concept, text)` is the learner's explanation as a chat message
+  ("Teaching it back · concept", a blank line, the text) and `read` splits it again;
+  `parse_block` reads Claude's ```` ```feedback ```` block (level `solid`, `partial` or
+  `not_yet`; up to 5 points each of `right`, `missing`, `mixed_up`). In the app,
+  `App::teach_back` holds the concept while the composer is in teach-back mode
+  (`Message::TeachBack`/`TeachBackCancel`, the **Teach it back** chip in
+  `chat::another_way`), `ChatSubmit` wraps the text, `chat::feedback_card` draws the block,
+  and `App::record_feedback` logs "Taught back “c”: level" in Activity.
+  `chat::teach_back_offer(app)` returns the concept to offer teach-back for when the latest
+  reply is tagged `understood` and no check or card is open, unless the idea was taught
+  back in this chat, its last teach-back was solid, or the learner closed the offer
+  (`App::teach_offer_closed`, `Message::TeachOfferClose`); `chat::teach_back_card` draws
+  it above the chips, which then leave out their own Teach it back.
+- `mnemo_core::mastery::{Concepts, Concept, Evidence, Status, FADING_AFTER}`: what the
+  learner knows. `Concepts::record(name, chat, evidence, now)` notes a concept (by name,
+  without case) and what showed how well it is known; `Concept::status()` is Learning,
+  Shaky, Landed, Solid or Mastered, `fading(now)`, `summary()`; `context(now)` is the text
+  Claude gets; `load`/`save` in `~/Mnemo/Learner/concepts.json`. In the app,
+  `App::record_concept` records and logs status changes, and `sidebar::you` draws the
+  **You** tab (concepts by status, approach tallies, **Start over**).
+  `Concepts::to_revisit_but(now, limit, covered)` picks ideas to go back to (`Revisit`:
+  shaky, unproven, fading, unfinished), `refresher_message`/`read_refresher` build and
+  read "Refresher · concept", and `chat::pick_up` offers them on the empty chat.
+- Proof of learning (`mastery::{LATER, MASTERY_PROOFS}`): going right in a lesson only
+  lands an idea. `Concept::proofs()` counts answers that pass (`Evidence::passes`: a check
+  right with no hint or guess, a solid teach-back or recall; never "I get it") given when
+  the idea had been out of sight for `LATER` (20 h), since the last miss: one makes it
+  Solid, `MASTERY_PROOFS` (3) plus a solid teach-back Mastered. `Concept::shown` is when it
+  was last in front of the learner (`Concepts::explained`, or a marked answer in `record`)
+  and `Seen::rested` how long it had been out of sight when the evidence came.
+  `ready(now)`, `status_words(now)` ("Landed today") and `next_step(now)` word it for the
+  You tab. In the app, `chat::asks_only(messages, i)` says whether a reply only asked (a
+  refresher, wrap-up or mixed-practice reply) or explained; `App::check_in_sight` marks the
+  idea as in sight before a lesson's check is counted, `chat::recalled_for` spots an answer
+  in the learner's own words (`chat::own_words`) to a refresher's question, recorded as
+  `Evidence::recalled(signal)`, and `Deck::covers(concept)` keeps ideas with a check
+  waiting off the pick-up card's **Lock in**. `scripts/age_learner.py` moves a throwaway
+  learner back in time to check all this headless.
+- `mastery::{Way, WayResult, KEEP_WAYS}`, `Concepts::{record_way, ways_context}` and
+  `Concept::{ways, landed_way, missed_ways}`: which ways of explaining landed on each idea
+  across chats (`Way::at`: when; 0 for older ones). `Concept::history()` gives the
+  idea's timeline (`mastery::Event { at, what, sign }`, newest first; an explanation's
+  signal merged with its way), `mastery::ago(at, now)` says when; the You tab opens it
+  with `Message::ToggleIdeaHistory` (`App::idea_open`, `sidebar::{history_toggle,
+  idea_history}`). `App::learn_from_reply` records the previous try's outcome on its concept;
+  `ask()` adds `ways_context` for the latest concept (or a refresher's) to the teaching
+  context; the You tab shows "Landed …". `Concepts::past(name)` gives a `teaching::Past`
+  that `teaching::{untried_with, context_with}` and `chat::another_ways` rank by (the
+  way that landed first, marked `AnotherWay::Worked`; missed ways last).
+- `chat::{HINTS, hint_step}`: the hint ladder under the latest reply (**Hint**, **Another
+  hint**, **Show me**); the prompt's "Hints" section says what each step may give away.
+  **Show me** asks for a try first: `App::attempting` (`Message::AttemptFirst`) puts the
+  composer in attempt mode, `chat::attempt_message` sends the try with the request, and
+  `chat::CANT_START` is the way out; both end the ladder.
+- `quiz::{Sure, confidence}` and `Quiz::answer_message_with(k, sure)`: the quick check's
+  optional **Sure** / **Guessing** pills (`App::quiz_sure`, `Message::QuizSure`). `ask()`
+  adds the confidence to the quiz note (confident error / lucky guess) and records
+  `Evidence::Check { right, guessed }`; a right guess counts as no evidence.
+- `Quiz::rule_out(ruled, seed)`, `Quiz::answer_message_full(k, sure, ruled)` and
+  `quiz::ruled_out`: **Rule one out** on an open check (`App::quiz_ruled`,
+  `Message::QuizRuleOut`); `quiz_options` draws ruled-out options faint with their why.
+  A right answer after it is `Evidence::Check { helped: true }`, worth no evidence.
+- `mnemo_core::recall` (`HEADING`, `message`, `read`, `parse_block`, `Recall`) and
+  `chat::{recall_of, recall_card}`: **Wrap up** (a chip once a chat has two or more
+  concepts); `App::record_recall` records each idea as `Evidence::Recall` and logs it.
+- `mnemo_core::blank` (`parse_block`, `Blank::{parts, filled, grade, answer_message,
+  typed}`, `Grade`, `DONT_KNOW`) and `chat::{blank_of, blank_card}`: fill-in-the-blank
+  checks graded in the app; `App::record_blank` (called from `ask`) tells Claude how it
+  went, logs it and records `Evidence::Check` for the concept; `App::blank_draft` holds
+  the typed answer (`Message::{BlankInput, BlankSubmit}`).
+- `mnemo_core::order` (`parse_block`, `Order::{shuffled, seed, answer_message, read,
+  in_place, is_right, mix_up}`, `ANSWER_PREFIX`) and `chat::{order_of, order_card,
+  order_input, order_outcome}`: **Put in order** checks; `App::order_draft` holds the
+  placed steps (`Message::{OrderPlace, OrderTakeBack, OrderSubmit, ReviewOrder}`);
+  `App::record_order` (called from `ask`) tells Claude the swapped pair, logs it, records
+  `Evidence::Check` and adds `checks::Check::Order` to the deck.
+- `mnemo_core::practice` (`pick`, `close`, `message`, `read`, `HEADING`; related ideas by
+  `Concepts::related`) and
+  `chat::{practice_invite, practising}`: **Mixed practice** on the empty chat; the
+  teaching line of the newest reply is hidden in a practice chat until it is answered.
+  `mnemo_core::chat::headed` says whether a message has a heading line (teach-back,
+  refresher, wrap-up, practice); add new headed kinds there.
+- Prerequisites: the teaching block's `builds_on` (`teaching::Note::builds_on`) is kept
+  by `Concepts::set_builds_on`; `foundations(name)`, `needed_by(name)` and
+  `foundations_context(name)` (added to Claude's context for the chat's current concept)
+  read it. `to_revisit` puts foundations of other weak ideas first; `chat::pick_up` and
+  `refresher_message_for` say which idea builds on them; the You tab shows "Builds on …".
+- Subjects: the teaching block's optional `subject` (`teaching::Note::subject`, tidied by
+  `teaching::subject_name`, which uses `video::school_subject`) is kept by
+  `Concepts::set_subject`; `subject_of(c)` falls back on another idea from the same chat,
+  `by_subject()` returns `SubjectGroup { subject, concepts }` (most recently studied first,
+  no subject last, statuses in `Status::ALL` order inside) and `subjects()` feeds the
+  "Subjects so far" line of `Concepts::context`. With two or more named subjects the You
+  tab draws `sidebar::subject_block` per group (folded by `Message::ToggleSubject`, kept in
+  `App::subjects_closed`) and `sidebar::idea_row` for each idea; otherwise it groups by
+  status as before.
+- `mnemo_core::rhythm` (`review_times`, `week`, `summary`, `TARGET`) and
+  `sidebar::rhythm_section`: **Coming back** at the top of the You tab, days with a review
+  in the last week, worked out from concept evidence (an answer after an hour out of
+  sight) and each palace object's last walk.
+- `mnemo_core::store::load_json(path)`: how learner files load; an unreadable file is
+  copied to `name.unreadable-<seconds>.json` before the empty default is used. Use it
+  for any new learner file.
+- `Concepts::calibration()` and `mastery::Calibration` (`note`, `context`): right/all
+  when sure and when guessing, from checks in lessons and reviews (`Evidence::Check {
+  sure }`); the You tab's **How well you judge** (`sidebar::judge_section`) and a line in
+  Claude's context. Reviews reuse the quiz card's `chat::sure_row` and `App::quiz_sure`.
+- `mnemo_core::checks::{Deck, Card, Check, RETRY_AFTER, REVIEW_LIMIT}`: quick checks
+  asked again later, multiple choice (`Check::Choice`, key `quiz`) or fill in the blank
+  (`Check::Blank`, key `blank`) or put in order (`Check::Order`, key `order`). `Deck::add(check, chat, concept, outcome, now)` keeps one
+  answered in a lesson (same question or sentence = same card), `record(i, outcome, now)` (an `Outcome`: `Right`, `Helped` (after a hint: a half grade that keeps the wait) or `Missed`; `Outcome::of(right, helped)`), `due(now, limit)` (the most overdue, mixed so the same idea is never twice in a row while another is left: `interleave`), `due_ideas(now, limit)` (how many ideas the review mixes; the invite says "3 ideas, mixed together."), `due_count`, `due_later` (keeps the minute tick running), `load`/`save` in
+  `~/Mnemo/Learner`. `Quiz::shuffled(seed)` reorders options for a review. In the app,
+  `App::ask` and `App::record_blank` add the card when a check is answered, `Review` (in
+  `main.rs`: `check`, `picked`, `typed`, `was_right`, `ask_about`) runs a review
+  (`Message::{ReviewPick, ReviewFill}`, then `App::review_answered`; `verify.rs` has Claude answer each new check without its key (`App::verify_new`, `App::poll_verdicts`); `Deck::flag` and `Card::flagged` take a doubtful or reported check out of reviews; `blank::parse_complete` reads a ```` ```complete ```` block (a worked solution with one step left out) into a `Blank` with `task`, `before` and `after`, drawn by `chat::worked_steps`; `tutor::opening_note` tells Claude a chat's first lesson message at Working depth or deeper opens a lesson, and on which subjects the learner has ideas, so it asks what they know before teaching a new one; `App::leave_review` closes it and logs one left part-way; `Card::asked` gives the version a review asks, another of the quiz's `variants` once the question went right; `Review::count` brings a missed check back at the end of the same review until it is right once, at most `Review::MAX_ASKS` asks, with second tries counted in `relearnt`, not the score), and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat. The Chats button counts due checks and Past chats shows `review_invite` too; `Message::ReviewStart` opens a new chat for the review when the current one has messages. Keyboard answers: `chat::answer_key` maps keys to `chat::AnswerKey` (`Pick`, `Next`, `Close`), `App::answer_target` says what is open (`AnswerTarget::{Review, Lesson}`), `App::live_answer_keys` which keys would act (the composer's `composer_keys` takes only those), and `App::answer_key` sends the buttons' messages. Slash commands: `slash::{query, matches, Ctx, Entry, runnable, check_request, ways_hint}` (`slash.rs`) list the commands for the composer's "/word" from a `Ctx` read off the app (pure, so tested without a window); `App::slash_entries`, `App::slash_sel` and `Message::{SlashMove, SlashRun, SlashClose, Slash}` drive them, `chat::slash_menu` draws the menu above the text and `composer_keys` gives it Up, Down, Enter, Tab and Esc. A new action under a reply gets a command there too, running the same message as its button. "I don't know yet" on multiple choice: `quiz::{DONT_KNOW, dont_know}`, `App::{record_quiz, keep_quiz}` (lesson answers), `Review::dont_know` and `Message::ReviewDontKnow`, `chat::{dont_know_button, dont_know_line}`; `quiz_options` takes `passed` to show the right option with nothing picked. Hints on recall checks: `Blank::hint()` (first letter and length), `blank::HINT_SUFFIX` / `order::HINT_SUFFIX` on the answer, `Blank::hinted` / `Order::hinted` to read them back; in the app `App::check_hint` (set by `Message::{BlankHint, OrderHint}`, cleared with the drafts), `Review::{hinted, helped}`, and `chat::{blank_outcome, order_outcome}` say "after a hint".
+- `mnemo_core::teaching::{Approach, Note, parse_block, tries, untried, Learner, context}`:
+  adaptive teaching. `Approach::ALL` (key, label, `how` for the prompt); a reply's
+  ```` ```teaching ```` block parses to a `Note` (concept, approach, learner `Signal`);
+  `outcomes`/`tries` say how each approach went on the latest concept; `Learner` keeps the
+  tally per approach across chats (`learn`, `score`, `load`/`save` in `~/Mnemo/Learner`);
+  `context(notes, learner)` is the text added to the request context
+  (`tutor::Context::teaching`). In the app, `chat::teaching_notes` reads the notes from a
+  conversation, `ReplyBlock::Teaching` shows the "Explained …" line, `chat::AnotherWay`
+  is the picker under the latest reply (it sends `ChatSuggest`), `App::learn_from_reply`
+  updates the profile when a reply ends, and `chat::keep_quote_lines` keeps lyrics' lines.
+- `mnemo_app::marking::{request, parse, spawn, Mark, Marking}`: Claude marks a typed walk
+  answer (one Haiku request; `parse` reads the `GRADE:` and `WHY:` lines). The app sends it
+  on reveal (`App::mark_answer`, from `PalaceView::answer_to_mark`), polls the channel on
+  `Message::MarkTick` and hands the result to `PalaceView::set_mark`; the walk card shows it
+  and makes the suggested grade the primary button.
+- `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule (`message(objects, checks)` words the notification for palace objects and quick checks due)
   (`should_send(due, focused, now)`: on, something due, Mnemo not in front, none in the last
   20 hours) and wording (`message`).
 - `mnemo_core::video::{video_subject, parse_block, Storyboard, Scene::prompt, STYLE,

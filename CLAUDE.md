@@ -3,16 +3,21 @@
 Native macOS AI tutor in Rust. Product design: `PLAN.md`. Open work: `TODO.md` (update it
 when you finish or discover work). `AGENTS.md` is the same guide for every AI assistant
 (tools and functions to run, skills index); keep the two in step when either changes.
+Evidence for how to teach: `docs/research/` (a review of the learning-science research;
+read its two tables before adding or changing a way Mnemo teaches).
 
 ## Workspace
 
 - `crates/mnemo-3d`: assembly spec, mesh builders, scene, picking, camera, glTF import,
   templates (engine; memory palace houses and objects), reusable parts library (`library.rs`).
-- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / Part),
+- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / You / Part),
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
   (`palace_view.rs`) and the chat's teaching animations (`animations.rs`).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
-  review reminders, and explainer video storyboards (`video.rs`).
+  review reminders, explainer video storyboards (`video.rs`) and adaptive teaching
+  (`teaching.rs`: approaches, the reply's `teaching` block, the learner profile; `quiz.rs`
+  and `checks.rs`: quick checks and their reviews; `feedback.rs`: teaching it back;
+  `mastery.rs`: what the learner knows).
   `mnemo-llm`: Claude (Messages API over SSE), Gemini's video model (Interactions API), and the
   per-provider API key store. `mnemo-brain`: stub.
 - Explainer videos: `video_jobs.rs` (background clips) and the video card in `chat.rs`.
@@ -39,6 +44,14 @@ Current skills:
   clock, pump, heart…), and the controls, captions, phase colours and sound that explain it.
 - `chat-teaching-animations`: looping "how it works" animations in chat replies, on any
   subject.
+- `adaptive-teaching`: adding or changing ways of explaining (song, story, abstract rule…),
+  how confusion is spotted and the next approach chosen, the learner profile, the
+  one-click quick checks and their spaced reviews, teaching it back (`feedback` blocks),
+  what the learner knows (the You tab, grouped by subject), proof of learning (landed,
+  then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence
+  and calibration, prerequisites (`builds_on`), fill-in-the-blank and put-in-order checks, Wrap up (free recall), Mixed practice
+  (interleaving), Coming back (days with a review in the You tab), the "I get it" / "Teach it back" / "Explain it another way" controls,
+  the Teach it back offer when an idea lands, and the composer's slash commands.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
   any screen, panel, card or button.
 - `headless-app-verification`: running and screenshotting the app headless before saying a

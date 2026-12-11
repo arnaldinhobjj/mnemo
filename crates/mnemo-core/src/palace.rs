@@ -29,6 +29,35 @@ pub struct Object {
     pub on_top: Option<String>,
 }
 
+impl Object {
+    /// The object in words: "A bed covered in snow with a magnet on top".
+    pub fn describe(&self) -> String {
+        let a = |noun: &str| {
+            let n = noun.trim();
+            match n.chars().next() {
+                Some(c) if "aeiouAEIOU".contains(c) => format!("an {n}"),
+                _ => format!("a {n}"),
+            }
+        };
+        let mut s = a(if self.base.trim().is_empty() {
+            "table"
+        } else {
+            &self.base
+        });
+        if let Some(c) = &self.covering {
+            s.push_str(&format!(" covered in {}", c.trim()));
+        }
+        if let Some(t) = &self.on_top {
+            s.push_str(&format!(" with {} on top", a(t)));
+        }
+        let mut chars = s.chars();
+        chars
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+            .unwrap_or_default()
+    }
+}
+
 /// One remembered idea.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -46,6 +75,11 @@ pub struct Item {
     /// The chat the lesson came from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// The title it was first stored under, so the chat it came from still finds it after
+    /// the learner renames or moves it. Empty for items saved before this existed (their
+    /// title is used).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub first_title: String,
     /// How walks through the palace went for this item.
     #[serde(default, skip_serializing_if = "Recall::is_new")]
     pub recall: Recall,
@@ -55,10 +89,23 @@ pub struct Item {
 /// repeats.
 pub const INTERVAL_DAYS: [u64; 7] = [1, 3, 7, 14, 30, 60, 120];
 
-const DAY: u64 = 24 * 60 * 60;
+/// One day in seconds.
+pub const DAY: u64 = 24 * 60 * 60;
 
 /// Most objects one review walk visits, so a long break doesn't turn into an hour's walk.
 pub const REVIEW_LIMIT: usize = 20;
+
+/// How well the learner recalled an object on a walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grade {
+    /// Didn't remember it: due again at once, back to the first step.
+    Missed,
+    /// Remembered part of it: due again after the same wait as last time (one day at
+    /// first), without moving up the ladder.
+    Half,
+    /// Remembered it: up one step on the ladder.
+    Remembered,
+}
 
 /// Recall results for one item, from walks through the palace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -71,6 +118,12 @@ pub struct Recall {
     pub last: u64,
     /// Whether they remembered it that last time.
     pub last_ok: bool,
+    /// Times they half remembered it (not counted in `remembered`).
+    #[serde(default)]
+    pub half: u32,
+    /// Whether they half remembered it that last time.
+    #[serde(default)]
+    pub last_half: bool,
     /// Answers remembered in a row (the step on the review ladder).
     #[serde(default)]
     pub streak: u32,
@@ -84,18 +137,29 @@ impl Recall {
         self.tries == 0
     }
 
-    pub fn record(&mut self, remembered: bool, now: u64) {
+    pub fn record(&mut self, grade: Grade, now: u64) {
         self.tries += 1;
         self.last = now;
-        self.last_ok = remembered;
-        if remembered {
-            self.remembered += 1;
-            self.streak += 1;
-            let step = (self.streak as usize - 1).min(INTERVAL_DAYS.len() - 1);
-            self.due = now + INTERVAL_DAYS[step] * DAY;
-        } else {
-            self.streak = 0;
-            self.due = now;
+        self.last_ok = grade == Grade::Remembered;
+        self.last_half = grade == Grade::Half;
+        // The wait for ladder step `streak` (1 = the first step).
+        let wait = |streak: u32| {
+            INTERVAL_DAYS[(streak.max(1) as usize - 1).min(INTERVAL_DAYS.len() - 1)] * DAY
+        };
+        match grade {
+            Grade::Remembered => {
+                self.remembered += 1;
+                self.streak += 1;
+                self.due = now + wait(self.streak);
+            }
+            Grade::Half => {
+                self.half += 1;
+                self.due = now + wait(self.streak);
+            }
+            Grade::Missed => {
+                self.streak = 0;
+                self.due = now;
+            }
         }
     }
 
@@ -108,7 +172,10 @@ impl Recall {
     /// How overdue it is, for choosing what to review first when there is too much.
     /// Never-asked and missed items rank first.
     fn urgency(&self, now: u64) -> (bool, u64) {
-        (self.is_new() || !self.last_ok, now.saturating_sub(self.due))
+        (
+            self.is_new() || !(self.last_ok || self.last_half),
+            now.saturating_sub(self.due),
+        )
     }
 }
 
@@ -192,6 +259,9 @@ impl Palace {
         if item.created == 0 {
             item.created = now_secs();
         }
+        if item.first_title.is_empty() {
+            item.first_title = item.title.clone();
+        }
         let (house, new_house) = match self.houses.iter().position(|h| same(&h.topic, &topic)) {
             Some(h) => (h, false),
             None => {
@@ -265,18 +335,49 @@ impl Palace {
     }
 
     /// Records one recall answer for an item. Returns false if there is no such item.
-    pub fn record_recall(&mut self, house: usize, item: usize, remembered: bool) -> bool {
+    pub fn record_recall(&mut self, house: usize, item: usize, grade: Grade) -> bool {
         match self
             .houses
             .get_mut(house)
             .and_then(|h| h.items.get_mut(item))
         {
             Some(i) => {
-                i.recall.record(remembered, now_secs());
+                i.recall.record(grade, now_secs());
                 true
             }
             None => false,
         }
+    }
+
+    /// Finds the item a lesson stored as `title` under `topic`: first among the items from
+    /// `chat` by the title they were first stored under (so renamed and moved ones are
+    /// found), then by house topic and current title. An empty topic matches any house.
+    pub fn locate(&self, chat: Option<&str>, topic: &str, title: &str) -> Option<(usize, usize)> {
+        let all = || {
+            self.houses.iter().enumerate().flat_map(|(h, house)| {
+                house
+                    .items
+                    .iter()
+                    .enumerate()
+                    .map(move |(i, it)| (h, i, house, it))
+            })
+        };
+        let first = |it: &Item| {
+            if it.first_title.is_empty() {
+                it.title.clone()
+            } else {
+                it.first_title.clone()
+            }
+        };
+        chat.and_then(|c| {
+            all().find(|(_, _, _, it)| it.chat.as_deref() == Some(c) && same(&first(it), title))
+        })
+        .or_else(|| {
+            all().find(|(_, _, house, it)| {
+                (topic.trim().is_empty() || same(&house.topic, topic)) && same(&it.title, title)
+            })
+        })
+        .map(|(h, i, _, _)| (h, i))
     }
 
     /// Removes one item; a house left empty is removed too.
@@ -291,6 +392,115 @@ impl Palace {
         }
         Some(removed)
     }
+
+    /// Changes an item's words and object, and moves it to the house for `topic` when that
+    /// is another topic (an existing house, or a new one). Its recall history goes with it.
+    /// Returns where it is now. Refuses an empty title, or a title another item already has
+    /// in the house it would end up in (that one would be replaced).
+    pub fn edit_item(
+        &mut self,
+        (house, item): (usize, usize),
+        edit: ItemEdit,
+    ) -> Result<(usize, usize), String> {
+        let title = tidy(&edit.title);
+        let topic = tidy(&edit.topic);
+        if title.is_empty() {
+            return Err("Give it a title.".into());
+        }
+        if topic.is_empty() {
+            return Err("Give it a house (a topic).".into());
+        }
+        let here = self.houses.get(house).ok_or("That house is gone.")?;
+        here.items.get(item).ok_or("That object is gone.")?;
+        let stays = same(&here.topic, &topic);
+        let target = self.houses.iter().position(|h| same(&h.topic, &topic));
+        if let Some(t) = target {
+            let clash = self.houses[t]
+                .items
+                .iter()
+                .enumerate()
+                .any(|(i, it)| same(&it.title, &title) && !(t == house && i == item));
+            if clash {
+                return Err(format!(
+                    "The {} house already has “{title}”.",
+                    self.houses[t].topic
+                ));
+            }
+        }
+        let it = &mut self.houses[house].items[item];
+        it.title = title;
+        it.image = edit.image.trim().to_string();
+        it.content = edit.content.trim().to_string();
+        it.object = Object {
+            base: edit.object.base.trim().to_string(),
+            covering: edit.object.covering.filter(|c| !c.trim().is_empty()),
+            on_top: edit.object.on_top.filter(|c| !c.trim().is_empty()),
+        };
+        if stays {
+            return Ok((house, item));
+        }
+        let moved = self.remove(house, item).ok_or("That object is gone.")?;
+        let placed = self.add(&topic, moved);
+        Ok((placed.house, placed.item))
+    }
+
+    /// Renames house `h`. Refuses an empty name or one another house has.
+    pub fn rename_house(&mut self, h: usize, topic: &str) -> Result<(), String> {
+        let topic = tidy(topic);
+        if topic.is_empty() {
+            return Err("Give the house a topic.".into());
+        }
+        if let Some(other) = self
+            .houses
+            .iter()
+            .enumerate()
+            .find(|(i, o)| *i != h && same(&o.topic, &topic))
+        {
+            return Err(format!("There is already a {} house.", other.1.topic));
+        }
+        self.houses.get_mut(h).ok_or("That house is gone.")?.topic = topic;
+        Ok(())
+    }
+
+    /// Builds house `h` in another style (an index into the 3D catalogue's styles).
+    pub fn set_style(&mut self, h: usize, style: usize) -> bool {
+        match self.houses.get_mut(h) {
+            Some(house) => {
+                house.style = style;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// What the learner can change about an item: its words, its object and its house.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ItemEdit {
+    pub title: String,
+    pub image: String,
+    pub object: Object,
+    pub content: String,
+    /// The topic of the house it goes in.
+    pub topic: String,
+}
+
+impl ItemEdit {
+    /// The item in house `topic` as it is now, to start editing from.
+    pub fn of(item: &Item, topic: &str) -> Self {
+        ItemEdit {
+            title: item.title.clone(),
+            image: item.image.clone(),
+            object: item.object.clone(),
+            content: item.content.clone(),
+            topic: topic.to_string(),
+        }
+    }
+}
+
+/// Text on one line with single spaces.
+fn tidy(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// What a chat reply asks to store: a topic and its items.
@@ -352,6 +562,7 @@ pub fn parse_block(json: &str) -> Option<Lesson> {
             content: i.content.trim().to_string(),
             created: 0,
             chat: None,
+            first_title: String::new(),
             recall: Recall::default(),
         })
         .collect();
@@ -376,6 +587,7 @@ mod tests {
             content: "c".into(),
             created: 0,
             chat: None,
+            first_title: String::new(),
             recall: Recall::default(),
         }
     }
@@ -407,9 +619,9 @@ mod tests {
     fn recall_results_are_kept() {
         let mut p = Palace::default();
         p.add("Physics", item("Radio waves"));
-        assert!(p.record_recall(0, 0, true));
-        assert!(p.record_recall(0, 0, false));
-        assert!(!p.record_recall(0, 5, true));
+        assert!(p.record_recall(0, 0, Grade::Remembered));
+        assert!(p.record_recall(0, 0, Grade::Missed));
+        assert!(!p.record_recall(0, 5, Grade::Remembered));
         let r = p.houses[0].items[0].recall;
         assert_eq!((r.tries, r.remembered, r.last_ok), (2, 1, false));
         assert!(r.last > 0);
@@ -419,21 +631,125 @@ mod tests {
     }
 
     #[test]
+    fn a_lesson_still_finds_its_objects_after_edits() {
+        let mut p = Palace::default();
+        let mut waves = item("Waves");
+        waves.chat = Some("c1".into());
+        p.add("Physics", waves);
+        p.add("Physics", item("Light"));
+        assert_eq!(p.houses[0].items[0].first_title, "Waves");
+        assert_eq!(p.locate(Some("c1"), "Physics", "waves"), Some((0, 0)));
+        let mut e = ItemEdit::of(&p.houses[0].items[0], "Physics");
+        e.title = "Radio waves".into();
+        e.topic = "Radio".into();
+        assert_eq!(p.edit_item((0, 0), e), Ok((1, 0)));
+        assert_eq!(p.locate(Some("c1"), "Physics", "Waves"), Some((1, 0)));
+        // Without the chat it is matched by house and current title only.
+        assert_eq!(p.locate(None, "Physics", "Waves"), None);
+        assert_eq!(p.locate(None, "", "light"), Some((0, 0)));
+        // Removed: gone.
+        p.remove(1, 0);
+        assert_eq!(p.locate(Some("c1"), "Physics", "Waves"), None);
+        // Items saved before first titles existed are found by their title.
+        let old: Item =
+            serde_json::from_str(r#"{"title":"Cells","object":{"base":"bed"},"chat":"c2"}"#)
+                .unwrap();
+        p.houses[0].items.push(old);
+        assert_eq!(p.locate(Some("c2"), "Biology", "cells"), Some((0, 1)));
+    }
+
+    #[test]
+    fn objects_describe_themselves() {
+        let o = |b: &str, c: Option<&str>, t: Option<&str>| Object {
+            base: b.into(),
+            covering: c.map(Into::into),
+            on_top: t.map(Into::into),
+        };
+        assert_eq!(
+            o("bed", Some("snow"), Some("magnet")).describe(),
+            "A bed covered in snow with a magnet on top"
+        );
+        assert_eq!(
+            o("armchair", None, Some("umbrella")).describe(),
+            "An armchair with an umbrella on top"
+        );
+        assert_eq!(
+            o("piano", Some("gold"), None).describe(),
+            "A piano covered in gold"
+        );
+    }
+
+    #[test]
+    fn edits_moves_and_renames() {
+        let mut p = Palace::default();
+        p.add("Physics", item("Waves"));
+        p.add("Physics", item("Light"));
+        p.add("Biology", item("Cells"));
+        p.record_recall(0, 0, Grade::Remembered);
+        let mut e = ItemEdit::of(&p.houses[0].items[0], "Physics");
+        e.title = "  Radio   waves ".into();
+        e.object.on_top = Some("radio".into());
+        e.object.covering = Some(" ".into());
+        assert_eq!(p.edit_item((0, 0), e.clone()), Ok((0, 0)));
+        let it = &p.houses[0].items[0];
+        assert_eq!(
+            (it.title.as_str(), it.object.on_top.as_deref()),
+            ("Radio waves", Some("radio"))
+        );
+        assert_eq!(it.object.covering, None);
+        // A title the house already has, or none, is refused and changes nothing.
+        let mut dup = e.clone();
+        dup.title = "light".into();
+        assert!(p
+            .edit_item((0, 0), dup)
+            .unwrap_err()
+            .contains("already has"));
+        let mut blank = e.clone();
+        blank.title = " ".into();
+        assert!(p.edit_item((0, 0), blank).is_err());
+        assert_eq!(p.houses[0].items[0].title, "Radio waves");
+        // Moving to another house keeps its recall; moving the last one out removes the house.
+        e.topic = "biology".into();
+        assert_eq!(p.edit_item((0, 0), e.clone()), Ok((1, 1)));
+        assert_eq!(p.houses[1].items[1].recall.tries, 1);
+        let mut last = ItemEdit::of(&p.houses[0].items[0], "Physics");
+        last.topic = "Chemistry".into();
+        assert_eq!(p.edit_item((0, 0), last), Ok((1, 0)));
+        let topics: Vec<&str> = p.houses.iter().map(|h| h.topic.as_str()).collect();
+        assert_eq!(topics, ["Biology", "Chemistry"]);
+        // Renaming.
+        assert!(p.rename_house(0, "chemistry").is_err());
+        assert!(p.rename_house(0, "").is_err());
+        assert_eq!(p.rename_house(0, " Life  science "), Ok(()));
+        assert_eq!(p.houses[0].topic, "Life science");
+        assert!(p.set_style(0, 3) && p.houses[0].style == 3 && !p.set_style(9, 0));
+    }
+
+    #[test]
     fn reviews_space_out_and_misses_come_back() {
         let mut r = Recall::default();
         let t = 1_000_000;
         assert!(r.is_due(t), "a new item is due");
-        r.record(true, t);
+        r.record(Grade::Remembered, t);
         assert_eq!(r.due, t + DAY);
         assert!(!r.is_due(t + DAY - 1) && r.is_due(t + DAY));
-        r.record(true, t + DAY);
+        r.record(Grade::Remembered, t + DAY);
         assert_eq!(r.due, t + DAY + 3 * DAY);
         for _ in 0..20 {
-            r.record(true, t);
+            r.record(Grade::Remembered, t);
         }
         assert_eq!(r.due, t + 120 * DAY, "the last interval repeats");
-        r.record(false, t);
+        r.record(Grade::Missed, t);
         assert_eq!((r.streak, r.due), (0, t), "a miss is due again at once");
+        // Half remembered: the same wait again, no step up, and the miss isn't counted.
+        r.record(Grade::Remembered, t);
+        r.record(Grade::Remembered, t);
+        r.record(Grade::Half, t);
+        assert_eq!((r.streak, r.due, r.half), (2, t + 3 * DAY, 1));
+        assert!(!r.last_ok && r.last_half);
+        let mut fresh = Recall::default();
+        fresh.record(Grade::Half, t);
+        assert_eq!((fresh.streak, fresh.due, fresh.remembered), (0, t + DAY, 0));
         // Records saved before review dates existed are due.
         let old: Recall =
             serde_json::from_str(r#"{"tries":3,"remembered":3,"last":5,"last_ok":true}"#).unwrap();
@@ -449,7 +765,7 @@ mod tests {
         p.add("Biology", item("d"));
         let now = now_secs();
         assert_eq!(p.due(now, None, 99), vec![(0, 0), (0, 1), (0, 2), (1, 0)]);
-        p.record_recall(0, 1, true);
+        p.record_recall(0, 1, Grade::Remembered);
         assert_eq!(p.due(now, None, 99), vec![(0, 0), (0, 2), (1, 0)]);
         assert_eq!(p.due(now, Some(1), 99), vec![(1, 0)]);
         assert_eq!(p.next_due(now), Some(p.houses[0].items[1].recall.due));

@@ -791,7 +791,7 @@ impl Editor {
             button(
                 text("Explore")
                     .size(13)
-                    .color(Color::WHITE)
+                    .color(ui::ON_ACCENT)
                     .wrapping(text::Wrapping::None)
             )
             .padding([6, 14])
@@ -934,7 +934,7 @@ impl Editor {
                         .size(12)
                         .color(FAINT)
                         .wrapping(text::Wrapping::None),
-                    text("+").size(15).color(ui::ACCENT),
+                    text("+").size(15).color(ui::ACCENT_INK),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center);
@@ -1037,6 +1037,7 @@ impl Editor {
         let size = row![
             label("Size"),
             slider(0.25..=3.0, p.scale, move |s| e(EditorMsg::SetScale(s)))
+                .style(ui::slider)
                 .step(0.05f32)
                 .width(Length::Fill),
             text(format!("{:.0}%", p.scale * 100.0)).size(13).width(44),

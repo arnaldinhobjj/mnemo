@@ -1,11 +1,22 @@
 //! Orchestrator crate: sessions, lesson engine, event bus. (Stub for Milestone 0.)
 
 pub mod activity;
+pub mod blank;
 pub mod chat;
 pub mod chat_store;
+pub mod checks;
+pub mod feedback;
+pub mod mastery;
+pub mod order;
 pub mod palace;
+pub mod practice;
 pub mod project;
+pub mod quiz;
+pub mod recall;
 pub mod reminders;
+pub mod rhythm;
+pub mod store;
+pub mod teaching;
 pub mod video;
 
 use serde::{Deserialize, Serialize};

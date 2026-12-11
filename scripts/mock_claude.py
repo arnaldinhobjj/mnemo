@@ -77,6 +77,281 @@ Quick check: why does the camshaft turn at half the crank's speed?
 ]}
 ```"""
 
+BLANK = """
+
+```blank
+{"prompt": "The camshaft turns at ___ the speed of the crankshaft.", "answers": ["half", "1/2", "one half"], "why": "Each valve opens once every two crank turns, so the cam needs half the crank's speed."}
+```
+"""
+ORDER = """
+
+```order
+{"prompt": "Put the four strokes in the order they happen.", "steps": ["Intake", "Compression", "Power", "Exhaust"], "why": "The mixture has to be drawn in and squeezed before the spark can burn it, and burnt gas has to leave before fresh air comes in."}
+```
+"""
+TEACH = '\n\n```teaching\n{"concept": "Why the camshaft turns at half speed", "approach": "%s", "learner": "%s", "builds_on": ["The four-stroke cycle"], "subject": "Engineering"}\n```'
+
+CYCLE = """An engine breathes in four strokes: **intake** (the piston goes down and pulls in air and fuel), **compression** (up, squeezing it), **power** (the spark fires and pushes the piston down) and **exhaust** (up, pushing the burnt gas out).
+
+That's two trips down and two up, so the crank turns twice for every cycle.
+
+Which stroke is the only one that pushes the engine round?""" + '\n\n```teaching\n{"concept": "The four-stroke cycle", "approach": "steps", "learner": "%s", "subject": "engineering"}\n```'
+
+PLANTS = """A leaf works like a tiny **solar kitchen**. Light is the energy, and the ingredients are water from the roots and carbon dioxide from the air.
+
+Chlorophyll catches the light and uses it to build **glucose**, a sugar that stores the energy for later. Oxygen is left over and drifts out through the leaf's pores.
+
+So a plant doesn't eat soil: it makes its own food out of light, water and air. Where does most of a tree's mass come from?""" + '\n\n```teaching\n{"concept": "How photosynthesis stores energy", "approach": "analogy", "learner": "new", "subject": "biology"}\n```'
+
+SONG = """No worries, let's try it as a song.
+
+**Two Turns, One Breath** *(to the tune of Twinkle Twinkle Little Star)*
+
+> Crankshaft spins round, one, two,
+> Four strokes later, then we're through.
+> Every valve just opens **once**,
+> So the cam turns **half** as much.
+> *Chorus:* Two for the crank, and one for the cam,
+> Half the speed is the timing plan!
+
+The chorus carries the fact: two crank turns for every cam turn.
+
+Does the chorus make it click? Why does the cam turn once while the crank turns twice?"""
+
+GOT_IT = """Great, you've got it. Say it back in one line: what would go wrong if the cam turned at the same speed as the crank?"""
+
+QUIZ = '\n\n```quiz\n{"question": "The crank turns 100 times. How many times does the camshaft turn?", "options": [{"text": "100", "why": "That would open each valve twice per cycle."}, {"text": "50", "why": "Right: it turns once for every two crank turns."}, {"text": "200", "why": "That mixes up which shaft is the faster one."}], "answer": 1, "variants": [{"question": "A camshaft has turned 30 times. How many turns has the crank made?", "options": [{"text": "15", "why": "That halves it the wrong way round."}, {"text": "60", "why": "Right: two crank turns for each cam turn."}, {"text": "30", "why": "That would mean both shafts turn at the same speed."}], "answer": 1}]}\n```'
+
+MISCONCEPTION = """Close, but that would open every valve twice in each cycle. Let's look at it as a story.
+
+**The lazy gatekeeper.** The crank is a runner doing laps; the cam is a gatekeeper who opens the gate once for every *two* laps, because the gate only needs to open once per cycle (intake, compression, power, exhaust), and the runner needs two laps for those four strokes.
+
+So if the runner does 100 laps, how many times does the gatekeeper turn?"""
+
+RIGHT = """Yes: 50. The camshaft turns once for every two crank turns, so each valve opens once per four-stroke cycle.
+
+Now say it in your own words: why would the engine run badly if the cam turned as fast as the crank?"""
+
+FEEDBACK = '```feedback\n{"concept": "Why the camshaft turns at half speed", "level": "partial", "right": ["The cam turns half as fast as the crank", "Each valve opens once per cycle"], "missing": ["Why: a four-stroke cycle takes two crank turns"], "mixed_up": ["The cam does not drive the crank; the crank drives the cam"]}\n```\n\n'
+
+TAUGHT = """You have the key number right, and you tied it to the valves, which is the heart of it.
+
+One thing to flip: the **crank drives the cam** (through the timing belt), not the other way round. Picture the crank as the engine's clock: it does two turns for every cycle, and the cam just follows, one turn per cycle.
+
+Which shaft would you have to stop to stop the other one?"""
+
+SOLID = '```feedback\n{"concept": "Why the camshaft turns at half speed", "level": "solid", "right": ["The crank drives the cam through the belt", "One cam turn per two crank turns", "So each valve opens once per cycle"]}\n```\n\nThat is a clear explanation you could give a friend. One edge case: a two-stroke engine has no camshaft at all. Why does it not need one?'
+
+RECALL = """Good idea to come back to this. Before I explain anything, try it from memory:
+
+**If the crank turns 600 times, how many times does each intake valve open, and why that number?**"""
+
+RECALL_RIGHT = """Yes: **300**, and you gave the reason from memory: each valve opens once per cycle, and a cycle takes two crank turns.
+
+New case: an engine idles at 800 crank turns a minute. How many times a minute does one exhaust valve open?"""
+
+RECALL_PART = """You have part of it. The number is **300**: each valve opens once per cycle, and a cycle takes two crank turns, so 600 turns make 300 cycles.
+
+Try it on a new case: the crank turns 1,000 times. How many times does each intake valve open?"""
+
+HINT1 = """Think about one valve: how many times does it need to open in a full cycle of four strokes?
+
+So: if the crank turns 600 times, how many times does each intake valve open?"""
+
+HINT2 = """One cycle takes **two** crank turns, and the intake valve opens **once** in each cycle. How many cycles fit in 600 crank turns?
+
+So how many times does each intake valve open?"""
+
+WORKED = """1. A four-stroke cycle takes two crank turns (each turn is two strokes).
+2. 600 crank turns is 600 ÷ 2 = **300 cycles**.
+3. Each intake valve opens once per cycle, so it opens **300 times**.
+4. That is why the cam turns at half the crank's speed: 300 cam turns, one opening each.
+
+Your turn: if the crank turns 1,000 times, how many times does each exhaust valve open?"""
+
+LUCKY = """Right: 50. Since you were guessing, here is why it is right, so next time you know rather than guess.
+
+Each valve opens once per four-stroke cycle, and a cycle takes two crank turns. So the camshaft turns once for every two crank turns: 100 crank turns, 50 cam turns.
+
+Quick one to make it yours: if the crank turns 40 times, how many times does the camshaft turn?"""
+
+CONFIDENT = """That is one of the most common answers, and it makes sense at first: the shafts are joined, so it feels as if they should turn together. But if the cam turned 100 times, every valve would open twice per cycle, including on strokes where it must stay shut.
+
+The right answer is **50**: one cycle is two crank turns, and each valve needs to open only once in it.
+
+Picture the two shafts side by side: which one has to turn twice for the other's once?"""
+
+WRAP_ASK = """Good idea: let's see what stuck. No scrolling back! In a sentence or two each, in your own words:
+
+1. **The four-stroke cycle:** what are the strokes, and in what order?
+2. **Why the camshaft turns at half speed:** how fast does it turn, and why?"""
+
+RECALLED = '```recall\n{"ideas": [{"concept": "The four-stroke cycle", "level": "solid", "note": "All four strokes, in the right order."}, {"concept": "Why the camshaft turns at half speed", "level": "partial", "note": "You had half speed, but not why: each valve opens once per cycle."}]}\n```' + """
+
+Nice recall on the cycle. The one gap: the cam turns at half speed **because** each valve must open once per cycle, and a cycle takes two crank turns.
+
+Try that one again: why can't the camshaft turn as fast as the crank?"""
+
+
+COMPLETE = '\n\n```complete\n{"task": "The crank turns 600 times. How often does each intake valve open?", "steps": ["One four-stroke cycle takes two crank turns.", "So 600 crank turns are ___ cycles.", "Each intake valve opens once in every cycle, so it opens as many times as there are cycles."], "answers": ["300", "three hundred"], "why": "600 ÷ 2 = 300: one cycle for every two crank turns."}\n```'
+
+DIAGNOSE = """Before I explain gear ratios, two quick questions so I start in the right place (\"not sure\" is a fine answer):
+
+1. Have you met gears meshing before, say on a bicycle?
+2. Predict: a small gear with 10 teeth drives a big one with 30. Which turns faster, and by how much?"""
+
+DIAGNOSED = """Good: you have the basics, so let's skip the long explanation. Try this one first and I'll step in only where you get stuck.
+
+A 12-tooth gear drives a 36-tooth gear, which drives a 9-tooth gear. If the first turns 3 times, how many times does the last one turn?"""
+
+
+GEAR_TEACH = '\n\n```teaching\n{"concept": "Gear ratios", "approach": "questions", "learner": "%s", "subject": "Engineering"}\n```'
+
+
+def context_of(body):
+    system = body.get('system', '')
+    if isinstance(system, list):
+        return ' '.join(b.get('text', '') for b in system)
+    return system
+
+
+def chat_reply(body):
+    """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
+    if 'gear' in str(body['messages'][0]['content']).lower():
+        # A new subject at Working depth or deeper: ask first, then teach to the answer.
+        if 'This message opens a lesson at' in context_of(body):
+            return DIAGNOSE + GEAR_TEACH % 'new'
+        if len(body['messages']) == 3:
+            return DIAGNOSED + GEAR_TEACH % 'partly'
+    last = body['messages'][-1]['content']
+    if not isinstance(last, str):
+        last = ' '.join(x.get('text', '') for x in last)
+    last = last.lower()
+    if last.startswith('fill in') or 'blank' in last:
+        return ("Let's see if you can recall it without options." + BLANK
+                + TEACH % ('questions', 'new'))
+    if 'in order' in last and not last.startswith('my order:'):
+        return ("Let's see how the strokes connect." + ORDER
+                + TEACH % ('steps', 'new'))
+    if last.startswith('my order:'):
+        # A hinted answer ends " · first step given".
+        if last.split(' · ')[0] == 'my order: intake → compression → power → exhaust':
+            return "Exactly right: in, squeeze, bang, out." + TEACH % ('steps', 'understood')
+        return ("Close. Compression has to come before power: the spark only gives a big push when the mixture is squeezed tight first." + TEACH % ('steps', 'partly'))
+    if last.startswith('show me it moving'):
+        return ("Here is the cam and valve moving: watch the lobe as it comes round."
+                + "\n\n```animation\ncam-valve\n```\n" + TEACH % ('picture', 'new'))
+    if 'complete' in last and 'solution' in last:
+        return ("You've seen the worked example; now finish this one." + COMPLETE
+                + TEACH % ('steps', 'new'))
+    if last.startswith('filled in:') and '300' in last:
+        return "Right: **300**. One opening per cycle, and you carried it through." + TEACH % ('steps', 'understood')
+    if last.startswith('filled in:'):
+        if "don't know" in last:
+            return "No problem: it's **half**. Think \"two crank turns, one cam turn\"." + TEACH % ('questions', 'partly')
+        if 'half' in last or '0.5' in last or '1/2' in last or 'hafl' in last:
+            return "Exactly: **half**, and you produced it from memory." + TEACH % ('questions', 'understood')
+        return "Not quite: it's **half**. The cam only needs to open each valve once per four-stroke cycle, which takes two crank turns." + TEACH % ('questions', 'confused')
+    if last.startswith('show me the code'):
+        return ("Here is the crank-to-cam ratio in code:\n\n```rust\n"
+                "// The camshaft turns once for every two crank turns.\n"
+                "fn cam_turns(crank_turns: u32) -> f32 {\n"
+                "    let ratio: f32 = 0.5;\n"
+                "    crank_turns as f32 * ratio\n"
+                "}\n\n"
+                "fn main() {\n"
+                "    println!(\"{}\", cam_turns(100));\n"
+                "}\n```\n\nRun it and it prints 50.")
+    if last.startswith('mixed practice'):
+        return "Let's mix it up. First one:" + QUIZ + TEACH % ('questions', 'new')
+    if last.startswith('wrap up'):
+        return WRAP_ASK + TEACH % ('questions', 'new')
+    earlier = [m for m in body['messages'][:-1] if m.get('role') == 'user']
+    prev = earlier[-1]['content'] if earlier else ''
+    if isinstance(prev, str) and prev.lower().startswith('wrap up'):
+        return RECALLED + TEACH % ('steps', 'partly')
+    if "don't get it" in last or 'another way' in last:
+        return SONG + TEACH % ('song', 'confused')
+    if last.startswith('give me a hint'):
+        return HINT1 + TEACH % ('questions', 'partly')
+    if last.startswith('another hint'):
+        return HINT2 + TEACH % ('questions', 'partly')
+    if last.startswith('show me the answer') or last.startswith("i can't start"):
+        return WORKED + TEACH % ('steps', 'confused')
+    if last.startswith('my try:'):
+        return ("You saw that it has to do with the cycle, which is the right place to "
+                "start. Step 2 is where it slips: count cycles, not crank turns.\n\n"
+                + WORKED + TEACH % ('steps', 'partly'))
+    if last.startswith('refresher'):
+        return RECALL + TEACH % ('questions', 'new')
+    if last.startswith('teaching it back') and 'crank drives the cam' in last:
+        return SOLID + TEACH % ('questions', 'understood')
+    if last.startswith('teaching it back'):
+        return FEEDBACK + TAUGHT + TEACH % ('picture', 'partly')
+    if last.startswith('my answer:'):
+        if "don't know" in last:
+            return ("Good call saying so. Fresh angle: the cam opens each valve once per "
+                    "cycle, and a cycle takes two crank turns, so 100 crank turns give **50** "
+                    "cam turns." + TEACH % ('analogy', 'partly'))
+        if '“50”' in last and 'guessing' in last:
+            return LUCKY + TEACH % ('steps', 'partly')
+        if 'sure' in last and '“50”' not in last:
+            return CONFIDENT + TEACH % ('contrast', 'confused')
+        if '“50”' in last and 'ruled out' in last:
+            return RIGHT + TEACH % ('analogy', 'partly')
+        if '“50”' in last:
+            return RIGHT + TEACH % ('analogy', 'understood')
+        return MISCONCEPTION + TEACH % ('story', 'confused')
+    # The learner's own answer to a refresher's recall question: graded from memory.
+    if isinstance(prev, str) and prev.lower().startswith('refresher'):
+        if '300' in last:
+            return RECALL_RIGHT + TEACH % ('questions', 'understood')
+        return RECALL_PART + TEACH % ('steps', 'partly')
+    if 'four-stroke' in last or 'four strokes' in last:
+        return CYCLE % ('confused' if 'lost' in last else 'new')
+    if 'get it now' in last:
+        return GOT_IT + TEACH % ('questions', 'understood')
+    if 'photosynthesis' in last or 'plants' in last:
+        return PLANTS
+    return REPLY + QUIZ + TEACH % ('analogy', 'new')
+
+
+def verify_reply(body):
+    """A check answered without its key. MOCK_WRONG (words from a question) makes the
+    mock answer that one wrongly, to show a check being taken out."""
+    text = body['messages'][-1]['content']
+    if not isinstance(text, str):
+        text = ' '.join(x.get('text', '') for x in text)
+    wrong = os.environ.get('MOCK_WRONG', '')
+    if wrong and wrong.lower() in text.lower():
+        return 'ANSWER: A'
+    for line in text.splitlines():
+        if len(line) > 3 and line[1:3] == '. ' and line[3:].strip() in ('50', '60', 'Power'):
+            return 'ANSWER: ' + line[0]
+    if '600' in text:
+        return 'ANSWER: 300'
+    return 'ANSWER: half'
+
+
+def reply_for(body):
+    """The chat reply, or a grade when the app asks Claude to mark a walk answer."""
+    system = body.get('system', '')
+    if isinstance(system, list):
+        system = ' '.join(b.get('text', '') for b in system)
+    if 'You answer one quiz question from a tutoring app.' in system:
+        return verify_reply(body)
+    if 'You mark one answer on a memory palace walk.' not in system:
+        return chat_reply(body)
+    text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)
+                    for c in (m['content'] for m in body['messages']))
+    answer = text.split('<answer>')[-1].split('</answer>')[0].lower()
+    if 'no idea' in answer:
+        return "GRADE: missed\nWHY: That isn't it yet; this object stands for the idea in the lesson, have another look."
+    if 'lobe' in answer:
+        return "GRADE: half\nWHY: You named the lobe, but not that it pushes the valve open as the shaft turns."
+    return "GRADE: remembered\nWHY: Yes, that's the key point, well done."
+
+
 class H(BaseHTTPRequestHandler):
     def log(self, body=None):
         with open(sys.argv[2], 'a') as log:
@@ -188,7 +463,7 @@ class H(BaseHTTPRequestHandler):
         ev({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}})
         time.sleep(0.8)
         ev({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}})
-        words = REPLY.split(' ')
+        words = reply_for(body).split(' ')
         for i in range(0, len(words), 3):
             ev({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":' '.join(words[i:i+3]) + (' ' if i+3 < len(words) else '')}})
             time.sleep(0.05)

@@ -222,7 +222,7 @@ pub fn panel(app: &App) -> Option<Element<'_, Message>> {
     let run_button = button(
         text(if run.running { "Pause" } else { "Run engine" })
             .size(14)
-            .color(Color::WHITE),
+            .color(ui::ON_ACCENT),
     )
     .padding([7, 16])
     .style(ui::round(ui::ACCENT, true))
@@ -295,12 +295,14 @@ pub fn panel(app: &App) -> Option<Element<'_, Message>> {
     let sliders = row![
         label("Engine speed"),
         slider(m.idle_rpm..=m.redline_rpm, run.rpm, Message::SetRpm)
+            .style(ui::slider)
             .step(50.0f32)
             .width(Length::FillPortion(3)),
         text(format!("{:>4.0} rpm", run.rpm)).size(13).width(72),
         Space::new().width(12),
         label("Throttle"),
         slider(0.0..=1.0, run.throttle, Message::SetThrottle)
+            .style(ui::slider)
             .step(0.01f32)
             .width(Length::FillPortion(2)),
         text(format!("{:>3.0}%", run.throttle * 100.0))

@@ -30,6 +30,15 @@ pub struct Conversation {
     pub messages: Vec<ChatMessage>,
 }
 
+/// Whether a learner message starts with a heading line (a teach-back, a refresher, a
+/// wrap-up or mixed practice): such a message is named by that line alone.
+pub fn headed(text: &str) -> bool {
+    crate::feedback::read(text).is_some()
+        || crate::mastery::read_refresher(text).is_some()
+        || crate::recall::read(text).is_some()
+        || crate::practice::read(text).is_some()
+}
+
 impl Conversation {
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty()
@@ -40,7 +49,13 @@ impl Conversation {
         let Some(first) = self.messages.iter().find(|m| m.speaker == Speaker::User) else {
             return "New chat".into();
         };
-        let line = first.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // A teach-back or a refresher is titled by its heading line alone.
+        let text = if headed(&first.text) {
+            first.text.lines().next().unwrap_or_default()
+        } else {
+            first.text.as_str()
+        };
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if line.chars().count() <= TITLE_CHARS {
             line
         } else {
@@ -141,6 +156,9 @@ mod tests {
         assert!(t.ends_with('…'));
         assert!(t.chars().count() <= TITLE_CHARS + 1);
         assert!(t.starts_with("Explain why the camshaft turns at half"));
+        let mut headed = Conversation::default();
+        headed.push_user("Refresher · Valve overlap\n\nI was shaky on it last time.");
+        assert_eq!(headed.title(), "Refresher · Valve overlap");
     }
 
     #[test]

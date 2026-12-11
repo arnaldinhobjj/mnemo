@@ -90,15 +90,21 @@ fn norm(s: &str) -> String {
 /// The subject a lesson's subject name stands for, if it gets a video. English (language
 /// or literature) never does.
 pub fn video_subject(name: &str) -> Option<&'static str> {
+    if norm(name).starts_with("english") {
+        return None;
+    }
+    school_subject(name)
+}
+
+/// The listed school subject a name stands for ("maths", "Physical Education (PE)",
+/// "Art & Design"), if it is one of [`SUBJECTS`] or a known short form of one.
+pub fn school_subject(name: &str) -> Option<&'static str> {
     let n = norm(name);
     // Drop a bracketed short form: "Physical Education (PE)".
     let n = match n.find(" (") {
         Some(i) => n[..i].to_string(),
         None => n,
     };
-    if n.starts_with("english") {
-        return None;
-    }
     SUBJECTS
         .iter()
         .find(|s| norm(s) == n)

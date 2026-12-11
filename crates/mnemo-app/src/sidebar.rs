@@ -1,15 +1,17 @@
-//! The right-hand sidebar: Files (the project tree), Activity (what Mnemo is doing) and Part
-//! (the isolated side chat for the selected 3D part). Styled after claude.ai's file browser
+//! The right-hand sidebar: Files (the project tree), Activity (what Mnemo is doing), You
+//! (what the learner knows and how they learn best) and Part (the isolated side chat for
+//! the selected 3D part). Styled after claude.ai's file browser
 //! and session panel.
 
 use std::time::Instant;
 
 use iced::font::Weight;
 use iced::widget::{
-    button, column, container, row, scrollable, text, text_input, Column, Row, Space,
+    button, column, container, row, scrollable, text, text_input, tooltip, Column, Row, Space,
 };
 use iced::{border, Alignment, Background, Border, Color, Element, Font, Length, Theme};
-use mnemo_core::activity::{format_ago, format_elapsed, Activity, Status};
+use mnemo_core::activity::{format_ago, format_elapsed, Activity, Status as StepStatus};
+use mnemo_core::mastery::Status;
 use mnemo_core::project::{FileNode, Node, Project};
 
 use crate::ui::{self, icon, BAD, BORDER, BUSY, FAINT, GUIDE, MUTED, OK, TEXT};
@@ -43,7 +45,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     };
     let mut tabs = row![
         pill("Files".into(), Tab::Files),
-        pill(activity_label, Tab::Activity)
+        pill(activity_label, Tab::Activity),
+        pill("You".into(), Tab::You)
     ]
     .spacing(4);
     if app.selected.is_some() {
@@ -54,6 +57,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Tab::Files => files(app),
         Tab::Activity => activity(app),
         Tab::Part => part_chat(app),
+        Tab::You => you(app),
     };
     container(column![tabs, body].spacing(12))
         .padding(12)
@@ -338,6 +342,562 @@ fn section<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Messag
         .into()
 }
 
+// ---------------------------------------------------------------------------------------
+// You
+
+/// The colour of a concept status.
+fn status_colour(s: Status) -> Color {
+    match s {
+        Status::Mastered => ui::ACCENT_INK,
+        Status::Solid => OK,
+        Status::Landed => ui::LANDED,
+        Status::Shaky => BUSY,
+        Status::Learning => FAINT,
+    }
+}
+
+fn dot<'a>(colour: Color) -> Element<'a, Message> {
+    container(Space::new().width(8).height(8))
+        .style(move |_: &Theme| container::Style {
+            background: Some(Background::Color(colour)),
+            border: border::rounded(4),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+fn you(app: &App) -> Element<'_, Message> {
+    let content = column![
+        section("Coming back", rhythm_section(app)),
+        separator(),
+        section("What you know", known_section(app)),
+        separator(),
+        section("How well you judge", judge_section(app)),
+        separator(),
+        section("What has worked so far", ways_section(app)),
+    ]
+    .spacing(16)
+    .padding(iced::Padding {
+        right: 10.0,
+        ..iced::Padding::ZERO
+    });
+    scrollable(content).height(Length::Fill).into()
+}
+
+fn known_section(app: &App) -> Element<'_, Message> {
+    let concepts = app.concepts.by_recent();
+    if concepts.is_empty() {
+        return text(
+            "Nothing yet. Each idea Mnemo teaches you appears here. It lands in its \
+lesson, becomes solid when you get it right on a later day, and is mastered after three \
+such days and explaining it back.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into();
+    }
+    let counts = app.concepts.counts();
+    // Five statuses don't fit on one line of the sidebar: the tally wraps. Hovering a
+    // count says what the status takes.
+    let mut tally = Row::new().spacing(12).align_y(Alignment::Center);
+    for status in Status::ALL {
+        if let Some(n) = counts.get(&status) {
+            let count = row![
+                dot(status_colour(status)),
+                text(format!("{n} {}", status.label().to_lowercase()))
+                    .size(12)
+                    .color(MUTED)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center);
+            tally = tally.push(tooltip(
+                count,
+                container(text(status.meaning()).size(12))
+                    .padding([4, 8])
+                    .max_width(230)
+                    .style(ui::tooltip_box),
+                // Under the pointer: centred on a count at the sidebar's edge it
+                // would spill over the chat.
+                tooltip::Position::FollowCursor,
+            ));
+        }
+    }
+    let now = mnemo_core::chat_store::now_secs();
+    let mut head = column![tally.wrap().vertical_spacing(4)].spacing(6);
+    if counts.contains_key(&Status::Landed) {
+        // Landing is the day's success; say once what turns it into learning.
+        head = head.push(
+            text(
+                "A landed idea becomes solid when you get it right, without help, a day \
+or more later.",
+            )
+            .size(12)
+            .color(FAINT),
+        );
+    }
+    let mut col = column![head].spacing(14);
+    // Ideas from two or more subjects: one foldable block per subject.
+    let groups = app.concepts.by_subject();
+    if groups.iter().filter(|g| g.subject.is_some()).count() >= 2 {
+        for g in &groups {
+            col = col.push(subject_block(app, g, now));
+        }
+        return col.into();
+    }
+    for status in Status::ALL {
+        let group: Vec<_> = concepts.iter().filter(|c| c.status() == status).collect();
+        if group.is_empty() {
+            continue;
+        }
+        let mut list = column![row![
+            dot(status_colour(status)),
+            text(status.label()).size(12).color(MUTED),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)]
+        .spacing(2);
+        for c in group {
+            list = list.push(idea_row(app, c, now, false));
+        }
+        col = col.push(list);
+    }
+    col.into()
+}
+
+/// Name shown for ideas with no subject when the others have one.
+const NO_SUBJECT: &str = "Other ideas";
+
+/// One subject in the You tab: a header that folds it (its name, how many of its ideas are
+/// solid, and a bar of their statuses), then its ideas, each with its status.
+fn subject_block<'a>(
+    app: &'a App,
+    g: &mnemo_core::mastery::SubjectGroup<'a>,
+    now: u64,
+) -> Element<'a, Message> {
+    let name = g.subject.unwrap_or(NO_SUBJECT);
+    let open = !app.subjects_closed.contains(&name.to_lowercase());
+    let total = g.concepts.len();
+    let header = row![
+        icon(
+            if open {
+                &ui::CHEVRON_DOWN
+            } else {
+                &ui::CHEVRON_RIGHT
+            },
+            12.0,
+            FAINT
+        ),
+        text(name.to_string())
+            .size(13)
+            .font(SEMIBOLD)
+            .color(TEXT)
+            .width(Length::Fill),
+        text(format!("{} of {total} solid", g.known()))
+            .size(12)
+            .color(MUTED)
+            .wrapping(text::Wrapping::None),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    // A thin bar with a segment per status, as wide as its share of the subject's ideas.
+    let mut bar = Row::new().spacing(2).height(4);
+    for status in Status::ALL {
+        let n = g.concepts.iter().filter(|c| c.status() == status).count();
+        if n > 0 {
+            let colour = status_colour(status);
+            bar = bar.push(
+                container(Space::new())
+                    .width(Length::FillPortion(n as u16))
+                    .height(4)
+                    .style(move |_: &Theme| container::Style {
+                        background: Some(Background::Color(colour)),
+                        border: border::rounded(2),
+                        ..container::Style::default()
+                    }),
+            );
+        }
+    }
+    let mut block = column![button(column![header, bar].spacing(6))
+        .width(Length::Fill)
+        .padding([5, 6])
+        .style(ui::row_button(false))
+        .on_press(Message::ToggleSubject(name.to_string()))]
+    .spacing(2);
+    if open {
+        for c in &g.concepts {
+            block = block.push(idea_row(app, c, now, true));
+        }
+    }
+    block.into()
+}
+
+/// An idea's row in the You tab (it reopens its lesson), with its history under it when
+/// open. `with_status` starts its summary with its status, for lists not grouped by status.
+fn idea_row<'a>(
+    app: &'a App,
+    c: &'a mnemo_core::mastery::Concept,
+    now: u64,
+    with_status: bool,
+) -> Element<'a, Message> {
+    let status = c.status();
+    let mut summary = c.summary();
+    if c.fading(now) {
+        summary.push_str(" · due a refresher");
+    } else if c.ready(now) {
+        summary.push_str(" · ready to lock in");
+    }
+    // "Landed today" is said on the row even under a "Landed" heading.
+    let words = c.status_words(now);
+    if with_status || words != status.label() {
+        summary = if summary.is_empty() {
+            words
+        } else {
+            format!("{words} · {summary}")
+        };
+    }
+    let summary: Element<'a, Message> = if with_status {
+        // The dot sits on the first line when the summary wraps.
+        row![
+            container(dot(status_colour(status))).padding(iced::Padding {
+                top: 4.0,
+                ..iced::Padding::ZERO
+            }),
+            text(summary).size(12).color(MUTED),
+        ]
+        .spacing(5)
+        .into()
+    } else {
+        text(summary).size(12).color(MUTED).into()
+    };
+    let mut body = column![text(c.name.clone()).size(14).color(TEXT), summary]
+        .spacing(1)
+        .width(Length::Fill);
+    // What it builds on, with the weak ones marked.
+    let found = app.concepts.foundations(&c.name);
+    if !found.is_empty() {
+        let list: Vec<String> = found
+            .iter()
+            .map(|(n, s)| match s {
+                Some(Status::Solid | Status::Mastered) => n.clone(),
+                Some(s) => format!("{n} ({})", s.label().to_lowercase()),
+                None => format!("{n} (not yet)"),
+            })
+            .collect();
+        body = body.push(
+            text(format!("Builds on {}", list.join(", ")))
+                .size(12)
+                .color(FAINT),
+        );
+    }
+    // The way of explaining that made it land, when one has.
+    if let Some(way) = c.landed_way() {
+        body = body.push(
+            row![
+                icon(&ui::BULB, 12.0, ui::OK),
+                text(format!("Landed {}", way.label()))
+                    .size(12)
+                    .color(ui::OK),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        );
+    }
+    // Its history behind a small toggle; rows with a lesson to reopen get a chevron.
+    let history = c.history();
+    let open = app.idea_open.as_deref() == Some(c.name.as_str());
+    let mut line = row![body].spacing(6).align_y(Alignment::Center);
+    if !history.is_empty() {
+        line = line.push(history_toggle(&c.name, open));
+    }
+    if c.chat.is_some() {
+        line = line.push(icon(&ui::CHEVRON_RIGHT, 13.0, FAINT));
+    }
+    let mut out = column![button(line)
+        .width(Length::Fill)
+        .padding([5, 6])
+        .style(ui::row_button(false))
+        .on_press_maybe(c.chat.clone().map(Message::OpenChat))]
+    .spacing(2);
+    if open {
+        out = out.push(idea_history(c.next_step(now), &history, now));
+    }
+    out.into()
+}
+
+/// The small clock on an idea's row that opens or closes its history.
+fn history_toggle<'a>(name: &str, open: bool) -> Element<'a, Message> {
+    let toggle = button(icon(&ui::HISTORY, 13.0, if open { TEXT } else { FAINT }))
+        .padding(3)
+        .style(ui::icon_button)
+        .on_press(Message::ToggleIdeaHistory(name.to_string()));
+    tooltip(
+        toggle,
+        container(
+            text(if open {
+                "Hide its history"
+            } else {
+                "Its history"
+            })
+            .size(12),
+        )
+        .padding([4, 8])
+        .style(ui::tooltip_box),
+        tooltip::Position::Left,
+    )
+    .gap(4)
+    .into()
+}
+
+/// Most lines of an idea's history shown at once.
+const HISTORY_LINES: usize = 10;
+
+/// An idea's history under its row: what would move it up a status (`next`), then what
+/// happened, newest first, with a dot for how it went (green showed understanding, amber
+/// half, red not yet) and when.
+fn idea_history<'a>(
+    next: Option<String>,
+    history: &[mnemo_core::mastery::Event],
+    now: u64,
+) -> Element<'a, Message> {
+    let mut col = column![].spacing(5);
+    if let Some(next) = next {
+        col = col.push(text(next).size(12).color(TEXT));
+    }
+    for e in history.iter().take(HISTORY_LINES) {
+        col = col.push(
+            row![
+                dot(match e.sign {
+                    1.. => OK,
+                    0 => BUSY,
+                    _ => BAD,
+                }),
+                text(e.what.clone())
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                text(mnemo_core::mastery::ago(e.at, now))
+                    .size(11)
+                    .color(FAINT)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        );
+    }
+    if history.len() > HISTORY_LINES {
+        col = col.push(
+            text(format!("{} earlier", history.len() - HISTORY_LINES))
+                .size(11)
+                .color(FAINT),
+        );
+    }
+    container(col)
+        .padding(iced::Padding {
+            top: 2.0,
+            right: 6.0,
+            bottom: 8.0,
+            left: 16.0,
+        })
+        .width(Length::Fill)
+        .into()
+}
+
+/// The last week: one square per day, filled on days with a review, and a line on the
+/// rhythm to aim for (`mnemo_core::rhythm`).
+fn rhythm_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::rhythm;
+    let now = mnemo_core::chat_store::now_secs();
+    let days = rhythm::week(
+        &rhythm::review_times(&app.concepts, &app.palace.palace),
+        now,
+    );
+    let square = |done: bool| -> Element<'_, Message> {
+        container(Space::new().width(Length::Fill).height(14))
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: done.then_some(Background::Color(OK)),
+                border: Border {
+                    color: if done { OK } else { BORDER },
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    };
+    column![
+        row(days.iter().map(|&d| square(d))).spacing(4),
+        row![
+            text(format!("{} days ago", rhythm::DAYS - 1))
+                .size(12)
+                .color(FAINT)
+                .width(Length::Fill),
+            text("Today").size(12).color(FAINT),
+        ],
+        text(if app.concepts.by_recent().is_empty() {
+            format!(
+                "Days you come back to review show here. A few minutes on {} days a week \
+is what makes ideas last.",
+                rhythm::TARGET
+            )
+        } else {
+            rhythm::summary(&days)
+        })
+        .size(13)
+        .color(MUTED),
+    ]
+    .spacing(6)
+    .padding(iced::Padding {
+        right: 6.0,
+        ..iced::Padding::ZERO
+    })
+    .into()
+}
+
+/// How often the learner is right when sure and when guessing (calibration).
+fn judge_section(app: &App) -> Element<'_, Message> {
+    let c = app.concepts.calibration();
+    if c.is_empty() {
+        return text(
+            "Say whether you're sure or guessing before answering a quick check, and \
+this shows how well your confidence matches your answers.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into();
+    }
+    let line = |label: &'static str, (right, all): (usize, usize)| {
+        row![
+            text(label).size(13).color(TEXT).width(Length::Fill),
+            text(if all == 0 {
+                "none yet".to_string()
+            } else {
+                format!("{right} of {all} right")
+            })
+            .size(12)
+            .color(MUTED),
+        ]
+        .align_y(Alignment::Center)
+    };
+    let mut col = column![
+        line("When you're sure", c.sure),
+        line("When you're guessing", c.guessing),
+    ]
+    .spacing(6);
+    if let Some(note) = c.note() {
+        col = col.push(text(note).size(12).color(MUTED));
+    }
+    col.into()
+}
+
+fn ways_section(app: &App) -> Element<'_, Message> {
+    let mut ways: Vec<_> = app
+        .learner
+        .approaches
+        .iter()
+        .filter(|(_, t)| t.tried > 0)
+        .collect();
+    if ways.is_empty() {
+        return text(
+            "When an explanation doesn't land, Mnemo tries another kind (a story, a \
+picture, a song…) and keeps a record here of which kinds have landed for you. It picks a \
+way by what the idea is first, and uses this record only to choose between ways that suit \
+it.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into();
+    }
+    ways.sort_by(|a, b| {
+        app.learner
+            .score(*b.0)
+            .total_cmp(&app.learner.score(*a.0))
+            .then(a.0.cmp(b.0))
+    });
+    let mut col = Column::new().spacing(8).push(
+        text(
+            "What has landed so far, not a fixed style: Mnemo picks a way by what the idea \
+is, and uses this to choose between ways that suit it.",
+        )
+        .size(12)
+        .color(MUTED),
+    );
+    for (approach, t) in ways {
+        let share = (t.landed as f32 + 0.5 * t.partly as f32) / t.tried as f32;
+        let words = match (t.landed, t.partly) {
+            (l, 0) => format!("{l} of {} landed", t.tried),
+            (l, p) => format!("{l} of {} landed, {p} partly", t.tried),
+        };
+        let filled = ((share * 100.0).round() as u16).min(100);
+        let mut bar = Row::new();
+        if filled > 0 {
+            bar = bar.push(ui::line(
+                Length::FillPortion(filled),
+                Length::Fixed(4.0),
+                OK,
+            ));
+        }
+        if filled < 100 {
+            bar = bar.push(ui::line(
+                Length::FillPortion(100 - filled),
+                Length::Fixed(4.0),
+                GUIDE,
+            ));
+        }
+        col = col.push(
+            column![
+                row![
+                    text(capitalised(approach.label()))
+                        .size(13)
+                        .color(TEXT)
+                        .width(Length::Fill),
+                    text(words).size(12).color(MUTED),
+                ]
+                .align_y(Alignment::Center),
+                bar,
+            ]
+            .spacing(4),
+        );
+    }
+    let forget: Element<'_, Message> = if app.confirm_forget {
+        row![
+            text("Forget these?").size(12).color(MUTED),
+            Space::new().width(Length::Fill),
+            button(text("Forget").size(12))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press(Message::ForgetApproachesConfirm(true)),
+            button(text("Keep").size(12))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press(Message::ForgetApproachesConfirm(false)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        row![
+            Space::new().width(Length::Fill),
+            button(text("Start over").size(12))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press(Message::ForgetApproaches),
+        ]
+        .into()
+    };
+    col.push(forget).into()
+}
+
+/// "with a song" → "With a song".
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 fn activity(app: &App) -> Element<'_, Message> {
     let content = column![
         section("Project", project_section(app)),
@@ -488,8 +1048,8 @@ fn steps_section(app: &App) -> Element<'_, Message> {
         let entries: Vec<&Activity> = log
             .newest_first()
             .filter(|a| match group {
-                Group::Running => a.status == Status::Running,
-                Group::Failed => matches!(a.status, Status::Failed(_)),
+                Group::Running => a.status == StepStatus::Running,
+                Group::Failed => matches!(a.status, StepStatus::Failed(_)),
                 Group::All => true,
             })
             .collect();
@@ -547,9 +1107,9 @@ fn steps_section(app: &App) -> Element<'_, Message> {
 
 fn activity_row<'a>(app: &'a App, a: &'a Activity, now: Instant) -> Element<'a, Message> {
     let (glyph, colour) = match &a.status {
-        Status::Running => ("●", BUSY),
-        Status::Done => ("✓", OK),
-        Status::Failed(_) => ("✕", BAD),
+        StepStatus::Running => ("●", BUSY),
+        StepStatus::Done => ("✓", OK),
+        StepStatus::Failed(_) => ("✕", BAD),
     };
     let expanded = app.expanded_activity.contains(&a.id);
     let head = row![
@@ -557,7 +1117,7 @@ fn activity_row<'a>(app: &'a App, a: &'a Activity, now: Instant) -> Element<'a, 
         text(a.title.clone()).size(13).width(Length::Fill),
         text(match a.elapsed(now) {
             // Instant steps get no timer; it would only read "0.0 s".
-            d if d.as_millis() < 50 && a.status != Status::Running => String::new(),
+            d if d.as_millis() < 50 && a.status != StepStatus::Running => String::new(),
             d => format_elapsed(d),
         })
         .size(12)
@@ -573,7 +1133,7 @@ fn activity_row<'a>(app: &'a App, a: &'a Activity, now: Instant) -> Element<'a, 
         for line in &a.details {
             details = details.push(text(line.clone()).size(12).color(MUTED));
         }
-        if let Status::Failed(err) = &a.status {
+        if let StepStatus::Failed(err) = &a.status {
             details = details.push(text(format!("Error: {err}")).size(12).color(BAD));
         }
         col = col.push(row![Space::new().width(22), details]);

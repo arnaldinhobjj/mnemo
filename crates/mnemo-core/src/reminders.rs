@@ -1,5 +1,5 @@
-//! Review reminders: a system notification when objects in the memory palace are due for
-//! review and Mnemo is not the window in front. At most one about every day, so a long
+//! Review reminders: a system notification when objects in the memory palace or quick
+//! checks from earlier lessons are due for review and Mnemo is not the window in front. At most one about every day, so a long
 //! review backlog doesn't nag. The setting and when the last one went out are kept in
 //! `reminders.json` next to the palace.
 
@@ -63,16 +63,40 @@ impl Reminders {
         self.enabled && due > 0 && !focused && now.saturating_sub(self.last_sent) >= MIN_GAP
     }
 
-    /// The notification's title and body for `due` objects.
-    pub fn message(due: usize) -> (String, String) {
-        (
-            "Time to walk your memory palace".to_string(),
+    /// The notification's title and body for `objects` due in the palace and `checks`
+    /// quick checks due in the deck.
+    pub fn message(objects: usize, checks: usize) -> (String, String) {
+        let count = |n: usize, one: &str, many: &str| {
+            if n == 1 {
+                format!("1 {one}")
+            } else {
+                format!("{n} {many}")
+            }
+        };
+        if checks == 0 {
+            return (
+                "Time to walk your memory palace".to_string(),
+                format!(
+                    "{} due for review. A short walk now keeps {} for longer.",
+                    count(objects, "object is", "objects are"),
+                    if objects == 1 { "it" } else { "them" },
+                ),
+            );
+        }
+        let body = if objects == 0 {
             format!(
-                "{due} object{} due for review. A short walk now keeps {} for longer.",
-                if due == 1 { " is" } else { "s are" },
-                if due == 1 { "it" } else { "them" },
-            ),
-        )
+                "{} due. A minute now keeps {} for months.",
+                count(checks, "quick check is", "quick checks are"),
+                if checks == 1 { "it" } else { "them" },
+            )
+        } else {
+            format!(
+                "{} and {} are due. A few minutes now keeps them for months.",
+                count(checks, "quick check", "quick checks"),
+                count(objects, "palace object", "palace objects"),
+            )
+        };
+        ("Time for a quick review".to_string(), body)
     }
 }
 
@@ -108,9 +132,31 @@ mod tests {
         r.save(&dir).unwrap();
         assert_eq!(Reminders::load(&dir), r);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_message_names_what_is_due() {
         assert_eq!(
-            Reminders::message(1).1,
-            "1 object is due for review. A short walk now keeps it for longer."
+            Reminders::message(1, 0),
+            (
+                "Time to walk your memory palace".to_string(),
+                "1 object is due for review. A short walk now keeps it for longer.".to_string()
+            )
+        );
+        assert_eq!(
+            Reminders::message(0, 3),
+            (
+                "Time for a quick review".to_string(),
+                "3 quick checks are due. A minute now keeps them for months.".to_string()
+            )
+        );
+        assert_eq!(
+            Reminders::message(0, 1).1,
+            "1 quick check is due. A minute now keeps it for months."
+        );
+        assert_eq!(
+            Reminders::message(1, 2).1,
+            "2 quick checks and 1 palace object are due. A few minutes now keeps them for months."
         );
     }
 }

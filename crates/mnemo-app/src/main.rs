@@ -15,6 +15,7 @@ mod engine_captions;
 mod engine_run;
 mod palace_view;
 mod sidebar;
+mod slash;
 mod tutor;
 mod ui;
 
@@ -69,6 +70,7 @@ fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title(App::title)
         .theme(|_: &App| ui::theme())
+        .font(ui::DISPLAY_BYTES)
         .subscription(App::subscription)
         .window_size((1440.0, 860.0))
         .run()
@@ -79,6 +81,8 @@ pub enum Tab {
     Files,
     Activity,
     Part,
+    /// What the learner knows, and which ways of explaining work for them.
+    You,
 }
 
 /// The collapsible step lists in the Activity panel.
@@ -112,8 +116,9 @@ pub enum Message {
     AnimFrame(iced::time::Instant),
     /// Every screen refresh while the palace camera glides between walk stops.
     PalaceFrame(iced::time::Instant),
-    /// A minute passed: redraw so the due-for-review badge counts objects that came due.
-    PalaceDueTick,
+    /// A minute passed: redraw so the due badges count palace objects and quick checks that
+    /// came due, and send a review reminder if one is due.
+    DueTick,
     /// Mnemo's window came to the front (true) or went behind another (false).
     WindowFocus(bool),
     /// Turn review reminders on or off.
@@ -159,6 +164,66 @@ pub enum Message {
     ChatAction(text_editor::Action),
     ChatSubmit,
     ChatSuggest(String),
+    /// Explain this concept back in your own words (the composer's teach-back mode).
+    TeachBack(String),
+    TeachBackCancel,
+    /// "Show me": the learner's best try first (the composer's attempt mode), then the
+    /// worked answer against it.
+    AttemptFirst,
+    AttemptCancel,
+    /// No try: the worked answer straight away.
+    AttemptCantStart,
+    /// How sure the learner is before picking an option in the open quick check (pressing
+    /// the chosen one again clears it).
+    QuizSure(mnemo_core::quiz::Sure),
+    /// Rule a wrong option out of the open quick check, as a hint.
+    QuizRuleOut,
+    /// Typing into the open fill-in-the-blank check.
+    BlankInput(String),
+    /// Send the typed answer to the open fill-in-the-blank check.
+    BlankSubmit,
+    /// Answers the blank in a review: `true` with what is typed, `false` for "I don't
+    /// know yet".
+    ReviewFill(bool),
+    /// Putting the open ordering check's steps in order: place a step (its index), take
+    /// back the step at a position, send the finished order.
+    OrderPlace(usize),
+    OrderTakeBack(usize),
+    OrderSubmit,
+    /// Sends the finished order in a review.
+    ReviewOrder,
+    /// The hint on the open fill-in-the-blank check (its first letter and length).
+    BlankHint,
+    /// Opens or closes an idea's history in the You tab.
+    ToggleIdeaHistory(String),
+    /// Folds or unfolds a subject's ideas in the You tab (by its name, any case).
+    ToggleSubject(String),
+    /// Moves the highlight in the slash-command menu (Up −1, Down +1).
+    SlashMove(i32),
+    /// Runs the highlighted slash command (Enter or Tab).
+    SlashRun,
+    /// Closes the slash-command menu, clearing the composer (Esc).
+    SlashClose,
+    /// Runs a slash command picked from the menu: clears the composer, leaves teach-back
+    /// mode, then does it.
+    Slash(Box<Message>),
+    /// Closes the offer to teach an idea back (for this session).
+    TeachOfferClose(String),
+    /// The hint on the open ordering check: places the first step.
+    OrderHint,
+    /// Reviewing quick checks from earlier lessons (on the empty chat).
+    ReviewStart,
+    ReviewPick(usize),
+    /// "I don't know yet" on a multiple-choice check in a review.
+    ReviewDontKnow,
+    ReviewNext,
+    ReviewEnd,
+    /// Ask Mnemo about the check just missed in a review.
+    ReviewAsk,
+    /// Open the lesson a reviewed check came from.
+    ReviewOpenLesson(String),
+    /// A key for the open quick check or review: pick an option, move on, close.
+    AnswerKey(chat::AnswerKey),
     ChatStop,
     ChatNew,
     /// Show or hide the Connect Claude card (API key).
@@ -185,6 +250,11 @@ pub enum Message {
     PlayerFull(bool),
     /// A key pressed while no text box had it, for the player's shortcuts.
     PlayerKey(PlayerKey),
+    /// Check whether Claude has marked the walk's typed answer, or answered a new quick
+    /// check without its key (`verify`).
+    MarkTick,
+    /// Take this deck card out of reviews: the learner says it has a mistake.
+    ReportCheck(usize),
     /// Join the finished scenes of the video in this message into one file (again).
     VideoJoin(usize),
     /// Open or close the video AI settings in this message's video card.
@@ -202,6 +272,9 @@ pub enum Message {
     /// Show or hide the list of past chats.
     ToggleHistory,
     OpenChat(String),
+    /// Forget which ways of explaining worked (asks first).
+    ForgetApproaches,
+    ForgetApproachesConfirm(bool),
     /// First press asks for confirmation; the second deletes.
     DeleteChat(String),
     CancelDelete,
@@ -436,6 +509,53 @@ pub struct App {
     video_cancels: HashMap<String, Arc<AtomicBool>>,
     video_tx: mpsc::Sender<News>,
     video_rx: mpsc::Receiver<News>,
+    /// Claude marking a typed answer on a palace walk: the stop, and where the mark arrives.
+    /// Which ways of explaining tend to work for this learner (`~/Mnemo/Learner`).
+    pub learner: mnemo_core::teaching::Learner,
+    /// The concept the learner is explaining back, while the composer is in teach-back mode.
+    pub teach_back: Option<String>,
+    /// Whether the composer is waiting for the learner's try before the worked answer.
+    pub attempting: bool,
+    /// How sure the learner said they are about the open quick check.
+    pub quiz_sure: Option<mnemo_core::quiz::Sure>,
+    /// Options of the open quick check that hints ruled out, in order.
+    pub quiz_ruled: Vec<usize>,
+    /// What the learner is typing into the open fill-in-the-blank check.
+    pub blank_draft: String,
+    /// The hint was taken on the open fill-in-the-blank or ordering check (lesson or
+    /// review); cleared with the drafts.
+    pub check_hint: bool,
+    /// The idea whose history is open in the You tab (its name, as shown).
+    pub idea_open: Option<String>,
+    /// Subjects folded in the You tab this session (lower case).
+    pub subjects_closed: Vec<String>,
+    /// The highlighted row of the slash-command menu (among the commands that can run).
+    pub slash_sel: usize,
+    /// Ideas whose "explain it back" offer was closed this session.
+    pub teach_offer_closed: Vec<String>,
+    /// The steps placed so far in the open ordering check (indices into its steps).
+    pub order_draft: Vec<usize>,
+    /// Quick checks answered in lessons, asked again on a spaced schedule.
+    pub checks: mnemo_core::checks::Deck,
+    /// Every concept taught, with how well it is known (`~/Mnemo/Learner/concepts.json`).
+    pub concepts: mnemo_core::mastery::Concepts,
+    /// The You tab is asking whether to forget the ways-that-work tally.
+    pub confirm_forget: bool,
+    /// A review of due quick checks in progress.
+    pub review: Option<Review>,
+    marking: Option<(
+        palace_view::Stop,
+        mpsc::Receiver<mnemo_app::marking::Marking>,
+    )>,
+    /// New quick checks Claude is answering without their key: the card's question, the
+    /// version asked (`None` for the question itself, else the index of a variant), what
+    /// was asked, and the answer to come.
+    verifying: Vec<(
+        String,
+        Option<usize>,
+        mnemo_core::checks::Check,
+        mpsc::Receiver<mnemo_app::verify::Verdict>,
+    )>,
     /// For each storyboard being made: every scene's clip, the joined video's file and the
     /// title, fixed when it started (the learner may switch chats meanwhile).
     video_files: HashMap<String, (Vec<PathBuf>, PathBuf, String)>,
@@ -492,6 +612,275 @@ fn palace_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Palace")
 }
 
+/// A review of due quick checks: one at a time, options shuffled; blanks are typed.
+/// Where the answer keys go (`App::answer_target`).
+pub enum AnswerTarget {
+    Review,
+    /// The latest reply's open multiple-choice check.
+    Lesson(mnemo_core::quiz::Quiz),
+}
+
+pub struct Review {
+    /// Deck indices, in the order asked. A missed check is added again at the end, so it
+    /// can be got right once before the review ends (at most [`Review::MAX_ASKS`] times).
+    pub queue: Vec<usize>,
+    pub at: usize,
+    /// How many checks the review started with; the rest of the queue are second tries.
+    pub first: usize,
+    /// The current check, a quiz's options shuffled.
+    pub check: mnemo_core::checks::Check,
+    /// The current check is another version of its card's question (`Card::asked`).
+    pub fresh: bool,
+    /// The option picked on a multiple-choice check.
+    pub picked: Option<usize>,
+    /// What was typed on a blank, once answered (`Some(None)`: "I don't know yet").
+    pub typed: Option<Option<String>>,
+    /// The order given on an ordering check, once answered.
+    pub ordered: Option<Vec<usize>>,
+    /// How sure the learner said they were about the current check's pick.
+    pub sure: Option<mnemo_core::quiz::Sure>,
+    /// The learner said they don't know the current multiple-choice check yet.
+    pub dont_know: bool,
+    /// The current check was answered after its hint (`App::check_hint`).
+    pub hinted: bool,
+    /// First tries answered right.
+    pub right: usize,
+    /// Of the right answers, those given after a hint: they keep their wait.
+    pub helped: usize,
+    /// Checks missed at first and answered right on another try in this review.
+    pub relearnt: usize,
+}
+
+/// Why a check the learner reported is out of reviews.
+const REPORTED: &str = "you reported a mistake in it";
+
+/// "s" unless there is exactly one.
+fn plural(n: usize) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+/// A review's Activity entry once `done` of its checks have had a first try: "Reviewed 3
+/// quick checks", or "Reviewed 1 of 3…" with how many are still due when it was left
+/// part-way; then the score, how many of the right ones took a hint, and how many missed
+/// ones came right on another try.
+fn review_summary(r: &Review, done: usize) -> (String, Vec<String>) {
+    let total = r.first;
+    let mut detail = vec![format!("{} of {done} right", r.right)];
+    if r.helped > 0 {
+        detail.push(format!("{} after a hint", r.helped));
+    }
+    if r.relearnt > 0 {
+        detail.push(format!("{} right on another try", r.relearnt));
+    }
+    let title = if done >= total {
+        format!("Reviewed {total} quick check{}", plural(total))
+    } else {
+        detail.push(format!(
+            "Stopped part-way: {} still due for next time",
+            total - done
+        ));
+        format!("Reviewed {done} of {total} quick check{}", plural(total))
+    };
+    (title, detail)
+}
+
+impl Review {
+    fn start(deck: &mnemo_core::checks::Deck, queue: Vec<usize>, now: u64) -> Option<Review> {
+        let first = *queue.first()?;
+        let (check, fresh) = Self::shown(&deck.cards[first], now);
+        Some(Review {
+            check,
+            fresh,
+            first: queue.len(),
+            queue,
+            at: 0,
+            picked: None,
+            typed: None,
+            ordered: None,
+            sure: None,
+            dont_know: false,
+            hinted: false,
+            right: 0,
+            helped: 0,
+            relearnt: 0,
+        })
+    }
+
+    /// Most times one check is asked in a review. After two misses in a row the answer on
+    /// the card is not helping: it is left for the hour-later retry, or for asking Mnemo.
+    pub const MAX_ASKS: usize = 3;
+
+    /// Whether the check shown is another try at one missed earlier in this review.
+    pub fn retry(&self) -> bool {
+        self.at >= self.first
+    }
+
+    /// Whether the check shown will be asked again before the review ends.
+    pub fn comes_back(&self) -> bool {
+        self.card()
+            .is_some_and(|c| self.queue.iter().skip(self.at + 1).any(|&q| q == c))
+    }
+
+    /// How many of the review's checks have had their first try.
+    pub fn done(&self) -> usize {
+        (self.at + usize::from(self.answered())).min(self.first)
+    }
+
+    /// Counts the answer to the check shown, and brings a missed check back at the end of
+    /// the review until it is right once: one right recall in each sitting is what makes
+    /// the next sitting's recall hold. If the review is closed first, the deck's
+    /// hour-later retry still stands.
+    fn count(&mut self, right: bool, hinted: bool) {
+        if self.retry() {
+            self.relearnt += usize::from(right);
+        } else {
+            self.right += usize::from(right);
+            self.helped += usize::from(right && hinted);
+        }
+        let Some(card) = self.card() else {
+            return;
+        };
+        if !right && self.queue.iter().filter(|&&c| c == card).count() < Self::MAX_ASKS {
+            self.queue.push(card);
+        }
+    }
+
+    /// How a card is shown: the version to ask (`Card::asked`), a quiz with its options
+    /// shuffled, a blank as it is. The flag says whether it is another version.
+    fn shown(card: &mnemo_core::checks::Card, seed: u64) -> (mnemo_core::checks::Check, bool) {
+        use mnemo_core::checks::Check;
+        match card.asked() {
+            (Check::Choice(q), fresh) => (Check::Choice(q.shuffled(seed)), fresh),
+            other => other,
+        }
+    }
+
+    /// The deck index of the check shown, until the review is finished.
+    pub fn card(&self) -> Option<usize> {
+        self.queue.get(self.at).copied()
+    }
+
+    pub fn finished(&self) -> bool {
+        self.at >= self.queue.len()
+    }
+
+    pub fn answered(&self) -> bool {
+        self.picked.is_some() || self.dont_know || self.typed.is_some() || self.ordered.is_some()
+    }
+
+    /// Whether the current check was answered right (a misspelt blank counts).
+    pub fn was_right(&self) -> bool {
+        use mnemo_core::checks::Check;
+        match (&self.check, self.picked, &self.typed) {
+            (Check::Choice(q), Some(k), _) => q.is_right(k),
+            (Check::Blank(b), _, Some(Some(t))) => b.grade(t).counts(),
+            (Check::Order(o), _, _) => self.ordered.as_ref().is_some_and(|k| o.is_right(k)),
+            _ => false,
+        }
+    }
+
+    fn next(&mut self, deck: &mnemo_core::checks::Deck, now: u64) {
+        self.at += 1;
+        self.show(deck, now);
+    }
+
+    /// Stops asking deck card `card` in this review: later tries go, and when the check
+    /// shown is it and not answered yet, it goes too (from the count) and the next shows.
+    fn drop_card(&mut self, card: usize, deck: &mnemo_core::checks::Deck, now: u64) {
+        let keep_shown = self.answered();
+        let from = if keep_shown { self.at + 1 } else { self.at };
+        let mut k = from;
+        while k < self.queue.len() {
+            if self.queue[k] == card {
+                self.queue.remove(k);
+                if k < self.first {
+                    self.first -= 1;
+                }
+            } else {
+                k += 1;
+            }
+        }
+        if !keep_shown {
+            self.show(deck, now);
+        }
+    }
+
+    /// Shows the check at `at` afresh.
+    fn show(&mut self, deck: &mnemo_core::checks::Deck, now: u64) {
+        self.picked = None;
+        self.typed = None;
+        self.ordered = None;
+        self.sure = None;
+        self.dont_know = false;
+        self.hinted = false;
+        if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
+            (self.check, self.fresh) = Self::shown(c, now.wrapping_add(self.at as u64));
+        }
+    }
+
+    /// What the learner asks Mnemo about a check they just missed.
+    fn ask_about(&self) -> Option<String> {
+        use mnemo_core::checks::Check;
+        let sure = if self.sure == Some(mnemo_core::quiz::Sure::Sure) {
+            " I was sure of it."
+        } else {
+            ""
+        };
+        match (&self.check, self.picked, &self.typed) {
+            (Check::Choice(q), None, _) if self.dont_know => Some(format!(
+                "I didn't know a quick check in my review: “{}” (the answer is “{}”). Can you \
+help me understand it?",
+                q.question, q.options[q.answer].text
+            )),
+            (Check::Choice(q), Some(k), _) => Some(format!(
+                "I got a quick check wrong in my review: “{}” I picked “{}”, but the answer is “{}”.\
+{sure} Can you explain it another way?",
+                q.question, q.options[k].text, q.options[q.answer].text
+            )),
+            (Check::Blank(b), _, Some(Some(t))) => Some(format!(
+                "I got a fill-in-the-blank wrong in my review: “{}” I wrote “{t}”, but the answer \
+is “{}”. Can you explain it another way?",
+                b.prompt, b.answers[0]
+            )),
+            (Check::Blank(b), _, Some(None)) => Some(format!(
+                "I couldn't fill in a blank in my review: “{}” (the answer is “{}”). Can you \
+help me remember it?",
+                b.prompt, b.answers[0]
+            )),
+            (Check::Order(o), _, _) => {
+                let given = self.ordered.as_ref()?;
+                let names = |k: &[usize]| {
+                    k.iter()
+                        .map(|&i| o.steps[i].as_str())
+                        .collect::<Vec<_>>()
+                        .join(" → ")
+                };
+                let right: Vec<usize> = (0..o.steps.len()).collect();
+                Some(format!(
+                    "I got the order wrong in my review: “{}” I put {}, but it is {}. Can you \
+explain why it goes in that order?",
+                    o.prompt,
+                    names(given),
+                    names(&right)
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Where the learner profile is kept (`~/Mnemo/Learner`): which ways of explaining work.
+fn learner_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir
+        .parent()
+        .unwrap_or(projects_dir)
+        .join("Learner")
+}
+
 fn chats_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Chats")
 }
@@ -537,7 +926,7 @@ fn load_model(path: &Path) -> Result<Scene, String> {
 fn highlight(body: &str, ext: &str) -> Vec<Vec<Chunk>> {
     use iced::highlighter::{Settings, Stream, Theme as Palette};
     let mut stream = Stream::new(&Settings {
-        theme: Palette::InspiredGitHub,
+        theme: Palette::Base16Ocean,
         token: ext.to_string(),
     });
     body.lines()
@@ -548,7 +937,7 @@ fn highlight(body: &str, ext: &str) -> Vec<Vec<Chunk>> {
                 .highlight_line(&line)
                 .map(|(range, h)| Chunk {
                     text: line[range].to_string(),
-                    color: h.color(),
+                    color: h.color().map(ui::code_colour),
                     font: h.font(),
                 })
                 .collect();
@@ -671,6 +1060,24 @@ impl App {
             video_cancels: HashMap::new(),
             video_tx,
             video_rx,
+            marking: None,
+            verifying: Vec::new(),
+            learner: Default::default(),
+            teach_back: None,
+            attempting: false,
+            quiz_sure: None,
+            quiz_ruled: Vec::new(),
+            blank_draft: String::new(),
+            check_hint: false,
+            idea_open: None,
+            subjects_closed: Vec::new(),
+            slash_sel: 0,
+            teach_offer_closed: Vec::new(),
+            order_draft: Vec::new(),
+            checks: Default::default(),
+            concepts: Default::default(),
+            confirm_forget: false,
+            review: None,
             video_files: HashMap::new(),
             video_joins: HashMap::new(),
             video_join_activity: HashMap::new(),
@@ -683,6 +1090,9 @@ impl App {
         app.chats_dir = chats_dir(&app.projects_dir);
         app.palace = PalaceView::new(palace_dir(&app.projects_dir));
         app.reminders = Reminders::load(&palace_dir(&app.projects_dir));
+        app.learner = mnemo_core::teaching::Learner::load(&learner_dir(&app.projects_dir));
+        app.checks = mnemo_core::checks::Deck::load(&learner_dir(&app.projects_dir));
+        app.concepts = mnemo_core::mastery::Concepts::load(&learner_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
@@ -748,14 +1158,18 @@ impl App {
         } else {
             Subscription::none()
         };
-        // Objects come due as time passes: redraw now and then so the due badge keeps up,
-        // and check whether a review reminder should go out.
-        let due =
-            if self.palace.due_later() || (self.reminders.enabled && self.palace.due_now() > 0) {
-                iced::time::every(Duration::from_secs(60)).map(|_| Message::PalaceDueTick)
-            } else {
-                Subscription::none()
-            };
+        // Objects and quick checks come due as time passes: redraw now and then so the due
+        // badges keep up, and check whether a review reminder should go out.
+        let now = chat_store::now_secs();
+        let due_now = self.palace.due_now() + self.checks.due_count(now);
+        let due = if self.palace.due_later()
+            || self.checks.due_later(now)
+            || (self.reminders.enabled && due_now > 0)
+        {
+            iced::time::every(Duration::from_secs(60)).map(|_| Message::DueTick)
+        } else {
+            Subscription::none()
+        };
         // Whether Mnemo is in front, for review reminders.
         let focus = iced::event::listen_with(|event, _, _| match event {
             iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocus(true)),
@@ -795,9 +1209,135 @@ impl App {
         } else {
             Subscription::none()
         };
+        let marking = if self.marking.is_some() || !self.verifying.is_empty() {
+            iced::time::every(Duration::from_millis(150)).map(|_| Message::MarkTick)
+        } else {
+            Subscription::none()
+        };
+        // Answer keys with nothing focused (the composer handles its own, see
+        // `chat::composer_keys`), only while a quick check or review is open.
+        let answer_keys = if self.answer_target().is_some() {
+            iced::event::listen_with(|event, status, _| {
+                if status == iced::event::Status::Captured {
+                    return None;
+                }
+                match event {
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key,
+                        modifiers,
+                        ..
+                    }) if !(modifiers.command() || modifiers.control() || modifiers.alt()) => {
+                        chat::answer_key(&key, true).map(Message::AnswerKey)
+                    }
+                    _ => None,
+                }
+            })
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
-            tick, stream, engine, anims, palace, due, focus, videos, player, keys,
+            tick,
+            stream,
+            engine,
+            anims,
+            palace,
+            due,
+            focus,
+            videos,
+            player,
+            keys,
+            marking,
+            answer_keys,
         ])
+    }
+
+    /// What the answer keys act on now, if anything: the review on the empty chat, or the
+    /// open multiple-choice check in the latest reply. Both only while the chat is shown.
+    pub fn answer_target(&self) -> Option<AnswerTarget> {
+        if !self.chat_open || self.history_open || self.editing.is_some() {
+            return None;
+        }
+        if self.conversation.is_empty() {
+            return self.review.as_ref().map(|_| AnswerTarget::Review);
+        }
+        let last = self.conversation.messages.last()?;
+        if last.speaker != Speaker::Mnemo || last.streaming || last.stopped {
+            return None;
+        }
+        chat::quiz_of(&last.text).map(AnswerTarget::Lesson)
+    }
+
+    /// The slash commands matching the composer, while it holds "/" and a word (also while
+    /// teaching an idea back: an explanation is never a lone "/word").
+    pub fn slash_entries(&self) -> Option<Vec<slash::Entry>> {
+        let q = slash::query(&self.composer.text())?;
+        Some(slash::matches(&slash::Ctx::of(self), &q))
+    }
+
+    /// Sends what the composer holds (wrapped as a teach-back or a try while in that mode).
+    fn send_composer(&mut self) {
+        self.slash_sel = 0;
+        let question = self.composer.text().trim().to_string();
+        if !question.is_empty() && !self.conversation.is_streaming() {
+            self.composer = text_editor::Content::new();
+            let question = match self.teach_back.take() {
+                Some(concept) => mnemo_core::feedback::message(&concept, &question),
+                None if self.attempting => chat::attempt_message(&question),
+                None => question,
+            };
+            self.ask(question);
+        }
+    }
+
+    /// Which answer keys would do something now: how many options a digit can pick (0 for
+    /// none) and whether Enter moves the review on. The composer takes only these, so any
+    /// other key still types.
+    pub fn live_answer_keys(&self) -> (usize, bool) {
+        use mnemo_core::checks::Check;
+        match (self.answer_target(), &self.review) {
+            (Some(AnswerTarget::Review), Some(r)) if r.finished() || r.answered() => (0, true),
+            (Some(AnswerTarget::Review), Some(r)) => match &r.check {
+                Check::Choice(q) => (q.options.len(), false),
+                _ => (0, false),
+            },
+            (Some(AnswerTarget::Lesson(q)), _) => (q.options.len(), false),
+            _ => (0, false),
+        }
+    }
+
+    /// Acts on an answer key (`chat::answer_key`): the same messages the buttons send, so
+    /// keys and clicks are recorded alike.
+    fn answer_key(&mut self, key: chat::AnswerKey) {
+        use chat::AnswerKey;
+        use mnemo_core::checks::Check;
+        match (self.answer_target(), key) {
+            (Some(AnswerTarget::Review), AnswerKey::Pick(k)) => {
+                if let Some(r) = &self.review {
+                    if let Check::Choice(q) = &r.check {
+                        if !r.answered() && k < q.options.len() {
+                            self.apply(Message::ReviewPick(k));
+                        }
+                    }
+                }
+            }
+            (Some(AnswerTarget::Review), AnswerKey::Next) => {
+                if let Some(r) = &self.review {
+                    if r.finished() {
+                        self.apply(Message::ReviewEnd);
+                    } else if r.answered() {
+                        self.apply(Message::ReviewNext);
+                    }
+                }
+            }
+            (Some(AnswerTarget::Review), AnswerKey::Close) => self.apply(Message::ReviewEnd),
+            (Some(AnswerTarget::Lesson(q)), AnswerKey::Pick(k))
+                if k < q.options.len() && !self.quiz_ruled.contains(&k) =>
+            {
+                let answer = q.answer_message_full(k, self.quiz_sure, self.quiz_ruled.len());
+                self.apply(Message::ChatSuggest(answer));
+            }
+            _ => {}
+        }
     }
 
     /// Review reminders are switched on (the palace's bell).
@@ -805,15 +1345,19 @@ impl App {
         self.reminders.enabled
     }
 
-    /// Sends a review reminder when palace objects are due and Mnemo is in the background
-    /// (at most about once a day; see `Reminders::should_send`), and logs it in Activity.
+    /// Sends a review reminder when palace objects or quick checks are due and Mnemo is in
+    /// the background (at most about once a day; see `Reminders::should_send`), and logs it
+    /// in Activity.
     fn remind_if_due(&mut self) {
-        let due = self.palace.due_now();
         let now = chat_store::now_secs();
-        if !self.reminders.should_send(due, self.focused, now) {
+        let (objects, checks) = (self.palace.due_now(), self.checks.due_count(now));
+        if !self
+            .reminders
+            .should_send(objects + checks, self.focused, now)
+        {
             return;
         }
-        let (title, body) = Reminders::message(due);
+        let (title, body) = Reminders::message(objects, checks);
         let id = self.activity.start(ActivityKind::Brain, "Review reminder");
         self.activity.note(id, body.clone());
         match notify::send(&title, &body) {
@@ -1149,8 +1693,10 @@ impl App {
         );
         let focus_video_key = matches!(message, Message::VideoConnect(i) if self.video_connect != Some(i))
             || matches!(message, Message::VideoKeyForget);
-        let focus_composer = matches!(message, Message::ChatNew | Message::OpenChat(_))
-            || (matches!(message, Message::ToggleChat) && !self.chat_open);
+        let focus_composer = matches!(
+            message,
+            Message::ChatNew | Message::OpenChat(_) | Message::TeachBack(_) | Message::AttemptFirst
+        ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
         if focus_search {
             iced::widget::operation::focus(chat::SEARCH)
@@ -1220,7 +1766,7 @@ impl App {
                 self.sync_engine(false);
             }
             Message::PalaceFrame(now) => self.palace.frame(now),
-            Message::PalaceDueTick => self.remind_if_due(),
+            Message::DueTick => self.remind_if_due(),
             Message::WindowFocus(f) => self.focused = f,
             Message::ToggleReminders => {
                 self.reminders.enabled = !self.reminders.enabled;
@@ -1324,8 +1870,14 @@ impl App {
                 self.palace_shown = true;
             }
             Message::Palace(m) => {
+                if matches!(m, PalaceMsg::WalkReveal) {
+                    self.mark_answer();
+                }
                 if let Some(r) = self.palace.update(m) {
                     let mut lines = vec![format!("{} of {} remembered", r.remembered, r.total)];
+                    if r.half > 0 {
+                        lines.push(format!("{} half remembered", r.half));
+                    }
                     if !r.missed.is_empty() {
                         lines.push(format!("Missed: {}", r.missed.join(", ")));
                     }
@@ -1336,7 +1888,11 @@ impl App {
             Message::OpenPalaceItem(topic, title) => {
                 self.apply(Message::ShowPalace);
                 self.palace.update(PalaceMsg::EndWalk);
-                if let Some((h, i)) = self.palace.find(&topic, &title) {
+                let at = self
+                    .palace
+                    .palace
+                    .locate(self.chat_id.as_deref(), &topic, &title);
+                if let Some((h, i)) = at {
                     self.palace.open_item(h, i);
                 }
             }
@@ -1428,13 +1984,219 @@ impl App {
                 }
             }
             Message::ToggleChat => self.chat_open = !self.chat_open,
-            Message::ChatAction(action) => self.composer.perform(action),
-            Message::ChatSubmit => {
-                let question = self.composer.text().trim().to_string();
-                if !question.is_empty() && !self.conversation.is_streaming() {
-                    self.composer = text_editor::Content::new();
-                    self.ask(question);
+            Message::ChatAction(action) => {
+                if action.is_edit() {
+                    self.slash_sel = 0;
                 }
+                self.composer.perform(action);
+            }
+            Message::SlashMove(by) => {
+                let n = self.slash_entries().map_or(0, |e| slash::runnable(&e));
+                if n > 0 {
+                    self.slash_sel = (self.slash_sel as i32 + by).rem_euclid(n as i32) as usize;
+                }
+            }
+            Message::SlashRun => match self.slash_entries() {
+                // Not a command after all ("/etc"): send it as it is.
+                Some(entries) if entries.is_empty() => self.send_composer(),
+                Some(entries) => {
+                    let n = slash::runnable(&entries);
+                    if n > 0 {
+                        let run = entries[self.slash_sel.min(n - 1)].run.clone();
+                        if let Ok(m) = run {
+                            self.apply(Message::Slash(Box::new(m)));
+                        }
+                    }
+                }
+                None => self.send_composer(),
+            },
+            Message::SlashClose => {
+                self.composer = text_editor::Content::new();
+                self.slash_sel = 0;
+            }
+            Message::Slash(m) => {
+                // A command leaves teach-back mode (`/teach` enters it again).
+                self.composer = text_editor::Content::new();
+                self.slash_sel = 0;
+                self.teach_back = None;
+                self.attempting = false;
+                self.apply(*m);
+            }
+            Message::ChatSubmit => {
+                // "/hint" sent with the button runs the command, as Enter does.
+                if self.slash_entries().is_some() {
+                    self.apply(Message::SlashRun);
+                } else {
+                    self.send_composer();
+                }
+            }
+            Message::TeachBack(concept) => {
+                self.attempting = false;
+                self.teach_back = Some(concept);
+            }
+            Message::TeachBackCancel => self.teach_back = None,
+            Message::AttemptFirst => {
+                self.teach_back = None;
+                self.attempting = true;
+            }
+            Message::AttemptCancel => self.attempting = false,
+            Message::AttemptCantStart => {
+                if !self.conversation.is_streaming() {
+                    self.ask(chat::CANT_START.into());
+                }
+            }
+            Message::TeachOfferClose(concept) => self.teach_offer_closed.push(concept),
+            Message::QuizSure(s) => {
+                self.quiz_sure = (self.quiz_sure != Some(s)).then_some(s);
+            }
+            Message::BlankInput(s) => self.blank_draft = s,
+            Message::BlankSubmit => {
+                let typed = std::mem::take(&mut self.blank_draft);
+                if !typed.trim().is_empty() {
+                    self.apply(Message::ChatSuggest(
+                        mnemo_core::blank::Blank::answer_message(&typed, self.check_hint),
+                    ));
+                }
+            }
+            Message::QuizRuleOut => {
+                let seed = chat_store::now_secs();
+                if let Some(k) = self
+                    .conversation
+                    .messages
+                    .last()
+                    .filter(|m| m.speaker == Speaker::Mnemo && !m.streaming)
+                    .and_then(|m| chat::quiz_of(&m.text))
+                    .and_then(|q| q.rule_out(&self.quiz_ruled, seed))
+                {
+                    self.quiz_ruled.push(k);
+                }
+            }
+            Message::OrderPlace(k) => {
+                if !self.order_draft.contains(&k) {
+                    self.order_draft.push(k);
+                }
+            }
+            Message::OrderTakeBack(at) => {
+                if at < self.order_draft.len() {
+                    self.order_draft.remove(at);
+                }
+            }
+            Message::OrderSubmit => {
+                let answer = self
+                    .conversation
+                    .messages
+                    .last()
+                    .filter(|m| m.speaker == Speaker::Mnemo)
+                    .and_then(|m| chat::order_of(&m.text))
+                    .filter(|o| o.steps.len() == self.order_draft.len())
+                    .map(|o| o.answer_message(&self.order_draft, self.check_hint));
+                if let Some(answer) = answer {
+                    self.order_draft.clear();
+                    self.apply(Message::ChatSuggest(answer));
+                }
+            }
+            Message::BlankHint => self.check_hint = true,
+            Message::ToggleIdeaHistory(name) => {
+                self.idea_open = (self.idea_open.as_ref() != Some(&name)).then_some(name);
+            }
+            Message::ToggleSubject(subject) => {
+                let k = subject.to_lowercase();
+                match self.subjects_closed.iter().position(|s| *s == k) {
+                    Some(i) => {
+                        self.subjects_closed.remove(i);
+                    }
+                    None => self.subjects_closed.push(k),
+                }
+            }
+            Message::OrderHint => {
+                self.check_hint = true;
+                self.order_draft.retain(|&k| k != 0);
+                self.order_draft.insert(0, 0);
+            }
+            Message::ReviewOrder => {
+                if let Some(r) = &mut self.review {
+                    if let mnemo_core::checks::Check::Order(o) = &r.check {
+                        if !r.answered() && o.steps.len() == self.order_draft.len() {
+                            r.hinted = self.check_hint;
+                            r.ordered = Some(std::mem::take(&mut self.order_draft));
+                            self.review_answered();
+                        }
+                    }
+                }
+            }
+            Message::ReviewStart => {
+                // The review card lives on the empty chat: started from Past chats or from
+                // the middle of a conversation, it gets a new chat (the old one is saved).
+                self.history_open = false;
+                if !self.conversation.is_empty() {
+                    self.apply(Message::ChatNew);
+                }
+                let now = mnemo_core::chat_store::now_secs();
+                let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
+                self.review = Review::start(&self.checks, queue, now);
+                self.quiz_sure = None;
+                self.blank_draft.clear();
+                self.check_hint = false;
+                self.order_draft.clear();
+            }
+            Message::ReviewPick(k) => {
+                if let Some(r) = &mut self.review {
+                    if !r.answered() {
+                        r.sure = self.quiz_sure;
+                        r.picked = Some(k);
+                        self.review_answered();
+                    }
+                }
+            }
+            Message::ReviewDontKnow => {
+                if let Some(r) = &mut self.review {
+                    if !r.answered() {
+                        r.dont_know = true;
+                        self.review_answered();
+                    }
+                }
+            }
+            Message::ReviewFill(know) => {
+                if let Some(r) = &mut self.review {
+                    let typed = std::mem::take(&mut self.blank_draft);
+                    let typed = typed.trim();
+                    if !r.answered() && (!know || !typed.is_empty()) {
+                        r.hinted = self.check_hint;
+                        r.typed = Some(know.then(|| typed.to_string()));
+                        self.review_answered();
+                    }
+                }
+            }
+            Message::ReviewNext => {
+                if let Some(r) = &mut self.review {
+                    r.next(&self.checks, mnemo_core::chat_store::now_secs());
+                    self.quiz_sure = None;
+                    self.blank_draft.clear();
+                    self.check_hint = false;
+                    self.order_draft.clear();
+                    if r.finished() {
+                        let (title, detail) = review_summary(r, r.first);
+                        self.activity.record(ActivityKind::Brain, title, detail);
+                    }
+                }
+            }
+            Message::ReviewEnd => {
+                self.leave_review();
+                self.quiz_sure = None;
+            }
+            Message::ReviewAsk => {
+                let question = self.review.as_ref().and_then(Review::ask_about);
+                self.leave_review();
+                if let Some(question) = question {
+                    if !self.conversation.is_streaming() {
+                        self.ask(question);
+                    }
+                }
+            }
+            Message::AnswerKey(k) => self.answer_key(k),
+            Message::ReviewOpenLesson(id) => {
+                self.leave_review();
+                self.open_chat(&id);
             }
             Message::ChatSuggest(question) => {
                 if !self.conversation.is_streaming() {
@@ -1451,6 +2213,25 @@ impl App {
                 }
             }
             Message::OpenChat(id) => self.open_chat(&id),
+            Message::ForgetApproaches => self.confirm_forget = true,
+            Message::ForgetApproachesConfirm(yes) => {
+                self.confirm_forget = false;
+                if yes {
+                    self.learner = Default::default();
+                    if let Err(e) = self.learner.save(&learner_dir(&self.projects_dir)) {
+                        let id = self
+                            .activity
+                            .start(ActivityKind::Brain, "Save the learner profile");
+                        self.activity.fail(id, e.to_string());
+                    } else {
+                        self.activity.record(
+                            ActivityKind::Brain,
+                            "Forgot which ways of explaining work",
+                            Vec::new(),
+                        );
+                    }
+                }
+            }
             Message::DeleteChat(id) => {
                 if self.confirm_delete.as_deref() == Some(id.as_str()) {
                     self.delete_chat(&id);
@@ -1526,6 +2307,8 @@ impl App {
                 self.chat_id = None;
                 self.chat_title = None;
                 self.editing = None;
+                self.teach_back = None;
+                self.attempting = false;
                 self.conversation = Conversation::default();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
@@ -1637,6 +2420,20 @@ impl App {
                     (PlayerKey::Leave, _) => {}
                 }
             }
+            Message::ReportCheck(i) => self.report_check(i),
+            Message::MarkTick => {
+                self.poll_verdicts();
+                if let Some((stop, rx)) = &self.marking {
+                    match rx.try_recv() {
+                        Ok(mark) => {
+                            self.palace.set_mark(*stop, mark);
+                            self.marking = None;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {}
+                        Err(mpsc::TryRecvError::Disconnected) => self.marking = None,
+                    }
+                }
+            }
             Message::PlayerFrame(_) => {
                 if let Some(p) = &mut self.player {
                     p.tick();
@@ -1730,13 +2527,406 @@ impl App {
             .any(|k| !self.anim_clocks.get(k).is_some_and(|c| c.paused))
     }
 
+    /// Closes the review. One left part-way (some checks answered, others not) is logged in
+    /// Activity with how far it got, like a finished one; the unanswered checks stay due.
+    fn leave_review(&mut self) {
+        let Some(r) = self.review.take() else {
+            return;
+        };
+        let done = r.done();
+        if r.finished() || done == 0 {
+            return;
+        }
+        let (title, detail) = review_summary(&r, done);
+        self.activity.record(ActivityKind::Brain, title, detail);
+    }
+
+    /// Records the review's current answer: in the deck, and as evidence for its concept.
+    fn review_answered(&mut self) {
+        use mnemo_core::quiz::Sure;
+        let Some(r) = &mut self.review else {
+            return;
+        };
+        let right = r.was_right();
+        let (sure, hinted) = (r.sure, r.hinted);
+        r.count(right, hinted);
+        let Some(card) = r.card() else {
+            return;
+        };
+        self.checks.record(
+            card,
+            mnemo_core::checks::Outcome::of(right, hinted),
+            mnemo_core::chat_store::now_secs(),
+        );
+        self.save_checks();
+        if let Some(c) = self.checks.cards.get(card) {
+            let (concept, chat) = (c.concept.clone(), c.chat.clone());
+            self.record_concept(
+                &concept,
+                chat,
+                Some(mnemo_core::mastery::Evidence::Check {
+                    right,
+                    guessed: sure == Some(Sure::Guessing),
+                    helped: hinted,
+                    sure: sure == Some(Sure::Sure),
+                }),
+            );
+        }
+    }
+
+    /// When the learner's message answers the quick check in the last reply: tells Claude
+    /// how it went, logs it, keeps it for reviews and records it for the concept. "I don't
+    /// know yet" is an honest gap: taught as new, and asked again soon like a miss.
+    fn record_quiz(&mut self, question: &str) -> String {
+        use mnemo_core::quiz::Sure;
+        let Some(q) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::quiz_of(&m.text))
+        else {
+            return String::new();
+        };
+        if mnemo_core::quiz::dont_know(question) {
+            let answer = q.options[q.answer].text.clone();
+            self.activity.record(
+                ActivityKind::Brain,
+                "Quick check: didn't know yet".to_string(),
+                vec![q.question.clone(), "Picked: (I don't know yet)".to_string()],
+            );
+            let note = format!(
+                "The learner said they don't know the answer to the quick check \"{}\" yet (it \
+is \"{answer}\"). That is honest, not a mistake: teach the idea briefly as new, a different \
+way from before, then check it again in a new form.",
+                q.question
+            );
+            self.keep_quiz(q, false, false, None);
+            return note;
+        }
+        let Some(k) = q.chosen(question) else {
+            return String::new();
+        };
+        let right = q.is_right(k);
+        let sure = mnemo_core::quiz::confidence(question);
+        let ruled = mnemo_core::quiz::ruled_out(question);
+        let mut quiz_note = if right {
+            format!(
+                "The learner just answered the quick check \"{}\" with \"{}\": right.",
+                q.question, q.options[k].text
+            )
+        } else {
+            format!(
+                "The learner just answered the quick check \"{}\" with \"{}\": not \
+right (that option shows: {}). The right answer is \"{}\". Address that exact \
+misconception.",
+                q.question, q.options[k].text, q.options[k].why, q.options[q.answer].text
+            )
+        };
+        match (right, sure) {
+            (false, Some(Sure::Sure)) => quiz_note.push_str(
+                " They were sure of it: a confident error. Say warmly that it is a \
+common, understandable mistake, show plainly why that option fails, then why the right one \
+works; a confident error that is corrected well is remembered best.",
+            ),
+            (true, Some(Sure::Guessing)) => quiz_note.push_str(
+                " But they were guessing, so treat it as not known yet: explain briefly \
+why it is right, and check it again soon in a new form.",
+            ),
+            (true, Some(Sure::Sure)) => quiz_note.push_str(" They were sure, and right: move on."),
+            (false, Some(Sure::Guessing)) => quiz_note.push_str(
+                " They said they were guessing, so teach it as new rather than as a \
+mistake to undo.",
+            ),
+            (_, None) => {}
+        }
+        if ruled > 0 {
+            quiz_note.push_str(&format!(
+                " They used a hint first that ruled out {ruled} wrong option{}, so a \
+right answer shows less than an unaided one: check it again later without help.",
+                if ruled == 1 { "" } else { "s" }
+            ));
+        }
+        let how = match (right, sure) {
+            (true, Some(Sure::Guessing)) => "right (a guess)",
+            (true, _) => "right",
+            (false, Some(Sure::Sure)) => "not yet (was sure)",
+            (false, _) => "not yet",
+        };
+        let how = if ruled > 0 {
+            format!("{how}, after a hint")
+        } else {
+            how.to_string()
+        };
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Quick check: {how}"),
+            vec![q.question.clone(), format!("Picked: {}", q.options[k].text)],
+        );
+        self.keep_quiz(q, right, ruled > 0, sure);
+        quiz_note
+    }
+
+    /// Keeps an answered lesson quick check: in the review deck (pointing back to this
+    /// chat) and as evidence for the reply's concept.
+    fn keep_quiz(
+        &mut self,
+        q: mnemo_core::quiz::Quiz,
+        right: bool,
+        helped: bool,
+        sure: Option<mnemo_core::quiz::Sure>,
+    ) {
+        use mnemo_core::quiz::Sure;
+        let concept = chat::teaching_notes(&self.conversation.messages)
+            .last()
+            .map(|n| n.concept.clone())
+            .unwrap_or_default();
+        // Save first so the card can point back to this chat.
+        self.save_chat();
+        let before = self.checks.cards.len();
+        self.checks.add(
+            mnemo_core::checks::Check::Choice(q),
+            self.chat_id.clone(),
+            &concept,
+            mnemo_core::checks::Outcome::of(right, helped),
+            mnemo_core::chat_store::now_secs(),
+        );
+        self.save_checks();
+        self.verify_new(before);
+        self.check_in_sight(&concept);
+        self.record_concept(
+            &concept,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::Check {
+                right,
+                guessed: sure == Some(Sure::Guessing),
+                helped,
+                sure: sure == Some(Sure::Sure),
+            }),
+        );
+    }
+
+    /// When the learner's message answers the ordering check in the last reply: tells
+    /// Claude how it went, logs it, keeps it for reviews and records it for the concept.
+    fn record_order(&mut self, question: &str) -> String {
+        use mnemo_core::order::Order;
+        let Some(o) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::order_of(&m.text))
+        else {
+            return String::new();
+        };
+        let Some(given) = o.read(question) else {
+            return String::new();
+        };
+        let right = o.is_right(&given);
+        let hinted = Order::hinted(question);
+        let mut note = match Order::mix_up(&given) {
+            None => format!(
+                "The learner just put the steps of \"{}\" in the right order. They see how the \
+steps connect: move on.",
+                o.prompt
+            ),
+            Some((a, b)) => format!(
+                "The learner just put the steps of \"{}\" in this order: {}. {} of {} are in \
+the right place; the right order is {}. They put \"{}\" before \"{}\": explain why \"{}\" has \
+to come first (what it makes possible, or what would go wrong the other way round), then \
+let them try the order again in their head.",
+                o.prompt,
+                given
+                    .iter()
+                    .map(|&k| o.steps[k].as_str())
+                    .collect::<Vec<_>>()
+                    .join(" → "),
+                Order::in_place(&given),
+                o.steps.len(),
+                o.steps.join(" → "),
+                o.steps[b],
+                o.steps[a],
+                o.steps[a],
+            ),
+        };
+        if hinted {
+            note.push_str(&format!(
+                " The first step (\"{}\") was given to them as a hint, so a right order is not \
+yet secure: check it again later without help.",
+                o.steps[0]
+            ));
+        }
+        self.activity.record(
+            ActivityKind::Brain,
+            format!(
+                "Put in order: {}{}",
+                if right { "right" } else { "not yet" },
+                if hinted { ", after a hint" } else { "" }
+            ),
+            vec![
+                o.prompt.clone(),
+                format!("{} of {} in place", Order::in_place(&given), o.steps.len()),
+            ],
+        );
+        let concept = chat::teaching_notes(&self.conversation.messages)
+            .last()
+            .map(|n| n.concept.clone())
+            .unwrap_or_default();
+        // Keep it to ask again later; save first so it can point back to this chat.
+        self.save_chat();
+        self.checks.add(
+            mnemo_core::checks::Check::Order(o),
+            self.chat_id.clone(),
+            &concept,
+            mnemo_core::checks::Outcome::of(right, hinted),
+            mnemo_core::chat_store::now_secs(),
+        );
+        self.save_checks();
+        self.check_in_sight(&concept);
+        self.record_concept(
+            &concept,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::Check {
+                right,
+                guessed: false,
+                helped: hinted,
+                sure: false,
+            }),
+        );
+        note
+    }
+
+    /// If `question` answers the latest reply's fill-in-the-blank check: grade it, log it,
+    /// record it for the concept, and return what to tell Claude about it.
+    fn record_blank(&mut self, question: &str) -> String {
+        use mnemo_core::blank::{Blank, Grade};
+        let Some(b) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::blank_of(&m.text))
+        else {
+            return String::new();
+        };
+        let Some(typed) = Blank::typed(question) else {
+            return String::new();
+        };
+        let grade = typed.map_or(Grade::DontKnow, |t| b.grade(t));
+        let hinted = typed.is_some() && Blank::hinted(question);
+        let answer = &b.answers[0];
+        let mut note = match (grade, typed) {
+            (Grade::Right, Some(t)) => format!(
+                "The learner just filled in the blank \"{}\" from memory with \"{t}\": right. \
+Recalled, not recognised: a strong sign. Move on.",
+                b.prompt
+            ),
+            (Grade::Close, Some(t)) => format!(
+                "The learner just filled in the blank \"{}\" with \"{t}\": right, misspelt (it is \
+\"{answer}\"). Count it as known; mention the spelling in a few words only.",
+                b.prompt
+            ),
+            (Grade::Wrong, Some(t)) => format!(
+                "The learner just filled in the blank \"{}\" with \"{t}\": not right; the answer \
+is \"{answer}\". Work out what their word shows they think, address that, and give one \
+memorable link to the right word.",
+                b.prompt
+            ),
+            _ => format!(
+                "The learner said they don't know the blank in \"{}\" yet (the answer is \
+\"{answer}\"). That is honest, not a mistake: teach it briefly as new, with a hook to \
+remember it by, and check it again later.",
+                b.prompt
+            ),
+        };
+        if hinted {
+            note.push_str(&format!(
+                " They took a hint first (\"{}\"), so a right answer is not yet secure: \
+check it again later without help.",
+                b.hint()
+            ));
+        }
+        let how = match grade {
+            Grade::Right => "right",
+            Grade::Close => "right (misspelt)",
+            Grade::Wrong => "not yet",
+            Grade::DontKnow => "didn't know yet",
+        };
+        let after = if hinted { ", after a hint" } else { "" };
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Fill in the blank: {how}{after}"),
+            vec![
+                b.prompt.clone(),
+                format!("Typed: {}", typed.unwrap_or("(I don't know yet)")),
+            ],
+        );
+        let concept = chat::teaching_notes(&self.conversation.messages)
+            .last()
+            .map(|n| n.concept.clone())
+            .unwrap_or_default();
+        // Keep it to ask again later; save first so it can point back to this chat.
+        self.save_chat();
+        let before = self.checks.cards.len();
+        self.checks.add(
+            mnemo_core::checks::Check::Blank(b.clone()),
+            self.chat_id.clone(),
+            &concept,
+            mnemo_core::checks::Outcome::of(grade.counts(), hinted),
+            mnemo_core::chat_store::now_secs(),
+        );
+        self.save_checks();
+        self.verify_new(before);
+        self.check_in_sight(&concept);
+        self.record_concept(
+            &concept,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::Check {
+                right: grade.counts(),
+                guessed: false,
+                helped: hinted,
+                sure: false,
+            }),
+        );
+        note
+    }
+
     /// Sends a question to the main chat and starts streaming the reply: from Claude when a
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
+        self.teach_back = None;
+        self.attempting = false;
+        self.leave_review();
+        self.quiz_sure = None;
+        self.quiz_ruled.clear();
+        self.blank_draft.clear();
+        self.check_hint = false;
+        self.order_draft.clear();
+        // Going back over an idea counts as seeing it, so it leaves "Pick up where you left
+        // off" at once.
+        if let Some((concept, _)) = mnemo_core::mastery::read_refresher(&question) {
+            let concept = concept.to_string();
+            self.record_concept(&concept, None, None);
+        }
+        // An answer to the latest reply's check: log it, and say plainly to Claude whether
+        // it was right.
+        let mut quiz_note = self.record_quiz(&question);
+        if quiz_note.is_empty() {
+            quiz_note = self.record_blank(&question);
+        }
+        if quiz_note.is_empty() {
+            quiz_note = self.record_order(&question);
+        }
         let selected = self.selected.map(|i| &self.scene.parts[i]);
         let selected_name = selected.map(|p| p.name.clone());
 
-        let mut title: String = question.split_whitespace().collect::<Vec<_>>().join(" ");
+        // A teach-back or a refresher is named by its heading line.
+        let named = if mnemo_core::chat::headed(&question) {
+            question.lines().next().unwrap_or_default()
+        } else {
+            question.as_str()
+        };
+        let mut title: String = named.split_whitespace().collect::<Vec<_>>().join(" ");
         if title.chars().count() > 40 {
             title = title.chars().take(40).collect::<String>() + "…";
         }
@@ -1792,6 +2982,49 @@ impl App {
                     parts: self.scene.parts.iter().map(|p| p.name.as_str()).collect(),
                     selected: selected.map(|p| (p.name.as_str(), p.description.as_str())),
                     project: self.project.as_ref().map(|p| p.meta.name.as_str()),
+                    teaching: [
+                        quiz_note,
+                        // A lesson's first message on a subject that may be new: ask
+                        // what they know first. Not for refreshers, practice or wrap-ups,
+                        // which go back to ideas already taught.
+                        tutor::opening_note(
+                            self.depth,
+                            chat::teaching_notes(&self.conversation.messages).is_empty()
+                                && mnemo_core::mastery::read_refresher(&question).is_none()
+                                && !question.starts_with(mnemo_core::practice::HEADING)
+                                && !question.starts_with(mnemo_core::recall::HEADING),
+                            &self.concepts.subjects(),
+                        ),
+                        {
+                            let notes = chat::teaching_notes(&self.conversation.messages);
+                            let past = notes
+                                .last()
+                                .map(|n| self.concepts.past(&n.concept))
+                                .unwrap_or_default();
+                            mnemo_core::teaching::context_with(&notes, &self.learner, &past)
+                        },
+                        self.concepts.context(mnemo_core::chat_store::now_secs()),
+                        chat::teaching_notes(&self.conversation.messages)
+                            .last()
+                            .map(|n| self.concepts.foundations_context(&n.concept))
+                            .unwrap_or_default(),
+                        // What worked on this idea before: the latest one taught here, or
+                        // the one a refresher goes back to.
+                        chat::teaching_notes(&self.conversation.messages)
+                            .last()
+                            .map(|n| n.concept.clone())
+                            .or_else(|| {
+                                mnemo_core::mastery::read_refresher(&question)
+                                    .map(|(c, _)| c.to_string())
+                            })
+                            .map(|c| self.concepts.ways_context(&c))
+                            .unwrap_or_default(),
+                    ]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n"),
                 }),
                 turns,
                 effort: tutor::effort(self.depth),
@@ -1956,7 +3189,12 @@ impl App {
         if stopped {
             self.activity.note(stream.activity, "Stopped by the user");
         } else {
+            // Saved first so what is learned can point back to this chat.
+            self.save_chat();
             self.store_in_palace();
+            self.learn_from_reply();
+            self.record_feedback();
+            self.record_recall();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
@@ -1983,6 +3221,156 @@ impl App {
             p.label.clone(),
         );
         self.open_player(place, &path, label, to, playing);
+    }
+
+    /// After a check was kept for reviews: when it is a new card (the deck grew past
+    /// `before`) and Claude is connected, asks Claude to answer it, and each of its other
+    /// versions, without the key (`verify`), so a wrong one can be taken out.
+    fn verify_new(&mut self, before: usize) {
+        use mnemo_core::checks::Check;
+        if self.checks.cards.len() <= before {
+            return;
+        }
+        let Some((key, _)) = &self.api_key else {
+            return;
+        };
+        let check = self.checks.cards[self.checks.cards.len() - 1].check.clone();
+        let mut asks: Vec<(Option<usize>, Check)> = vec![(None, check.clone())];
+        if let Check::Choice(q) = &check {
+            for (k, v) in q.variants.iter().enumerate() {
+                asks.push((Some(k), Check::Choice(v.clone())));
+            }
+        }
+        for (version, asked) in asks {
+            if let Some(req) = mnemo_app::verify::request(&asked) {
+                let rx = mnemo_app::verify::spawn(anthropic::Config::new(key.clone()), req);
+                self.verifying
+                    .push((check.question().to_string(), version, asked, rx));
+            }
+        }
+    }
+
+    /// Takes in Claude's answers to new checks. Where one differs from the key, the
+    /// check (or that other version of it) is taken out and Activity says why.
+    fn poll_verdicts(&mut self) {
+        use mnemo_app::verify::{self, Verdict};
+        use mnemo_core::checks::Check;
+        let mut done = Vec::new();
+        self.verifying
+            .retain(|(question, version, asked, rx)| match rx.try_recv() {
+                Ok(v) => {
+                    done.push((question.clone(), *version, asked.clone(), v));
+                    false
+                }
+                Err(mpsc::TryRecvError::Empty) => true,
+                Err(mpsc::TryRecvError::Disconnected) => false,
+            });
+        for (question, version, asked, verdict) in done {
+            let Verdict::Answered(answer) = verdict else {
+                continue;
+            };
+            if verify::agrees(&asked, &answer) != Some(false) {
+                continue;
+            }
+            let Some(i) = self.checks.find(&question) else {
+                continue;
+            };
+            let theirs = verify::shown_answer(&asked, &answer);
+            let key = match &asked {
+                Check::Choice(q) => q.options[q.answer].text.clone(),
+                Check::Blank(b) => b.answers[0].clone(),
+                Check::Order(_) => continue,
+            };
+            let lines = vec![
+                asked.question().to_string(),
+                format!("Its answer: “{key}”"),
+                format!("Claude, without the key: “{theirs}”"),
+            ];
+            match version {
+                None => {
+                    self.checks.flag(
+                        i,
+                        &format!("Claude, answering it without the key, said “{theirs}”"),
+                    );
+                    let mut lines = lines;
+                    lines.push("Taken out of reviews until it is checked.".to_string());
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        "A quick check may be wrong".to_string(),
+                        lines,
+                    );
+                }
+                Some(_) => {
+                    if let Check::Choice(q) = &mut self.checks.cards[i].check {
+                        q.variants
+                            .retain(|v| !v.question.eq_ignore_ascii_case(asked.question()));
+                    }
+                    let mut lines = lines;
+                    lines.push("Reviews won't ask this version.".to_string());
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        "Dropped a new version of a quick check".to_string(),
+                        lines,
+                    );
+                }
+            }
+            self.save_checks();
+        }
+    }
+
+    /// The learner reports a mistake in a check: it leaves reviews (its history is kept),
+    /// Activity notes it, and a review showing it moves past it.
+    fn report_check(&mut self, i: usize) {
+        let Some(question) = self
+            .checks
+            .cards
+            .get(i)
+            .map(|c| c.check.question().to_string())
+        else {
+            return;
+        };
+        self.checks.flag(i, REPORTED);
+        self.save_checks();
+        self.activity.record(
+            ActivityKind::Brain,
+            "Reported a mistake in a quick check".to_string(),
+            vec![question, "Taken out of reviews.".to_string()],
+        );
+        let now = mnemo_core::chat_store::now_secs();
+        if let Some(r) = &mut self.review {
+            if r.card() == Some(i) {
+                let answered = r.answered();
+                r.drop_card(i, &self.checks, now);
+                if !answered {
+                    self.quiz_sure = None;
+                    self.blank_draft.clear();
+                    self.check_hint = false;
+                    self.order_draft.clear();
+                    if r.first == 0 {
+                        self.review = None;
+                    } else if r.finished() {
+                        let (title, detail) = review_summary(r, r.first);
+                        self.activity.record(ActivityKind::Brain, title, detail);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Asks Claude to mark the answer typed at the walk's current stop, when there is one and
+    /// Claude is connected. The mark shows on the walk card when it arrives.
+    fn mark_answer(&mut self) {
+        let Some((key, _)) = &self.api_key else {
+            return;
+        };
+        let Some((stop, title, image, lesson, answer)) = self.palace.answer_to_mark() else {
+            return;
+        };
+        let request = mnemo_app::marking::request(&title, &image, &lesson, &answer);
+        let rx = mnemo_app::marking::spawn(anthropic::Config::new(key.clone()), request);
+        self.palace
+            .set_mark(stop, mnemo_app::marking::Marking::Asking);
+        self.marking = Some((stop, rx));
     }
 
     /// Plays `path` in the app at `place`, from `at` seconds. Without ffmpeg, opens it in
@@ -2362,6 +3750,266 @@ impl App {
         }
     }
 
+    fn save_checks(&mut self) {
+        if let Err(e) = self.checks.save(&learner_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::Brain, "Save the quick checks");
+            self.activity.fail(id, e.to_string());
+        }
+    }
+
+    /// Before the answer to the check in the latest reply is counted: if that reply
+    /// explained its idea (the usual lesson), the explanation sits on screen above the
+    /// check, however long ago it was written, so the answer is not from memory. A reply
+    /// that only asks (a refresher's question, a mixed practice) leaves the idea out of
+    /// sight, and a right answer after a rest can prove it.
+    fn check_in_sight(&mut self, concept: &str) {
+        let messages = &self.conversation.messages;
+        let Some(i) = messages.len().checked_sub(1) else {
+            return;
+        };
+        if !chat::asks_only(messages, i) {
+            self.concepts
+                .explained(concept, mnemo_core::chat_store::now_secs());
+        }
+    }
+
+    /// Notes evidence about a concept in what the learner knows, saves it, and records in
+    /// Activity when its status changes.
+    fn record_concept(
+        &mut self,
+        name: &str,
+        chat: Option<String>,
+        evidence: Option<mnemo_core::mastery::Evidence>,
+    ) {
+        use mnemo_core::mastery::Status;
+        let before = self.concepts.get(name).map(|c| c.status());
+        let now = mnemo_core::chat_store::now_secs();
+        if !self.concepts.record(name, chat.as_deref(), evidence, now) {
+            return;
+        }
+        if let Err(e) = self.concepts.save(&learner_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::Brain, "Save what you know");
+            self.activity.fail(id, e.to_string());
+        }
+        let Some(c) = self.concepts.get(name) else {
+            return;
+        };
+        let after = c.status();
+        if before.is_some_and(|b| b != after) && after != Status::Learning {
+            // Landing is today's success; solid and mastered are earned on later days.
+            let title = match after {
+                Status::Landed => format!("“{}” landed", c.name),
+                _ => format!("“{}” is now {}", c.name, after.label().to_lowercase()),
+            };
+            let mut lines = vec![c.summary()];
+            lines.extend(c.next_step(now));
+            self.activity.record(ActivityKind::Brain, title, lines);
+        }
+    }
+
+    /// Records in Activity how a teach-back went (the finished reply's feedback block), and
+    /// counts it in what the learner knows.
+    /// Records how a wrap-up went (the finished reply's recall block): each idea's level
+    /// as evidence, and one Activity line.
+    fn record_recall(&mut self) {
+        let Some(r) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::recall_of(&m.text))
+        else {
+            return;
+        };
+        self.activity.record(
+            ActivityKind::Brain,
+            format!(
+                "Wrapped up: {} of {} recalled solidly",
+                r.solid(),
+                r.items.len()
+            ),
+            r.items
+                .iter()
+                .map(|i| format!("{}: {}", i.concept, i.level.label().to_lowercase()))
+                .collect(),
+        );
+        // A wrap-up is written in the chat that taught its ideas, with their explanations
+        // above it: good practice, but not proof that they were learnt.
+        let now = mnemo_core::chat_store::now_secs();
+        for item in &r.items {
+            self.concepts.explained(&item.concept, now);
+            self.record_concept(
+                &item.concept,
+                self.chat_id.clone(),
+                Some(mnemo_core::mastery::Evidence::recall(item.level)),
+            );
+        }
+    }
+
+    fn record_feedback(&mut self) {
+        let Some(reply) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+        else {
+            return;
+        };
+        let Some(f) = chat::feedback_of(&reply.text) else {
+            return;
+        };
+        let concept = if f.concept.is_empty() {
+            "an idea".to_string()
+        } else {
+            format!("“{}”", f.concept)
+        };
+        let mut lines = Vec::new();
+        lines.extend(f.right.iter().map(|r| format!("Got: {r}")));
+        lines.extend(f.missing.iter().map(|r| format!("Missing: {r}")));
+        lines.extend(f.mixed_up.iter().map(|r| format!("Mixed up: {r}")));
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Taught back {concept}: {}", f.level.label().to_lowercase()),
+            lines,
+        );
+        let name = if f.concept.is_empty() {
+            chat::teaching_notes(&self.conversation.messages)
+                .last()
+                .map(|n| n.concept.clone())
+                .unwrap_or_default()
+        } else {
+            f.concept.clone()
+        };
+        // Written under an explanation (the reply before the learner's teach-back), it is
+        // not from memory; written under a refresher's question, it is.
+        let messages = &self.conversation.messages;
+        if !messages
+            .len()
+            .checked_sub(3)
+            .is_some_and(|under| chat::asks_only(messages, under))
+        {
+            self.concepts
+                .explained(&name, mnemo_core::chat_store::now_secs());
+        }
+        self.record_concept(
+            &name,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::teach_back(f.level)),
+        );
+    }
+
+    /// Counts, in the learner profile, how the previous way of explaining went, now that
+    /// the finished reply says how the learner took it, and in what the learner knows how
+    /// they took the concept; and notes a change of approach in Activity.
+    fn learn_from_reply(&mut self) {
+        let notes = chat::teaching_notes(&self.conversation.messages);
+        let Some(last) = notes.last() else {
+            return;
+        };
+        // A teach-back's level is counted from its feedback block instead.
+        let messages = &self.conversation.messages;
+        let teach_back = messages
+            .last()
+            .is_some_and(|m| chat::feedback_of(&m.text).is_some());
+        let reply = messages.len().saturating_sub(1);
+        // The learner answering a refresher's question in their own words is recall from
+        // memory, graded by this reply's signal; anything else is how they took the
+        // explanation before it.
+        let recalled = chat::recalled_for(messages, reply, &last.concept);
+        let asks = chat::asks_only(messages, reply);
+        self.record_concept(
+            &last.concept,
+            self.chat_id.clone(),
+            if teach_back {
+                None
+            } else if recalled {
+                mnemo_core::mastery::Evidence::recalled(last.learner)
+            } else {
+                mnemo_core::mastery::Evidence::taught(last.learner)
+            },
+        );
+        // How the explanation before this reply went, for that idea across chats.
+        let way = (notes.len() >= 2)
+            .then(|| {
+                let prev = &notes[notes.len() - 2];
+                let outcome = mnemo_core::teaching::outcomes(&notes)[notes.len() - 2];
+                mnemo_core::mastery::WayResult::from_outcome(outcome)
+                    .map(|r| (prev.concept.clone(), prev.approach, r))
+            })
+            .flatten();
+        let mut changed = false;
+        // This reply put the idea in front of the learner, unless it only asked about it.
+        if !asks {
+            self.concepts
+                .explained(&last.concept, mnemo_core::chat_store::now_secs());
+            changed = true;
+        }
+        if let Some((concept, approach, result)) = way {
+            changed |= self.concepts.record_way(
+                &concept,
+                approach,
+                result,
+                mnemo_core::chat_store::now_secs(),
+            );
+        }
+        if !last.builds_on.is_empty() {
+            self.concepts.set_builds_on(&last.concept, &last.builds_on);
+            changed = true;
+        }
+        if let Some(subject) = &last.subject {
+            changed |= self.concepts.set_subject(&last.concept, subject);
+        }
+        if changed {
+            if let Err(e) = self.concepts.save(&learner_dir(&self.projects_dir)) {
+                let id = self
+                    .activity
+                    .start(ActivityKind::Brain, "Save what you know");
+                self.activity.fail(id, e.to_string());
+            }
+        }
+        if self.learner.learn(&notes) {
+            if let Err(e) = self.learner.save(&learner_dir(&self.projects_dir)) {
+                let id = self
+                    .activity
+                    .start(ActivityKind::Brain, "Save the learner profile");
+                self.activity.fail(id, e.to_string());
+            }
+        }
+        if last.learner != mnemo_core::teaching::Signal::New {
+            let tries = mnemo_core::teaching::tries(&notes);
+            if tries.len() > 1 {
+                let lines = tries
+                    .iter()
+                    .map(|t| {
+                        format!(
+                            "{}: {}",
+                            t.approach,
+                            mnemo_core::teaching::outcome_words(t.outcome)
+                        )
+                    })
+                    .collect();
+                self.activity.record(
+                    ActivityKind::Brain,
+                    match (last.learner, tries.iter().rev().nth(1)) {
+                        (mnemo_core::teaching::Signal::Understood, Some(prev)) => {
+                            format!("“{}” landed {}", last.concept, prev.approach.label())
+                        }
+                        _ => format!(
+                            "Explaining “{}” another way: {}",
+                            last.concept,
+                            last.approach.label()
+                        ),
+                    },
+                    lines,
+                );
+            }
+        }
+    }
+
     /// Puts the objects a finished reply asked for (its ```` ```palace ```` blocks) in the
     /// memory palace, and records where they went in Activity.
     fn store_in_palace(&mut self) {
@@ -2467,6 +4115,8 @@ impl App {
     /// Replaces the open chat with a saved one.
     fn open_chat(&mut self, id: &str) {
         self.end_stream(true);
+        self.teach_back = None;
+        self.attempting = false;
         self.history_open = false;
         self.confirm_delete = None;
         match chat_store::load(&self.chats_dir, id) {
@@ -2714,7 +4364,7 @@ impl App {
             None,
         ));
         tabs = tabs.push(Self::tab(
-            icon(&ui::HOUSE, 15.0, ui::ACCENT),
+            icon(&ui::HOUSE, 15.0, ui::ACCENT_INK),
             "Memory palace".into(),
             self.active.is_none() && self.palace_shown,
             Message::ShowPalace,
@@ -2726,7 +4376,7 @@ impl App {
         ));
         if self.editor_open {
             tabs = tabs.push(Self::tab(
-                icon(&ui::CUBE, 15.0, ui::ACCENT),
+                icon(&ui::CUBE, 15.0, ui::ACCENT_INK),
                 "Engine editor".into(),
                 self.active.is_none() && self.editor_shown && !self.palace_shown,
                 Message::ShowEditor,
@@ -2883,7 +4533,7 @@ impl App {
                         if *kind == FileKind::Video {
                             Element::from(
                                 row![
-                                    button(text("Play").size(14).color(Color::WHITE))
+                                    button(text("Play").size(14).color(ui::ON_ACCENT))
                                         .padding([7, 16])
                                         .style(ui::round(ui::ACCENT, true))
                                         .on_press(Message::PlayerOpen(
@@ -2960,10 +4610,18 @@ impl App {
 
         let controls = row![
             text("Explode").width(70),
-            slider(0.0..=1.0, self.explode, Message::SetExplode).step(0.001f32),
+            slider(0.0..=1.0, self.explode, Message::SetExplode)
+                .step(0.001f32)
+                .style(ui::slider),
             text(format!("{:>3.0}%", self.explode * 100.0)).width(48),
-            button("Reset view").on_press(Message::ResetView),
-            button("Open editor").on_press(Message::ShowEditor),
+            button(text("Reset view").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::ResetView),
+            button(text("Open editor").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::ShowEditor),
         ]
         .spacing(12)
         .align_y(iced::Alignment::Center);
@@ -2990,5 +4648,170 @@ impl App {
             col = col.push(panel);
         }
         col.into()
+    }
+}
+
+#[cfg(test)]
+mod code_colour_tests {
+    use super::*;
+
+    /// Every Base16Ocean colour in real highlighted code maps to an ink colour from the
+    /// theme: comments faint, keywords, strings and numbers each their own colour.
+    #[test]
+    fn code_is_highlighted_in_ink() {
+        let src = "// a comment\nfn main() {\n    let s: String = \"hi\".to_string();\n    let n = 42;\n}\n";
+        let lines = highlight(src, "rs");
+        let colour_of = |needle: &str| {
+            lines
+                .iter()
+                .flatten()
+                .find(|c| c.text.contains(needle))
+                .and_then(|c| c.color)
+        };
+        assert_eq!(colour_of("a comment"), Some(ui::FAINT));
+        assert_eq!(colour_of("fn"), Some(ui::CODE_KEYWORD));
+        assert_eq!(
+            colour_of("\"hi\"").or(colour_of("hi")),
+            Some(ui::CODE_STRING)
+        );
+        assert_eq!(colour_of("42"), Some(ui::CODE_NUMBER));
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    fn review(total: usize, at: usize, right: usize, helped: usize) -> Review {
+        let blank = mnemo_core::blank::parse_block(
+            r#"{"prompt": "The cam turns at ___ speed.", "answers": ["half"]}"#,
+        )
+        .unwrap();
+        Review {
+            queue: (0..total).collect(),
+            at,
+            first: total,
+            check: mnemo_core::checks::Check::Blank(blank),
+            fresh: false,
+            picked: None,
+            typed: None,
+            ordered: None,
+            sure: None,
+            dont_know: false,
+            hinted: false,
+            right,
+            helped,
+            relearnt: 0,
+        }
+    }
+
+    /// Finished, or left after the last answer, reads as a whole review; left earlier, it
+    /// says how many are still due. Hinted rights are counted.
+    #[test]
+    fn review_summary_counts_what_was_done() {
+        assert_eq!(
+            review_summary(&review(1, 1, 1, 0), 1),
+            (
+                "Reviewed 1 quick check".to_string(),
+                vec!["1 of 1 right".to_string()]
+            )
+        );
+        assert_eq!(
+            review_summary(&review(3, 2, 2, 1), 3),
+            (
+                "Reviewed 3 quick checks".to_string(),
+                vec!["2 of 3 right".to_string(), "1 after a hint".to_string()]
+            )
+        );
+        assert_eq!(
+            review_summary(&review(3, 0, 1, 0), 1),
+            (
+                "Reviewed 1 of 3 quick checks".to_string(),
+                vec![
+                    "1 of 1 right".to_string(),
+                    "Stopped part-way: 2 still due for next time".to_string()
+                ]
+            )
+        );
+    }
+
+    /// A missed check comes back at the end of the review until it is right once, and at
+    /// most three times in all; second tries are counted apart from the score.
+    #[test]
+    fn a_missed_check_comes_back_until_it_is_right() {
+        let mut r = review(3, 0, 0, 0);
+        r.count(false, false);
+        assert_eq!(r.queue, [0, 1, 2, 0]);
+        assert!(r.comes_back() && !r.retry());
+        r.at = 1;
+        r.count(true, false);
+        r.at = 2;
+        r.count(true, true);
+        assert_eq!((r.right, r.helped, r.queue.len()), (2, 1, 4));
+        assert!(!r.comes_back());
+        // The second try: missed again, so once more; then it is left for later.
+        r.at = 3;
+        assert!(r.retry());
+        assert_eq!(r.done(), 3, "every check has had its first try");
+        r.count(false, false);
+        assert_eq!(r.queue, [0, 1, 2, 0, 0]);
+        r.at = 4;
+        r.count(false, false);
+        assert_eq!(r.queue.len(), 5, "asked three times at most");
+        assert!(!r.comes_back());
+        assert_eq!(
+            (r.right, r.relearnt),
+            (2, 0),
+            "second tries don't change the score"
+        );
+        r.at = 5;
+        assert!(r.finished());
+
+        // Right on the second try: counted as relearnt, and not asked again.
+        let mut r = review(2, 0, 0, 0);
+        r.count(false, false);
+        r.at = 1;
+        r.count(false, false);
+        assert_eq!(r.queue, [0, 1, 0, 1]);
+        r.at = 2;
+        r.count(true, false);
+        r.at = 3;
+        r.count(true, true);
+        assert_eq!((r.right, r.helped, r.relearnt, r.queue.len()), (0, 0, 2, 4));
+        assert_eq!(
+            review_summary(&r, r.first),
+            (
+                "Reviewed 2 quick checks".to_string(),
+                vec![
+                    "0 of 2 right".to_string(),
+                    "2 right on another try".to_string()
+                ]
+            )
+        );
+        // Left during the second tries, it still reads as a whole review.
+        r.at = 2;
+        assert_eq!(r.done(), 2);
+    }
+
+    /// A reported check leaves the review: shown and unanswered, it goes from the count
+    /// and the next one shows; answered, only its later tries go.
+    #[test]
+    fn a_reported_check_leaves_the_review() {
+        let deck = mnemo_core::checks::Deck::default();
+        let mut r = review(3, 0, 0, 0);
+        r.count(false, false);
+        assert_eq!(r.queue, [0, 1, 2, 0]);
+        r.at = 1;
+        r.drop_card(1, &deck, 0);
+        assert_eq!((r.queue.clone(), r.first, r.at), (vec![0, 2, 0], 2, 1));
+        r.picked = Some(0);
+        assert!(r.answered());
+        r.at = 0;
+        r.drop_card(0, &deck, 0);
+        assert_eq!(
+            (r.queue.clone(), r.first),
+            (vec![0, 2], 2),
+            "its retry goes"
+        );
     }
 }

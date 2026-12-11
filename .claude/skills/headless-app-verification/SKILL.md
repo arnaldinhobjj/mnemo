@@ -86,9 +86,257 @@ then `xdotool click 1` to open its lesson.
 
 Recall walk: click a house once (focus), then **Walk & recall** in the controls under the
 view (about 930, 833 in the workspace). The answer box has focus: `mnemo_type`, then
-`mnemo_key Return` reveals. "I remembered it" / "I missed it" then sit at about
-(830, 215) / (957, 215); "End walk" at about (1055, 834). Check the finished card, the
+`mnemo_key Return` reveals. "I remembered it" / **Half** / "I missed it" then sit in a row
+under the lesson (their height follows its length: take a crop of the card, about
+`345x420+745+60`, to find them); "End walk" at about (1055, 834). With Claude connected
+to the mock, a typed answer is marked on reveal: "Claude is marking your answer…" for a
+moment, then "Claude: Half" (an answer with "lobe"), "Claude: Missed" ("no idea") or
+"Claude: Remembered" (anything else) with a sentence, and that grade is the filled button.
+Adaptive teaching with the mock: a first question gets the lesson tagged as an analogy
+(the "Explained with an analogy · …" line under it, then **I get it** and **Explain it
+another way** at about (231, 712) and (375, 712) in the chat layout; wait about 13 s for the
+reply first or the row isn't there). The picker's menu opens upward; "As a song" sits at
+about (335, 550). A message with "don't get it" or "another way" gets a song (check that
+the lyrics keep one line each), "get it now" gets a check question tagged `understood`.
+Then check `Learner/learner.json` next to `Projects` (the approach before the "understood"
+reply counts as landed), the Activity steps ("Explaining … another way", "… landed as a
+song") and the "Teaching so far" text in the request log.
+
+Quick checks with the mock: the first lesson ends with a **Quick check** card (crank turns
+100 times: A 100, B 50, C 200; B is right) just above the "Explained …" line; its options
+are about 40 px apart, A at about (400, 550) once the reply has scrolled to the bottom.
+Clicking A sends "My answer: “100”": the card turns A red with its why and B green, and the
+reply is a story aimed at that misconception; "50" gets a "Yes" reply tagged `understood`.
+Check the "Quick check: not yet" step in Activity and "The learner just answered the quick
+check" in the request log.
+
+Teach-back with the mock: under the first lesson, **Teach it back** is the middle chip
+(about 343, 712 with the chat filling the window). Clicking it focuses the composer and shows
+"Teaching it back · concept" with an × above it (about 899, 742) and the placeholder
+"Explain “…” in your own words". Type any text and press Return: the user bubble gets the
+small "Teaching it back" label, and the reply opens with a feedback card ("Getting there",
+two in You got, one Missing, one Mixed up) and ends tagged `picture`/`partly`. Check
+"Taught back “…”: getting there" in Activity and, in the request log, that the last user
+message starts "Teaching it back · " and the system prompt has the "Teaching it back:"
+section.
+
+The teach-back offer: answer a lesson's quick check right (the reply is tagged
+`understood`) and a card "That landed. Now explain it back" appears above the chips, with
+**Teach it back** at about (817, 653) and × at about (893, 653) once scrolled to the end;
+the chip row then has no Teach it back of its own. It must not show while a check is open,
+after × (the chip comes back), or once the idea has been taught back in the chat (press
+**I get it** after a teach-back reply to check).
+
+What you know: the sidebar's **You** tab is at about (1280, 25). Picking the right option
+in the first lesson logs "“…” landed" and the tab shows "1 landed", a line on how landed
+becomes solid, and the row "Landed today · 1 of 1 check right"; a teach-back containing
+"crank drives the cam" gets a `solid` feedback block (still landed: nothing on the day of
+the lesson makes an idea solid). Each concept row reopens its lesson (so click the small
+clock on the row, not the row, to open its history; the row moves up when the line under
+the tally goes); **Start over** under "What has worked so far" asks "Forget these?" (Forget at
+about 1340, Keep to its right) and empties `Learner/learner.json`. To see every status at
+once, stop the app and add concepts to `Learner/concepts.json` in the same shape. Check
+"What the learner already knows" in the request log.
+
+Proof of learning (what only shows on a later day): after the lesson and its right pick,
+`mnemo_stop`, copy the run's folder, and run `python3 scripts/age_learner.py
+<copy>/Learner 172800` to make it two days old. Started on the copy, the empty chat shows
+"1 quick check is due" and the You tab row ends "· ready to lock in"; **Review 1** and
+the right option (they are shuffled: screenshot first) log "“…” is now solid", and the
+idea's history starts "To master it: get it right on 2 more days, without help, and
+explain it back." For the other path delete `Learner/checks.json` from the aged copy: the
+pick-up card then offers the idea with **Lock in** (about 695, 432). It sends "Refresher ·
+…"; the mock asks how often a valve opens in 600 crank turns, and a typed answer with
+"300" is tagged `understood` and logs "is now solid" (`"kind": "recall"` with a `rested`
+of about 172800 in `concepts.json`); any other answer is tagged `partly` and leaves it
+shaky.
+
+After watching: ask "Show me it moving: the cam and valve"; the mock replies with only an
+animation, whose card ends with **Try a question on it** (about 828, 491). It sends "Give
+me a quick check on “…”." (the mock answers that with its usual lesson).
+
+Checking the checks: start the mock with `MOCK_WRONG="crank turns 100"` in its
+environment and it answers that check wrongly when the app re-asks it without the key:
+after the lesson's right pick the card ends "Taken out of reviews: Claude, answering it
+without the key, said “100”." and Activity has "A quick check may be wrong". Without it
+the mock agrees and nothing is logged. **Report a mistake** sits at the card's bottom right
+(about 738, 542 on an unanswered review card with three options).
+
+Complete the solution: ask "Give me a solution to complete on valve openings"; the mock
+replies with a three-step worked solution whose step 2 has the gap (the text box at about
+495, 306). Type "300" and press Return: "You wrote “300”: right." Aged two days, the
+review shows the same numbered steps under "Complete the solution".
+
+Diagnose first: pick **Working** in the depth menu (about 250, 807, then 241, 726) and ask
+"How do gear ratios work?" in a new chat: the mock asks two questions instead of teaching
+(only when the request's context has "This message opens a lesson at"), and any answer
+gets a problem to try first. Overview depth sends no such note.
+
+Pick up where you left off: seed `Learner/concepts.json` with concepts whose `last` is
+more than 12 hours ago (shaky, landed, fading at 30 days, learning) before starting. The
+empty chat shows the card under the review invite with **Strengthen**/**Lock in**/**Refresh**/**Continue**
+on the right (about x 681–692, rows about 45 px apart from y 359). A click sends
+"Refresher · …", titled by that line; the mock answers with a recall question. A new chat
+shows the card without that idea.
+
+Confidence: an open quick check shows **How sure are you? Sure Guessing** above the
+options. Press **Sure**, then a wrong option: the bubble reads "My answer: “100” · I'm
+sure", the mock answers with a confident-error reply, and Activity shows "Quick check: not
+yet (was sure)". **Guessing** then the right option gives a "since you were guessing"
+reply and leaves the idea **Shaky** in the You tab ("1 of 1 check right (1 a guess)").
+
+Wrap up: in one chat ask "What is the four-stroke cycle?", then the camshaft question,
+and answer its quick check; **Wrap up** appears among the chips (two concepts, no open
+check). It sends "Wrap up · 2 ideas" (shown with a label over the bubble), the mock asks
+for both, and any typed answer gets the **What you recalled** card (1 of 2 solid),
+"Wrapped up: 1 of 2 recalled solidly" in Activity and status changes for both ideas.
+The chat may not scroll to the bottom by itself: scroll down (button 5) over it.
+
+Fill in the blank: ask "fill in the blank…" and the mock replies with a blank card (text box
+in the sentence, **Check** disabled until something is typed). Type "double" and Enter: red
+"not quite" with the answer and why, and "Fill in the blank: not yet" in Activity. "hlaf"
+counts as right (misspelt); **I don't know yet** shows the answer as new. The You tab counts
+each as a check, and `checks.json` gains a card with a `blank` key (due in a day if right).
+Put in order: ask "put the strokes in order" and the mock replies with a **Put in order**
+card: four chips (Intake, Exhaust, Compression, Power at about y 284), **Check** disabled
+until all are placed. Each tap adds a numbered row above the chips (rows are about 38 px
+tall, so the chips move down), and tapping a row takes it back. Check sends "My order: …";
+the mock says "Close…" unless the order is right, the card marks each step with "goes N",
+and the request log holds "They put \"Power\" before \"Compression\"". The review card is
+centred, so it moves up about 19 px per placed step: screenshot between taps.
+
+I don't know yet on multiple choice: the lesson's quick check (after "how does the valve
+timing work?", scroll down) has **I don't know yet** under the options (about (267, 633)
+once scrolled to the bottom); pressing it marks B "50" green with why, sends "My answer:
+I don't know yet", and the mock replies "Good call saying so. Fresh angle…". Activity:
+"Quick check: didn't know yet"; the deck card is due in 60 minutes. In a review the chip
+sits under the options (about (372, 524) on a three-option card); afterwards **Ask Mnemo
+about it** sends "I didn't know a quick check in my review: …".
+
+Hints on these: an open blank shows a faint **Hint** pill at the right of the Check row
+(about (771, 469) on a review card); pressing it shows "Starts with “h”, 4 letters" under
+the sentence and hides the pill. An ordering card shows **Hint** next to **Check** until
+every step is placed; it fixes the first step as a row marked "Given as a hint" (no ×)
+and keeps the learner's picks after it. The answers end "· with a hint" / "· first step
+given"; the request log holds "They took a hint first" / "was given to them as a hint",
+Activity "…: right, after a hint", and the deck card `last_half: true` with its wait
+unchanged. A finished review with a hinted right says "(1 with a hint)".
+
+The You tab (sidebar tab at about (1302, 25)): a row with any history has a small clock
+left of its chevron (about (1383, 182) for the first idea); clicking it opens the
+timeline under the row without opening the lesson. Ways kept before `Way::at` existed
+have no time and are left off: answer a lesson's check right (the mock tags the reply
+understood) to get "Explained with an analogy: landed · just now".
+
+Subjects: the mock tags its engine lessons `Engineering` (the four-stroke one in lower
+case, to check tidying) and answers a question with "photosynthesis" or "plants" with a
+`biology` lesson. Ask both in new chats, wait for each reply to finish (the engine one
+streams for about 15 s), then open the You tab: one block per subject, newest first,
+with "N of M solid" and a status bar, and older ideas with no subject under "Other
+ideas". Clicking a header (its name, at about x 1270) folds it; the fold is gone after a
+restart, the groups are not. The request log's context has "Subjects so far (…):
+Engineering; Biology." With one named subject the tab keeps its status lists.
+
+Reviews mix ideas: with due cards on several concepts the invite says "3 ideas, mixed
+together." and each card's "From “…”" line changes from one card to the next (seed
+`recall.due` so one idea's cards are the most overdue to see it). Edit `checks.json` only
+while the app is stopped.
+
+In a review a blank card shows the sentence with a text box at about (576, 404) for the
+first card, **Check** and **I don't know yet** under it; Enter submits. A seeded deck can
+mix `{"blank": {prompt, answers, why}, …}` and `{"quiz": …}` cards (a card's `recall`
+needs `tries`, `remembered`, `last` and `last_ok`).
+
+Code and 3D style: "show me the code…" gets a Rust code block from the mock (it should be
+a white outlined card in ink colours); open a `.rs` file with `--project <folder>` for the
+file viewer. In 3D, a clicked part gets a yellow wash and a black outline, a hovered one an
+olive outline; move the mouse off the model to see the selection alone.
+
+Mixed practice: write `Learner/concepts.json` by hand (evidence flattened into each
+`seen` entry) with solid ideas from two or more chats, last seen days ago. The empty chat
+shows **Mixed practice** below the pick-up card; **Start** sends "Mixed practice · N ideas"
+and the mock answers with the camshaft quick check. Check that no "Explained … · <idea>"
+line shows under the open check, and that it appears once the check is answered.
+
+Prerequisites: the mock's camshaft lessons say they build on "The four-stroke cycle",
+and "I'm lost on the four-stroke cycle" teaches that one (confused). Ask that first, then
+the camshaft question in a new chat and "I don't get it": the mock's log shows "“Why the
+camshaft turns at half speed” builds on: The four-stroke cycle (learning)…" (written as
+\u201c… in the JSON), and the You tab shows "Builds on The four-stroke cycle (learning)".
+To see the pick-up card, stop the app and move both concepts' `last` (and `seen` times)
+back a day or more: the four-stroke cycle comes first, "“Why the camshaft…” builds on it".
+
+Calibration: a due review also shows the "How sure are you?" row. After answering with
+**Sure**, the You tab's **How well you judge** counts it ("When you're sure 1 of 2
+right"); the advice line appears after three sure (or three guessing) answers. To get
+there quickly, stop the app and append `{"at": …, "kind": "check", "right": false,
+"sure": true}` entries to a concept's `seen` in `Learner/concepts.json` (the evidence is
+flattened into each entry; a malformed file loads as empty).
+
+Rule one out: the same row ends with **Rule one out** while more than two options are
+left. Pressing it strikes one wrong option ("Ruled out", with its why) and, with the mock's
+three options, hides the button. Picking the right one then sends "My answer: “50” · 1
+ruled out", and Activity shows "Quick check: right, after a hint".
+
+Hints: a reply without a quick check (a refresher's recall question is easiest) shows
+**Hint** between **I get it** and **Teach it back**. Each reply moves it to **Another
+hint**, then **Show me**, then hides it; the mock answers each step. **Show me** puts the
+composer in attempt mode (a banner with **I can't start**); type a try and press Return,
+or press **I can't start**, and the mock answers with the worked steps. With the 3D
+workspace open the chips wrap onto two lines.
+
+Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
+later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a
+card in the same shape), and start it again: the empty chat shows "N quick checks are due"
+with **Review N** at about (685, 389). The review card is centred; options are shuffled,
+so take a crop (`520x330+295+220`) before clicking one. After a pick: **Next**/**Finish**,
+then **Ask Mnemo about it** (misses only) and **Open the lesson** (cards with a chat) in a
+row under the options. A missed check says "It comes back at the end of
+this review." and is asked again after the others as "Try again · 1 of 1" (no How sure
+row; **Finish** only on the last card of the queue; at most three asks per check); the
+finish card then adds "The one you missed came right on another try." The mock's quiz has one other version: after a right pick in the lesson, the review (on an
+aged copy) asks "A camshaft has turned 30 times…" under "A new question on an idea you
+got right last time." (right option: 60). Check the new `due`
+in `checks.json` (an hour after a miss that was not put right, a day after one that was,
+the next ladder step after a right first answer) and "Reviewed N quick checks" in Activity. With checks
+due, the Chats button carries a count badge (Chats is then about 805, 22 in the wide
+layout; hover it twice for "N quick checks due for review"), and Past chats opens with
+the **Review N** invite at about (862, 131); starting it from a chat with messages opens
+a new chat. Closing a review with × after answering some logs "Reviewed 1 of 3 quick
+checks" with "Stopped part-way: 2 still due for next time" (click the step to see it).
+
+Keyboard answers: after `mnemo_ask`, the composer still has focus, so `mnemo_key 2` picks
+B on the reply's quick check (count "My answer" in the request log) while `mnemo_type a`
+must only type. Click an empty spot (about 1050, 300) to drop focus, then `mnemo_key c`
+picks C. In a review, a letter or digit picks, `mnemo_key Return` is Next / Finish / Done
+and `mnemo_key Escape` closes it (focus must be off the composer for letters and Esc).
+Move the pointer off the card first (`xdotool mousemove 1050 150`) or the option under it
+shows hovered in the screenshot.
+
+Slash commands: click the composer (555, 772) and `mnemo_type "/"`: the menu opens above
+the text (on an empty chat only `/review` and `/new` can run; the rest are greyed with
+why). After a lesson, `/s` lists steps, story and song; `mnemo_key Down` then
+`mnemo_key Return` sends "I don't get it yet. Can you explain it as a story?" (check the
+request log). `/tea` + Return enters teach-back mode, and typing must still land in the
+composer (it keeps focus). `/qu` and the send button sends the quick-check request;
+`mnemo_key Escape` closes the menu and clears the text; "/etc" + Return is sent as a
+message. With a check open, `/hint` is greyed "Answer the open check first".
+
+An empty answer sends nothing (count `<answer>` in the request log); with the mock stopped
+the card shows a grey "Claude couldn't mark it" line and the walk goes on. Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.
+
+Editing: open an object (click it in the house card), press **Edit**, and crop the card
+(`345x620+745+60`) to find the fields. Click a field, `xdotool key ctrl+a` (wait 0.2 s after
+the click or it misses), then `mnemo_type`. Pickers open a menu below them; take a
+screenshot to find the option. After **Save** check `palace.json`: a new topic adds a
+house in the next style, and `recall` moves with the item. The house card's pencil opens
+the topic and style form; a topic another house has shows a red "There is already a …
+house." line. Changing a picker shows a "Describe it as “…”" chip under the pickers (not
+before); pressing it rewrites the picture in words. To check the chat card after edits,
+rename or move an object (or edit `palace.json` with the app closed, keeping its `chat` and
+`first_title`) and reopen the lesson's chat: its row shows the new title and "Now in the …
+house", a removed one reads "No longer in your palace", and clicking a row opens it.
 
 Spaced repetition: seed `recall` on some items (`{"tries":1,"remembered":1,"last":<now>,
 "last_ok":true,"streak":1,"due":<now + days>}`) so only part of the palace is due. With
@@ -171,7 +419,8 @@ type: the text must appear there and the video must not move.
 Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a
 log (`printf '%s|' "$@" >> log`), `export PATH=…` before `mnemo_start`, seed due objects
 and delete `Palace/reminders.json`. Then start `xeyes` and `xdotool windowfocus --sync` it
-so Mnemo loses focus, wait about 70 s (the check runs once a minute) and read the log,
+so Mnemo loses focus, wait about 70 s (the check runs once a minute) and read the log
+(with quick checks due too, the title is "Time for a quick review" and the body counts both),
 `reminders.json` and the "Review reminder" step in Activity. `export DISPLAY=:99` before
 calling `xdotool` yourself.
 

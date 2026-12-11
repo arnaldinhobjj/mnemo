@@ -25,15 +25,16 @@ use std::time::Duration;
 use iced::font::Weight;
 use iced::time::Instant;
 use iced::widget::{
-    button, column, container, markdown, mouse_area, row, scrollable, shader, slider, text,
-    text_input, tooltip, Space, Stack,
+    button, column, container, markdown, mouse_area, pick_list, row, scrollable, shader, slider,
+    text, text_editor, text_input, tooltip, Space, Stack,
 };
 use iced::{Alignment, Element, Font, Length, Padding, Point};
 use mnemo_3d::templates::{self, PalaceHouse, PalaceObject, PalacePick};
 use mnemo_3d::{Pose, Scene};
+use mnemo_app::marking::{self, Marking};
 use mnemo_app::viewer::{next_scene_key, CameraMove, Viewer, ViewerMessage};
 use mnemo_core::chat_store::now_secs;
-use mnemo_core::palace::{Item, Object, Palace, Placed, REVIEW_LIMIT};
+use mnemo_core::palace::{Grade, Item, ItemEdit, Object, Palace, Placed, REVIEW_LIMIT};
 
 use crate::ui::{self, icon, FAINT, MUTED, TEXT};
 use crate::{App, Message};
@@ -63,19 +64,67 @@ pub enum PalaceMsg {
     WalkInput(String),
     /// Show the answer at the current stop.
     WalkReveal,
-    /// The learner remembered (true) or missed (false) the current stop; go on.
-    WalkGrade(bool),
+    /// How well the learner recalled the current stop; go on.
+    WalkGrade(Grade),
     /// Stop walking (from the card's close button or Done).
     EndWalk,
     /// End the walk and open one item's lesson.
     WalkOpen(usize, usize),
+    /// Edit the open item.
+    EditItem,
+    /// Rename house `h` or change its style.
+    EditHouse(usize),
+    /// A field of the form changed.
+    EditText(Field, String),
+    EditLesson(text_editor::Action),
+    /// The house's style (an index into the catalogue's styles).
+    EditStyle(usize),
+    /// Write the picture in words from the chosen pieces.
+    EditDescribe,
+    EditSave,
+    EditCancel,
+}
+
+/// The one-line fields of the edit forms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Title,
+    Image,
+    /// The house the item is in (typing another topic moves it).
+    Topic,
+    Base,
+    Covering,
+    OnTop,
+    /// A house's topic.
+    HouseTopic,
+}
+
+/// How the covering and topper pickers say "none".
+const NOTHING: &str = "nothing";
+
+/// The form open in the side card.
+pub enum Editing {
+    Item {
+        at: (usize, usize),
+        edit: Box<ItemEdit>,
+        /// The object as it was when the form opened (to offer new words once it changes).
+        was: Object,
+        lesson: text_editor::Content,
+        error: Option<String>,
+    },
+    House {
+        house: usize,
+        topic: String,
+        style: usize,
+        error: Option<String>,
+    },
 }
 
 /// Widget id of the answer box on a walk, so each stop can focus it.
 pub const WALK_INPUT: &str = "palace-walk-answer";
 
 /// A stop on a walk: (house, item).
-type Stop = (usize, usize);
+pub type Stop = (usize, usize);
 
 /// A walk through the palace, one object at a time.
 pub struct Walk {
@@ -87,8 +136,10 @@ pub struct Walk {
     answer: String,
     /// The lesson, once the answer is shown at this stop.
     revealed: Option<Box<markdown::Content>>,
-    /// (stop, remembered) for each stop answered so far.
-    results: Vec<(Stop, bool)>,
+    /// How each stop answered so far went.
+    results: Vec<(Stop, Grade)>,
+    /// Claude's mark for the typed answer at this stop, if it was asked.
+    mark: Option<Marking>,
 }
 
 impl Walk {
@@ -103,9 +154,14 @@ impl Walk {
     fn missed(&self) -> Vec<Stop> {
         self.results
             .iter()
-            .filter(|(_, ok)| !ok)
+            .filter(|(_, g)| *g == Grade::Missed)
             .map(|(i, _)| *i)
             .collect()
+    }
+
+    /// How many stops so far went `grade`.
+    fn count(&self, grade: Grade) -> usize {
+        self.results.iter().filter(|(_, g)| *g == grade).count()
     }
 }
 
@@ -184,6 +240,8 @@ pub struct WalkReport {
     /// "Walked the Physics house", "Reviewed 5 due objects"…
     pub title: String,
     pub remembered: usize,
+    /// Half remembered (not in `remembered`).
+    pub half: usize,
     pub total: usize,
     pub missed: Vec<String>,
 }
@@ -213,6 +271,8 @@ pub struct PalaceView {
     hovered: Option<usize>,
     pointer: Point,
     pub open: Option<Open>,
+    /// An item or house being edited (shown in place of the card).
+    pub editing: Option<Editing>,
     confirm_remove: bool,
     over_card: bool,
     /// Showing only this house, close up (after clicking it).
@@ -278,6 +338,7 @@ wave: long wavelengths, low energy."
                 .into(),
             created: 0,
             chat: None,
+            first_title: String::new(),
             recall: Default::default(),
         },
     )
@@ -306,6 +367,7 @@ impl PalaceView {
             hovered: None,
             pointer: Point::ORIGIN,
             open: None,
+            editing: None,
             confirm_remove: false,
             over_card: false,
             focus: None,
@@ -379,31 +441,6 @@ impl PalaceView {
         placed
     }
 
-    /// Finds an item by topic and title (as written in a reply).
-    pub fn find(&self, topic: &str, title: &str) -> Option<(usize, usize)> {
-        let norm = |s: &str| {
-            s.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        };
-        self.palace
-            .houses
-            .iter()
-            .enumerate()
-            .find_map(|(h, house)| {
-                (norm(&house.topic) == norm(topic) || topic.trim().is_empty())
-                    .then(|| {
-                        house
-                            .items
-                            .iter()
-                            .position(|i| norm(&i.title) == norm(title))
-                            .map(|i| (h, i))
-                    })
-                    .flatten()
-            })
-    }
-
     fn part_of(&self, house: usize, item: usize) -> Option<usize> {
         self.picks
             .iter()
@@ -416,6 +453,32 @@ impl PalaceView {
             self.focus = focus;
             self.zoom = 1.0;
             self.rebuild();
+        }
+    }
+
+    /// The walk's current stop while its answer isn't shown yet, with what Claude needs to
+    /// mark a typed answer: (stop, title, picture in words, lesson, answer). `None` when
+    /// nothing was typed.
+    pub fn answer_to_mark(&self) -> Option<(Stop, String, String, String, String)> {
+        let w = self.walk.as_ref()?;
+        if w.revealed.is_some() || w.answer.trim().is_empty() {
+            return None;
+        }
+        let stop = w.current()?;
+        let it = self.palace.houses.get(stop.0)?.items.get(stop.1)?;
+        Some((
+            stop,
+            it.title.clone(),
+            it.image.clone(),
+            it.content.clone(),
+            w.answer.clone(),
+        ))
+    }
+
+    /// Records Claude's mark for `stop`, if the walk is still there.
+    pub fn set_mark(&mut self, stop: Stop, mark: Marking) {
+        if let Some(w) = self.walk.as_mut().filter(|w| w.current() == Some(stop)) {
+            w.mark = Some(mark);
         }
     }
 
@@ -443,6 +506,54 @@ impl PalaceView {
             content: Box::new(markdown::Content::parse(&body)),
         });
         self.confirm_remove = false;
+        self.editing = None;
+    }
+
+    /// Saves the open form: the item's words, object and house, or the house's name and
+    /// style. On a problem the form stays open and says what it is.
+    fn save_edit(&mut self) {
+        let result = match self.editing.as_mut() {
+            None => return,
+            Some(Editing::Item {
+                at, edit, lesson, ..
+            }) => {
+                let mut e = (**edit).clone();
+                e.content = lesson.text();
+                self.palace.edit_item(*at, e).map(Some)
+            }
+            Some(Editing::House {
+                house,
+                topic,
+                style,
+                ..
+            }) => {
+                let (h, s) = (*house, *style);
+                self.palace
+                    .rename_house(h, topic)
+                    .map(|()| {
+                        self.palace.set_style(h, s);
+                    })
+                    .map(|()| None)
+            }
+        };
+        match result {
+            Err(e) => match self.editing.as_mut() {
+                Some(Editing::Item { error, .. } | Editing::House { error, .. }) => {
+                    *error = Some(e)
+                }
+                None => {}
+            },
+            Ok(moved) => {
+                self.editing = None;
+                self.save();
+                // A move can empty a house, so the indices of those after it shift.
+                self.focus = self.focus.filter(|&f| f < self.palace.houses.len());
+                self.rebuild();
+                if let Some((h, i)) = moved {
+                    self.open_item(h, i);
+                }
+            }
+        }
     }
 
     /// Starts a walk over `order`'s stops.
@@ -455,6 +566,7 @@ impl PalaceView {
             return;
         };
         self.open = None;
+        self.editing = None;
         self.over_card = false;
         self.explode = 0.0;
         self.walk = Some(Walk {
@@ -464,6 +576,7 @@ impl PalaceView {
             answer: String::new(),
             revealed: None,
             results: Vec::new(),
+            mark: None,
         });
         // Rebuild even if this house was already shown: the roof comes off.
         self.focus = Some(first);
@@ -641,6 +754,7 @@ impl PalaceView {
             PalaceMsg::OpenItem(h, i) => self.open_item(h, i),
             PalaceMsg::Close => {
                 self.open = None;
+                self.editing = None;
                 self.over_card = false;
                 self.confirm_remove = false;
             }
@@ -709,16 +823,17 @@ impl PalaceView {
                     w.revealed = Some(Box::new(markdown::Content::parse(&body)));
                 }
             }
-            PalaceMsg::WalkGrade(ok) => {
+            PalaceMsg::WalkGrade(grade) => {
                 let w = self.walk.as_mut()?;
                 let stop = w.current()?;
                 w.revealed.as_ref()?;
-                w.results.push((stop, ok));
+                w.results.push((stop, grade));
                 w.step += 1;
                 w.answer.clear();
                 w.revealed = None;
+                w.mark = None;
                 let finished = w.finished();
-                self.palace.record_recall(stop.0, stop.1, ok);
+                self.palace.record_recall(stop.0, stop.1, grade);
                 self.save();
                 if finished {
                     return self.report();
@@ -726,6 +841,67 @@ impl PalaceView {
                 self.aim();
             }
             PalaceMsg::EndWalk => self.end_walk(),
+            PalaceMsg::EditItem => {
+                if let Some(Open::Item { house, item, .. }) = self.open {
+                    let h = self.palace.houses.get(house)?;
+                    let it = h.items.get(item)?;
+                    self.editing = Some(Editing::Item {
+                        at: (house, item),
+                        edit: Box::new(ItemEdit::of(it, &h.topic)),
+                        was: it.object.clone(),
+                        lesson: text_editor::Content::with_text(&it.content),
+                        error: None,
+                    });
+                    self.confirm_remove = false;
+                }
+            }
+            PalaceMsg::EditHouse(h) => {
+                let house = self.palace.houses.get(h)?;
+                self.editing = Some(Editing::House {
+                    house: h,
+                    topic: house.topic.clone(),
+                    style: house.style % templates::STYLES.len(),
+                    error: None,
+                });
+            }
+            PalaceMsg::EditText(field, value) => match self.editing.as_mut()? {
+                Editing::Item { edit, error, .. } => {
+                    let piece = (value != NOTHING).then(|| value.clone());
+                    match field {
+                        Field::Title => edit.title = value,
+                        Field::Image => edit.image = value,
+                        Field::Topic => edit.topic = value,
+                        Field::Base => edit.object.base = value,
+                        Field::Covering => edit.object.covering = piece,
+                        Field::OnTop => edit.object.on_top = piece,
+                        Field::HouseTopic => {}
+                    }
+                    *error = None;
+                }
+                Editing::House { topic, error, .. } => {
+                    if field == Field::HouseTopic {
+                        *topic = value;
+                        *error = None;
+                    }
+                }
+            },
+            PalaceMsg::EditLesson(action) => {
+                if let Some(Editing::Item { lesson, .. }) = self.editing.as_mut() {
+                    lesson.perform(action);
+                }
+            }
+            PalaceMsg::EditStyle(s) => {
+                if let Some(Editing::House { style, .. }) = self.editing.as_mut() {
+                    *style = s;
+                }
+            }
+            PalaceMsg::EditDescribe => {
+                if let Some(Editing::Item { edit, .. }) = self.editing.as_mut() {
+                    edit.image = edit.object.describe();
+                }
+            }
+            PalaceMsg::EditSave => self.save_edit(),
+            PalaceMsg::EditCancel => self.editing = None,
             PalaceMsg::WalkOpen(h, i) => {
                 self.end_walk();
                 self.open_item(h, i);
@@ -746,7 +922,8 @@ impl PalaceView {
         };
         Some(WalkReport {
             title,
-            remembered: w.results.iter().filter(|(_, ok)| *ok).count(),
+            remembered: w.count(Grade::Remembered),
+            half: w.count(Grade::Half),
             total: w.results.len(),
             missed: w
                 .missed()
@@ -820,6 +997,9 @@ impl PalaceView {
         if let Some(w) = &self.walk {
             return self.walk_card(w);
         }
+        if let Some(e) = &self.editing {
+            return Some(side_card(edit_form(e, &self.palace)));
+        }
         let body: Element<'_, Message> = match self.open.as_ref()? {
             Open::Item {
                 house,
@@ -874,6 +1054,10 @@ impl PalaceView {
                                         &i.image
                                     }
                                 ))),
+                            button(text("Edit").size(12))
+                                .padding([4, 10])
+                                .style(ui::chip)
+                                .on_press(Message::Palace(PalaceMsg::EditItem)),
                             Space::new().width(Length::Fill),
                             button(
                                 text(if self.confirm_remove {
@@ -888,6 +1072,7 @@ impl PalaceView {
                             .style(ui::chip)
                             .on_press(Message::Palace(PalaceMsg::Remove)),
                         ]
+                        .spacing(6)
                         .align_y(Alignment::Center),
                     );
                 col.into()
@@ -905,15 +1090,25 @@ impl PalaceView {
                         .spacing(6);
                     if !r.is_new() {
                         sub = sub.push(
-                            text(format!("{}/{} recalled", r.remembered, r.tries))
-                                .size(11)
-                                .color(if r.last_ok { ui::OK } else { ui::BAD }),
+                            text(if r.half > 0 {
+                                format!("{}/{} recalled · {} half", r.remembered, r.tries, r.half)
+                            } else {
+                                format!("{}/{} recalled", r.remembered, r.tries)
+                            })
+                            .size(11)
+                            .color(if r.last_ok {
+                                ui::OK
+                            } else if r.last_half {
+                                ui::BUSY
+                            } else {
+                                ui::BAD
+                            }),
                         );
                     }
                     let title = title.push(
                         text(due_label(r.due, r.is_new(), now))
                             .size(11)
-                            .color(if r.is_due(now) { ui::ACCENT } else { FAINT }),
+                            .color(if r.is_due(now) { ui::ACCENT_INK } else { FAINT }),
                     );
                     list = list.push(
                         button(column![title, sub].spacing(1))
@@ -929,6 +1124,15 @@ impl PalaceView {
                             .size(16)
                             .font(semibold)
                             .width(Length::Fill),
+                        tooltip(
+                            button(icon(&ui::PENCIL, 14.0, MUTED))
+                                .padding(4)
+                                .style(ui::icon_button)
+                                .on_press(Message::Palace(PalaceMsg::EditHouse(*h))),
+                            container(text("Rename or restyle").size(12)).padding([4, 8]),
+                            tooltip::Position::Bottom,
+                        )
+                        .style(ui::tooltip_box),
                         close
                     ]
                     .align_y(Alignment::Center),
@@ -977,7 +1181,7 @@ impl PalaceView {
         ]
         .align_y(Alignment::Center);
         let primary = |label: &'a str, msg: PalaceMsg| {
-            button(text(label).size(14).color(iced::Color::WHITE))
+            button(text(label).size(14).color(ui::ON_ACCENT))
                 .padding([7, 16])
                 .style(ui::round(ui::ACCENT, true))
                 .on_press(Message::Palace(msg))
@@ -991,15 +1195,14 @@ impl PalaceView {
 
         let Some(item) = w.current() else {
             // Finished.
-            let remembered = w.results.iter().filter(|(_, ok)| *ok).count();
             let missed = w.missed();
             let mut col = column![
                 header,
                 text("Walk finished").size(16).font(semibold),
-                text(format!(
-                    "You remembered {remembered} of {} object{}.",
-                    w.results.len(),
-                    if w.results.len() == 1 { "" } else { "s" }
+                text(walk_score(
+                    w.count(Grade::Remembered),
+                    w.count(Grade::Half),
+                    w.results.len()
                 ))
                 .size(14),
             ]
@@ -1095,6 +1298,37 @@ impl PalaceView {
                             .color(MUTED),
                     );
                 }
+                match &w.mark {
+                    None => {}
+                    Some(Marking::Asking) => {
+                        col =
+                            col.push(text("Claude is marking your answer…").size(13).color(FAINT));
+                    }
+                    Some(Marking::Ready(m)) => {
+                        let colour = match m.grade {
+                            Grade::Remembered => ui::OK,
+                            Grade::Half => ui::BUSY,
+                            Grade::Missed => ui::BAD,
+                        };
+                        col = col.push(
+                            column![
+                                text(format!("Claude: {}", marking::grade_word(m.grade)))
+                                    .size(13)
+                                    .font(semibold)
+                                    .color(colour),
+                                text(&m.why).size(13).color(TEXT),
+                            ]
+                            .spacing(2),
+                        );
+                    }
+                    Some(Marking::Failed(e)) => {
+                        col = col.push(
+                            text(format!("Claude couldn't mark it: {e}"))
+                                .size(12)
+                                .color(FAINT),
+                        );
+                    }
+                }
                 col = col
                     .push(ui::line(Length::Fill, Length::Fixed(1.0), ui::BORDER))
                     .push(
@@ -1110,14 +1344,27 @@ impl PalaceView {
                         )
                         .height(Length::Shrink),
                     )
-                    .push(
-                        row![
-                            primary("I remembered it", PalaceMsg::WalkGrade(true)),
-                            secondary("I missed it", PalaceMsg::WalkGrade(false)),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                    );
+                    .push({
+                        // Claude's suggestion, once it has one, is the highlighted button.
+                        let suggested = match &w.mark {
+                            Some(Marking::Ready(m)) => m.grade,
+                            _ => Grade::Remembered,
+                        };
+                        let grades = [
+                            ("I remembered it", Grade::Remembered),
+                            ("Half", Grade::Half),
+                            ("I missed it", Grade::Missed),
+                        ];
+                        let mut buttons = row![].spacing(8).align_y(Alignment::Center);
+                        for (label, g) in grades {
+                            buttons = buttons.push(if g == suggested {
+                                primary(label, PalaceMsg::WalkGrade(g))
+                            } else {
+                                secondary(label, PalaceMsg::WalkGrade(g))
+                            });
+                        }
+                        buttons
+                    });
             }
         }
         Some(side_card(col.into()))
@@ -1147,10 +1394,9 @@ impl PalaceView {
         container(
             container(
                 column![
-                    text("Your memory palace is empty").size(16).font(Font {
-                        weight: Weight::Semibold,
-                        ..Font::DEFAULT
-                    }),
+                    text("Your memory palace is empty")
+                        .size(22)
+                        .font(ui::DISPLAY),
                     text(
                         "Ask Claude to teach you something. Each lesson adds strange, \
                          memorable objects to a house for its topic, and the houses grow \
@@ -1158,7 +1404,7 @@ impl PalaceView {
                     )
                     .size(13)
                     .color(MUTED),
-                    button(text("Add an example").size(14).color(iced::Color::WHITE))
+                    button(text("Add an example").size(14).color(ui::ON_ACCENT))
                         .padding([7, 16])
                         .style(ui::round(ui::ACCENT, true))
                         .on_press(Message::Palace(PalaceMsg::AddExample)),
@@ -1207,7 +1453,7 @@ fn reminder_button<'a>(on: bool) -> Element<'a, Message> {
 
 /// A walk button: the accent one when `primary`, a chip otherwise.
 fn walk_button<'a>(label: String, msg: PalaceMsg, primary: bool) -> Element<'a, Message> {
-    let fg = if primary { iced::Color::WHITE } else { TEXT };
+    let fg = if primary { ui::ON_ACCENT } else { TEXT };
     let b = button(
         row![icon(&ui::HOUSE, 14.0, fg), text(label).size(13).color(fg)]
             .spacing(6)
@@ -1269,6 +1515,190 @@ fn due_label(due: u64, new: bool, now: u64) -> String {
     } else {
         format!("due {}", when(due, now))
     }
+}
+
+/// The edit form for an item (its words, object, house and lesson) or a house (its name and
+/// style), shown in the side card.
+fn edit_form<'a>(e: &'a Editing, palace: &'a Palace) -> Element<'a, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    fn msg(m: PalaceMsg) -> Message {
+        Message::Palace(m)
+    }
+    let label = |s: &'a str| text(s).size(12).color(MUTED);
+    let line = |placeholder: &'a str, value: &'a str, field: Field| {
+        text_input(placeholder, value)
+            .on_input(move |v| msg(PalaceMsg::EditText(field, v)))
+            .on_submit(msg(PalaceMsg::EditSave))
+            .size(13)
+            .padding([6, 8])
+            .style(ui::filter_input)
+    };
+    let pick = |options: Vec<String>, value: String, field: Field| {
+        pick_list(options, Some(value), move |v| {
+            msg(PalaceMsg::EditText(field, v))
+        })
+        .text_size(13)
+        .padding([4, 8])
+        .width(Length::Fill)
+        .style(ui::quiet_pick)
+        .menu_style(ui::quiet_menu)
+    };
+    let labelled = |name: &'a str, field: Element<'a, Message>| {
+        row![label(name).width(Length::Fixed(78.0)), field]
+            .spacing(6)
+            .align_y(Alignment::Center)
+    };
+    let (heading, body, error): (&str, Element<'a, Message>, &Option<String>) = match e {
+        Editing::Item {
+            edit,
+            was,
+            lesson,
+            error,
+            ..
+        } => {
+            let names = |list: &[&str], none: bool| {
+                none.then(|| NOTHING.to_string())
+                    .into_iter()
+                    .chain(list.iter().map(|s| s.to_string()))
+                    .collect::<Vec<_>>()
+            };
+            let moving = palace
+                .houses
+                .iter()
+                .all(|h| !h.topic.eq_ignore_ascii_case(edit.topic.trim()));
+            let mut body = column![
+                label("Title"),
+                line("What it stands for", &edit.title, Field::Title),
+                label("The picture, in words"),
+                line(
+                    "A bed covered in snow with a magnet on top",
+                    &edit.image,
+                    Field::Image
+                ),
+                label("The object"),
+                labelled(
+                    "Furniture",
+                    pick(
+                        names(templates::BASES, false),
+                        edit.object.base.clone(),
+                        Field::Base
+                    )
+                    .into()
+                ),
+                labelled(
+                    "Covered in",
+                    pick(
+                        names(templates::COVERINGS, true),
+                        edit.object.covering.clone().unwrap_or(NOTHING.into()),
+                        Field::Covering
+                    )
+                    .into()
+                ),
+                labelled(
+                    "On top",
+                    pick(
+                        names(templates::TOPPERS, true),
+                        edit.object.on_top.clone().unwrap_or(NOTHING.into()),
+                        Field::OnTop
+                    )
+                    .into()
+                ),
+            ]
+            .spacing(5);
+            // The pieces changed: offer to rewrite the words to match.
+            let words = edit.object.describe();
+            if edit.object != *was && edit.image != words {
+                body = body.push(
+                    button(text(format!("Describe it as “{words}”")).size(12))
+                        .padding([4, 10])
+                        .style(ui::chip)
+                        .on_press(msg(PalaceMsg::EditDescribe)),
+                );
+            }
+            let body = body.extend([
+                label("House (topic)").into(),
+                line("Physics", &edit.topic, Field::Topic).into(),
+                text(if moving && !edit.topic.trim().is_empty() {
+                    "A new house will be built for this topic."
+                } else {
+                    "Type another topic to move it to that house."
+                })
+                .size(11)
+                .color(FAINT)
+                .into(),
+                label("Lesson (Markdown)").into(),
+                text_editor(lesson)
+                    .on_action(|a| msg(PalaceMsg::EditLesson(a)))
+                    .size(13)
+                    .height(Length::Fixed(150.0))
+                    .padding(8)
+                    .into(),
+            ]);
+            ("Edit object", body.into(), error)
+        }
+        Editing::House {
+            topic,
+            style,
+            error,
+            ..
+        } => {
+            let styles: Vec<&'static str> = templates::STYLES.to_vec();
+            let body = column![
+                label("Topic"),
+                line("Physics", topic, Field::HouseTopic),
+                label("Style"),
+                pick_list(styles, templates::STYLES.get(*style).copied(), |s| {
+                    let i = templates::STYLES.iter().position(|x| *x == s).unwrap_or(0);
+                    msg(PalaceMsg::EditStyle(i))
+                })
+                .text_size(13)
+                .padding([4, 8])
+                .width(Length::Fill)
+                .style(ui::quiet_pick)
+                .menu_style(ui::quiet_menu),
+            ]
+            .spacing(5);
+            ("Edit house", body.into(), error)
+        }
+    };
+    let close = button(icon(&ui::CLOSE, 14.0, MUTED))
+        .padding(4)
+        .style(ui::icon_button)
+        .on_press(msg(PalaceMsg::EditCancel));
+    let mut col = column![
+        row![
+            text(heading).size(16).font(semibold).width(Length::Fill),
+            close
+        ]
+        .align_y(Alignment::Center),
+        scrollable(container(body).padding(Padding {
+            right: 12.0,
+            ..Padding::ZERO
+        }))
+        .height(Length::Shrink),
+    ]
+    .spacing(8);
+    if let Some(e) = error {
+        col = col.push(text(e).size(12).color(ui::BAD));
+    }
+    col.push(
+        row![
+            button(text("Save").size(14).color(ui::ON_ACCENT))
+                .padding([6, 16])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(msg(PalaceMsg::EditSave)),
+            button(text("Cancel").size(13))
+                .padding([6, 12])
+                .style(ui::chip)
+                .on_press(msg(PalaceMsg::EditCancel)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .into()
 }
 
 /// A card on the right of the 3D view. Clicks on it stay on it instead of reaching the
@@ -1409,7 +1839,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         slider(0.0..=1.0, p.explode, |v| Message::Palace(
             PalaceMsg::SetExplode(v)
         ))
-        .step(0.001f32),
+        .step(0.001f32)
+        .style(ui::slider),
         button(text("Reset view").size(13))
             .padding([5, 12])
             .style(ui::chip)
@@ -1450,9 +1881,30 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// The score line at the end of a walk: "You remembered 3 of 5 objects, and half
+/// remembered 1."
+pub fn walk_score(remembered: usize, half: usize, total: usize) -> String {
+    let objects = if total == 1 { "object" } else { "objects" };
+    match half {
+        0 => format!("You remembered {remembered} of {total} {objects}."),
+        _ => {
+            format!("You remembered {remembered} of {total} {objects}, and half remembered {half}.")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walk_scores_count_half_answers_apart() {
+        assert_eq!(walk_score(1, 0, 1), "You remembered 1 of 1 object.");
+        assert_eq!(
+            walk_score(3, 1, 5),
+            "You remembered 3 of 5 objects, and half remembered 1."
+        );
+    }
 
     #[test]
     fn due_times_read_naturally() {

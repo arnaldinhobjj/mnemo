@@ -56,6 +56,11 @@ four-stroke
 ```
 ````
 
+Animations are one way of teaching among several. When a learner is lost, Claude switches
+approach (`mnemo_core::teaching`); the `picture` approach is where an animation fits best,
+so a new animation also widens what "explain it with a picture" can show. Keep the
+animation's caption plain enough to work after an analogy or a story has failed.
+
 ## Adding a new animation, step by step
 
 1. **Research the subject** and list what is shown and how each element changes over one
@@ -118,3 +123,11 @@ It writes `<name>.png` (a contact sheet with the time and caption under each fra
 - **Judging speed from a headless run:** software rendering gives a few frames per second, so
   the clock runs slower than real time there (each step is capped at 0.25 s). Judge timing
   from the contact sheet.
+
+## After the animation
+
+`animation_card` takes an `attempt` message: on the latest reply with no quick check of its
+own, the card ends with **Try a question on it** (`chat::attempt_after_watching`), which
+asks for a quick check on the reply's idea. Watching makes an idea feel clearer than it
+is, so keep that line when changing the card, and don't let an animation stand in for the
+explanation.

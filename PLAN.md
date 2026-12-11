@@ -152,6 +152,196 @@ The depth level sets: number of loci, prerequisite expansion, token budget, quiz
 
 The tutor adapts mid-lesson. If the user fails a check, it re-explains with a different mnemonic or analogy.
 
+**Built (adaptive teaching):** teaching isn't done until the learner understands. Claude
+judges every learner message (lost, partly, understood) and, when they are lost, explains
+the same idea with a different *kind* of approach: analogy, picture (animation, 3D model or
+text diagram), steps, worked examples, story, an original song (verses and a chorus that
+holds the key fact, to a beat or a public-domain tune), the abstract rule or pattern,
+hands-on, guiding questions, contrast with what it's often confused with, or back to the
+basics it rests on. It never repeats an approach that failed on that concept, and after two
+misses checks prerequisites or lets the learner choose. Each reply ends with a hidden
+```` ```teaching ```` block (concept, approach, learner signal); the app derives each
+approach's outcome from the next reply's signal, keeps a tally per approach across chats
+(`~/Mnemo/Learner/learner.json`) and sends both back in the request context, so the next
+lesson starts with what works for this learner. Under the latest reply the learner can say
+**I get it** or pick **Explain it another way** (untried approaches, best-suited first).
+
+**Built (quick checks):** most lessons end with a one-click check (a ```` ```quiz ````
+block): a question that asks to predict, apply or explain why, 3 or 4 options whose wrong
+ones are real misconceptions, and one sentence per option. A pick is marked at once and
+sent as "My answer: “…”"; the context tells Claude whether it was right and which
+misconception it shows, so the next reply fixes exactly that, the adaptive way. Open
+"explain it back" questions alternate with them, since producing an idea teaches more than
+recognising it.
+
+**Built (attempt after watching):** an animation or video with no check after it offers
+**Try a question on it**; storyboards leave out decoration and point at the part that
+matters.
+
+**Built (content first):** the way of explaining is chosen by what the idea is (process,
+structure, concept, procedure); what has landed for this learner only breaks ties, and the
+You tab shows it as **What has worked so far**, a record rather than a style.
+
+**Built (checking the checks):** a new quick check is answered again by Claude without
+its key before reviews ask it; a disagreement, or the learner's **Report a mistake**, takes
+it out of reviews and says so in Activity.
+
+**Built (lesson shape):** longer lessons come in small steps that each end with a "why"
+or "what next" question, and procedures fade from a worked example to **Complete the
+solution** (a ```` ```complete ```` block: the steps with one left out) to a whole problem.
+
+**Built (diagnose first):** a chat's first lesson message at Working depth or deeper
+tells Claude which subjects the learner has ideas in; on a new subject it asks what they
+already know before teaching, and sets the amount of guidance by the answer.
+
+**Built (spaced quick checks):** every quick check answered in a lesson is kept with its
+lesson and asked again on the palace's review ladder (a miss comes back at the end of the same review until it
+is right once and then the next day, or an hour later when the review is closed first; a
+right answer after 1, 3, 7, 14… days). A multiple-choice check can carry up to two other
+versions written with the lesson; once the question has gone right the review asks one of
+those, so the answer shows the idea and not a remembered question. The empty chat invites a short review of what is
+due; options are shuffled so position can't be remembered, and a miss offers to ask
+Mnemo about it or reopen the lesson. Reviews cost nothing: the card keeps its answer and
+every option's why. Mid-conversation, the Chats button counts the checks due and Past
+chats offers the same review; the review reminder counts them with the palace's objects,
+and a review left part-way is logged in Activity with how far it got. Checks and
+reviews can be answered from the keyboard: digits (letters when nothing has focus) pick,
+Enter moves on, Esc closes a review. Typing "/" in the message box lists **slash
+commands** for everything under a reply and on the empty chat (`/hint`, `/teach`, `/quiz`,
+`/wrap`, `/review`, `/song`…), so a learner who knows what they want never has to find
+its button; ones that can't run now say why.
+
+**Built (teach it back):** the Feynman technique. Under a reply, **Teach it back** asks the
+learner to explain the idea in their own words, as if to a friend. Producing an explanation
+shows gaps that recognising the right option hides. Claude replies with feedback (what they
+got right, what is missing, what is mixed up, and a level: solid, getting there, not yet),
+judging the idea rather than the wording, then fixes only the most important gap with an
+approach that hasn't failed yet. The level feeds the same learner profile as every other
+reply. When an idea has just landed (a right answer, "I get it"), a card under the reply
+offers it straight away, since that is when explaining it back does the most good; it
+stays away once the idea has been taught back in that chat or solidly before, and × hides it.
+
+**Built (what you know):** a record of each concept across chats, built only from
+evidence (how each explanation was taken, quick checks, reviews, teach-backs), with a
+status: learning, shaky, landed, solid or mastered.
+The learner sees it in the sidebar's **You** tab next to which ways of explaining work for
+them, and Claude gets the recent concepts by status in each request, so lessons build on
+what is solid and check what is shaky, fading or not yet proven before relying on it.
+
+**Built (proof of learning):** understanding in the lesson is not counted as learning.
+An idea that goes right in its lesson has *landed*; it becomes *solid* only when it is
+answered right, without a hint or a guess, a day or more after it was last in front of
+the learner (a spaced review, mixed practice, or a refresher answered from memory), and
+*mastered* after three such days in a row plus a solid teach-back. The app tracks when an
+idea was last on screen, so an answer under its own explanation never counts. People
+misjudge their own learning, and a delayed test taken without help is the only proof the
+evidence review found ([`docs/research`](docs/research/science-of-effective-teaching-and-learning.md)).
+
+**Built (pick up where you left off):** the empty chat offers up to three ideas to go
+back to: shaky first, then landed ones ready to be proven (**Lock in**), then fading,
+then unfinished, never one seen in the last 12 hours.
+A refresher starts with a recall question, not an explanation, because retrieving an idea
+strengthens it more than reading it again; Claude then fills only the gaps.
+
+**Built (hints):** a ladder for the question a reply ends with: a nudge, a narrower nudge,
+then the worked answer with a similar question to try. Hints never give the answer, so
+the learner still does the last step; struggling a little first makes it stick, and the
+ladder keeps that struggle from turning into giving up. **Show me** first asks for the
+learner's best try, however rough, and shows the steps against it straight after (with
+**I can't start** as the way out): making an attempt before seeing the answer helps when
+the answer follows promptly, and open access to answers left students 17% behind once it
+was taken away.
+
+**Built (confidence):** before picking an answer in a quick check the learner can say
+**Sure** or **Guessing**. Saying it makes them notice what they actually know. A confident
+wrong answer is the most useful mistake to correct (the hypercorrection effect: confident
+errors that are corrected are remembered best), so Claude names that misconception
+directly; a right guess counts for nothing towards "solid" and is checked again soon.
+
+**Built (rule one out):** a stuck learner can strike a wrong option off an open quick
+check and read why it is wrong, then still choose. The hint teaches by elimination rather
+than giving the answer away, and a right answer after it counts for less, like a guess.
+
+**Built (hints on recall checks):** a fill-in-the-blank can show its first letter and
+length, and an ordering check can place its first step. Both keep the learner producing
+the rest (a cue, not the answer), so a stuck learner still gets a retrieval try instead
+of giving up. A right answer after a hint is half evidence: it does not move the idea
+towards solid, and in reviews the check keeps its gap instead of stepping up, so it comes
+back to be done without help.
+
+**Built (I don't know yet):** every quick check can be answered "I don't know yet". An
+honest gap tells Claude more than a guess: the idea is taught again as new, a different
+way, instead of correcting a misconception the learner never held, and a lucky guess no
+longer passes for knowledge. The check comes back soon, like a miss.
+
+**Built (mixed reviews):** a review of due checks takes the most overdue ones, then mixes
+their ideas so two checks on the same idea are never back to back while another is left.
+Answering one right after a check on the same idea is recall from what was just seen;
+interleaving makes each answer come from memory and trains telling similar ideas apart.
+
+**Built (an idea's history):** each idea in the You tab opens a short timeline of what
+happened with it: which explanations landed, every check and how it went, teach-backs and
+wrap-ups. Seeing progress over time (a shaky start, a hinted answer, then unaided ones)
+shows the learner that struggle turns into knowing, and shows which way of explaining
+finally worked for them.
+
+**Built (ideas by subject):** Claude names the subject of each idea it teaches, and once a
+learner has studied more than one, the You tab groups what they know by subject, each
+with how much of it is solid and a bar of its ideas' statuses. Seeing "Biology: 1 of 4
+solid" next to "Engineering: 5 of 6" shows where to spend the next study session, and
+lets a growing list of ideas stay readable.
+
+**Built (coming back):** the You tab opens with the last week, one square per day,
+filled on days the learner reviewed from memory, and a line aiming for three days a week.
+Coming back is what limits learning with a tutor: students used one in only 17% of the
+sessions where they made a mistake, and tutoring works best at three or more sessions a
+week. It counts days with a review, not lessons read, because practice from memory is
+what makes ideas last.
+
+**Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
+how often they are right when sure and when guessing, with one piece of advice. Knowing
+what you don't know is a skill of its own: a learner who is often confidently wrong is
+told to justify answers before picking, and one whose guesses are usually right is told
+they know more than they think. Claude gets the same summary.
+
+**Built (prerequisites):** Claude names the ideas a new one builds on, and Mnemo keeps the
+links. When the learner is stuck, the cause is often an earlier idea that never settled,
+so Claude is told which foundations are weak and checks the weakest first; the pick-up
+card offers a shaky foundation before the ideas resting on it.
+
+**Built (wrap up):** before stopping, the learner can ask to be tested on every idea the
+chat covered. They write what they remember of each without looking back (free recall,
+one of the strongest ways to make learning last), and Claude grades each idea on a card
+and fixes the biggest gap; the grades count as evidence of what they know.
+
+**Built (fill in the blank):** once an idea's multiple-choice check has gone right, the next
+check asks the learner to type the missing word from memory. Recalling an answer builds a
+stronger memory than recognising it among options. The app grades the answer kindly but
+honestly (small typos and other ways of writing a number count), and "I don't know yet" is
+an honest answer that gets the idea taught as new rather than corrected as a mistake.
+**Built (what worked on each idea):** besides which ways of explaining work for the
+learner in general, Mnemo remembers which way made each idea land and which didn't. When
+the learner comes back to an idea, in a refresher or a later chat, Claude is told to use
+the kind of way that worked for that idea and to avoid the ones that didn't. The You tab
+shows "Landed as a song" under the idea, and **Explain it another way** lists that way first, marked "worked before", with the ways that didn't land on it last.
+
+**Built (put in order):** for a process or a chain of cause and effect, a quick check can
+ask the learner to tap shuffled steps into order. It tests how the parts of an idea
+connect, which single facts can't. Each step is marked in or out of place, and Claude is
+told which two were swapped so it can explain why the earlier one must come first.
+Ordering checks come back in the reviews, freshly shuffled.
+
+Blanks come back in the spaced reviews like the multiple-choice checks, typed again each
+time, so a review asks for recall, not just recognition.
+
+**Built (mixed practice):** the empty chat offers a short practice mixing ideas from
+different earlier lessons, one quick check at a time, without saying which idea each
+question is about. Mixing topics (interleaving) makes the learner work out which idea
+applies, which is what real problems ask of them and makes learning last longer than
+practising one topic at a time. It helps most when the ideas are easy to confuse, so the
+practice picks ideas from the same subject, or linked by what they build on, when there
+are some, and then asks questions whose wrong options are the other ideas.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)
@@ -184,12 +374,23 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   missed objects (each opens its lesson) and offers to walk only the missed ones. Every
   answer is saved on the item (tries, remembered, last time, last result), the house card
   shows "x/y recalled" per object, and the walk is logged in Activity.
+- **Built (Claude marks answers):** when the learner typed an answer and Claude is
+  connected, revealing it sends one small request (Haiku, low effort, 300 tokens: the
+  title, the object in words, the lesson cut to 4,000 characters and the answer, in tags,
+  with the answer treated as data). Claude replies `GRADE:` remembered / half / missed and
+  one kind `WHY:` sentence; the card shows it under "You said", and the suggested grade is
+  the highlighted button. The learner still presses a grade, so a wrong mark costs nothing,
+  and a failed request only shows a grey line. Nothing is sent for an empty answer.
 - **Built (spaced repetition):** every answer moves the object along a Leitner-style ladder
   (next review after 1, 3, 7, 14, 30, 60, then every 120 days in a row remembered; a miss
-  puts it back to the start and makes it due at once). **Review N due** walks only what is
+  puts it back to the start and makes it due at once; a half answer keeps its step and
+  comes back after the same wait again). **Review N due** walks only what is
   due, across houses, in walking order, capped at 20 stops (new and missed objects, then the
   longest overdue, are kept first). The house card shows when each object is next due and
   the palace's bottom bar how many are due.
+- **Built (editing):** an object's card edits its title, picture in words, object pieces,
+  lesson and house (another topic moves it, review history and all); a house card renames
+  the house and picks its style.
 - **Built (moving between stops):** the camera glides from stop to stop (about 1.3 s; 1.9 s
   into another house or floor, starting from its overview), easing in and out and rising
   and stepping back mid-way so it reads as walking over. Each object is framed through its
@@ -199,7 +400,7 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
   accent badge with the number of objects due (tooltip: "N objects due for review"),
   refreshed every minute while objects are waiting to come due.
 - **Built (review reminders):** while Mnemo is open but not the window in front, a system
-  notification says how many objects are due, at most about once a day (the time it went
+  notification says how many objects and quick checks are due, at most about once a day (the time it went
   out is saved, so restarts don't repeat it). It uses the system's own tool (`osascript` on
   macOS, `notify-send` on Linux), is logged in Activity, and a bell in the palace controls
   turns it off. Next: reminders while the app is closed, a chosen time of day, a true
@@ -608,7 +809,7 @@ A **project** is one topic the user is learning ("How engines work"), stored as 
 
 - **Creating one:** the user names it in the sidebar (or from the main chat: "start a project on engines"). Mnemo creates `~/Mnemo/Projects/<name>/` with `notes/`, `models/`, `media/` and `sources/`, a `mnemo-project.json` metadata file and a starter `notes/README.md`. Names are sanitised and an existing project is never overwritten (`<name> 2`, `<name> 3`…).
 - **What goes in it:** lesson notes (Markdown), 3D models (`*.assembly.json` and `.glb`), generated images and videos, Blender files, and anything the user drops in.
-- **Look:** the app uses a light theme like claude.ai's: warm off-white chrome, white panels, near-black text, light grey borders and an orange accent. The 3D viewer sits in a matching light studio with a soft floor shadow. A dark theme that follows the macOS setting is on the to-do list.
+- **Look:** the app's style follows Garcy Studio's site, picked at random from the Awwwards Sites of the Day: warm paper off-white, black ink and outlines, hard unblurred offset shadows that sink in when pressed, fully rounded pill buttons, one acid-yellow highlight (`#F9FC50`, only ever a fill, with black on it) and a heavy display face (Inter Display ExtraBold) for big headings. (It replaced an earlier light theme like claude.ai's.) The 3D viewer sits in a matching light studio with a soft floor shadow. A dark theme that follows the macOS setting is on the to-do list.
 - **Files sidebar (right side, styled like claude.ai's file browser):** a "Filter files…" box and a collapse-all button on top, then a tree whose top-level folders are all projects in `~/Mnemo/Projects`. The open project expands to its files (folders first); clicking another project opens it. Rows use chevrons for folders, coloured file-type icons (3D, notes, code, data, image, video, audio, PDF), indent guide lines and a rounded highlight on the file that is showing. Filtering keeps the matching files and the folders that hold them. "+ New project" at the bottom opens the name field. The list refreshes every 2 seconds (moving to file-system events, see the to-do list).
 - **Opening a file** opens it in its own tab above the main area, next to the 3D tab; tabs can be closed and an open file is never opened twice. Under the tabs, a path bar shows "Project / folder / file". 3D models load into the explorer; text, Markdown and code show with line numbers and syntax highlighting (first 3,000 lines); images show as images; videos play in the tab with the in-app player; audio and PDF get a card with "Open in default app" until in-app players exist (§9). Switching project closes the file tabs.
 - **Safety:** only files inside the project folder can be opened from the sidebar (paths are resolved first, so `..` and symlinks cannot escape). Symlinked folders are not followed, and listing stops after 5,000 entries.
@@ -734,3 +935,4 @@ Rough scale: an MVP that covers milestones 1–4 is the point where the product'
 | 2026-12-03 | Added projects with a Files sidebar and an Activity panel (§11.1, §11.2). |
 | 2026-12-03 | Light theme like claude.ai across the app, the code view and the 3D studio background (§11.1). |
 | 2026-12-03 | Restyled the Files sidebar and Activity panel after claude.ai: filter, project roots, file tabs with path bar and highlighted text; Activity sections with a kind bar, groups and Outputs. |
+| 2026-12-09 | Restyled the whole app after Garcy Studio (Awwwards Site of the Day): paper, black outlines, hard shadows, acid yellow, display headings (§11.1). |
