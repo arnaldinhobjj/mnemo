@@ -179,7 +179,9 @@ lesson and asked again on the palace's review ladder (a miss comes back an hour 
 right answer after 1, 3, 7, 14… days). The empty chat invites a short review of what is
 due; options are shuffled so position can't be remembered, and a miss offers to ask
 Mnemo about it or reopen the lesson. Reviews cost nothing: the card keeps its answer and
-every option's why.
+every option's why. Mid-conversation, the Chats button counts the checks due and Past
+chats offers the same review; the review reminder counts them with the palace's objects,
+and a review left part-way is logged in Activity with how far it got.
 
 **Built (teach it back):** the Feynman technique. Under a reply, **Teach it back** asks the
 learner to explain the idea in their own words, as if to a friend. Producing an explanation
@@ -316,7 +318,7 @@ practising one topic at a time.
   accent badge with the number of objects due (tooltip: "N objects due for review"),
   refreshed every minute while objects are waiting to come due.
 - **Built (review reminders):** while Mnemo is open but not the window in front, a system
-  notification says how many objects are due, at most about once a day (the time it went
+  notification says how many objects and quick checks are due, at most about once a day (the time it went
   out is saved, so restarts don't repeat it). It uses the system's own tool (`osascript` on
   macOS, `notify-send` on Linux), is logged in Activity, and a bell in the palace controls
   turns it off. Next: reminders while the app is closed, a chosen time of day, a true

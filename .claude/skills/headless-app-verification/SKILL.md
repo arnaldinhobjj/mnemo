@@ -209,7 +209,12 @@ with **Review N** at about (685, 389). The review card is centred; options are s
 so take a crop (`520x330+295+220`) before clicking one. After a pick: **Next**/**Finish**,
 then **Ask Mnemo about it** (misses only) and **Open the lesson** (cards with a chat) in a
 row under the options. Check the new `due` in `checks.json` (an hour after a miss, the next
-ladder step after a right answer) and "Reviewed N quick checks" in Activity.
+ladder step after a right answer) and "Reviewed N quick checks" in Activity. With checks
+due, the Chats button carries a count badge (Chats is then about 805, 22 in the wide
+layout; hover it twice for "N quick checks due for review"), and Past chats opens with
+the **Review N** invite at about (862, 131); starting it from a chat with messages opens
+a new chat. Closing a review with × after answering some logs "Reviewed 1 of 3 quick
+checks" with "Stopped part-way: 2 still due for next time" (click the step to see it).
 
 An empty answer sends nothing (count `<answer>` in the request log); with the mock stopped
 the card shows a grey "Claude couldn't mark it" line and the walk goes on. Check the finished card, the
@@ -304,7 +309,8 @@ MP4 in it and start with `--project <folder>`.
 Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a
 log (`printf '%s|' "$@" >> log`), `export PATH=…` before `mnemo_start`, seed due objects
 and delete `Palace/reminders.json`. Then start `xeyes` and `xdotool windowfocus --sync` it
-so Mnemo loses focus, wait about 70 s (the check runs once a minute) and read the log,
+so Mnemo loses focus, wait about 70 s (the check runs once a minute) and read the log
+(with quick checks due too, the title is "Time for a quick review" and the body counts both),
 `reminders.json` and the "Review reminder" step in Activity. `export DISPLAY=:99` before
 calling `xdotool` yourself.
 

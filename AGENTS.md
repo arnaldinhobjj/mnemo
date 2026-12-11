@@ -158,11 +158,11 @@ Functions in code meant to be reused:
 - `mnemo_core::checks::{Deck, Card, Check, RETRY_AFTER, REVIEW_LIMIT}`: quick checks
   asked again later, multiple choice (`Check::Choice`, key `quiz`) or fill in the blank
   (`Check::Blank`, key `blank`) or put in order (`Check::Order`, key `order`). `Deck::add(check, chat, concept, right, now)` keeps one
-  answered in a lesson (same question or sentence = same card), `record`, `due(now, limit)`, `due_count`, `load`/`save` in
+  answered in a lesson (same question or sentence = same card), `record`, `due(now, limit)`, `due_count`, `due_later` (keeps the minute tick running), `load`/`save` in
   `~/Mnemo/Learner`. `Quiz::shuffled(seed)` reorders options for a review. In the app,
   `App::ask` and `App::record_blank` add the card when a check is answered, `Review` (in
   `main.rs`: `check`, `picked`, `typed`, `was_right`, `ask_about`) runs a review
-  (`Message::{ReviewPick, ReviewFill}`, then `App::review_answered`), and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat.
+  (`Message::{ReviewPick, ReviewFill}`, then `App::review_answered`; `App::leave_review` closes it and logs one left part-way), and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat. The Chats button counts due checks and Past chats shows `review_invite` too; `Message::ReviewStart` opens a new chat for the review when the current one has messages.
 - `mnemo_core::teaching::{Approach, Note, parse_block, tries, untried, Learner, context}`:
   adaptive teaching. `Approach::ALL` (key, label, `how` for the prompt); a reply's
   ```` ```teaching ```` block parses to a `Note` (concept, approach, learner `Signal`);
@@ -178,7 +178,7 @@ Functions in code meant to be reused:
   on reveal (`App::mark_answer`, from `PalaceView::answer_to_mark`), polls the channel on
   `Message::MarkTick` and hands the result to `PalaceView::set_mark`; the walk card shows it
   and makes the suggested grade the primary button.
-- `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule
+- `mnemo_core::reminders::Reminders`: the review-reminder setting and its rule (`message(objects, checks)` words the notification for palace objects and quick checks due)
   (`should_send(due, focused, now)`: on, something due, Mnemo not in front, none in the last
   20 hours) and wording (`message`).
 - `mnemo_core::video::{video_subject, parse_block, Storyboard, Scene::prompt, STYLE,

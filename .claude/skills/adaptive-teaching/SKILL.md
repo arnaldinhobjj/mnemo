@@ -110,6 +110,11 @@ only an example: the method applies to every subject.
   ladder; reviews run without AI from the card's options and whys, with the options
   shuffled. Keep that free: a review must never start a request on its own (only **Ask
   Mnemo about it**, which the learner presses, sends a message).
+- Due checks are shown in three places that must agree (`Deck::due_count`): the empty
+  chat's `review_invite`, the badge on the Chats button and the top of Past chats. The
+  review reminder counts them with the palace's objects (`Reminders::message`), and the
+  minute tick runs while `Deck::due_later` is true. Close a review only through
+  `App::leave_review`, so one left part-way is logged in Activity.
 
 - What makes a good check lives in the prompt (`tutor.rs`, the bullets after "End a
   lesson"); the example block there must parse (a test checks it).
