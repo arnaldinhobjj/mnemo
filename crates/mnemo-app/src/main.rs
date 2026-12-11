@@ -170,6 +170,10 @@ pub enum Message {
     QuizSure(mnemo_core::quiz::Sure),
     /// Rule a wrong option out of the open quick check, as a hint.
     QuizRuleOut,
+    /// Typing into the open fill-in-the-blank check.
+    BlankInput(String),
+    /// Send the typed answer to the open fill-in-the-blank check.
+    BlankSubmit,
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
     ReviewPick(usize),
@@ -462,6 +466,8 @@ pub struct App {
     pub quiz_sure: Option<mnemo_core::quiz::Sure>,
     /// Options of the open quick check that hints ruled out, in order.
     pub quiz_ruled: Vec<usize>,
+    /// What the learner is typing into the open fill-in-the-blank check.
+    pub blank_draft: String,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
     pub checks: mnemo_core::checks::Deck,
     /// Every concept taught, with how well it is known (`~/Mnemo/Learner/concepts.json`).
@@ -783,6 +789,7 @@ impl App {
             teach_back: None,
             quiz_sure: None,
             quiz_ruled: Vec::new(),
+            blank_draft: String::new(),
             checks: Default::default(),
             concepts: Default::default(),
             confirm_forget: false,
@@ -1567,6 +1574,15 @@ impl App {
             Message::QuizSure(s) => {
                 self.quiz_sure = (self.quiz_sure != Some(s)).then_some(s);
             }
+            Message::BlankInput(s) => self.blank_draft = s,
+            Message::BlankSubmit => {
+                let typed = std::mem::take(&mut self.blank_draft);
+                if !typed.trim().is_empty() {
+                    self.apply(Message::ChatSuggest(
+                        mnemo_core::blank::Blank::answer_message(&typed),
+                    ));
+                }
+            }
             Message::QuizRuleOut => {
                 let seed = chat_store::now_secs();
                 if let Some(k) = self
@@ -1952,6 +1968,80 @@ impl App {
             .any(|k| !self.anim_clocks.get(k).is_some_and(|c| c.paused))
     }
 
+    /// If `question` answers the latest reply's fill-in-the-blank check: grade it, log it,
+    /// record it for the concept, and return what to tell Claude about it.
+    fn record_blank(&mut self, question: &str) -> String {
+        use mnemo_core::blank::{Blank, Grade};
+        let Some(b) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::blank_of(&m.text))
+        else {
+            return String::new();
+        };
+        let Some(typed) = Blank::typed(question) else {
+            return String::new();
+        };
+        let grade = typed.map_or(Grade::DontKnow, |t| b.grade(t));
+        let answer = &b.answers[0];
+        let note = match (grade, typed) {
+            (Grade::Right, Some(t)) => format!(
+                "The learner just filled in the blank \"{}\" from memory with \"{t}\": right. \
+Recalled, not recognised: a strong sign. Move on.",
+                b.prompt
+            ),
+            (Grade::Close, Some(t)) => format!(
+                "The learner just filled in the blank \"{}\" with \"{t}\": right, misspelt (it is \
+\"{answer}\"). Count it as known; mention the spelling in a few words only.",
+                b.prompt
+            ),
+            (Grade::Wrong, Some(t)) => format!(
+                "The learner just filled in the blank \"{}\" with \"{t}\": not right; the answer \
+is \"{answer}\". Work out what their word shows they think, address that, and give one \
+memorable link to the right word.",
+                b.prompt
+            ),
+            _ => format!(
+                "The learner said they don't know the blank in \"{}\" yet (the answer is \
+\"{answer}\"). That is honest, not a mistake: teach it briefly as new, with a hook to \
+remember it by, and check it again later.",
+                b.prompt
+            ),
+        };
+        let how = match grade {
+            Grade::Right => "right",
+            Grade::Close => "right (misspelt)",
+            Grade::Wrong => "not yet",
+            Grade::DontKnow => "didn't know yet",
+        };
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Fill in the blank: {how}"),
+            vec![
+                b.prompt.clone(),
+                format!("Typed: {}", typed.unwrap_or("(I don't know yet)")),
+            ],
+        );
+        let concept = chat::teaching_notes(&self.conversation.messages)
+            .last()
+            .map(|n| n.concept.clone())
+            .unwrap_or_default();
+        self.save_chat();
+        self.record_concept(
+            &concept,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::Check {
+                right: grade.counts(),
+                guessed: false,
+                helped: false,
+                sure: false,
+            }),
+        );
+        note
+    }
+
     /// Sends a question to the main chat and starts streaming the reply: from Claude when a
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
@@ -1959,6 +2049,7 @@ impl App {
         self.review = None;
         self.quiz_sure = None;
         self.quiz_ruled.clear();
+        self.blank_draft.clear();
         // Going back over an idea counts as seeing it, so it leaves "Pick up where you left
         // off" at once.
         if let Some((concept, _)) = mnemo_core::mastery::read_refresher(&question) {
@@ -2060,6 +2151,9 @@ right answer shows less than an unaided one: check it again later without help."
                     }),
                 );
             }
+        }
+        if quiz_note.is_empty() {
+            quiz_note = self.record_blank(&question);
         }
         let selected = self.selected.map(|i| &self.scene.parts[i]);
         let selected_name = selected.map(|p| p.name.clone());

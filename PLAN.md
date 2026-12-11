@@ -232,6 +232,12 @@ chat covered. They write what they remember of each without looking back (free r
 one of the strongest ways to make learning last), and Claude grades each idea on a card
 and fixes the biggest gap; the grades count as evidence of what they know.
 
+**Built (fill in the blank):** once an idea's multiple-choice check has gone right, the next
+check asks the learner to type the missing word from memory. Recalling an answer builds a
+stronger memory than recognising it among options. The app grades the answer kindly but
+honestly (small typos and other ways of writing a number count), and "I don't know yet" is
+an honest answer that gets the idea taught as new rather than corrected as a mistake.
+
 **Built (mixed practice):** the empty chat offers a short practice mixing ideas from
 different earlier lessons, one quick check at a time, without saying which idea each
 question is about. Mixing topics (interleaving) makes the learner work out which idea

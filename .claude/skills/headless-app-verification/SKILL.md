@@ -148,6 +148,12 @@ for both, and any typed answer gets the **What you recalled** card (1 of 2 solid
 "Wrapped up: 1 of 2 recalled solidly" in Activity and status changes for both ideas.
 The chat may not scroll to the bottom by itself: scroll down (button 5) over it.
 
+Fill in the blank: ask "fill in the blank…" and the mock replies with a blank card (text box
+in the sentence, **Check** disabled until something is typed). Type "double" and Enter: red
+"not quite" with the answer and why, and "Fill in the blank: not yet" in Activity. "hlaf"
+counts as right (misspelt); **I don't know yet** shows the answer as new. The You tab counts
+each as a check.
+
 Code and 3D style: "show me the code…" gets a Rust code block from the mock (it should be
 a white outlined card in ink colours); open a `.rs` file with `--project <folder>` for the
 file viewer. In 3D, a clicked part gets a yellow wash and a black outline, a hovered one an

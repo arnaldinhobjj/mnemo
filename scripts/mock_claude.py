@@ -77,6 +77,12 @@ Quick check: why does the camshaft turn at half the crank's speed?
 ]}
 ```"""
 
+BLANK = """
+
+```blank
+{"prompt": "The camshaft turns at ___ the speed of the crankshaft.", "answers": ["half", "1/2", "one half"], "why": "Each valve opens once every two crank turns, so the cam needs half the crank's speed."}
+```
+"""
 TEACH = '\n\n```teaching\n{"concept": "Why the camshaft turns at half speed", "approach": "%s", "learner": "%s", "builds_on": ["The four-stroke cycle"]}\n```'
 
 CYCLE = """An engine breathes in four strokes: **intake** (the piston goes down and pulls in air and fuel), **compression** (up, squeezing it), **power** (the spark fires and pushes the piston down) and **exhaust** (up, pushing the burnt gas out).
@@ -173,6 +179,15 @@ def chat_reply(body):
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
     last = last.lower()
+    if last.startswith('fill in') or 'blank' in last:
+        return ("Let's see if you can recall it without options." + BLANK
+                + TEACH % ('questions', 'new'))
+    if last.startswith('filled in:'):
+        if "don't know" in last:
+            return "No problem: it's **half**. Think \"two crank turns, one cam turn\"." + TEACH % ('questions', 'partly')
+        if 'half' in last or '0.5' in last or '1/2' in last or 'hafl' in last:
+            return "Exactly: **half**, and you produced it from memory." + TEACH % ('questions', 'understood')
+        return "Not quite: it's **half**. The cam only needs to open each valve once per four-stroke cycle, which takes two crank turns." + TEACH % ('questions', 'confused')
     if last.startswith('show me the code'):
         return ("Here is the crank-to-cam ratio in code:\n\n```rust\n"
                 "// The camshaft turns once for every two crank turns.\n"
