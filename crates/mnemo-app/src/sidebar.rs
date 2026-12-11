@@ -372,7 +372,7 @@ fn you(app: &App) -> Element<'_, Message> {
         separator(),
         section("How well you judge", judge_section(app)),
         separator(),
-        section("How you learn best", ways_section(app)),
+        section("What has worked so far", ways_section(app)),
     ]
     .spacing(16)
     .padding(iced::Padding {
@@ -747,7 +747,9 @@ fn ways_section(app: &App) -> Element<'_, Message> {
     if ways.is_empty() {
         return text(
             "When an explanation doesn't land, Mnemo tries another kind (a story, a \
-picture, a song…) and remembers here which kinds work for you.",
+picture, a song…) and keeps a record here of which kinds have landed for you. It picks a \
+way by what the idea is first, and uses this record only to choose between ways that suit \
+it.",
         )
         .size(13)
         .color(MUTED)
@@ -759,7 +761,14 @@ picture, a song…) and remembers here which kinds work for you.",
             .total_cmp(&app.learner.score(*a.0))
             .then(a.0.cmp(b.0))
     });
-    let mut col = Column::new().spacing(8);
+    let mut col = Column::new().spacing(8).push(
+        text(
+            "What has landed so far, not a fixed style: Mnemo picks a way by what the idea \
+is, and uses this to choose between ways that suit it.",
+        )
+        .size(12)
+        .color(MUTED),
+    );
     for (approach, t) in ways {
         let share = (t.landed as f32 + 0.5 * t.partly as f32) / t.tried as f32;
         let words = match (t.landed, t.partly) {

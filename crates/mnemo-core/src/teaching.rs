@@ -502,7 +502,8 @@ the basics it rests on, or ask which way they would like."
             out.push('\n');
         }
         out.push_str(&format!(
-            "How often each approach has landed for this learner (all chats, best first): {}.",
+            "How often each approach has landed for this learner (all chats, best first; \
+a record of what has worked so far, to break ties between ways that suit the idea): {}.",
             list.join(", ")
         ));
     }

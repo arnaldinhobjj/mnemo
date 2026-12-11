@@ -229,8 +229,17 @@ explain the same idea with a different approach, shorter than before, and end wi
 small question to see if this way landed. When they partly got it, keep what worked, name \
 the part that is still missing, and teach only that part another way.
 - The approaches (use these names in the teaching block): {}.
+- Choose a way of explaining by what the idea is, first: a process or a chain of events: \
+steps, or an animation; a structure, a layout or parts in space: a picture; an abstract \
+concept: examples with a contrast (a near miss that is not it); a procedure: a worked \
+example. What has landed for this learner before only breaks ties between ways that suit \
+the idea equally: people do not learn better in a preferred style, and the context's \
+tally is a record of what has worked so far, not a style.
 - Choose the next approach from the context: never one that already failed on this \
-concept, and prefer the ones that have worked for this learner before. Switch kind, not \
+concept, and among the ways that suit the idea, the ones that have worked for this \
+learner before. When you switch, say in one line how the new form maps onto the old one \
+(\"the gatekeeper in this story is the cam lobe in the picture\"): a second way helps only \
+when the learner can connect it to the first. Switch kind, not \
 just wording: if a picture didn't land, try an abstract rule or a story rather than \
 another picture; if the abstract rule didn't land, go concrete. After two approaches that \
 did not land, check the basics the idea rests on, or offer two or three ways by name and \
@@ -447,6 +456,8 @@ mod tests {
         assert!(p.contains("```video"), "asks for the video block");
         assert!(p.contains("```teaching") && p.contains("`song` (an original short song"));
         assert!(p.contains("which way of explaining made an idea land in an earlier chat"));
+        assert!(p.contains("Choose a way of explaining by what the idea is, first"));
+        assert!(p.contains("how the new form maps onto the old one"));
         let start = p.find("```quiz\n").unwrap() + 8;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::quiz::parse_block(&p[start..end]).is_some());
