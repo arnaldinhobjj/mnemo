@@ -60,6 +60,18 @@ const DAY: u64 = 24 * 60 * 60;
 /// Most objects one review walk visits, so a long break doesn't turn into an hour's walk.
 pub const REVIEW_LIMIT: usize = 20;
 
+/// How well the learner recalled an object on a walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grade {
+    /// Didn't remember it: due again at once, back to the first step.
+    Missed,
+    /// Remembered part of it: due again after the same wait as last time (one day at
+    /// first), without moving up the ladder.
+    Half,
+    /// Remembered it: up one step on the ladder.
+    Remembered,
+}
+
 /// Recall results for one item, from walks through the palace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Recall {
@@ -71,6 +83,12 @@ pub struct Recall {
     pub last: u64,
     /// Whether they remembered it that last time.
     pub last_ok: bool,
+    /// Times they half remembered it (not counted in `remembered`).
+    #[serde(default)]
+    pub half: u32,
+    /// Whether they half remembered it that last time.
+    #[serde(default)]
+    pub last_half: bool,
     /// Answers remembered in a row (the step on the review ladder).
     #[serde(default)]
     pub streak: u32,
@@ -84,18 +102,29 @@ impl Recall {
         self.tries == 0
     }
 
-    pub fn record(&mut self, remembered: bool, now: u64) {
+    pub fn record(&mut self, grade: Grade, now: u64) {
         self.tries += 1;
         self.last = now;
-        self.last_ok = remembered;
-        if remembered {
-            self.remembered += 1;
-            self.streak += 1;
-            let step = (self.streak as usize - 1).min(INTERVAL_DAYS.len() - 1);
-            self.due = now + INTERVAL_DAYS[step] * DAY;
-        } else {
-            self.streak = 0;
-            self.due = now;
+        self.last_ok = grade == Grade::Remembered;
+        self.last_half = grade == Grade::Half;
+        // The wait for ladder step `streak` (1 = the first step).
+        let wait = |streak: u32| {
+            INTERVAL_DAYS[(streak.max(1) as usize - 1).min(INTERVAL_DAYS.len() - 1)] * DAY
+        };
+        match grade {
+            Grade::Remembered => {
+                self.remembered += 1;
+                self.streak += 1;
+                self.due = now + wait(self.streak);
+            }
+            Grade::Half => {
+                self.half += 1;
+                self.due = now + wait(self.streak);
+            }
+            Grade::Missed => {
+                self.streak = 0;
+                self.due = now;
+            }
         }
     }
 
@@ -108,7 +137,10 @@ impl Recall {
     /// How overdue it is, for choosing what to review first when there is too much.
     /// Never-asked and missed items rank first.
     fn urgency(&self, now: u64) -> (bool, u64) {
-        (self.is_new() || !self.last_ok, now.saturating_sub(self.due))
+        (
+            self.is_new() || !(self.last_ok || self.last_half),
+            now.saturating_sub(self.due),
+        )
     }
 }
 
@@ -265,14 +297,14 @@ impl Palace {
     }
 
     /// Records one recall answer for an item. Returns false if there is no such item.
-    pub fn record_recall(&mut self, house: usize, item: usize, remembered: bool) -> bool {
+    pub fn record_recall(&mut self, house: usize, item: usize, grade: Grade) -> bool {
         match self
             .houses
             .get_mut(house)
             .and_then(|h| h.items.get_mut(item))
         {
             Some(i) => {
-                i.recall.record(remembered, now_secs());
+                i.recall.record(grade, now_secs());
                 true
             }
             None => false,
@@ -407,9 +439,9 @@ mod tests {
     fn recall_results_are_kept() {
         let mut p = Palace::default();
         p.add("Physics", item("Radio waves"));
-        assert!(p.record_recall(0, 0, true));
-        assert!(p.record_recall(0, 0, false));
-        assert!(!p.record_recall(0, 5, true));
+        assert!(p.record_recall(0, 0, Grade::Remembered));
+        assert!(p.record_recall(0, 0, Grade::Missed));
+        assert!(!p.record_recall(0, 5, Grade::Remembered));
         let r = p.houses[0].items[0].recall;
         assert_eq!((r.tries, r.remembered, r.last_ok), (2, 1, false));
         assert!(r.last > 0);
@@ -423,17 +455,26 @@ mod tests {
         let mut r = Recall::default();
         let t = 1_000_000;
         assert!(r.is_due(t), "a new item is due");
-        r.record(true, t);
+        r.record(Grade::Remembered, t);
         assert_eq!(r.due, t + DAY);
         assert!(!r.is_due(t + DAY - 1) && r.is_due(t + DAY));
-        r.record(true, t + DAY);
+        r.record(Grade::Remembered, t + DAY);
         assert_eq!(r.due, t + DAY + 3 * DAY);
         for _ in 0..20 {
-            r.record(true, t);
+            r.record(Grade::Remembered, t);
         }
         assert_eq!(r.due, t + 120 * DAY, "the last interval repeats");
-        r.record(false, t);
+        r.record(Grade::Missed, t);
         assert_eq!((r.streak, r.due), (0, t), "a miss is due again at once");
+        // Half remembered: the same wait again, no step up, and the miss isn't counted.
+        r.record(Grade::Remembered, t);
+        r.record(Grade::Remembered, t);
+        r.record(Grade::Half, t);
+        assert_eq!((r.streak, r.due, r.half), (2, t + 3 * DAY, 1));
+        assert!(!r.last_ok && r.last_half);
+        let mut fresh = Recall::default();
+        fresh.record(Grade::Half, t);
+        assert_eq!((fresh.streak, fresh.due, fresh.remembered), (0, t + DAY, 0));
         // Records saved before review dates existed are due.
         let old: Recall =
             serde_json::from_str(r#"{"tries":3,"remembered":3,"last":5,"last_ok":true}"#).unwrap();
@@ -449,7 +490,7 @@ mod tests {
         p.add("Biology", item("d"));
         let now = now_secs();
         assert_eq!(p.due(now, None, 99), vec![(0, 0), (0, 1), (0, 2), (1, 0)]);
-        p.record_recall(0, 1, true);
+        p.record_recall(0, 1, Grade::Remembered);
         assert_eq!(p.due(now, None, 99), vec![(0, 0), (0, 2), (1, 0)]);
         assert_eq!(p.due(now, Some(1), 99), vec![(1, 0)]);
         assert_eq!(p.next_due(now), Some(p.houses[0].items[1].recall.due));
