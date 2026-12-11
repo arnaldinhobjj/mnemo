@@ -31,7 +31,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
-| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), or the "I get it" / "Teach it back" / "Explain it another way" controls. |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), the "I get it" / "Teach it back" / "Explain it another way" controls, or the Teach it back offer when an idea lands. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -97,6 +97,11 @@ Functions in code meant to be reused:
   (`Message::TeachBack`/`TeachBackCancel`, the **Teach it back** chip in
   `chat::another_way`), `ChatSubmit` wraps the text, `chat::feedback_card` draws the block,
   and `App::record_feedback` logs "Taught back “c”: level" in Activity.
+  `chat::teach_back_offer(app)` returns the concept to offer teach-back for when the latest
+  reply is tagged `understood` and no check or card is open, unless the idea was taught
+  back in this chat, its last teach-back was solid, or the learner closed the offer
+  (`App::teach_offer_closed`, `Message::TeachOfferClose`); `chat::teach_back_card` draws
+  it above the chips, which then leave out their own Teach it back.
 - `mnemo_core::mastery::{Concepts, Concept, Evidence, Status, FADING_AFTER}`: what the
   learner knows. `Concepts::record(name, chat, evidence, now)` notes a concept (by name,
   without case) and what showed how well it is known; `Concept::status()` is Learning,

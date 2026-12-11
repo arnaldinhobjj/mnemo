@@ -2193,10 +2193,79 @@ pub fn another_ways(app: &App, notes: &[Note]) -> Vec<AnotherWay> {
     ways
 }
 
+/// The idea to offer **Teach it back** for: the latest reply's, when the learner has just
+/// shown they understood it ("I get it", a right check) and nothing else waits for an
+/// answer (no open check, not a teach-back's or wrap-up's own reply). Not once it has been
+/// explained back solidly, nor if it was taught back in this chat, nor once closed.
+/// Explaining an idea in your own words right after it lands is what makes it stick.
+pub fn teach_back_offer(app: &App) -> Option<String> {
+    let messages = &app.conversation.messages;
+    let reply = messages
+        .last()
+        .filter(|m| m.speaker == Speaker::Mnemo && !m.streaming && !m.stopped)?;
+    let note = teaching_note(&reply.text)?;
+    let concept = note.concept;
+    let busy = quiz_of(&reply.text).is_some()
+        || blank_of(&reply.text).is_some()
+        || order_of(&reply.text).is_some()
+        || feedback_of(&reply.text).is_some()
+        || recall_of(&reply.text).is_some();
+    let same = |c: &str| c.trim().eq_ignore_ascii_case(concept.trim());
+    let taught_here = messages.iter().any(|m| {
+        m.speaker == Speaker::User && feedback::read(&m.text).is_some_and(|(c, _)| same(c))
+    });
+    let solid = app.concepts.get(&concept).and_then(|c| c.taught_back())
+        == Some(mnemo_core::mastery::BackLevel::Solid);
+    (note.learner == teaching::Signal::Understood
+        && !busy
+        && app.teach_back.is_none()
+        && !taught_here
+        && !solid
+        && !app.teach_offer_closed.iter().any(|c| same(c)))
+    .then_some(concept)
+}
+
+/// The offer above the controls: the idea landed, so explain it back now.
+fn teach_back_card<'a>(concept: String) -> Element<'a, Message> {
+    container(
+        row![
+            icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
+            column![
+                text("That landed. Now explain it back")
+                    .size(14)
+                    .color(TEXT),
+                text(format!(
+                    "Put “{concept}” in your own words, as if to a friend. A minute of \
+                     this keeps it far better than reading it again."
+                ))
+                .size(12)
+                .color(MUTED),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            button(text("Teach it back").size(13).color(ui::ON_ACCENT))
+                .padding([6, 12])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::TeachBack(concept.clone())),
+            button(icon(&ui::CLOSE, 13.0, MUTED))
+                .padding(4)
+                .style(ui::icon_button)
+                .on_press(Message::TeachOfferClose(concept)),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 12])
+    .width(Length::Fill)
+    .style(ui::editor_panel)
+    .into()
+}
+
 /// Under the latest reply: "I get it", or explain it another way (see [`another_ways`]).
 fn another_way(app: &App) -> Element<'_, Message> {
     let notes = teaching_notes(&app.conversation.messages);
     let ways = another_ways(app, &notes);
+    let offer = teach_back_offer(app);
     let got_it = button(
         row![icon(&ui::CHECK, 13.0, ui::OK), text("I get it").size(13)]
             .spacing(5)
@@ -2288,13 +2357,16 @@ fn another_way(app: &App) -> Element<'_, Message> {
     if let Some(wrap) = wrap {
         chips = chips.push(wrap);
     }
+    // The Teach it back chip moves into the offer while one is shown.
+    if offer.is_none() {
+        chips = chips.push(teach);
+    }
     // Wraps in the narrow chat beside the 3D workspace.
-    chips
-        .push(teach)
-        .push(other)
-        .wrap()
-        .vertical_spacing(8)
-        .into()
+    let chips = chips.push(other).wrap().vertical_spacing(8);
+    match offer {
+        Some(concept) => column![teach_back_card(concept), chips].spacing(10).into(),
+        None => chips.into(),
+    }
 }
 
 /// Shows replies' Markdown with code blocks on a white card in ink colours (iced's own

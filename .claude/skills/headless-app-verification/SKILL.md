@@ -120,6 +120,13 @@ two in You got, one Missing, one Mixed up) and ends tagged `picture`/`partly`. C
 message starts "Teaching it back · " and the system prompt has the "Teaching it back:"
 section.
 
+The teach-back offer: answer a lesson's quick check right (the reply is tagged
+`understood`) and a card "That landed. Now explain it back" appears above the chips, with
+**Teach it back** at about (817, 653) and × at about (893, 653) once scrolled to the end;
+the chip row then has no Teach it back of its own. It must not show while a check is open,
+after × (the chip comes back), or once the idea has been taught back in the chat (press
+**I get it** after a teach-back reply to check).
+
 What you know: the sidebar's **You** tab is at about (1280, 25). Picking the right option
 in the first lesson logs "“…” is now solid"; a teach-back containing "crank drives the
 cam" gets a `solid` feedback block and makes it **Mastered**. Each concept row reopens its
