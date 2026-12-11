@@ -566,6 +566,37 @@ pub fn answer_key(key: &keyboard::Key, letters: bool) -> Option<AnswerKey> {
 }
 
 /// A faint reminder that the options can be picked from the keyboard.
+/// When a finished review's checks come back: missed ones in an hour, ones answered after a
+/// hint at the same gap (they have to be got without it to move on), the rest later.
+fn review_finish_note(total: usize, right: usize, helped: usize) -> String {
+    let missed = total - right;
+    let clean = right - helped;
+    if missed == 0 && helped == 0 {
+        return "Each comes back a little later next time, so it sticks.".to_string();
+    }
+    let the = |n: usize| if n == 1 { ("one", "s") } else { ("ones", "") };
+    let mut parts = Vec::new();
+    if missed > 0 {
+        let (w, s) = the(missed);
+        parts.push(format!("the {w} you missed come{s} back in an hour"));
+    }
+    if helped > 0 {
+        let (w, s) = the(helped);
+        parts.push(format!(
+            "the {w} you needed a hint for come{s} back at the same gap, to try without it"
+        ));
+    }
+    if clean > 0 {
+        let who = if clean == 1 { "other" } else { "others" };
+        parts.push(format!("the {who} a little later each time"));
+    }
+    let mut note = parts.join("; ");
+    if let Some(first) = note.get(..1) {
+        note.replace_range(..1, &first.to_uppercase());
+    }
+    note + "."
+}
+
 fn keys_hint<'a>(options: usize) -> Element<'a, Message> {
     text(format!("Keys 1–{}", options.min(5)))
         .size(11)
@@ -1249,7 +1280,12 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
         let shown = &b.answers[0];
         col = col.push(text(b.filled(&format!("“{shown}”"))).size(15).color(TEXT));
         match typed {
-            Some(t) => col = col.push(blank_outcome(b, t)),
+            Some(t) => {
+                let hinted = messages
+                    .get(msg + 1)
+                    .is_some_and(|m| Blank::hinted(&m.text));
+                col = col.push(blank_outcome(b, t, hinted));
+            }
             None if !messages[msg].streaming => {
                 col = col.push(text("Not answered").size(12).color(FAINT));
             }
@@ -1264,7 +1300,7 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
 }
 
 /// How a typed blank went (`None`: "I don't know yet"), then why.
-fn blank_outcome<'a>(b: &Blank, t: Option<&str>) -> Element<'a, Message> {
+fn blank_outcome<'a>(b: &Blank, t: Option<&str>, hinted: bool) -> Element<'a, Message> {
     let shown = &b.answers[0];
     let grade = t.map_or(blank::Grade::DontKnow, |t| b.grade(t));
     let (mark, colour, line) = match (grade, t) {
@@ -1283,12 +1319,13 @@ fn blank_outcome<'a>(b: &Blank, t: Option<&str>) -> Element<'a, Message> {
             "You didn't know it yet: now you've seen it.".to_string(),
         ),
     };
-    let mut col = column![
-        row![icon(mark, 14.0, colour), text(line).size(13).color(colour)]
-            .spacing(6)
-            .align_y(Alignment::Center)
-    ]
-    .spacing(10);
+    let mut mark_line = row![icon(mark, 14.0, colour), text(line).size(13).color(colour)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    if hinted && t.is_some() {
+        mark_line = mark_line.push(text("· after a hint").size(12).color(MUTED));
+    }
+    let mut col = column![mark_line].spacing(10);
     if !b.why.is_empty() {
         col = col.push(text(b.why.clone()).size(13).color(MUTED));
     }
@@ -1311,28 +1348,62 @@ fn blank_input<'a>(
         .size(15)
         .width(Length::Fixed(190.0))
         .style(ui::filter_input);
-    column![
-        iced::widget::Row::new()
-            .push(text(before.trim_end().to_string()).size(15).color(TEXT))
-            .push(input)
-            .push(text(after.trim_start().to_string()).size(15).color(TEXT))
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .wrap(),
-        row![
-            button(text("Check").size(13).color(ui::ON_ACCENT))
-                .padding([5, 14])
-                .style(ui::round(ui::ACCENT, ready))
-                .on_press_maybe(ready.then_some(submit)),
-            button(text("I don't know yet").size(13))
-                .padding([5, 12])
-                .style(ui::chip)
-                .on_press(dont_know),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+    let mut actions = row![
+        button(text("Check").size(13).color(ui::ON_ACCENT))
+            .padding([5, 14])
+            .style(ui::round(ui::ACCENT, ready))
+            .on_press_maybe(ready.then_some(submit)),
+        button(text("I don't know yet").size(13))
+            .padding([5, 12])
+            .style(ui::chip)
+            .on_press(dont_know),
     ]
-    .spacing(10)
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if !app.check_hint {
+        actions = actions
+            .push(Space::new().width(Length::Fill))
+            .push(hint_button(Message::BlankHint));
+    }
+    let mut col = column![iced::widget::Row::new()
+        .push(text(before.trim_end().to_string()).size(15).color(TEXT))
+        .push(input)
+        .push(text(after.trim_start().to_string()).size(15).color(TEXT))
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .wrap(),]
+    .spacing(10);
+    if app.check_hint {
+        col = col.push(hint_line(b.hint()));
+    }
+    col.push(actions).into()
+}
+
+/// The **Hint** pill on a fill-in-the-blank or ordering check (one per check; the answer
+/// then says it was given with help).
+fn hint_button<'a>(on_press: Message) -> Element<'a, Message> {
+    button(
+        row![
+            icon(&ui::BULB, 12.0, MUTED),
+            text("Hint").size(12).color(MUTED)
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([3, 10])
+    .style(ui::pill(false))
+    .on_press(on_press)
+    .into()
+}
+
+/// What a hint revealed, under the check.
+fn hint_line<'a>(hint: String) -> Element<'a, Message> {
+    row![
+        icon(&ui::BULB, 13.0, ui::ACCENT_INK),
+        text(hint).size(13).color(MUTED)
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
     .into()
 }
 
@@ -1365,7 +1436,10 @@ fn order_card<'a>(app: &'a App, msg: usize, o: &'a Order) -> Element<'a, Message
     if open {
         col = col.push(order_input(app, o, o.seed(), Message::OrderSubmit));
     } else if let Some(given) = &given {
-        col = col.push(order_outcome(o, given));
+        let hinted = messages
+            .get(msg + 1)
+            .is_some_and(|m| Order::hinted(&m.text));
+        col = col.push(order_outcome(o, given, hinted));
     } else if !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
     }
@@ -1382,6 +1456,28 @@ fn order_input<'a>(app: &'a App, o: &'a Order, seed: u64, submit: Message) -> El
     let placed = &app.order_draft;
     let mut col = column![].spacing(8);
     for (at, &k) in placed.iter().enumerate() {
+        // The first step placed by the hint stays put.
+        if at == 0 && k == 0 && app.check_hint {
+            col = col.push(
+                container(
+                    row![
+                        text("1").size(13).color(MUTED).width(18),
+                        text(o.steps[k].clone())
+                            .size(14)
+                            .color(TEXT)
+                            .width(Length::Fill),
+                        icon(&ui::BULB, 12.0, ui::ACCENT_INK),
+                        text("Given as a hint").size(11).color(MUTED),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 12])
+                .width(Length::Fill)
+                .style(ui::editor_panel),
+            );
+            continue;
+        }
         col = col.push(
             button(
                 row![
@@ -1428,18 +1524,23 @@ fn order_input<'a>(app: &'a App, o: &'a Order, seed: u64, submit: Message) -> El
         col = col.push(chips.wrap());
     }
     let ready = placed.len() == o.steps.len();
-    col.push(
-        button(text("Check").size(13).color(ui::ON_ACCENT))
-            .padding([5, 14])
-            .style(ui::round(ui::ACCENT, ready))
-            .on_press_maybe(ready.then_some(submit)),
-    )
-    .into()
+    let mut actions = row![button(text("Check").size(13).color(ui::ON_ACCENT))
+        .padding([5, 14])
+        .style(ui::round(ui::ACCENT, ready))
+        .on_press_maybe(ready.then_some(submit))]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if !app.check_hint && !ready {
+        actions = actions
+            .push(Space::new().width(Length::Fill))
+            .push(hint_button(Message::OrderHint));
+    }
+    col.push(actions).into()
 }
 
 /// The learner's order with each step marked, then the right order (when it differs) and
 /// why.
-fn order_outcome<'a>(o: &Order, given: &[usize]) -> Element<'a, Message> {
+fn order_outcome<'a>(o: &Order, given: &[usize], hinted: bool) -> Element<'a, Message> {
     let right = o.is_right(given);
     let mut col = column![].spacing(6);
     for (at, &k) in given.iter().enumerate() {
@@ -1454,6 +1555,9 @@ fn order_outcome<'a>(o: &Order, given: &[usize]) -> Element<'a, Message> {
         .align_y(Alignment::Center);
         if !ok {
             line = line.push(text(format!("goes {}", k + 1)).size(12).color(MUTED));
+        }
+        if hinted && at == 0 && k == 0 {
+            line = line.push(text("given as a hint").size(12).color(MUTED));
         }
         col = col.push(line);
     }
@@ -1748,25 +1852,16 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
     }
     let mut col = column![head].spacing(10);
     if r.finished() {
-        let missed = total - r.right;
-        col = col.push(text(format!("You got {} of {total} right.", r.right)).size(15));
+        let helped = if r.helped > 0 {
+            format!(" ({} with a hint)", r.helped)
+        } else {
+            String::new()
+        };
+        col = col.push(text(format!("You got {} of {total} right{helped}.", r.right)).size(15));
         col = col.push(
-            text(if missed == 0 {
-                "Each comes back a little later next time, so it sticks.".to_string()
-            } else {
-                format!(
-                    "The {} you missed come{} back in an hour{}",
-                    if missed == 1 { "one" } else { "ones" },
-                    if missed == 1 { "s" } else { "" },
-                    if r.right == 0 {
-                        "."
-                    } else {
-                        "; the others a little later each time."
-                    }
-                )
-            })
-            .size(13)
-            .color(MUTED),
+            text(review_finish_note(total, r.right, r.helped))
+                .size(13)
+                .color(MUTED),
         );
         col = col.push(
             row![
@@ -1821,7 +1916,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                             .size(15)
                             .color(TEXT),
                     );
-                    col = col.push(blank_outcome(b, t.as_deref()));
+                    col = col.push(blank_outcome(b, t.as_deref(), r.hinted));
                 }
             },
             Check::Order(o) => {
@@ -1833,7 +1928,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                         o.seed() ^ u64::from(card.recall.tries),
                         Message::ReviewOrder,
                     ),
-                    Some(given) => order_outcome(o, given),
+                    Some(given) => order_outcome(o, given, r.hinted),
                 });
             }
         }
@@ -3150,6 +3245,31 @@ fn composer(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_finish_note_says_when_each_comes_back() {
+        assert_eq!(
+            review_finish_note(3, 3, 0),
+            "Each comes back a little later next time, so it sticks."
+        );
+        assert_eq!(
+            review_finish_note(1, 0, 0),
+            "The one you missed comes back in an hour."
+        );
+        assert_eq!(
+            review_finish_note(3, 1, 0),
+            "The ones you missed come back in an hour; the other a little later each time."
+        );
+        assert_eq!(
+            review_finish_note(1, 1, 1),
+            "The one you needed a hint for comes back at the same gap, to try without it."
+        );
+        assert_eq!(
+            review_finish_note(4, 3, 2),
+            "The one you missed comes back in an hour; the ones you needed a hint for come \
+back at the same gap, to try without it; the other a little later each time."
+        );
+    }
 
     #[test]
     fn answer_keys_pick_move_on_and_close() {

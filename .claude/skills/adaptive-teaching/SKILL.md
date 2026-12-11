@@ -50,8 +50,8 @@ only an example: the method applies to every subject.
 | `Learner` (`learn`, `score`, `load`, `save`) | same | Tally per approach across chats in `~/Mnemo/Learner/learner.json`; `score` starts neutral (0.5) so one try doesn't decide. |
 | `builds_on`, `set_builds_on`, `foundations`, `needed_by`, `foundations_context` | `teaching.rs`, `mastery.rs` | Prerequisites: the teaching block names up to four ideas this one rests on; they are kept per concept, shown in the You tab, told to Claude when weak (check the weakest first when stuck), and put first on the pick-up card. |
 | `recall::{message, read, parse_block}`, `recall_card`, `record_recall` | `crates/mnemo-core/src/recall.rs`, `chat.rs`, `main.rs` | **Wrap up**: free recall of every idea in the chat. The request is a headed message ("Wrap up · N ideas"); Claude asks without explaining, then grades with a ```` ```recall ```` block; each idea becomes `Evidence::Recall` (signed like a teach-back, not counted towards mastered). |
-| `blank::{parse_block, Blank::grade, typed}`, `blank_card`, `record_blank` | `crates/mnemo-core/src/blank.rs`, `chat.rs`, `main.rs` | **Fill in the blank**: the learner types the missing word (recall, not recognition). Graded in the app (case, punctuation, articles, numbers by value, small typos forgiven); "I don't know yet" is honest, not wrong. Recorded as a check for the concept. |
-| `order::{parse_block, Order::{shuffled, read, is_right, mix_up}}`, `order_card`, `record_order` | `crates/mnemo-core/src/order.rs`, `chat.rs`, `main.rs` | **Put in order**: the learner taps shuffled steps into order (how the parts of an idea connect). Each step is marked in or out of place; Claude is told the first swapped pair to explain. Recorded as a check and kept for reviews (`Check::Order`). |
+| `blank::{parse_block, Blank::{grade, hint, hinted}, typed, HINT_SUFFIX}`, `blank_card`, `record_blank` | `crates/mnemo-core/src/blank.rs`, `chat.rs`, `main.rs` | **Fill in the blank**: the learner types the missing word (recall, not recognition). Graded in the app (case, punctuation, articles, numbers by value, small typos forgiven); "I don't know yet" is honest, not wrong. **Hint** shows the first letter and length. Recorded as a check for the concept. |
+| `order::{parse_block, Order::{shuffled, read, is_right, mix_up, hinted}, HINT_SUFFIX}`, `order_card`, `record_order` | `crates/mnemo-core/src/order.rs`, `chat.rs`, `main.rs` | **Put in order**: the learner taps shuffled steps into order (how the parts of an idea connect). Each step is marked in or out of place; Claude is told the first swapped pair to explain. **Hint** places the first step. Recorded as a check and kept for reviews (`Check::Order`). |
 | `practice::{pick, message, read}`, `practice_invite`, `practising` | `crates/mnemo-core/src/practice.rs`, `chat.rs` | **Mixed practice** (interleaving): up to three ideas from different lessons, rested an hour or more, weakest first. Claude asks one quick check at a time without naming the idea; the teaching line stays hidden until the check is answered. |
 | `mastery::{Way, WayResult}`, `Concepts::{record_way, ways_context}`, `Concept::{landed_way, missed_ways}` | `crates/mnemo-core/src/mastery.rs`, `main.rs`, `sidebar.rs` | **What worked on each idea**: every try's outcome is also kept on its concept across chats (the last 12). Claude is told which way made the idea land and which didn't, for the idea being taught or the one a refresher goes back to; the You tab shows "Landed as a song". |
 | `store::load_json` | `crates/mnemo-core/src/store.rs` | How every learner file loads: an unreadable one is copied to `name.unreadable-<seconds>.json` before starting empty, so a save can't wipe the learner's history. New learner files must load through it. |
@@ -215,6 +215,14 @@ only an example: the method applies to every subject.
 
 - A hint never contains the answer; each ends by asking the question again. Keep the
   ladder short (two hints, then the worked answer) so struggle stays productive.
+- Hints on recall checks give a cue, never the answer: a blank's first letter and length
+  (only the length for words of three letters or fewer, the digit count for numbers),
+  an ordering check's first step. One hint per check; the learner still produces the
+  rest. The answer carries the suffix (" · with a hint", " · first step given"), matched
+  in `Blank::hinted` / `Order::hinted` and in the mock; change them together.
+- A right answer after any hint is half evidence (`helped: true`, sign 0) and, in the
+  deck, `checks::Outcome::Helped`: a half grade that keeps the check's wait instead of
+  stepping it up. Never let a hinted right count as full recall.
 - The hint messages are matched exactly (`HINTS`), in the app and in the mock; change
   them together, and the prompt quotes them.
 - The worked answer ends with a similar question, so the learner still produces one.

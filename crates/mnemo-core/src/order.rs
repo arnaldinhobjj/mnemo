@@ -22,6 +22,9 @@ pub const ANSWER_PREFIX: &str = "My order: ";
 /// Between steps in the answer message.
 pub const SEP: &str = " → ";
 
+/// Ends an answer given after the hint, which places the first step.
+pub const HINT_SUFFIX: &str = " · first step given";
+
 /// Fewest and most steps in a check.
 pub const MIN_STEPS: usize = 3;
 pub const MAX_STEPS: usize = 7;
@@ -88,14 +91,25 @@ impl Order {
     }
 
     /// The learner's message for an order (indices into `steps`).
-    pub fn answer_message(&self, order: &[usize]) -> String {
+    /// The learner's answer message, marked when the first step was given as a hint.
+    pub fn answer_message(&self, order: &[usize], hinted: bool) -> String {
         let names: Vec<&str> = order.iter().map(|&k| self.steps[k].as_str()).collect();
-        format!("{ANSWER_PREFIX}{}", names.join(SEP))
+        format!(
+            "{ANSWER_PREFIX}{}{}",
+            names.join(SEP),
+            if hinted { HINT_SUFFIX } else { "" }
+        )
+    }
+
+    /// Whether an answer message was given after the hint.
+    pub fn hinted(message: &str) -> bool {
+        message.trim_end().ends_with(HINT_SUFFIX)
     }
 
     /// The order a learner's message gives, if it answers this check with every step once.
     pub fn read(&self, message: &str) -> Option<Vec<usize>> {
         let rest = message.trim().strip_prefix(ANSWER_PREFIX)?;
+        let rest = rest.strip_suffix(HINT_SUFFIX).unwrap_or(rest);
         let mut order = Vec::new();
         for name in rest.split(SEP) {
             let k = self
@@ -175,9 +189,18 @@ mod tests {
     #[test]
     fn answers_round_trip_and_grade() {
         let o = strokes();
-        let msg = o.answer_message(&[0, 2, 1, 3]);
+        let msg = o.answer_message(&[0, 2, 1, 3], false);
         assert_eq!(msg, "My order: Intake → Power → Compression → Exhaust");
         assert_eq!(o.read(&msg), Some(vec![0, 2, 1, 3]));
+        assert!(!Order::hinted(&msg));
+        // After the hint that places the first step.
+        let hinted = o.answer_message(&[0, 2, 1, 3], true);
+        assert_eq!(
+            hinted,
+            "My order: Intake → Power → Compression → Exhaust · first step given"
+        );
+        assert_eq!(o.read(&hinted), Some(vec![0, 2, 1, 3]));
+        assert!(Order::hinted(&hinted));
         assert_eq!(o.read("my order: x"), None);
         assert_eq!(o.read("My order: Intake → Intake → Power → Exhaust"), None);
         assert_eq!(o.read("My order: Intake → Power"), None);

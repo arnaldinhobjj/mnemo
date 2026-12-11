@@ -185,6 +185,10 @@ pub enum Message {
     OrderSubmit,
     /// Sends the finished order in a review.
     ReviewOrder,
+    /// The hint on the open fill-in-the-blank check (its first letter and length).
+    BlankHint,
+    /// The hint on the open ordering check: places the first step.
+    OrderHint,
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
     ReviewPick(usize),
@@ -481,6 +485,9 @@ pub struct App {
     pub quiz_ruled: Vec<usize>,
     /// What the learner is typing into the open fill-in-the-blank check.
     pub blank_draft: String,
+    /// The hint was taken on the open fill-in-the-blank or ordering check (lesson or
+    /// review); cleared with the drafts.
+    pub check_hint: bool,
     /// The steps placed so far in the open ordering check (indices into its steps).
     pub order_draft: Vec<usize>,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
@@ -573,7 +580,29 @@ pub struct Review {
     pub ordered: Option<Vec<usize>>,
     /// How sure the learner said they were about the current check's pick.
     pub sure: Option<mnemo_core::quiz::Sure>,
+    /// The current check was answered after its hint (`App::check_hint`).
+    pub hinted: bool,
     pub right: usize,
+    /// Of the right answers, those given after a hint: they keep their wait.
+    pub helped: usize,
+}
+
+/// "s" unless there is exactly one.
+fn plural(n: usize) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+/// A review's score for Activity: "2 of 3 right", and how many of those took a hint.
+fn review_tally(r: &Review, answered: usize) -> Vec<String> {
+    let mut lines = vec![format!("{} of {answered} right", r.right)];
+    if r.helped > 0 {
+        lines.push(format!("{} after a hint", r.helped));
+    }
+    lines
 }
 
 impl Review {
@@ -587,7 +616,9 @@ impl Review {
             typed: None,
             ordered: None,
             sure: None,
+            hinted: false,
             right: 0,
+            helped: 0,
         })
     }
 
@@ -630,6 +661,7 @@ impl Review {
         self.typed = None;
         self.ordered = None;
         self.sure = None;
+        self.hinted = false;
         if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
             self.check = Self::shown(&c.check, now.wrapping_add(self.at as u64));
         }
@@ -874,6 +906,7 @@ impl App {
             quiz_sure: None,
             quiz_ruled: Vec::new(),
             blank_draft: String::new(),
+            check_hint: false,
             order_draft: Vec::new(),
             checks: Default::default(),
             concepts: Default::default(),
@@ -1770,7 +1803,7 @@ impl App {
                 let typed = std::mem::take(&mut self.blank_draft);
                 if !typed.trim().is_empty() {
                     self.apply(Message::ChatSuggest(
-                        mnemo_core::blank::Blank::answer_message(&typed),
+                        mnemo_core::blank::Blank::answer_message(&typed, self.check_hint),
                     ));
                 }
             }
@@ -1805,16 +1838,23 @@ impl App {
                     .filter(|m| m.speaker == Speaker::Mnemo)
                     .and_then(|m| chat::order_of(&m.text))
                     .filter(|o| o.steps.len() == self.order_draft.len())
-                    .map(|o| o.answer_message(&self.order_draft));
+                    .map(|o| o.answer_message(&self.order_draft, self.check_hint));
                 if let Some(answer) = answer {
                     self.order_draft.clear();
                     self.apply(Message::ChatSuggest(answer));
                 }
             }
+            Message::BlankHint => self.check_hint = true,
+            Message::OrderHint => {
+                self.check_hint = true;
+                self.order_draft.retain(|&k| k != 0);
+                self.order_draft.insert(0, 0);
+            }
             Message::ReviewOrder => {
                 if let Some(r) = &mut self.review {
                     if let mnemo_core::checks::Check::Order(o) = &r.check {
                         if !r.answered() && o.steps.len() == self.order_draft.len() {
+                            r.hinted = self.check_hint;
                             r.ordered = Some(std::mem::take(&mut self.order_draft));
                             self.review_answered();
                         }
@@ -1833,6 +1873,7 @@ impl App {
                 self.review = Review::start(&self.checks, queue, now);
                 self.quiz_sure = None;
                 self.blank_draft.clear();
+                self.check_hint = false;
                 self.order_draft.clear();
             }
             Message::ReviewPick(k) => {
@@ -1849,6 +1890,7 @@ impl App {
                     let typed = std::mem::take(&mut self.blank_draft);
                     let typed = typed.trim();
                     if !r.answered() && (!know || !typed.is_empty()) {
+                        r.hinted = self.check_hint;
                         r.typed = Some(know.then(|| typed.to_string()));
                         self.review_answered();
                     }
@@ -1859,12 +1901,14 @@ impl App {
                     r.next(&self.checks, mnemo_core::chat_store::now_secs());
                     self.quiz_sure = None;
                     self.blank_draft.clear();
+                    self.check_hint = false;
                     self.order_draft.clear();
                     if r.finished() {
+                        let total = r.queue.len();
                         self.activity.record(
                             ActivityKind::Brain,
-                            format!("Reviewed {} quick checks", r.queue.len()),
-                            vec![format!("{} of {} right", r.right, r.queue.len())],
+                            format!("Reviewed {total} quick check{}", plural(total)),
+                            review_tally(r, total),
                         );
                     }
                 }
@@ -2207,13 +2251,12 @@ impl App {
         }
         let total = r.queue.len();
         let left = total - done;
+        let mut detail = review_tally(&r, done);
+        detail.push(format!("Stopped part-way: {left} still due for next time"));
         self.activity.record(
             ActivityKind::Brain,
-            format!("Reviewed {done} of {total} quick checks"),
-            vec![
-                format!("{} of {done} right", r.right),
-                format!("Stopped part-way: {left} still due for next time",),
-            ],
+            format!("Reviewed {done} of {total} quick check{}", plural(total)),
+            detail,
         );
     }
 
@@ -2224,13 +2267,17 @@ impl App {
             return;
         };
         let right = r.was_right();
+        let (sure, hinted) = (r.sure, r.hinted);
         r.right += usize::from(right);
-        let sure = r.sure;
+        r.helped += usize::from(right && hinted);
         let Some(card) = r.card() else {
             return;
         };
-        self.checks
-            .record(card, right, mnemo_core::chat_store::now_secs());
+        self.checks.record(
+            card,
+            mnemo_core::checks::Outcome::of(right, hinted),
+            mnemo_core::chat_store::now_secs(),
+        );
         self.save_checks();
         if let Some(c) = self.checks.cards.get(card) {
             let (concept, chat) = (c.concept.clone(), c.chat.clone());
@@ -2240,7 +2287,7 @@ impl App {
                 Some(mnemo_core::mastery::Evidence::Check {
                     right,
                     guessed: sure == Some(Sure::Guessing),
-                    helped: false,
+                    helped: hinted,
                     sure: sure == Some(Sure::Sure),
                 }),
             );
@@ -2264,7 +2311,8 @@ impl App {
             return String::new();
         };
         let right = o.is_right(&given);
-        let note = match Order::mix_up(&given) {
+        let hinted = Order::hinted(question);
+        let mut note = match Order::mix_up(&given) {
             None => format!(
                 "The learner just put the steps of \"{}\" in the right order. They see how the \
 steps connect: move on.",
@@ -2289,9 +2337,20 @@ let them try the order again in their head.",
                 o.steps[a],
             ),
         };
+        if hinted {
+            note.push_str(&format!(
+                " The first step (\"{}\") was given to them as a hint, so a right order is not \
+yet secure: check it again later without help.",
+                o.steps[0]
+            ));
+        }
         self.activity.record(
             ActivityKind::Brain,
-            format!("Put in order: {}", if right { "right" } else { "not yet" }),
+            format!(
+                "Put in order: {}{}",
+                if right { "right" } else { "not yet" },
+                if hinted { ", after a hint" } else { "" }
+            ),
             vec![
                 o.prompt.clone(),
                 format!("{} of {} in place", Order::in_place(&given), o.steps.len()),
@@ -2307,7 +2366,7 @@ let them try the order again in their head.",
             mnemo_core::checks::Check::Order(o),
             self.chat_id.clone(),
             &concept,
-            right,
+            mnemo_core::checks::Outcome::of(right, hinted),
             mnemo_core::chat_store::now_secs(),
         );
         self.save_checks();
@@ -2317,7 +2376,7 @@ let them try the order again in their head.",
             Some(mnemo_core::mastery::Evidence::Check {
                 right,
                 guessed: false,
-                helped: false,
+                helped: hinted,
                 sure: false,
             }),
         );
@@ -2341,8 +2400,9 @@ let them try the order again in their head.",
             return String::new();
         };
         let grade = typed.map_or(Grade::DontKnow, |t| b.grade(t));
+        let hinted = typed.is_some() && Blank::hinted(question);
         let answer = &b.answers[0];
-        let note = match (grade, typed) {
+        let mut note = match (grade, typed) {
             (Grade::Right, Some(t)) => format!(
                 "The learner just filled in the blank \"{}\" from memory with \"{t}\": right. \
 Recalled, not recognised: a strong sign. Move on.",
@@ -2366,15 +2426,23 @@ remember it by, and check it again later.",
                 b.prompt
             ),
         };
+        if hinted {
+            note.push_str(&format!(
+                " They took a hint first (\"{}\"), so a right answer is not yet secure: \
+check it again later without help.",
+                b.hint()
+            ));
+        }
         let how = match grade {
             Grade::Right => "right",
             Grade::Close => "right (misspelt)",
             Grade::Wrong => "not yet",
             Grade::DontKnow => "didn't know yet",
         };
+        let after = if hinted { ", after a hint" } else { "" };
         self.activity.record(
             ActivityKind::Brain,
-            format!("Fill in the blank: {how}"),
+            format!("Fill in the blank: {how}{after}"),
             vec![
                 b.prompt.clone(),
                 format!("Typed: {}", typed.unwrap_or("(I don't know yet)")),
@@ -2390,7 +2458,7 @@ remember it by, and check it again later.",
             mnemo_core::checks::Check::Blank(b.clone()),
             self.chat_id.clone(),
             &concept,
-            grade.counts(),
+            mnemo_core::checks::Outcome::of(grade.counts(), hinted),
             mnemo_core::chat_store::now_secs(),
         );
         self.save_checks();
@@ -2400,7 +2468,7 @@ remember it by, and check it again later.",
             Some(mnemo_core::mastery::Evidence::Check {
                 right: grade.counts(),
                 guessed: false,
-                helped: false,
+                helped: hinted,
                 sure: false,
             }),
         );
@@ -2415,6 +2483,7 @@ remember it by, and check it again later.",
         self.quiz_sure = None;
         self.quiz_ruled.clear();
         self.blank_draft.clear();
+        self.check_hint = false;
         self.order_draft.clear();
         // Going back over an idea counts as seeing it, so it leaves "Pick up where you left
         // off" at once.
@@ -2502,7 +2571,7 @@ right answer shows less than an unaided one: check it again later without help."
                     mnemo_core::checks::Check::Choice(q),
                     self.chat_id.clone(),
                     &concept,
-                    right,
+                    mnemo_core::checks::Outcome::of(right, ruled > 0),
                     mnemo_core::chat_store::now_secs(),
                 );
                 self.save_checks();

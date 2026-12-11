@@ -220,6 +220,13 @@ directly; a right guess counts for nothing towards "solid" and is checked again 
 check and read why it is wrong, then still choose. The hint teaches by elimination rather
 than giving the answer away, and a right answer after it counts for less, like a guess.
 
+**Built (hints on recall checks):** a fill-in-the-blank can show its first letter and
+length, and an ordering check can place its first step. Both keep the learner producing
+the rest (a cue, not the answer), so a stuck learner still gets a retrieval try instead
+of giving up. A right answer after a hint is half evidence: it does not move the idea
+towards solid, and in reviews the check keeps its gap instead of stepping up, so it comes
+back to be done without help.
+
 **Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
 how often they are right when sure and when guessing, with one piece of advice. Knowing
 what you don't know is a skill of its own: a learner who is often confidently wrong is
