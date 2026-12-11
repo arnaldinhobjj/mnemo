@@ -7,6 +7,7 @@ Working list of everything still to build or check. Sections follow the mileston
 
 - [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
 - [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.
+- [x] Restyle after Garcy Studio (an Awwwards Site of the Day picked at random): paper off-white, black outlines with hard shadows, pill buttons that turn yellow on hover, acid-yellow accent as a fill only (`ON_ACCENT` / `ACCENT_INK` for text), bundled Inter Display ExtraBold for headings.
 - [x] Main chat screen like claude.ai's: left column with title, new chat, suggestions, streamed Markdown replies, composer (Enter sends, Shift+Enter new line), depth and model pickers, stop; each reply logged in Activity. Replies are placeholders until a provider is connected.
 - [x] Teaching animations in chat replies (`animations.rs`, iced `canvas`): four-stroke cycle, crank and connecting rod (with a piston-height plot), cam opening a valve (with a lift plot), firing order 1-3-4-2 and the timing chain at half speed. Asked for with an ```` ```animation ```` block; live captions, Pause/Play, Restart. Placeholder replies pick up to two by keywords in the question.
 - [x] Guides so any AI assistant can reproduce this work: `AGENTS.md` (plus `GEMINI.md`, `.github/copilot-instructions.md`), generic skills (any subject; the engine is only a worked example): `mechanism-simulation`, `chat-teaching-animations`, `mnemo-ui-conventions`, `headless-app-verification`; tools `animation_frames` example (PNG/SVG without a window), `scripts/headless.sh` functions; `animations::prompt_catalog()` for the AI's system prompt.
@@ -58,7 +59,7 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Opened files: rendered Markdown view (it shows highlighted source now), editing and saving notes, tab overflow scrolling.
 - [ ] Theme: add the dark theme back as an option and follow the macOS appearance setting (light is the only theme now).
 - [ ] Theme: the selection tint makes the red valve cover look pink on the light background; use only the outline, or a subtler tint.
-- [ ] Theme: the "Reset view" button and explode slider are filled orange; make them quieter like claude.ai's secondary buttons.
+- [ ] Theme: the 3D studio background, the code view's syntax colours and the 3D models' highlight outline still use the earlier palette; bring them into the paper-and-yellow style.
 - [ ] 3D viewer: the light floor's contact shadow is faint under the model in the rear view; strengthen it a little.
 - [ ] Code view: Rust names (modules, types) are not coloured by the current grammar; try a richer syntax set.
 - [x] Opened files: video files play in their tab (the in-app player).

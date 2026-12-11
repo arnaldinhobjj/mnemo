@@ -222,7 +222,7 @@ pub fn panel(app: &App) -> Option<Element<'_, Message>> {
     let run_button = button(
         text(if run.running { "Pause" } else { "Run engine" })
             .size(14)
-            .color(Color::WHITE),
+            .color(ui::ON_ACCENT),
     )
     .padding([7, 16])
     .style(ui::round(ui::ACCENT, true))

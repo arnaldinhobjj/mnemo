@@ -69,6 +69,7 @@ fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title(App::title)
         .theme(|_: &App| ui::theme())
+        .font(ui::DISPLAY_BYTES)
         .subscription(App::subscription)
         .window_size((1440.0, 860.0))
         .run()
@@ -3244,7 +3245,7 @@ right answer shows less than an unaided one: check it again later without help."
             None,
         ));
         tabs = tabs.push(Self::tab(
-            icon(&ui::HOUSE, 15.0, ui::ACCENT),
+            icon(&ui::HOUSE, 15.0, ui::ACCENT_INK),
             "Memory palace".into(),
             self.active.is_none() && self.palace_shown,
             Message::ShowPalace,
@@ -3256,7 +3257,7 @@ right answer shows less than an unaided one: check it again later without help."
         ));
         if self.editor_open {
             tabs = tabs.push(Self::tab(
-                icon(&ui::CUBE, 15.0, ui::ACCENT),
+                icon(&ui::CUBE, 15.0, ui::ACCENT_INK),
                 "Engine editor".into(),
                 self.active.is_none() && self.editor_shown && !self.palace_shown,
                 Message::ShowEditor,
@@ -3413,7 +3414,7 @@ right answer shows less than an unaided one: check it again later without help."
                         if *kind == FileKind::Video {
                             Element::from(
                                 row![
-                                    button(text("Play").size(14).color(Color::WHITE))
+                                    button(text("Play").size(14).color(ui::ON_ACCENT))
                                         .padding([7, 16])
                                         .style(ui::round(ui::ACCENT, true))
                                         .on_press(Message::PlayerOpen(
