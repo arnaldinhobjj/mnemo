@@ -297,10 +297,7 @@ impl Learner {
 
     /// Loads the profile in `dir`; a missing or unreadable file gives an empty one.
     pub fn load(dir: &Path) -> Learner {
-        std::fs::read_to_string(Self::path(dir))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        crate::store::load_json(&Self::path(dir))
     }
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {

@@ -117,6 +117,9 @@ Functions in code meant to be reused:
   `quiz::ruled_out`: **Rule one out** on an open check (`App::quiz_ruled`,
   `Message::QuizRuleOut`); `quiz_options` draws ruled-out options faint with their why.
   A right answer after it is `Evidence::Check { helped: true }`, worth no evidence.
+- `mnemo_core::store::load_json(path)`: how learner files load; an unreadable file is
+  copied to `name.unreadable-<seconds>.json` before the empty default is used. Use it
+  for any new learner file.
 - `Concepts::calibration()` and `mastery::Calibration` (`note`, `context`): right/all
   when sure and when guessing, from checks in lessons and reviews (`Evidence::Check {
   sure }`); the You tab's **How well you judge** (`sidebar::judge_section`) and a line in

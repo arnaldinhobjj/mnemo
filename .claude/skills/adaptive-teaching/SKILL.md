@@ -48,6 +48,7 @@ only an example: the method applies to every subject.
 | `parse_block` → `Note { concept, approach, learner: Signal }` | same | Reads the ```` ```teaching ```` block that ends every reply. `Signal`: `New`, `Confused`, `Partly`, `Understood` (how the learner's message this reply answers read). |
 | `outcomes`, `tries`, `untried` | same | The outcome of reply *k* is the signal in note *k + 1* when it is about the same concept (case-insensitive). `untried` sorts the rest best-first for this learner. |
 | `Learner` (`learn`, `score`, `load`, `save`) | same | Tally per approach across chats in `~/Mnemo/Learner/learner.json`; `score` starts neutral (0.5) so one try doesn't decide. |
+| `store::load_json` | `crates/mnemo-core/src/store.rs` | How every learner file loads: an unreadable one is copied to `name.unreadable-<seconds>.json` before starting empty, so a save can't wipe the learner's history. New learner files must load through it. |
 | `context(notes, learner)` | same | The "Teaching so far…" text: tries on the latest concept with outcomes, untried ones best-first, a nudge after two misses, and the learner's overall tally. |
 | "Adapting to the learner" section | `crates/mnemo-app/src/tutor.rs` | Signs of being lost or of understanding, the switching rules, the approach list (`approaches()` from `how`), the block format. |
 | `teaching_notes`, `teaching_note`, `ReplyBlock::Teaching`, `teaching_line` | `crates/mnemo-app/src/chat.rs` | Reads notes from finished replies; shows "💡 Explained as a song · concept". |
