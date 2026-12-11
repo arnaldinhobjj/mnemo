@@ -191,6 +191,15 @@ timeline under the row without opening the lesson. Ways kept before `Way::at` ex
 have no time and are left off: answer a lesson's check right (the mock tags the reply
 understood) to get "Explained with an analogy: landed · just now".
 
+Subjects: the mock tags its engine lessons `Engineering` (the four-stroke one in lower
+case, to check tidying) and answers a question with "photosynthesis" or "plants" with a
+`biology` lesson. Ask both in new chats, wait for each reply to finish (the engine one
+streams for about 15 s), then open the You tab: one block per subject, newest first,
+with "N of M solid" and a status bar, and older ideas with no subject under "Other
+ideas". Clicking a header (its name, at about x 1270) folds it; the fold is gone after a
+restart, the groups are not. The request log's context has "Subjects so far (…):
+Engineering; Biology." With one named subject the tab keeps its status lists.
+
 Reviews mix ideas: with due cards on several concepts the invite says "3 ideas, mixed
 together." and each card's "From “…”" line changes from one card to the next (seed
 `recall.due` so one idea's cards are the most overdue to see it). Edit `checks.json` only

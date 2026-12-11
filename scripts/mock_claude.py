@@ -89,13 +89,19 @@ ORDER = """
 {"prompt": "Put the four strokes in the order they happen.", "steps": ["Intake", "Compression", "Power", "Exhaust"], "why": "The mixture has to be drawn in and squeezed before the spark can burn it, and burnt gas has to leave before fresh air comes in."}
 ```
 """
-TEACH = '\n\n```teaching\n{"concept": "Why the camshaft turns at half speed", "approach": "%s", "learner": "%s", "builds_on": ["The four-stroke cycle"]}\n```'
+TEACH = '\n\n```teaching\n{"concept": "Why the camshaft turns at half speed", "approach": "%s", "learner": "%s", "builds_on": ["The four-stroke cycle"], "subject": "Engineering"}\n```'
 
 CYCLE = """An engine breathes in four strokes: **intake** (the piston goes down and pulls in air and fuel), **compression** (up, squeezing it), **power** (the spark fires and pushes the piston down) and **exhaust** (up, pushing the burnt gas out).
 
 That's two trips down and two up, so the crank turns twice for every cycle.
 
-Which stroke is the only one that pushes the engine round?""" + '\n\n```teaching\n{"concept": "The four-stroke cycle", "approach": "steps", "learner": "%s"}\n```'
+Which stroke is the only one that pushes the engine round?""" + '\n\n```teaching\n{"concept": "The four-stroke cycle", "approach": "steps", "learner": "%s", "subject": "engineering"}\n```'
+
+PLANTS = """A leaf works like a tiny **solar kitchen**. Light is the energy, and the ingredients are water from the roots and carbon dioxide from the air.
+
+Chlorophyll catches the light and uses it to build **glucose**, a sugar that stores the energy for later. Oxygen is left over and drifts out through the leaf's pores.
+
+So a plant doesn't eat soil: it makes its own food out of light, water and air. Where does most of a tree's mass come from?""" + '\n\n```teaching\n{"concept": "How photosynthesis stores energy", "approach": "analogy", "learner": "new", "subject": "biology"}\n```'
 
 SONG = """No worries, let's try it as a song.
 
@@ -252,6 +258,8 @@ def chat_reply(body):
         return CYCLE % ('confused' if 'lost' in last else 'new')
     if 'get it now' in last:
         return GOT_IT + TEACH % ('questions', 'understood')
+    if 'photosynthesis' in last or 'plants' in last:
+        return PLANTS
     return REPLY + QUIZ + TEACH % ('analogy', 'new')
 
 

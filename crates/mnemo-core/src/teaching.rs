@@ -186,10 +186,54 @@ pub struct Note {
     pub learner: Signal,
     /// Ideas this one rests on (prerequisites), by the names Claude uses for them.
     pub builds_on: Vec<String>,
+    /// The subject the idea belongs to ("Physics", "Engineering"), tidied by
+    /// [`subject_name`].
+    pub subject: Option<String>,
 }
 
 /// Most prerequisites kept for one idea.
 pub const MAX_BUILDS_ON: usize = 4;
+
+/// Longest subject name kept.
+pub const MAX_SUBJECT: usize = 40;
+
+/// A subject name tidied so the same subject reads the same way every time: listed school
+/// subjects and their short forms become the listed name ("maths" → "Mathematics"),
+/// English keeps its own names, anything else keeps its words with a capital first letter
+/// ("mechanical engineering" → "Mechanical engineering"). `None` for an empty name.
+pub fn subject_name(raw: &str) -> Option<String> {
+    let words = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.is_empty() {
+        return None;
+    }
+    let low = words.to_lowercase();
+    if low == "english" || low.starts_with("english ") {
+        return Some(
+            if low.contains("literature") {
+                "English Literature"
+            } else if low.contains("language") {
+                "English Language"
+            } else {
+                "English"
+            }
+            .to_string(),
+        );
+    }
+    if let Some(s) = crate::video::school_subject(&words) {
+        return Some(s.to_string());
+    }
+    let mut chars = words.chars();
+    let first = chars.next()?;
+    Some(
+        first
+            .to_uppercase()
+            .chain(chars)
+            .take(MAX_SUBJECT)
+            .collect::<String>()
+            .trim_end()
+            .to_string(),
+    )
+}
 
 /// Reads the JSON in a ```` ```teaching ```` block.
 pub fn parse_block(json: &str) -> Option<Note> {
@@ -201,6 +245,8 @@ pub fn parse_block(json: &str) -> Option<Note> {
         learner: Option<String>,
         #[serde(default)]
         builds_on: Vec<String>,
+        #[serde(default)]
+        subject: Option<String>,
     }
     let raw: Raw = serde_json::from_str(json.trim()).ok()?;
     let concept = raw.concept.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -230,6 +276,7 @@ pub fn parse_block(json: &str) -> Option<Note> {
             }
             names
         },
+        subject: raw.subject.as_deref().and_then(subject_name),
         concept: concept.chars().take(80).collect(),
     })
 }
@@ -472,7 +519,37 @@ mod tests {
             approach: a,
             learner: l,
             builds_on: Vec::new(),
+            subject: None,
         }
+    }
+
+    #[test]
+    fn reads_and_tidies_the_subject() {
+        let n =
+            parse_block(r#"{"concept": "Cam timing", "approach": "steps", "subject": " maths "}"#)
+                .unwrap();
+        assert_eq!(n.subject.as_deref(), Some("Mathematics"));
+        let n = parse_block(r#"{"concept": "X", "approach": "steps"}"#).unwrap();
+        assert_eq!(n.subject, None);
+        let n = parse_block(r#"{"concept": "X", "approach": "steps", "subject": "  "}"#).unwrap();
+        assert_eq!(n.subject, None);
+        assert_eq!(
+            subject_name("Physical Education (PE)").as_deref(),
+            Some("Physical Education")
+        );
+        assert_eq!(subject_name("english lit").as_deref(), Some("English"));
+        assert_eq!(
+            subject_name("English  Literature").as_deref(),
+            Some("English Literature")
+        );
+        assert_eq!(
+            subject_name("mechanical   engineering").as_deref(),
+            Some("Mechanical engineering")
+        );
+        assert_eq!(
+            subject_name(&"x".repeat(90)).map(|s| s.chars().count()),
+            Some(MAX_SUBJECT)
+        );
     }
 
     #[test]

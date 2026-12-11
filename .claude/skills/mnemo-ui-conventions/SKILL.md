@@ -93,6 +93,12 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
   the window is not focused (track `window::Event::Focused`/`Unfocused` with
   `iced::event::listen_with`), rate-limited, logged in Activity, and with a visible
   control to turn them off. `sidebar.rs`: Files, Activity, You (what the learner knows and how they learn best) and Part. `viewer.rs`: the 3D shader widget.
+- A long sidebar list grouped under headings (the You tab's subjects) uses a header
+  button styled `ui::row_button(false)`: `CHEVRON_DOWN` when open and `CHEVRON_RIGHT` when
+  folded, the name in `SEMIBOLD`, a short count on the right in `MUTED`, and, if useful, a
+  4 px bar of status segments (`Length::FillPortion(n)` each) under it. Folding is
+  session state on `App` (a list of folded keys), not saved. Group only when there are
+  two or more groups.
 - Library code that examples or tests need without the app lives in `lib.rs` modules
   (`animations`, `stroke`, `engine_sound`, `renderer`, `viewer`); app-only views stay in the
   binary.

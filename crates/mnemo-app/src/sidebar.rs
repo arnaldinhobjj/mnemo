@@ -411,6 +411,14 @@ learning to mastered as you answer quick checks and explain it back.",
     }
     let now = mnemo_core::chat_store::now_secs();
     let mut col = column![tally].spacing(14);
+    // Ideas from two or more subjects: one foldable block per subject.
+    let groups = app.concepts.by_subject();
+    if groups.iter().filter(|g| g.subject.is_some()).count() >= 2 {
+        for g in &groups {
+            col = col.push(subject_block(app, g, now));
+        }
+        return col.into();
+    }
     for status in Status::ALL {
         let group: Vec<_> = concepts.iter().filter(|c| c.status() == status).collect();
         if group.is_empty() {
@@ -424,70 +432,166 @@ learning to mastered as you answer quick checks and explain it back.",
         .align_y(Alignment::Center)]
         .spacing(2);
         for c in group {
-            let mut summary = c.summary();
-            if c.fading(now) {
-                summary.push_str(" · due a refresher");
-            }
-            let mut body = column![
-                text(c.name.clone()).size(14).color(TEXT),
-                text(summary).size(12).color(MUTED),
-            ]
-            .spacing(1)
-            .width(Length::Fill);
-            // What it builds on, with the weak ones marked.
-            let found = app.concepts.foundations(&c.name);
-            if !found.is_empty() {
-                let list: Vec<String> = found
-                    .iter()
-                    .map(|(n, s)| match s {
-                        Some(Status::Solid | Status::Mastered) => n.clone(),
-                        Some(s) => format!("{n} ({})", s.label().to_lowercase()),
-                        None => format!("{n} (not yet)"),
-                    })
-                    .collect();
-                body = body.push(
-                    text(format!("Builds on {}", list.join(", ")))
-                        .size(12)
-                        .color(FAINT),
-                );
-            }
-            // The way of explaining that made it land, when one has.
-            if let Some(way) = c.landed_way() {
-                body = body.push(
-                    row![
-                        icon(&ui::BULB, 12.0, ui::OK),
-                        text(format!("Landed {}", way.label()))
-                            .size(12)
-                            .color(ui::OK),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                );
-            }
-            // Its history behind a small toggle; rows with a lesson to reopen get a chevron.
-            let history = c.history();
-            let open = app.idea_open.as_deref() == Some(c.name.as_str());
-            let mut line = row![body].spacing(6).align_y(Alignment::Center);
-            if !history.is_empty() {
-                line = line.push(history_toggle(&c.name, open));
-            }
-            if c.chat.is_some() {
-                line = line.push(icon(&ui::CHEVRON_RIGHT, 13.0, FAINT));
-            }
-            list = list.push(
-                button(line)
-                    .width(Length::Fill)
-                    .padding([5, 6])
-                    .style(ui::row_button(false))
-                    .on_press_maybe(c.chat.clone().map(Message::OpenChat)),
-            );
-            if open {
-                list = list.push(idea_history(&history, now));
-            }
+            list = list.push(idea_row(app, c, now, false));
         }
         col = col.push(list);
     }
     col.into()
+}
+
+/// Name shown for ideas with no subject when the others have one.
+const NO_SUBJECT: &str = "Other ideas";
+
+/// One subject in the You tab: a header that folds it (its name, how many of its ideas are
+/// solid, and a bar of their statuses), then its ideas, each with its status.
+fn subject_block<'a>(
+    app: &'a App,
+    g: &mnemo_core::mastery::SubjectGroup<'a>,
+    now: u64,
+) -> Element<'a, Message> {
+    let name = g.subject.unwrap_or(NO_SUBJECT);
+    let open = !app.subjects_closed.contains(&name.to_lowercase());
+    let total = g.concepts.len();
+    let header = row![
+        icon(
+            if open {
+                &ui::CHEVRON_DOWN
+            } else {
+                &ui::CHEVRON_RIGHT
+            },
+            12.0,
+            FAINT
+        ),
+        text(name.to_string())
+            .size(13)
+            .font(SEMIBOLD)
+            .color(TEXT)
+            .width(Length::Fill),
+        text(format!("{} of {total} solid", g.known()))
+            .size(12)
+            .color(MUTED)
+            .wrapping(text::Wrapping::None),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    // A thin bar with a segment per status, as wide as its share of the subject's ideas.
+    let mut bar = Row::new().spacing(2).height(4);
+    for status in Status::ALL {
+        let n = g.concepts.iter().filter(|c| c.status() == status).count();
+        if n > 0 {
+            let colour = status_colour(status);
+            bar = bar.push(
+                container(Space::new())
+                    .width(Length::FillPortion(n as u16))
+                    .height(4)
+                    .style(move |_: &Theme| container::Style {
+                        background: Some(Background::Color(colour)),
+                        border: border::rounded(2),
+                        ..container::Style::default()
+                    }),
+            );
+        }
+    }
+    let mut block = column![button(column![header, bar].spacing(6))
+        .width(Length::Fill)
+        .padding([5, 6])
+        .style(ui::row_button(false))
+        .on_press(Message::ToggleSubject(name.to_string()))]
+    .spacing(2);
+    if open {
+        for c in &g.concepts {
+            block = block.push(idea_row(app, c, now, true));
+        }
+    }
+    block.into()
+}
+
+/// An idea's row in the You tab (it reopens its lesson), with its history under it when
+/// open. `with_status` starts its summary with its status, for lists not grouped by status.
+fn idea_row<'a>(
+    app: &'a App,
+    c: &'a mnemo_core::mastery::Concept,
+    now: u64,
+    with_status: bool,
+) -> Element<'a, Message> {
+    let mut summary = c.summary();
+    if c.fading(now) {
+        summary.push_str(" · due a refresher");
+    }
+    let summary: Element<'a, Message> = if with_status {
+        let status = c.status();
+        // The dot sits on the first line when the summary wraps.
+        row![
+            container(dot(status_colour(status))).padding(iced::Padding {
+                top: 4.0,
+                ..iced::Padding::ZERO
+            }),
+            text(if summary.is_empty() {
+                status.label().to_string()
+            } else {
+                format!("{} · {summary}", status.label())
+            })
+            .size(12)
+            .color(MUTED),
+        ]
+        .spacing(5)
+        .into()
+    } else {
+        text(summary).size(12).color(MUTED).into()
+    };
+    let mut body = column![text(c.name.clone()).size(14).color(TEXT), summary]
+        .spacing(1)
+        .width(Length::Fill);
+    // What it builds on, with the weak ones marked.
+    let found = app.concepts.foundations(&c.name);
+    if !found.is_empty() {
+        let list: Vec<String> = found
+            .iter()
+            .map(|(n, s)| match s {
+                Some(Status::Solid | Status::Mastered) => n.clone(),
+                Some(s) => format!("{n} ({})", s.label().to_lowercase()),
+                None => format!("{n} (not yet)"),
+            })
+            .collect();
+        body = body.push(
+            text(format!("Builds on {}", list.join(", ")))
+                .size(12)
+                .color(FAINT),
+        );
+    }
+    // The way of explaining that made it land, when one has.
+    if let Some(way) = c.landed_way() {
+        body = body.push(
+            row![
+                icon(&ui::BULB, 12.0, ui::OK),
+                text(format!("Landed {}", way.label()))
+                    .size(12)
+                    .color(ui::OK),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        );
+    }
+    // Its history behind a small toggle; rows with a lesson to reopen get a chevron.
+    let history = c.history();
+    let open = app.idea_open.as_deref() == Some(c.name.as_str());
+    let mut line = row![body].spacing(6).align_y(Alignment::Center);
+    if !history.is_empty() {
+        line = line.push(history_toggle(&c.name, open));
+    }
+    if c.chat.is_some() {
+        line = line.push(icon(&ui::CHEVRON_RIGHT, 13.0, FAINT));
+    }
+    let mut out = column![button(line)
+        .width(Length::Fill)
+        .padding([5, 6])
+        .style(ui::row_button(false))
+        .on_press_maybe(c.chat.clone().map(Message::OpenChat))]
+    .spacing(2);
+    if open {
+        out = out.push(idea_history(&history, now));
+    }
+    out.into()
 }
 
 /// The small clock on an idea's row that opens or closes its history.

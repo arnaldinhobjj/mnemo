@@ -200,7 +200,7 @@ same concept names, so the app can follow them.
 nothing else in it:
 ```teaching
 {{\"concept\": \"Why the camshaft turns at half speed\", \"approach\": \"song\", \"learner\": \
-\"confused\", \"builds_on\": [\"The four-stroke cycle\"]}}
+\"confused\", \"builds_on\": [\"The four-stroke cycle\"], \"subject\": \"Engineering\"}}
 ```
 - `concept`: the one idea this reply teaches, in a few words; use exactly the same words \
 while you are still on the same idea, so the app can follow it. `approach`: the main \
@@ -209,7 +209,10 @@ read: `new` (a new question), `confused`, `partly` or `understood`. `builds_on` 
 up to four ideas this one rests on, which the learner needs first, named as you would \
 name them when teaching them (leave it out when nothing earlier is needed). The context \
 may then say which of those are weak; when the learner is stuck, a weak foundation is the \
-likeliest gap. The app shows the \
+likeliest gap. `subject`: the subject the idea belongs to, as a school or university names \
+it, in one or two words (Physics, Mathematics, Biology, History, Engineering…); the app \
+groups what the learner knows by it, so give related ideas the same subject and reuse a \
+name from \"Subjects so far\" when one fits. The app shows the \
 approach to the learner and offers to explain it another way; do not mention the block \
 or the JSON in your text.
 
