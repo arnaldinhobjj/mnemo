@@ -1,9 +1,16 @@
 //! What the learner knows: every concept Mnemo has taught, with the evidence of how well it
 //! is understood (how the learner took each explanation, quick checks in lessons and
-//! reviews, teach-backs) and a status worked out from it: learning, shaky, solid or
-//! mastered. Kept across chats in `~/Mnemo/Learner/concepts.json`, shown in the sidebar's
-//! **You** tab, and summarised in each request so Claude can link new ideas to known ones
-//! and go back over shaky ones.
+//! reviews, teach-backs) and a status worked out from it: learning, shaky, landed, solid
+//! or mastered. Kept across chats in `~/Mnemo/Learner/concepts.json`, shown in the
+//! sidebar's **You** tab, and summarised in each request so Claude can link new ideas to
+//! known ones and go back over shaky ones.
+//!
+//! Understanding something in a lesson is not yet having learnt it: people misjudge their
+//! own learning, and an answer given straight after an explanation shows what is still in
+//! mind, not what will stay. So an idea that goes right in its lesson has only *landed*.
+//! It becomes *solid* on a right answer given without help once it has been out of sight
+//! for about a day ([`LATER`]), and *mastered* after three of those in a row and a solid
+//! teach-back (`docs/research`: a later test taken without help is the proof of learning).
 //!
 //! The app only records what happened; judging understanding stays with Claude (the
 //! teaching block's signal, the feedback block's level) and with the quick checks.
@@ -26,6 +33,15 @@ const CONTEXT_LIMIT: usize = 12;
 /// A solid concept not seen for this long is shown as due a refresher.
 pub const FADING_AFTER: u64 = 21 * crate::palace::DAY;
 
+/// How long an idea must have been out of sight before a right answer on it counts as
+/// proof that it was learnt, not just still in mind: long enough to be another day for
+/// most learners, and a little under the review ladder's first step, so a check that
+/// comes due the day after its lesson counts.
+pub const LATER: u64 = 20 * 60 * 60;
+
+/// Proofs in a row that make an idea mastered (with a solid teach-back).
+pub const MASTERY_PROOFS: usize = 3;
+
 /// One thing that showed how well a concept is understood.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -47,7 +63,8 @@ pub enum Evidence {
     },
     /// Explaining it back in their own words.
     TeachBack { level: BackLevel },
-    /// Recalling it from memory when wrapping up a chat.
+    /// Recalling it from memory: when wrapping up a chat, or in answer to a refresher's
+    /// question.
     Recall { level: BackLevel },
 }
 
@@ -156,9 +173,37 @@ impl Evidence {
         }
     }
 
+    /// The evidence for an answer given from memory to a refresher's question, as the
+    /// teaching block's signal judged it (nothing for `New`).
+    pub fn recalled(signal: Signal) -> Option<Evidence> {
+        let level = match signal {
+            Signal::New => return None,
+            Signal::Understood => BackLevel::Solid,
+            Signal::Partly => BackLevel::Partial,
+            Signal::Confused => BackLevel::NotYet,
+        };
+        Some(Evidence::Recall { level })
+    }
+
     pub fn recall(level: Level) -> Evidence {
         Evidence::Recall {
             level: BackLevel::from(level),
+        }
+    }
+
+    /// Whether this is a test passed without help: a quick check answered right with no
+    /// hint and no guess, or a solid teach-back or recall. How the learner took an
+    /// explanation never is: saying "I get it" is not being tested.
+    fn passes(self) -> bool {
+        match self {
+            Evidence::Taught { .. } => false,
+            Evidence::Check {
+                right,
+                guessed,
+                helped,
+                ..
+            } => right && !guessed && !helped,
+            Evidence::TeachBack { level } | Evidence::Recall { level } => level == BackLevel::Solid,
         }
     }
 
@@ -268,6 +313,11 @@ pub const KEEP_WAYS: usize = 12;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     pub at: u64,
+    /// How long the idea had been out of sight when this happened: seconds since it was
+    /// last explained or an answer on it was marked (at least 1). 0 on evidence kept before
+    /// this was recorded; [`Concept::rested`] then goes by the evidence before it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rested: u64,
     #[serde(flatten)]
     pub evidence: Evidence,
 }
@@ -279,16 +329,20 @@ pub enum Status {
     Learning,
     /// Some of it is there, or it slipped after landing.
     Shaky,
-    /// The latest evidence shows it is understood.
+    /// It went right in its lesson, but has not been answered right after a rest yet:
+    /// understood, not yet shown to have been learnt.
+    Landed,
+    /// Answered right without help after a rest ([`LATER`]), with no miss since.
     Solid,
-    /// Explained back well and answered right, with nothing against it since.
+    /// [`MASTERY_PROOFS`] such answers in a row, and explained back well.
     Mastered,
 }
 
 impl Status {
-    pub const ALL: [Status; 4] = [
+    pub const ALL: [Status; 5] = [
         Status::Mastered,
         Status::Solid,
+        Status::Landed,
         Status::Shaky,
         Status::Learning,
     ];
@@ -297,8 +351,22 @@ impl Status {
         match self {
             Status::Learning => "Learning",
             Status::Shaky => "Shaky",
+            Status::Landed => "Landed",
             Status::Solid => "Solid",
             Status::Mastered => "Mastered",
+        }
+    }
+
+    /// What it takes to have this status, in the learner's words.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Status::Learning => "Taught, but it hasn't landed yet.",
+            Status::Shaky => "Partly there, or it slipped.",
+            Status::Landed => {
+                "Made sense in its lesson. A right answer a day or more later makes it solid."
+            }
+            Status::Solid => "Right a day or more after you last saw it, without help.",
+            Status::Mastered => "Right three times, a day or more apart, and explained back.",
         }
     }
 }
@@ -325,6 +393,11 @@ pub struct Concept {
     /// The subject it belongs to, as Claude last named it (the teaching block's `subject`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
+    /// When the idea was last put in front of the learner: an explanation of it, or an
+    /// answer on it marked. 0 until then, and on concepts kept before this was recorded
+    /// (set from [`Concept::last`] the next time they are touched).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shown: u64,
 }
 
 /// The ideas of one subject ([`Concepts::by_subject`]).
@@ -406,7 +479,7 @@ impl Concept {
                     }
                 ),
                 Evidence::TeachBack { level } => format!("Taught it back: {}", back(level)),
-                Evidence::Recall { level } => format!("Recalled it in a wrap-up: {}", back(level)),
+                Evidence::Recall { level } => format!("Recalled it from memory: {}", back(level)),
             };
             events.push(Event {
                 at: s.at,
@@ -445,33 +518,50 @@ impl Concept {
         out
     }
 
+    /// How long the idea had been out of sight when the evidence at `i` was given.
+    fn rested(&self, i: usize) -> u64 {
+        let s = &self.seen[i];
+        if s.rested > 0 {
+            return s.rested;
+        }
+        // Kept before rests were recorded: the time since the evidence before it, or since
+        // the idea was first taught (unless older evidence has been dropped since).
+        let before = match i.checked_sub(1) {
+            Some(k) => self.seen[k].at,
+            None if self.seen.len() < KEEP => self.first,
+            None => return 0,
+        };
+        s.at.saturating_sub(before)
+    }
+
+    /// Proofs of learning in a row: answers that were right without help when the idea had
+    /// been out of sight for [`LATER`] or more, counted since the last miss. Each takes a
+    /// sitting of its own, since marking an answer puts the idea back in sight.
+    pub fn proofs(&self) -> usize {
+        let since = self
+            .seen
+            .iter()
+            .rposition(|s| s.evidence.sign() < 0)
+            .map_or(0, |i| i + 1);
+        (since..self.seen.len())
+            .filter(|&i| self.seen[i].evidence.passes() && self.rested(i) >= LATER)
+            .count()
+    }
+
     pub fn status(&self) -> Status {
         let Some(latest) = self.seen.last() else {
             return Status::Learning;
         };
         let ever_good = self.seen.iter().any(|s| s.evidence.sign() > 0);
         match latest.evidence.sign() {
-            1 => {
-                // Mastered: a solid teach-back and a right check, nothing negative since
-                // the first of the two.
-                let solid_back = self.seen.iter().rposition(|s| {
-                    s.evidence
-                        == Evidence::TeachBack {
-                            level: BackLevel::Solid,
-                        }
-                });
-                let right = self.seen.iter().rposition(|s| {
-                    s.evidence.sign() > 0 && matches!(s.evidence, Evidence::Check { .. })
-                });
-                match (solid_back, right) {
-                    (Some(a), Some(b))
-                        if self.seen[a.min(b)..].iter().all(|s| s.evidence.sign() >= 0) =>
-                    {
-                        Status::Mastered
-                    }
-                    _ => Status::Solid,
+            // Going right in a lesson lands an idea; only an answer after a rest proves it.
+            1 => match self.proofs() {
+                0 => Status::Landed,
+                n if n >= MASTERY_PROOFS && self.taught_back() == Some(BackLevel::Solid) => {
+                    Status::Mastered
                 }
-            }
+                _ => Status::Solid,
+            },
             0 => Status::Shaky,
             _ if ever_good => Status::Shaky,
             _ => Status::Learning,
@@ -481,6 +571,57 @@ impl Concept {
     /// Solid or better, but not seen for a while: worth a refresher.
     pub fn fading(&self, now: u64) -> bool {
         self.status() >= Status::Solid && now.saturating_sub(self.last) > FADING_AFTER
+    }
+
+    /// How long the idea has been out of sight at `now`.
+    fn out_of_sight(&self, now: u64) -> u64 {
+        now.saturating_sub(if self.shown > 0 {
+            self.shown
+        } else {
+            self.last
+        })
+    }
+
+    /// Landed, and out of sight long enough that a right answer now would prove it.
+    pub fn ready(&self, now: u64) -> bool {
+        self.status() == Status::Landed && self.out_of_sight(now) >= LATER
+    }
+
+    /// The status as the You tab words it at `now`: "Landed today" on the day it landed.
+    pub fn status_words(&self, now: u64) -> String {
+        match (self.status(), self.seen.last()) {
+            (Status::Landed, Some(s)) if now.saturating_sub(s.at) < crate::palace::DAY => {
+                "Landed today".to_string()
+            }
+            (status, _) => status.label().to_string(),
+        }
+    }
+
+    /// What would move the idea up a status, in the learner's words. `None` when it is
+    /// mastered, or when the next step is simply to go on learning it.
+    pub fn next_step(&self, now: u64) -> Option<String> {
+        match self.status() {
+            Status::Landed if self.out_of_sight(now) >= LATER => {
+                Some("Ready: a right answer now, without help, makes it solid.".to_string())
+            }
+            Status::Landed => Some(
+                "Next: a right answer a day or more from now, without help, makes it solid."
+                    .to_string(),
+            ),
+            Status::Solid => {
+                let more = MASTERY_PROOFS.saturating_sub(self.proofs());
+                let days = format!(
+                    "get it right on {more} more day{}, without help",
+                    if more == 1 { "" } else { "s" }
+                );
+                Some(match (more, self.taught_back() == Some(BackLevel::Solid)) {
+                    (0, _) => "To master it: explain it back in your own words.".to_string(),
+                    (_, true) => format!("To master it: {days}."),
+                    (_, false) => format!("To master it: {days}, and explain it back."),
+                })
+            }
+            _ => None,
+        }
     }
 
     /// Quick checks answered right, and in all.
@@ -625,6 +766,7 @@ impl Concepts {
         if k.is_empty() {
             return false;
         }
+        let known = self.concepts.contains_key(&k);
         let c = self.concepts.entry(k).or_insert_with(|| Concept {
             name: String::new(),
             chat: None,
@@ -634,19 +776,45 @@ impl Concepts {
             builds_on: Vec::new(),
             ways: Vec::new(),
             subject: None,
+            shown: 0,
         });
         c.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         if chat.is_some() {
             c.chat = chat.map(str::to_string);
         }
+        // Kept before `shown` was recorded: it was last in sight when it was last touched.
+        if known && c.shown == 0 {
+            c.shown = c.last;
+        }
         c.last = c.last.max(now);
         if let Some(evidence) = evidence {
-            c.seen.push(Seen { at: now, evidence });
+            let since = if c.shown > 0 { c.shown } else { now };
+            c.seen.push(Seen {
+                at: now,
+                rested: now.saturating_sub(since).max(1),
+                evidence,
+            });
             if c.seen.len() > KEEP {
                 c.seen.remove(0);
             }
+            // Marking an answer puts the idea back in front of the learner. How an
+            // explanation was taken does not: the explanation itself is noted apart
+            // ([`Concepts::explained`]), since a reply may only ask.
+            if !matches!(evidence, Evidence::Taught { .. }) {
+                c.shown = c.shown.max(now);
+            }
         }
         true
+    }
+
+    /// Notes that `name` was just explained to the learner (a lesson reply on it), or that
+    /// its explanation is on screen: an answer soon after shows what is still in mind, not
+    /// what was learnt. Does nothing for an unknown concept.
+    pub fn explained(&mut self, name: &str, now: u64) {
+        if let Some(c) = self.concepts.get_mut(&key(name)) {
+            c.shown = c.shown.max(now);
+            c.last = c.last.max(now);
+        }
     }
 
     /// The concepts with a status, most recently seen first.
@@ -903,8 +1071,10 @@ the weakest of these first with one short question, and go back to it before goi
             return String::new();
         }
         let mut lines = vec![
-            "What the learner already knows (from earlier lessons; link new ideas to these, \
-and when one marked shaky or fading comes up, check it briefly):"
+            "What the learner already knows (from earlier lessons; link new ideas to these. \
+Landed means it made sense in its lesson but has not been answered right on a later day \
+yet. When one marked shaky, fading or ready to check comes up, check it with one short \
+question before building on it):"
                 .to_string(),
         ];
         for status in Status::ALL {
@@ -914,6 +1084,8 @@ and when one marked shaky or fading comes up, check it briefly):"
                 .map(|c| {
                     if c.fading(now) {
                         format!("{} (fading)", c.name)
+                    } else if c.ready(now) {
+                        format!("{} (ready to check)", c.name)
                     } else {
                         c.name.clone()
                     }
@@ -937,9 +1109,21 @@ and when one marked shaky or fading comes up, check it briefly):"
     }
 
     /// Up to `limit` concepts worth going back to now, with why: shaky ones first, then
-    /// fading ones, then ones left while still being learnt. Nothing seen in the last
-    /// [`REVISIT_AFTER`] seconds, so a gap lets recall do its work.
+    /// landed ones ready to be proven, then fading ones, then ones left while still being
+    /// learnt. Nothing seen in the last [`REVISIT_AFTER`] seconds, so a gap lets recall do
+    /// its work.
     pub fn to_revisit(&self, now: u64, limit: usize) -> Vec<(&Concept, Revisit)> {
+        self.to_revisit_but(now, limit, |_| false)
+    }
+
+    /// [`Concepts::to_revisit`], leaving out the landed ideas that `covered` says something
+    /// else will bring back (a quick check waiting in the review deck).
+    pub fn to_revisit_but(
+        &self,
+        now: u64,
+        limit: usize,
+        covered: impl Fn(&Concept) -> bool,
+    ) -> Vec<(&Concept, Revisit)> {
         let mut out: Vec<(&Concept, Revisit)> = self
             .concepts
             .values()
@@ -948,6 +1132,7 @@ and when one marked shaky or fading comes up, check it briefly):"
                 let why = match c.status() {
                     Status::Shaky => Revisit::Shaky,
                     Status::Learning => Revisit::Unfinished,
+                    Status::Landed if c.ready(now) && !covered(c) => Revisit::Unproven,
                     _ if c.fading(now) => Revisit::Fading,
                     _ => return None,
                 };
@@ -983,6 +1168,8 @@ pub const REFRESHER: &str = "Refresher · ";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Revisit {
     Shaky,
+    /// Landed in its lesson and out of sight since: one answer from memory would prove it.
+    Unproven,
     Fading,
     Unfinished,
 }
@@ -992,6 +1179,7 @@ impl Revisit {
     pub fn action(self) -> &'static str {
         match self {
             Revisit::Shaky => "Strengthen",
+            Revisit::Unproven => "Lock in",
             Revisit::Fading => "Refresh",
             Revisit::Unfinished => "Continue",
         }
@@ -1001,6 +1189,7 @@ impl Revisit {
     fn reason(self) -> &'static str {
         match self {
             Revisit::Shaky => "I was shaky on it last time",
+            Revisit::Unproven => "It made sense last time, but I haven't been tested on it since",
             Revisit::Fading => "I haven't looked at it for a while",
             Revisit::Unfinished => "We didn't finish it last time",
         }
@@ -1076,7 +1265,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                (600, "Recalled it in a wrap-up: getting there", 0),
+                (600, "Recalled it from memory: getting there", 0),
                 (500, "An explanation made sense", 1),
                 (400, "Taught it back: solid", 1),
                 (350, "Quick check: right, a guess", 0),
@@ -1179,31 +1368,217 @@ mod tests {
     const BACK_PARTIAL: Evidence = Evidence::TeachBack {
         level: BackLevel::Partial,
     };
+    const RECALLED: Evidence = Evidence::Recall {
+        level: BackLevel::Solid,
+    };
+
+    /// When [`timed`] concepts are explained (a real clock never reads 0, which stands
+    /// for "not recorded").
+    const T0: u64 = 1_000_000;
+
+    /// A concept explained at [`T0`], with evidence at the given times after it (seconds).
+    fn timed(evidence: &[(u64, Evidence)]) -> Concept {
+        let mut cs = Concepts::default();
+        cs.record("C", None, None, T0);
+        cs.explained("C", T0);
+        for (at, e) in evidence {
+            cs.record("C", None, Some(*e), T0 + *at);
+        }
+        cs.get("C").unwrap().clone()
+    }
+
+    /// Records `name` as taught at `at` and answered right a day later: solid.
+    fn proven(cs: &mut Concepts, name: &str, at: u64) {
+        cs.record(name, None, None, at);
+        cs.explained(name, at);
+        cs.record(name, None, Some(RIGHT), at + DAY);
+    }
 
     #[test]
     fn status_follows_the_evidence() {
         assert_eq!(concept(&[]).status(), Status::Learning);
         assert_eq!(concept(&[CONFUSED]).status(), Status::Learning);
         assert_eq!(concept(&[CONFUSED, WRONG]).status(), Status::Learning);
-        assert_eq!(concept(&[CONFUSED, GOT_IT]).status(), Status::Solid);
         assert_eq!(concept(&[RIGHT, WRONG]).status(), Status::Shaky, "slipped");
         assert_eq!(concept(&[RIGHT, BACK_PARTIAL]).status(), Status::Shaky);
-        assert_eq!(concept(&[BACK_SOLID, RIGHT]).status(), Status::Mastered);
-        assert_eq!(
-            concept(&[BACK_SOLID, WRONG, RIGHT]).status(),
-            Status::Solid,
-            "a miss between them"
-        );
-        assert_eq!(
-            concept(&[WRONG, BACK_SOLID, RIGHT]).status(),
-            Status::Mastered
-        );
         assert_eq!(concept(&[LUCKY]).status(), Status::Shaky, "a lucky guess");
         assert_eq!(concept(&[BACK_SOLID, LUCKY]).status(), Status::Shaky);
         assert_eq!(
             concept(&[LUCKY]).summary(),
             "1 of 1 check right (1 a guess)"
         );
+        assert!(Status::Landed > Status::Shaky && Status::Landed < Status::Solid);
+        for s in Status::ALL {
+            assert!(s.meaning().ends_with('.'), "{}", s.label());
+        }
+    }
+
+    #[test]
+    fn a_lesson_only_lands_an_idea() {
+        // Whatever goes right in the lesson itself, the idea has landed, no more.
+        assert_eq!(concept(&[CONFUSED, GOT_IT]).status(), Status::Landed);
+        assert_eq!(
+            concept(&[GOT_IT, RIGHT, BACK_SOLID, RIGHT]).status(),
+            Status::Landed
+        );
+        let c = timed(&[(60, RIGHT), (120, BACK_SOLID)]);
+        assert_eq!((c.status(), c.proofs()), (Status::Landed, 0));
+        assert_eq!(c.seen[0].rested, 60, "since it was explained");
+        assert_eq!(c.status_words(T0 + 200), "Landed today");
+        assert_eq!(c.status_words(T0 + 3 * DAY), "Landed");
+        assert!(!c.ready(T0 + LATER), "in sight less than a rest ago");
+        assert!(c.ready(T0 + 120 + LATER));
+        assert_eq!(
+            c.next_step(T0 + 200).unwrap(),
+            "Next: a right answer a day or more from now, without help, makes it solid."
+        );
+        assert!(c.next_step(T0 + 2 * DAY).unwrap().starts_with("Ready: "));
+        assert_eq!(concept(&[CONFUSED]).next_step(0), None);
+    }
+
+    #[test]
+    fn a_later_answer_without_help_makes_it_solid() {
+        let c = timed(&[(60, RIGHT), (DAY, RIGHT)]);
+        assert_eq!((c.status(), c.proofs()), (Status::Solid, 1));
+        assert_eq!(c.status_words(T0 + DAY + 5), "Solid");
+        assert_eq!(
+            c.next_step(T0 + DAY + 5).unwrap(),
+            "To master it: get it right on 2 more days, without help, and explain it back."
+        );
+        // Exactly a rest later counts; a little less does not.
+        assert_eq!(
+            timed(&[(60, RIGHT), (60 + LATER, RIGHT)]).status(),
+            Status::Solid
+        );
+        assert_eq!(
+            timed(&[(60, RIGHT), (59 + LATER, RIGHT)]).status(),
+            Status::Landed
+        );
+        // Saying "I get it" a day later is not being tested; nor is a hinted or guessed
+        // answer a pass.
+        assert_eq!(
+            timed(&[(60, RIGHT), (DAY, GOT_IT)]).status(),
+            Status::Landed
+        );
+        assert_eq!(timed(&[(60, RIGHT), (DAY, HINTED)]).status(), Status::Shaky);
+        assert_eq!(timed(&[(60, RIGHT), (DAY, LUCKY)]).status(), Status::Shaky);
+        // Recalling it or teaching it back after a rest proves it too.
+        assert_eq!(
+            timed(&[(60, GOT_IT), (DAY, RECALLED)]).status(),
+            Status::Solid
+        );
+        assert_eq!(Evidence::recalled(Signal::Understood), Some(RECALLED));
+        assert_eq!(
+            Evidence::recalled(Signal::Confused),
+            Some(Evidence::recall(Level::NotYet))
+        );
+        assert_eq!(Evidence::recalled(Signal::New), None);
+        assert_eq!(
+            timed(&[(60, GOT_IT), (DAY, BACK_SOLID)]).status(),
+            Status::Solid
+        );
+        // Explained again first: the answer under it is not from memory.
+        let mut cs = Concepts::default();
+        cs.record("C", None, None, T0);
+        cs.explained("C", T0);
+        cs.record("C", None, Some(RIGHT), T0 + 60);
+        cs.explained("C", T0 + DAY);
+        cs.record("C", None, Some(RIGHT), T0 + DAY + 60);
+        assert_eq!(cs.get("C").unwrap().status(), Status::Landed);
+        cs.explained("Unknown", T0 + DAY);
+        assert_eq!(cs.concepts.len(), 1, "explaining records nothing new");
+        // How a question was taken leaves the idea out of sight (the reply only asked), so
+        // the answer from memory that follows still counts.
+        let asked = Evidence::Taught {
+            signal: TakenAs::Partly,
+        };
+        let c = timed(&[(60, RIGHT), (DAY, asked), (DAY + 90, RECALLED)]);
+        assert_eq!((c.status(), c.proofs()), (Status::Solid, 1));
+        // Two right answers in one sitting are one proof.
+        let c = timed(&[(60, RIGHT), (DAY, RIGHT), (DAY + 120, RIGHT)]);
+        assert_eq!((c.status(), c.proofs()), (Status::Solid, 1));
+        // A miss takes the proof away: relearnt the same day it has only landed again,
+        // and the next later answer makes it solid once more.
+        let slipped = [(60, RIGHT), (DAY, RIGHT), (4 * DAY, WRONG)];
+        assert_eq!(timed(&slipped).status(), Status::Shaky);
+        let mut relearnt = slipped.to_vec();
+        relearnt.push((4 * DAY + 60, RIGHT));
+        assert_eq!(timed(&relearnt).status(), Status::Landed);
+        relearnt.push((5 * DAY + 60, RIGHT));
+        let c = timed(&relearnt);
+        assert_eq!((c.status(), c.proofs()), (Status::Solid, 1));
+    }
+
+    #[test]
+    fn mastery_takes_three_later_answers_and_a_teach_back() {
+        let days = [(DAY, RIGHT), (4 * DAY, RIGHT), (11 * DAY, RIGHT)];
+        let with = |first: &[(u64, Evidence)], last: &[(u64, Evidence)]| {
+            let mut all = first.to_vec();
+            all.extend_from_slice(&days);
+            all.extend_from_slice(last);
+            timed(&all)
+        };
+        // Three proofs but never explained back: solid, and told what is missing.
+        let c = with(&[(60, RIGHT)], &[]);
+        assert_eq!((c.status(), c.proofs()), (Status::Solid, 3));
+        assert_eq!(
+            c.next_step(T0 + 12 * DAY).unwrap(),
+            "To master it: explain it back in your own words."
+        );
+        // Explained back in the lesson, then right on three later days: mastered.
+        let c = with(&[(60, RIGHT), (120, BACK_SOLID)], &[]);
+        assert_eq!(c.status(), Status::Mastered);
+        assert_eq!(c.next_step(T0 + 12 * DAY), None);
+        // Two proofs are not enough, whatever else went right.
+        let c = timed(&[
+            (60, RIGHT),
+            (120, BACK_SOLID),
+            (DAY, RIGHT),
+            (4 * DAY, RIGHT),
+        ]);
+        assert_eq!(c.status(), Status::Solid);
+        assert_eq!(
+            c.next_step(T0 + 5 * DAY).unwrap(),
+            "To master it: get it right on 1 more day, without help."
+        );
+        // A weaker teach-back afterwards, or a miss, takes mastery away.
+        let c = with(
+            &[(60, RIGHT), (120, BACK_SOLID)],
+            &[(11 * DAY + 60, BACK_PARTIAL), (11 * DAY + 120, RIGHT)],
+        );
+        assert_eq!(c.status(), Status::Solid);
+        let c = with(
+            &[(60, RIGHT), (120, BACK_SOLID)],
+            &[(20 * DAY, WRONG), (20 * DAY + 60, RIGHT)],
+        );
+        assert_eq!((c.status(), c.proofs()), (Status::Landed, 0));
+    }
+
+    #[test]
+    fn evidence_kept_before_rests_were_recorded_still_counts() {
+        // An older file: no `rested`, no `shown`. The gap before each answer stands in.
+        let json = r#"{"concepts": {"x": {"name": "X", "first": 0, "last": 90000, "seen": [
+            {"at": 60, "kind": "check", "right": true},
+            {"at": 90000, "kind": "check", "right": true}]},
+          "y": {"name": "Y", "first": 0, "last": 60, "seen": [
+            {"at": 60, "kind": "taught", "signal": "understood"}]}}}"#;
+        let mut cs: Concepts = serde_json::from_str(json).unwrap();
+        assert_eq!(cs.get("X").unwrap().status(), Status::Solid);
+        assert_eq!(cs.get("Y").unwrap().status(), Status::Landed, "was solid");
+        // A new answer on an old idea rests from when it was last touched.
+        cs.record("Y", None, Some(RIGHT), 60 + 2 * DAY);
+        let y = cs.get("Y").unwrap();
+        assert_eq!(y.seen[1].rested, 2 * DAY);
+        assert_eq!((y.status(), y.shown), (Status::Solid, 60 + 2 * DAY));
+        // Rests are saved, and left out of evidence that has none.
+        let saved = serde_json::to_string(&cs).unwrap();
+        assert!(saved.contains(r#"{"at":172860,"rested":172800,"kind":"check","right":true}"#));
+        assert!(saved.contains(r#"{"at":60,"kind":"taught","signal":"understood"}"#));
+        assert_eq!(serde_json::from_str::<Concepts>(&saved).unwrap(), cs);
+        // With the oldest evidence dropped, the first one left has no gap to go by.
+        let mut full: Concept = cs.get("X").unwrap().clone();
+        full.seen = vec![full.seen[1]; KEEP];
+        assert_eq!(full.rested(0), 0);
     }
 
     #[test]
@@ -1256,8 +1631,10 @@ mod tests {
             concept(&[CONFUSED, GOT_IT]).summary(),
             "Got it after 2 explanations"
         );
-        assert!(!c.fading(10 * DAY));
-        assert!(c.fading(30 * DAY));
+        assert!(!c.fading(30 * DAY), "landed, never proven: nothing to fade");
+        let c = timed(&[(60, RIGHT), (DAY, RIGHT)]);
+        assert!(!c.fading(T0 + 10 * DAY));
+        assert!(c.fading(T0 + 30 * DAY));
         assert!(
             !concept(&[CONFUSED]).fading(30 * DAY),
             "only known ones fade"
@@ -1268,45 +1645,69 @@ mod tests {
     fn context_groups_recent_concepts() {
         let mut cs = Concepts::default();
         assert_eq!(cs.context(0), "");
-        cs.record("Valve timing", None, Some(GOT_IT), 1);
+        proven(&mut cs, "Valve timing", 1);
         cs.record("Firing order", None, Some(CONFUSED), 2);
         cs.record("Cam lobes", None, Some(RIGHT), 3);
         cs.record("Cam lobes", None, Some(WRONG), 4);
+        cs.record("Spark timing", None, Some(GOT_IT), 5);
+        // On the day it landed an idea is only listed; later it is ready to be checked.
+        assert!(cs.context(600).contains("- Landed: Spark timing\n"));
         let text = cs.context(40 * DAY);
         assert!(text.starts_with("What the learner already knows"));
+        assert!(text.contains("Landed means it made sense in its lesson"));
         assert!(text.contains("- Solid: Valve timing (fading)"));
+        assert!(text.contains("- Landed: Spark timing (ready to check)"));
         assert!(text.contains("- Shaky: Cam lobes"));
         assert!(text.contains("- Learning: Firing order"));
         assert_eq!(cs.counts()[&Status::Shaky], 1);
-        assert_eq!(cs.by_recent()[0].name, "Cam lobes");
+        assert_eq!(cs.counts()[&Status::Landed], 1);
+        assert_eq!(cs.by_recent()[0].name, "Valve timing");
     }
 
     #[test]
     fn offers_shaky_then_fading_then_unfinished() {
         let mut cs = Concepts::default();
         let now = 60 * DAY;
-        cs.record("Solid recent", None, Some(GOT_IT), now - DAY);
-        cs.record("Faded", None, Some(GOT_IT), now - 30 * DAY);
+        proven(&mut cs, "Solid recent", now - 2 * DAY);
+        proven(&mut cs, "Faded", now - 31 * DAY);
         cs.record("Shaky old", None, Some(RIGHT), now - 5 * DAY);
         cs.record("Shaky old", None, Some(WRONG), now - 5 * DAY);
         cs.record("Shaky new", None, Some(BACK_PARTIAL), now - 2 * DAY);
         cs.record("Shaky just now", None, Some(BACK_PARTIAL), now - 600);
         cs.record("Unfinished", None, Some(CONFUSED), now - 3 * DAY);
-        let names: Vec<(&str, Revisit)> = cs
-            .to_revisit(now, 10)
-            .into_iter()
-            .map(|(c, w)| (c.name.as_str(), w))
-            .collect();
+        cs.record("Landed", None, Some(GOT_IT), now - 4 * DAY);
+        cs.record("Landed with a check", None, Some(RIGHT), now - 4 * DAY);
+        cs.record("Landed today", None, Some(GOT_IT), now - 13 * 3600);
+        let names = |list: Vec<(&Concept, Revisit)>| -> Vec<(String, Revisit)> {
+            list.into_iter().map(|(c, w)| (c.name.clone(), w)).collect()
+        };
+        // A landed idea is offered once it has been out of sight for a rest, unless
+        // something else (its check in the review deck) will bring it back.
+        let offered = names(cs.to_revisit_but(now, 10, |c| c.name == "Landed with a check"));
+        let offered: Vec<(&str, Revisit)> = offered.iter().map(|(n, w)| (n.as_str(), *w)).collect();
         assert_eq!(
-            names,
+            offered,
             [
                 ("Shaky new", Revisit::Shaky),
                 ("Shaky old", Revisit::Shaky),
+                ("Landed", Revisit::Unproven),
                 ("Faded", Revisit::Fading),
                 ("Unfinished", Revisit::Unfinished),
             ]
         );
+        assert_eq!(
+            names(cs.to_revisit(now, 10)).len(),
+            6,
+            "with the covered one"
+        );
         assert_eq!(cs.to_revisit(now, 2).len(), 2);
+        let landed = cs.get("Landed").unwrap();
+        assert_eq!(
+            refresher_message(landed, Revisit::Unproven),
+            "Refresher · Landed\n\nIt made sense last time, but I haven't been tested on \
+it since (got it first time). Ask me first, before explaining."
+        );
+        assert_eq!(Revisit::Unproven.action(), "Lock in");
         let (c, why) = cs.to_revisit(now, 1)[0];
         let m = refresher_message(c, why);
         assert_eq!(
@@ -1410,10 +1811,13 @@ there). Ask me first, before explaining."
     #[test]
     fn groups_ideas_by_subject() {
         let mut cs = Concepts::default();
-        let solid = Evidence::taught(Signal::Understood);
         cs.record("Four-stroke cycle", Some("engine"), None, 100);
-        cs.record("Cam timing", Some("engine"), solid, 200);
-        cs.record("Photosynthesis", Some("plants"), None, 300);
+        cs.record("Cam timing", Some("engine"), None, 0);
+        cs.explained("Cam timing", 0);
+        cs.record("Cam timing", Some("engine"), Some(RIGHT), 200);
+        assert_eq!(cs.by_subject()[0].known(), 0, "landed is not yet known");
+        cs.record("Cam timing", Some("engine"), Some(RIGHT), 200 + DAY);
+        cs.record("Photosynthesis", Some("plants"), None, 2 * DAY);
         cs.record("Old idea", None, None, 50);
         assert!(!cs.set_subject("Unknown", "Physics"), "unknown idea");
         assert!(!cs.set_subject("Cam timing", "  "), "empty subject");
@@ -1437,7 +1841,7 @@ there). Ask me first, before explaining."
         assert_eq!(groups[1].known(), 1);
         assert_eq!(cs.subjects(), ["Biology", "Engineering"]);
         assert!(cs
-            .context(400)
+            .context(3 * DAY)
             .contains("Subjects so far (give a related idea's `subject` the same name): Biology; Engineering."));
 
         // Older concepts.json files have no subjects and still load.

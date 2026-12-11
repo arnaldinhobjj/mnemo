@@ -42,6 +42,8 @@ pub const ACCENT_INK: Color = rgb(0x0b, 0x0b, 0x0a);
 /// Links in replies: a deep olive taken from the yellow, readable on paper.
 pub const LINK: Color = rgb(0x5a, 0x5c, 0x00);
 pub const OK: Color = rgb(0x1f, 0x8a, 0x4c);
+/// An idea that has landed but is not proven yet: [`OK`] not yet filled in.
+pub const LANDED: Color = rgb(0x86, 0xc9, 0x9e);
 pub const BUSY: Color = rgb(0xc2, 0x7c, 0x00);
 pub const BAD: Color = rgb(0xd6, 0x36, 0x2b);
 

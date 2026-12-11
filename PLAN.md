@@ -200,13 +200,23 @@ stays away once the idea has been taught back in that chat or solidly before, an
 
 **Built (what you know):** a record of each concept across chats, built only from
 evidence (how each explanation was taken, quick checks, reviews, teach-backs), with a
-status: learning, shaky, solid or mastered (explained back well and answered right).
+status: learning, shaky, landed, solid or mastered.
 The learner sees it in the sidebar's **You** tab next to which ways of explaining work for
 them, and Claude gets the recent concepts by status in each request, so lessons build on
-what is solid and check what is shaky or fading before relying on it.
+what is solid and check what is shaky, fading or not yet proven before relying on it.
+
+**Built (proof of learning):** understanding in the lesson is not counted as learning.
+An idea that goes right in its lesson has *landed*; it becomes *solid* only when it is
+answered right, without a hint or a guess, a day or more after it was last in front of
+the learner (a spaced review, mixed practice, or a refresher answered from memory), and
+*mastered* after three such days in a row plus a solid teach-back. The app tracks when an
+idea was last on screen, so an answer under its own explanation never counts. People
+misjudge their own learning, and a delayed test taken without help is the only proof the
+evidence review found ([`docs/research`](docs/research/science-of-effective-teaching-and-learning.md)).
 
 **Built (pick up where you left off):** the empty chat offers up to three ideas to go
-back to: shaky first, then fading, then unfinished, never one seen in the last 12 hours.
+back to: shaky first, then landed ones ready to be proven (**Lock in**), then fading,
+then unfinished, never one seen in the last 12 hours.
 A refresher starts with a recall question, not an explanation, because retrieving an idea
 strengthens it more than reading it again; Claude then fills only the gaps.
 

@@ -128,16 +128,32 @@ after × (the chip comes back), or once the idea has been taught back in the cha
 **I get it** after a teach-back reply to check).
 
 What you know: the sidebar's **You** tab is at about (1280, 25). Picking the right option
-in the first lesson logs "“…” is now solid"; a teach-back containing "crank drives the
-cam" gets a `solid` feedback block and makes it **Mastered**. Each concept row reopens its
-lesson; **Start over** under "How you learn best" asks "Forget these?" (Forget at about
-1340, Keep to its right) and empties `Learner/learner.json`. To see every status at once,
-stop the app and add concepts to `Learner/concepts.json` in the same shape. Check
+in the first lesson logs "“…” landed" and the tab shows "1 landed", a line on how landed
+becomes solid, and the row "Landed today · 1 of 1 check right"; a teach-back containing
+"crank drives the cam" gets a `solid` feedback block (still landed: nothing on the day of
+the lesson makes an idea solid). Each concept row reopens its lesson (so click the small
+clock on the row, not the row, to open its history; the row moves up when the line under
+the tally goes); **Start over** under "How you learn best" asks "Forget these?" (Forget at
+about 1340, Keep to its right) and empties `Learner/learner.json`. To see every status at
+once, stop the app and add concepts to `Learner/concepts.json` in the same shape. Check
 "What the learner already knows" in the request log.
 
+Proof of learning (what only shows on a later day): after the lesson and its right pick,
+`mnemo_stop`, copy the run's folder, and run `python3 scripts/age_learner.py
+<copy>/Learner 172800` to make it two days old. Started on the copy, the empty chat shows
+"1 quick check is due" and the You tab row ends "· ready to lock in"; **Review 1** and
+the right option (they are shuffled: screenshot first) log "“…” is now solid", and the
+idea's history starts "To master it: get it right on 2 more days, without help, and
+explain it back." For the other path delete `Learner/checks.json` from the aged copy: the
+pick-up card then offers the idea with **Lock in** (about 695, 432). It sends "Refresher ·
+…"; the mock asks how often a valve opens in 600 crank turns, and a typed answer with
+"300" is tagged `understood` and logs "is now solid" (`"kind": "recall"` with a `rested`
+of about 172800 in `concepts.json`); any other answer is tagged `partly` and leaves it
+shaky.
+
 Pick up where you left off: seed `Learner/concepts.json` with concepts whose `last` is
-more than 12 hours ago (shaky, fading at 30 days, learning) before starting. The empty
-chat shows the card under the review invite with **Strengthen**/**Refresh**/**Continue**
+more than 12 hours ago (shaky, landed, fading at 30 days, learning) before starting. The
+empty chat shows the card under the review invite with **Strengthen**/**Lock in**/**Refresh**/**Continue**
 on the right (about x 681–692, rows about 45 px apart from y 359). A click sends
 "Refresher · …", titled by that line; the mock answers with a recall question. A new chat
 shows the card without that idea.

@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence, status and subject, the sidebar's You tab and its subject groups, the context sent to Claude), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), the "I get it" / "Teach it back" / "Explain it another way" controls under a reply, and the card that offers Teach it back when an idea has just landed, and the slash commands typed in the composer (slash.rs). Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence, status and subject, the sidebar's You tab and its subject groups, the context sent to Claude), proof of learning (an idea lands in its lesson and becomes solid only on a right answer from memory on a later day), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), the "I get it" / "Teach it back" / "Explain it another way" controls under a reply, and the card that offers Teach it back when an idea has just landed, and the slash commands typed in the composer (slash.rs). Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -38,7 +38,11 @@ only an example: the method applies to every subject.
    mistake learners really make, with a `why` naming it, so a pick tells Claude what to
    fix. Alternate with open "explain it back" questions. Never reveal the right option
    before the pick.
-9. **Verify with the mock and headless** (see below) before saying a change works.
+9. **Understanding is not proof of learning.** Going right in a lesson only lands an
+   idea. Solid and Mastered are earned by answers given without help when the idea had
+   been out of sight for a day (`mastery::LATER`). Nothing answered under its own
+   explanation, and nothing the learner merely says ("I get it"), may count as proof.
+10. **Verify with the mock and headless** (see below) before saying a change works.
 
 ## Evidence to check first
 
@@ -81,11 +85,13 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 | `feedback::{message, read, parse_block}`, `Feedback`, `Level` | `crates/mnemo-core/src/feedback.rs` | Teaching it back: the learner's explanation is a plain message headed "Teaching it back · concept"; Claude answers with a ```` ```feedback ```` block (level, `right`, `missing`, `mixed_up`). |
 | `App::teach_back`, `TeachBack`, `feedback_card`, `App::record_feedback` | `main.rs`, `chat.rs` | The **Teach it back** chip puts the composer in teach-back mode (banner with ×, "Explain “…” in your own words" placeholder); sending wraps the text; the reply's block becomes a card (level badge, You got / Missing / Mixed up); Activity logs "Taught back “c”: level". |
 | `App::learn_from_reply`, `learner_dir` | `crates/mnemo-app/src/main.rs` | When a reply ends: updates and saves the profile, logs "Explaining … another way" / "… landed …" in Activity. |
-| `mastery::{Concepts, Concept, Evidence, Status}` | `crates/mnemo-core/src/mastery.rs` | What the learner knows across chats (`Learner/concepts.json`): evidence per concept (teaching signals, quick checks in lessons and reviews, teach-back levels; the last 24) and a status from it: Learning, Shaky, Solid, Mastered (a solid teach-back and a right check with nothing negative since), plus *fading* for solid ones unseen for 21 days. `context(now)` lists the 12 most recent by status for Claude. |
-| `Concepts::to_revisit`, `Revisit`, `refresher_message`, `read_refresher` | `mastery.rs` | Ideas to go back to (shaky, fading, unfinished; not seen for `REVISIT_AFTER` = 12 h) and the learner's "Refresher · concept" message; `chat::pick_up` shows up to three on the empty chat, and `App::ask` marks a refreshed idea as seen. The prompt's "Coming back to an idea" asks Claude to make them recall it before explaining. |
+| `mastery::{Concepts, Concept, Evidence, Status}` | `crates/mnemo-core/src/mastery.rs` | What the learner knows across chats (`Learner/concepts.json`): evidence per concept (teaching signals, quick checks in lessons and reviews, teach-back levels; the last 24) and a status from it: Learning, Shaky, Landed (it went right in its lesson), Solid (one proof: right without help after `LATER` = 20 h out of sight), Mastered (`MASTERY_PROOFS` = 3 proofs in a row and a solid teach-back), plus *fading* for solid ones unseen for 21 days. `context(now)` lists the 12 most recent by status for Claude, marking landed ones "ready to check" once they have rested. |
+| `Concept::{shown, proofs, ready, status_words, next_step}`, `Seen::rested`, `Concepts::explained`, `Evidence::{passes, recalled}` | `mastery.rs` | **Proof of learning.** `shown` is when the idea was last in front of the learner (an explanation, or a marked answer); each piece of evidence keeps how long it had rested. `proofs()` counts passes after a rest since the last miss. `next_step` says in the learner's words what would move the idea up. |
+| `chat::{asks_only, own_words, recalled_for}`, `App::check_in_sight` | `chat.rs`, `main.rs` | Which answers come from memory. A reply to a refresher, a wrap-up or a mixed-practice request only asks; any other reply explains, and `learn_from_reply` then calls `Concepts::explained`. A check under an explaining reply is marked in sight before it is counted. An answer in the learner's own words to a refresher's question is recorded as `Evidence::Recall` from the reply's signal. |
+| `Concepts::to_revisit_but`, `Revisit`, `refresher_message`, `read_refresher` | `mastery.rs` | Ideas to go back to (shaky; unproven, that is landed and rested with no check waiting in the deck (`Deck::covers`), offered as **Lock in**; fading; unfinished; not seen for `REVISIT_AFTER` = 12 h) and the learner's "Refresher · concept" message; `chat::pick_up` shows up to three on the empty chat, and `App::ask` marks a refreshed idea as seen. The prompt's "Coming back to an idea" asks Claude to make them recall it before explaining. |
 | `HINTS`, `hint_step`, the hint chip in `another_way` | `chat.rs` | The hint ladder: **Hint**, **Another hint**, **Show me**, each an ordinary message; the step is the number of hint requests since the learner's last other message; hidden while a quick check is open and after "Show me". The prompt's "Hints" section says what each step may give away. |
-| `App::record_concept`, the You tab | `main.rs`, `sidebar.rs` | Records evidence from `learn_from_reply` (not for a teach-back reply, counted from its feedback), quiz answers, review picks and `record_feedback`; logs "“c” is now solid/shaky/mastered" when the status changes. The **You** tab lists concepts by status (a row reopens its lesson) and **How you learn best** (approach tallies with bars, **Start over** with a confirm). |
-| Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`. |
+| `App::record_concept`, the You tab | `main.rs`, `sidebar.rs` | Records evidence from `learn_from_reply` (not for a teach-back reply, counted from its feedback), quiz answers, review picks and `record_feedback`; logs "“c” landed" or "“c” is now solid/shaky/mastered" when the status changes, with what would move it up next. The **You** tab lists concepts by status (a row reopens its lesson) and **How you learn best** (approach tallies with bars, **Start over** with a confirm). |
+| Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`; an answer typed after a "Refresher · " question → `understood` when it contains "300", else `partly`. |
 
 ## Adding a new approach, step by step
 
@@ -177,6 +183,34 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
   Messages with a heading line ("Refresher · ", "Teaching it back · ", "Wrap up · ",
   "Mixed practice · ") are titled by that line; a new kind of headed message goes in
   `mnemo_core::chat::headed`, which `Conversation::title`, `ask()` and the bubble use.
+
+## Changing what counts as learnt (proof of learning)
+
+Rests on the evidence review's finding that learners misjudge their own learning and that
+a delayed test taken without help is the only proof of it.
+
+- Three things must all hold for a proof: the evidence `passes()` (right, no hint, not a
+  guess; a solid teach-back or recall), the idea had been out of sight for `LATER`, and
+  the answer was marked by the app or graded by Claude from memory. `Evidence::Taught`
+  never passes, whatever the signal.
+- Anything that puts an idea on screen must count as showing it. A new kind of reply
+  that explains needs nothing (`learn_from_reply` calls `Concepts::explained` unless
+  `chat::asks_only`); a new kind of reply that only asks (like a refresher) must be added
+  to `asks_only`, and a new place where an answer is marked must record it through
+  `Concepts::record`, which puts the idea back in sight. Err towards "in sight": a missed
+  proof costs the learner one more review, a false one tells them they know what they don't.
+- A check asked for with `/quiz` is as the reply before it was: under a lesson the
+  explanation is still on screen, so it is not proof.
+- A new way to answer from memory (a new check kind in reviews, voice) should give proofs
+  only when it is graded strictly; say so in the prompt as the refresher rule does
+  ("judged strictly").
+- Old files have no `rested`: `Concept::rested` falls back to the gap since the evidence
+  before it. Never rename `rested` or `shown`.
+- Keep the day's success visible: "Landed today", the "“…” landed" Activity line and the
+  one line under the tally are there so that a stricter bar does not read as no progress.
+- Check it headless with `scripts/age_learner.py` (the headless skill's "Proof of
+  learning"): a lesson check lands the idea, the same state two days older turns solid on
+  a right review answer or a refresher answered from memory.
 
 ## Changing wrap up
 

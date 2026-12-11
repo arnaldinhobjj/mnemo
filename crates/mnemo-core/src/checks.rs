@@ -188,17 +188,18 @@ impl Deck {
     /// The idea a card checks, as a key: its concept without case or extra spaces (as
     /// concepts are matched), or the card itself when it has none.
     fn idea(&self, i: usize) -> String {
-        let concept = self.cards[i]
-            .concept
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
+        let concept = idea_key(&self.cards[i].concept);
         if concept.is_empty() {
             format!("\u{0}{i}")
         } else {
             concept
         }
+    }
+
+    /// Whether a card checks `concept`: the idea will come back in a review by itself.
+    pub fn covers(&self, concept: &str) -> bool {
+        let key = idea_key(concept);
+        !key.is_empty() && self.cards.iter().any(|c| idea_key(&c.concept) == key)
     }
 
     /// Orders review cards (given most overdue first) so that two checks on the same idea
@@ -245,6 +246,15 @@ impl Deck {
     pub fn due_later(&self, now: u64) -> bool {
         self.cards.iter().any(|c| !c.recall.is_due(now))
     }
+}
+
+/// A concept name as ideas are matched: without case or extra spaces.
+fn idea_key(concept: &str) -> String {
+    concept
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 #[cfg(test)]
@@ -331,6 +341,9 @@ mod tests {
         let n2 = e.add(quiz("N2?"), None, " ", Outcome::Missed, now + 5);
         assert_eq!(e.due(later, 10), [x1, y1, x2, y2, n1, n2]);
         assert_eq!(e.due_ideas(later, 10), 4);
+        // A card covers its idea, however the name is spaced or capitalised.
+        assert!(d.covers("idea  A") && d.covers("Idea B"));
+        assert!(!d.covers("Idea D") && !d.covers("") && !e.covers(" "));
     }
 
     #[test]

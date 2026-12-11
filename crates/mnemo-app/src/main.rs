@@ -2526,6 +2526,7 @@ right answer shows less than an unaided one: check it again later without help."
             mnemo_core::chat_store::now_secs(),
         );
         self.save_checks();
+        self.check_in_sight(&concept);
         self.record_concept(
             &concept,
             self.chat_id.clone(),
@@ -2614,6 +2615,7 @@ yet secure: check it again later without help.",
             mnemo_core::chat_store::now_secs(),
         );
         self.save_checks();
+        self.check_in_sight(&concept);
         self.record_concept(
             &concept,
             self.chat_id.clone(),
@@ -2706,6 +2708,7 @@ check it again later without help.",
             mnemo_core::chat_store::now_secs(),
         );
         self.save_checks();
+        self.check_in_sight(&concept);
         self.record_concept(
             &concept,
             self.chat_id.clone(),
@@ -3422,6 +3425,22 @@ check it again later without help.",
         }
     }
 
+    /// Before the answer to the check in the latest reply is counted: if that reply
+    /// explained its idea (the usual lesson), the explanation sits on screen above the
+    /// check, however long ago it was written, so the answer is not from memory. A reply
+    /// that only asks (a refresher's question, a mixed practice) leaves the idea out of
+    /// sight, and a right answer after a rest can prove it.
+    fn check_in_sight(&mut self, concept: &str) {
+        let messages = &self.conversation.messages;
+        let Some(i) = messages.len().checked_sub(1) else {
+            return;
+        };
+        if !chat::asks_only(messages, i) {
+            self.concepts
+                .explained(concept, mnemo_core::chat_store::now_secs());
+        }
+    }
+
     /// Notes evidence about a concept in what the learner knows, saves it, and records in
     /// Activity when its status changes.
     fn record_concept(
@@ -3447,10 +3466,14 @@ check it again later without help.",
         };
         let after = c.status();
         if before.is_some_and(|b| b != after) && after != Status::Learning {
-            let title = format!("“{}” is now {}", c.name, after.label().to_lowercase());
-            let summary = c.summary();
-            self.activity
-                .record(ActivityKind::Brain, title, vec![summary]);
+            // Landing is today's success; solid and mastered are earned on later days.
+            let title = match after {
+                Status::Landed => format!("“{}” landed", c.name),
+                _ => format!("“{}” is now {}", c.name, after.label().to_lowercase()),
+            };
+            let mut lines = vec![c.summary()];
+            lines.extend(c.next_step(now));
+            self.activity.record(ActivityKind::Brain, title, lines);
         }
     }
 
@@ -3480,7 +3503,11 @@ check it again later without help.",
                 .map(|i| format!("{}: {}", i.concept, i.level.label().to_lowercase()))
                 .collect(),
         );
+        // A wrap-up is written in the chat that taught its ideas, with their explanations
+        // above it: good practice, but not proof that they were learnt.
+        let now = mnemo_core::chat_store::now_secs();
         for item in &r.items {
+            self.concepts.explained(&item.concept, now);
             self.record_concept(
                 &item.concept,
                 self.chat_id.clone(),
@@ -3523,6 +3550,17 @@ check it again later without help.",
         } else {
             f.concept.clone()
         };
+        // Written under an explanation (the reply before the learner's teach-back), it is
+        // not from memory; written under a refresher's question, it is.
+        let messages = &self.conversation.messages;
+        if !messages
+            .len()
+            .checked_sub(3)
+            .is_some_and(|under| chat::asks_only(messages, under))
+        {
+            self.concepts
+                .explained(&name, mnemo_core::chat_store::now_secs());
+        }
         self.record_concept(
             &name,
             self.chat_id.clone(),
@@ -3539,16 +3577,23 @@ check it again later without help.",
             return;
         };
         // A teach-back's level is counted from its feedback block instead.
-        let teach_back = self
-            .conversation
-            .messages
+        let messages = &self.conversation.messages;
+        let teach_back = messages
             .last()
             .is_some_and(|m| chat::feedback_of(&m.text).is_some());
+        let reply = messages.len().saturating_sub(1);
+        // The learner answering a refresher's question in their own words is recall from
+        // memory, graded by this reply's signal; anything else is how they took the
+        // explanation before it.
+        let recalled = chat::recalled_for(messages, reply, &last.concept);
+        let asks = chat::asks_only(messages, reply);
         self.record_concept(
             &last.concept,
             self.chat_id.clone(),
             if teach_back {
                 None
+            } else if recalled {
+                mnemo_core::mastery::Evidence::recalled(last.learner)
             } else {
                 mnemo_core::mastery::Evidence::taught(last.learner)
             },
@@ -3563,6 +3608,12 @@ check it again later without help.",
             })
             .flatten();
         let mut changed = false;
+        // This reply put the idea in front of the learner, unless it only asked about it.
+        if !asks {
+            self.concepts
+                .explained(&last.concept, mnemo_core::chat_store::now_secs());
+            changed = true;
+        }
         if let Some((concept, approach, result)) = way {
             changed |= self.concepts.record_way(
                 &concept,

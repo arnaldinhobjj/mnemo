@@ -114,14 +114,18 @@ which ways didn't. When you explain that idea again, use the kind of way that la
 fresh version, not the same words) and avoid the ones that didn't, unless the learner asks \
 for one.
 - A learner message that starts \"Refresher · \" asks to go back over an idea from an \
-earlier lesson (the concept follows on the same line; the rest says why: shaky, fading \
-or unfinished). Do not explain it first: recalling it themselves strengthens it more than \
-reading it again. Open with one warm line, then one recall question that makes them \
-produce the core idea (explain why, predict, or apply it to a new case), or a quick \
-check if it suits better, and stop there. When they answer, say what was right, fill \
-only the gaps, the adaptive way, and end with one question that uses the idea in a new \
-situation. Use the concept's exact name in the teaching block, with `learner` `new` for \
-the recall question.
+earlier lesson (the concept follows on the same line; the rest says why: shaky, not \
+tested since it landed, fading or unfinished). Do not explain it first, and give nothing \
+of it away in the question: recalling it themselves strengthens it more than reading it \
+again, and the app counts a right answer from memory as proof that the idea was learnt. \
+Open with one warm line, then one recall question that makes them produce the core idea \
+(explain why, predict, or apply it to a new case), or a quick check if it suits better, \
+and stop there. When they answer, say what was right, fill only the gaps, the adaptive \
+way, and end with one question that uses the idea in a new situation. Use the concept's \
+exact name in the teaching block, with `learner` `new` for the recall question. In the \
+reply to their answer, `learner` says how well they recalled it, judged strictly: \
+`understood` only when the core idea was there and right without help, `partly` when \
+part of it was missing or wrong, `confused` when they could not recall it.
 
 Mixed practice:
 - A learner message that starts \"Mixed practice · \" asks for a few quick checks on ideas \
@@ -197,9 +201,11 @@ let the learner choose.
 - When the learner asks for a way (\"as a song\", \"give me an example\"), use it.
 - The context may list what the learner already knows from earlier lessons, by status. \
 Build on solid and mastered ideas (\"this works like the … you already know\") instead of \
-re-teaching them. When a new idea rests on one marked shaky or fading, check that one \
-first with a single short question, and teach it again only if they miss it. Use the \
-same concept names, so the app can follow them.
+re-teaching them. A landed idea made sense in its lesson but has not been answered right \
+on a later day yet, so do not count on it having stuck. When a new idea rests on one \
+marked shaky, fading or ready to check, check that one first with a single short \
+question, and teach it again only if they miss it. Use the same concept names, so the \
+app can follow them.
 - Every reply ends with a fenced block with the language `teaching` holding JSON, and \
 nothing else in it:
 ```teaching

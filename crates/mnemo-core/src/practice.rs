@@ -18,16 +18,18 @@ pub const SIZE: usize = 3;
 /// Ideas seen this recently are left out: practice should need a little remembering.
 pub const RESTED: u64 = 3600;
 
-/// Up to [`SIZE`] ideas to practise: shaky first, then fading, then solid ones seen
-/// longest ago, then mastered; ideas from different lessons before a second from the
-/// same one. Empty when fewer than two ideas qualify (nothing to mix).
+/// Up to [`SIZE`] ideas to practise: shaky first, then landed ones (an answer from memory
+/// is what proves them), then fading, then solid ones seen longest ago, then mastered;
+/// ideas from different lessons before a second from the same one. Empty when fewer than
+/// two ideas qualify (nothing to mix).
 pub fn pick(concepts: &Concepts, now: u64) -> Vec<&Concept> {
     let rank = |c: &Concept| match c.status() {
         Status::Shaky => 0,
-        _ if c.fading(now) => 1,
-        Status::Solid => 2,
-        Status::Mastered => 3,
-        Status::Learning => 4,
+        Status::Landed => 1,
+        _ if c.fading(now) => 2,
+        Status::Solid => 3,
+        Status::Mastered => 4,
+        Status::Learning => 5,
     };
     let mut pool: Vec<&Concept> = concepts
         .by_recent()
@@ -94,9 +96,13 @@ mod tests {
         let now = 60 * DAY;
         let mut cs = Concepts::default();
         assert!(pick(&cs, now).is_empty());
-        // Lesson a: two solid ideas; lesson b: one shaky; lesson c: one still learning.
+        // Lesson a: two landed ideas; lesson b: one shaky; lesson c: one still learning;
+        // lesson e: one solid (right again a day after its lesson).
         cs.record("A1", Some("a"), right(), now - 5 * DAY);
         cs.record("A2", Some("a"), right(), now - 9 * DAY);
+        cs.record("E1", Some("e"), right(), now - 20 * DAY);
+        cs.record("E1", Some("e"), right(), now - 19 * DAY);
+        assert_eq!(cs.get("E1").unwrap().status(), Status::Solid);
         cs.record("B1", Some("b"), right(), now - 2 * DAY);
         cs.record(
             "B1",
@@ -114,12 +120,12 @@ mod tests {
         let names: Vec<&str> = pick(&cs, now).iter().map(|c| c.name.as_str()).collect();
         assert_eq!(
             names,
-            ["B1", "A2", "A1"],
-            "shaky first, one per lesson, then fill"
+            ["B1", "A2", "E1"],
+            "shaky, then landed, then solid; one per lesson first"
         );
         let m = message(&names);
         assert!(m.starts_with("Mixed practice · 3 ideas\n\nGive me a short mixed practice"));
-        assert!(m.contains("B1; A2; A1"));
+        assert!(m.contains("B1; A2; E1"));
         assert_eq!(read(&m).unwrap().0, "3 ideas");
         // One idea is nothing to mix.
         let mut one = Concepts::default();

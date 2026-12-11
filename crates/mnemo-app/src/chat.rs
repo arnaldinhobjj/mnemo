@@ -264,13 +264,16 @@ pub enum AnotherWay {
     Worked(Approach),
 }
 
+/// How every "explain it another way" request starts.
+const NOT_YET: &str = "I don't get it yet.";
+
 impl AnotherWay {
     /// What the learner's message says when they pick it.
     pub fn request(self) -> String {
         match self {
-            AnotherWay::Any => "I don't get it yet. Can you explain it another way?".into(),
+            AnotherWay::Any => format!("{NOT_YET} Can you explain it another way?"),
             AnotherWay::Way(a) | AnotherWay::Worked(a) => {
-                format!("I don't get it yet. Can you explain it {}?", a.label())
+                format!("{NOT_YET} Can you explain it {}?", a.label())
             }
         }
     }
@@ -296,6 +299,82 @@ pub const HINTS: [&str; 3] = [
     "Another hint, please. Still not the answer.",
     "Show me the answer, step by step.",
 ];
+
+/// Whether a learner message answers a quick check (a pick, a filled blank or an order).
+fn check_answer(text: &str) -> bool {
+    [
+        mnemo_core::quiz::ANSWER_PREFIX,
+        mnemo_core::blank::ANSWER_PREFIX,
+        mnemo_core::order::ANSWER_PREFIX,
+    ]
+    .iter()
+    .any(|p| text.starts_with(p))
+}
+
+/// Whether the reply at `i` only asks about its idea, without putting the idea itself in
+/// front of the learner: the reply to a refresher, a wrap-up or a mixed-practice request,
+/// the next check of a mixed practice, and a check the learner asked for when the reply
+/// before it only asked too. An answer to such a reply comes from memory, so after a rest
+/// it can prove the idea was learnt (`mastery::LATER`); an answer under an explanation
+/// only shows what is still in mind.
+pub fn asks_only(messages: &[ChatMessage], i: usize) -> bool {
+    let practice = messages
+        .first()
+        .is_some_and(|m| mnemo_core::practice::read(&m.text).is_some());
+    let mut i = i;
+    loop {
+        let Some(asked) = i
+            .checked_sub(1)
+            .and_then(|k| messages.get(k))
+            .filter(|m| m.speaker == Speaker::User)
+        else {
+            return false;
+        };
+        let t = asked.text.as_str();
+        if mastery::read_refresher(t).is_some()
+            || mnemo_core::recall::read(t).is_some()
+            || mnemo_core::practice::read(t).is_some()
+            || (practice && check_answer(t))
+        {
+            return true;
+        }
+        // A check asked for adds nothing to the screen: it is as the reply before it was.
+        if !crate::slash::is_check_request(t) || i < 2 {
+            return false;
+        }
+        i -= 2;
+    }
+}
+
+/// Whether a learner message is in their own words, not one a button sends (a check's
+/// answer, a hint request, "I get it", "explain it another way", a request for a check, or
+/// a headed request such as a teach-back).
+pub fn own_words(text: &str) -> bool {
+    let t = text.trim();
+    !(t.is_empty()
+        || mnemo_core::chat::headed(t)
+        || check_answer(t)
+        || HINTS.contains(&t)
+        || t == GOT_IT
+        || t.starts_with(NOT_YET)
+        || crate::slash::is_check_request(t))
+}
+
+/// Whether the reply at `i` answers the learner recalling `concept` from memory: their
+/// own words, in answer to the question a refresher on that concept opened with. How well
+/// they recalled it is the reply's teaching signal.
+pub fn recalled_for(messages: &[ChatMessage], i: usize, concept: &str) -> bool {
+    let user = |k: Option<usize>| {
+        k.and_then(|k| messages.get(k))
+            .filter(|m| m.speaker == Speaker::User)
+    };
+    let answered = user(i.checked_sub(1)).is_some_and(|m| own_words(&m.text));
+    let refreshed = user(i.checked_sub(3)).is_some_and(|m| {
+        mastery::read_refresher(&m.text)
+            .is_some_and(|(c, _)| c.trim().eq_ignore_ascii_case(concept.trim()))
+    });
+    answered && refreshed
+}
 
 /// How many steps of the hint ladder the learner has already used on the current question:
 /// the hint requests since their last other message.
@@ -1781,11 +1860,15 @@ fn review_invite(app: &App, due: usize) -> Element<'_, Message> {
     .into()
 }
 
-/// On the empty chat: up to three ideas worth going back to (shaky, fading, or left while
-/// still being learnt), each with a button that asks for a refresher.
+/// On the empty chat: up to three ideas worth going back to (shaky, landed and ready to
+/// be locked in, fading, or left while still being learnt), each with a button that asks
+/// for a refresher. A landed idea with a quick check in the review deck is left to the
+/// review, which brings it back by itself.
 fn pick_up(app: &App) -> Element<'_, Message> {
     let now = mnemo_core::chat_store::now_secs();
-    let ideas = app.concepts.to_revisit(now, 3);
+    let ideas = app
+        .concepts
+        .to_revisit_but(now, 3, |c| app.checks.covers(&c.name));
     if ideas.is_empty() {
         return Space::new().height(0).into();
     }
@@ -3580,6 +3663,114 @@ back at the same gap, to try without it; the other a little later each time."
         assert_eq!(hint_step(&c.messages), 2);
         c.push_user("Is it 300?");
         assert_eq!(hint_step(&c.messages), 0);
+    }
+
+    #[test]
+    fn tells_asking_from_explaining_and_own_words_from_buttons() {
+        let chat = |texts: &[&str]| {
+            let mut c = mnemo_core::chat::Conversation::default();
+            for (k, t) in texts.iter().enumerate() {
+                if k % 2 == 0 {
+                    c.push_user(*t);
+                } else {
+                    c.start_reply();
+                    c.append(t);
+                    c.end_reply(false);
+                }
+            }
+            c.messages
+        };
+        // A lesson explains; a refresher and a wrap-up only ask.
+        let m = chat(&[
+            "How does a cam work?",
+            "It…",
+            "Refresher · Cams\n\nWhy.",
+            "Try it:",
+        ]);
+        assert!(!asks_only(&m, 1));
+        assert!(asks_only(&m, 3));
+        assert!(
+            !asks_only(&m, 0),
+            "nothing was asked before the first message"
+        );
+        // A check the learner asked for is as the reply before it: under a lesson the
+        // explanation is still on screen, under a refresher's question nothing is.
+        let request = crate::slash::check_request("blank", "Cams");
+        let m = chat(&[
+            "Q",
+            "A",
+            &request,
+            "```blank…",
+            "Wrap up · 2 ideas\n\nX",
+            "Go:",
+        ]);
+        assert!(!asks_only(&m, 3), "the lesson is above it");
+        assert!(asks_only(&m, 5));
+        let m = chat(&["Refresher · Cams\n\nWhy.", "Try:", &request, "```blank…"]);
+        assert!(asks_only(&m, 3));
+        assert!(!asks_only(&chat(&[&request, "```blank…"]), 1));
+        assert!(crate::slash::is_check_request(
+            &crate::slash::check_request("quiz", "Cams")
+        ));
+        assert!(crate::slash::is_check_request(
+            &crate::slash::check_request("order", "Cams")
+        ));
+        assert!(!crate::slash::is_check_request(
+            "Give me a quick check on “”."
+        ));
+        assert!(!crate::slash::is_check_request(
+            "Give me a hint, not the answer."
+        ));
+        // In a mixed practice each check only asks; a question of the learner's own
+        // afterwards gets an explanation.
+        let practice = mnemo_core::practice::message(&["A", "B"]);
+        let m = chat(&[
+            &practice,
+            "First:",
+            "My answer: “50”",
+            "Next:",
+            "Why is that?",
+            "Because…",
+        ]);
+        assert!(asks_only(&m, 1) && asks_only(&m, 3));
+        assert!(!asks_only(&m, 5));
+        let m = chat(&["Q", "A ```quiz…", "My answer: “50”", "Right."]);
+        assert!(!asks_only(&m, 3), "a check answered in a lesson");
+
+        assert!(own_words("It opens once per cycle, so half speed."));
+        for sent in [
+            GOT_IT,
+            HINTS[0],
+            HINTS[2],
+            "My answer: “50” · I'm sure",
+            "Filled in: half",
+            "My order: a → b",
+            "Teaching it back · Cams\n\nWell…",
+            "  ",
+        ] {
+            assert!(!own_words(sent), "{sent}");
+        }
+        assert!(!own_words(&AnotherWay::Any.request()));
+        assert!(!own_words(&AnotherWay::Way(Approach::Song).request()));
+        assert!(!own_words(&request));
+
+        // An answer in their own words to a refresher's question is a recall of that idea.
+        let m = chat(&[
+            "Refresher · Cam  timing\n\nWhy.",
+            "Try:",
+            "Half speed.",
+            "Yes!",
+        ]);
+        assert!(recalled_for(&m, 3, "cam  timing"));
+        assert!(!recalled_for(&m, 3, "Valves"), "another idea");
+        assert!(!recalled_for(&m, 1, "Cam  timing"), "the question itself");
+        let m = chat(&["Refresher · Cams\n\nWhy.", "Try:", HINTS[0], "A nudge…"]);
+        assert!(
+            !recalled_for(&m, 3, "Cams"),
+            "a hint request is not an answer"
+        );
+        let m = chat(&["How does a cam work?", "It…", "Half speed.", "Yes!"]);
+        assert!(!recalled_for(&m, 3, "Cams"), "under an explanation");
     }
 
     #[test]
