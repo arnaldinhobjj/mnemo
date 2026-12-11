@@ -369,6 +369,8 @@ fn you(app: &App) -> Element<'_, Message> {
     let content = column![
         section("What you know", known_section(app)),
         separator(),
+        section("How well you judge", judge_section(app)),
+        separator(),
         section("How you learn best", ways_section(app)),
     ]
     .spacing(16)
@@ -446,6 +448,42 @@ learning to mastered as you answer quick checks and explain it back.",
             );
         }
         col = col.push(list);
+    }
+    col.into()
+}
+
+/// How often the learner is right when sure and when guessing (calibration).
+fn judge_section(app: &App) -> Element<'_, Message> {
+    let c = app.concepts.calibration();
+    if c.is_empty() {
+        return text(
+            "Say whether you're sure or guessing before answering a quick check, and \
+this shows how well your confidence matches your answers.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into();
+    }
+    let line = |label: &'static str, (right, all): (usize, usize)| {
+        row![
+            text(label).size(13).color(TEXT).width(Length::Fill),
+            text(if all == 0 {
+                "none yet".to_string()
+            } else {
+                format!("{right} of {all} right")
+            })
+            .size(12)
+            .color(MUTED),
+        ]
+        .align_y(Alignment::Center)
+    };
+    let mut col = column![
+        line("When you're sure", c.sure),
+        line("When you're guessing", c.guessing),
+    ]
+    .spacing(6);
+    if let Some(note) = c.note() {
+        col = col.push(text(note).size(12).color(MUTED));
     }
     col.into()
 }

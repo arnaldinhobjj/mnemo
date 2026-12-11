@@ -216,6 +216,12 @@ directly; a right guess counts for nothing towards "solid" and is checked again 
 check and read why it is wrong, then still choose. The hint teaches by elimination rather
 than giving the answer away, and a right answer after it counts for less, like a guess.
 
+**Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
+how often they are right when sure and when guessing, with one piece of advice. Knowing
+what you don't know is a skill of its own: a learner who is often confidently wrong is
+told to justify answers before picking, and one whose guesses are usually right is told
+they know more than they think. Claude gets the same summary.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

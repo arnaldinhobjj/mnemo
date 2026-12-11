@@ -40,9 +40,71 @@ pub enum Evidence {
         /// A hint ruled options out first: a right answer then shows less.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         helped: bool,
+        /// They said they were sure (for calibration; `guessed` is the opposite).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sure: bool,
     },
     /// Explaining it back in their own words.
     TeachBack { level: BackLevel },
+}
+
+/// How well the learner's confidence matches their answers: (right, all) for the quick
+/// checks they said they were sure of, and for those they said they were guessing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Calibration {
+    pub sure: (usize, usize),
+    pub guessing: (usize, usize),
+}
+
+/// Answers needed in a group before saying anything about it.
+pub const CALIBRATION_MIN: usize = 3;
+
+impl Calibration {
+    fn share((right, all): (usize, usize)) -> Option<f32> {
+        (all >= CALIBRATION_MIN).then(|| right as f32 / all as f32)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sure.1 + self.guessing.1 == 0
+    }
+
+    /// One piece of advice to the learner, once there is enough to go on.
+    pub fn note(&self) -> Option<&'static str> {
+        match (Self::share(self.sure), Self::share(self.guessing)) {
+            (Some(s), _) if s < 0.7 => Some(
+                "You're often sure of answers that turn out wrong. Before picking, ask \
+yourself why each other option is wrong.",
+            ),
+            (_, Some(g)) if g >= 0.6 => {
+                Some("Your guesses are often right: you know more than you think.")
+            }
+            (Some(_), _) => Some("When you're sure, you're almost always right."),
+            _ => None,
+        }
+    }
+
+    /// The line Claude is told, once there is enough to go on.
+    pub fn context(&self) -> Option<String> {
+        let sure = Self::share(self.sure);
+        let guessing = Self::share(self.guessing);
+        if sure.is_none() && guessing.is_none() {
+            return None;
+        }
+        let mut line = format!(
+            "How well the learner judges their own knowledge: right {} of {} times when sure, \
+{} of {} when guessing.",
+            self.sure.0, self.sure.1, self.guessing.0, self.guessing.1
+        );
+        if sure.is_some_and(|s| s < 0.7) {
+            line.push_str(
+                " They are often confidently wrong: ask them to justify an answer before \
+confirming it.",
+            );
+        } else if guessing.is_some_and(|g| g >= 0.6) {
+            line.push_str(" They underrate what they know: point out when they got it right.");
+        }
+        Some(line)
+    }
 }
 
 /// [`Signal`] without `New`, which says nothing about understanding.
@@ -97,6 +159,7 @@ impl Evidence {
                 right,
                 guessed,
                 helped,
+                ..
             } => match (right, guessed || helped) {
                 (true, false) => 1,
                 (true, true) => 0,
@@ -243,6 +306,7 @@ impl Concept {
                             right: true,
                             guessed,
                             helped,
+                            ..
                         } => f(guessed, helped),
                         _ => false,
                     })
@@ -384,6 +448,31 @@ impl Concepts {
         out
     }
 
+    /// How often the learner is right when they say they are sure, and when guessing.
+    pub fn calibration(&self) -> Calibration {
+        let mut c = Calibration::default();
+        for s in self.concepts.values().flat_map(|c| &c.seen) {
+            if let Evidence::Check {
+                right,
+                guessed,
+                sure,
+                ..
+            } = s.evidence
+            {
+                let tally = if sure {
+                    &mut c.sure
+                } else if guessed {
+                    &mut c.guessing
+                } else {
+                    continue;
+                };
+                tally.0 += usize::from(right);
+                tally.1 += 1;
+            }
+        }
+        c
+    }
+
     /// What Claude is told: the most recent concepts by status, so a lesson can build on
     /// what is known and briefly revisit what is shaky. Empty when nothing was taught yet.
     pub fn context(&self, now: u64) -> String {
@@ -411,6 +500,9 @@ and when one marked shaky or fading comes up, check it briefly):"
             if !names.is_empty() {
                 lines.push(format!("- {}: {}", status.label(), names.join("; ")));
             }
+        }
+        if let Some(line) = self.calibration().context() {
+            lines.push(line);
         }
         lines.join("\n")
     }
@@ -509,21 +601,25 @@ mod tests {
         right: true,
         guessed: false,
         helped: false,
+        sure: false,
     };
     const WRONG: Evidence = Evidence::Check {
         right: false,
         guessed: false,
         helped: false,
+        sure: false,
     };
     const LUCKY: Evidence = Evidence::Check {
         right: true,
         guessed: true,
         helped: false,
+        sure: false,
     };
     const HINTED: Evidence = Evidence::Check {
         right: true,
         guessed: false,
         helped: true,
+        sure: false,
     };
     const CONFUSED: Evidence = Evidence::Taught {
         signal: TakenAs::Confused,
@@ -684,5 +780,44 @@ there). Ask me first, before explaining."
         cs.save(&dir).unwrap();
         assert_eq!(Concepts::load(&dir), cs);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn calibration_compares_confidence_with_answers() {
+        let check = |right, guessed, sure| Evidence::Check {
+            right,
+            guessed,
+            helped: false,
+            sure,
+        };
+        let mut cs = Concepts::default();
+        assert!(cs.calibration().is_empty());
+        cs.record("A", None, Some(check(true, false, false)), 1);
+        assert!(cs.calibration().is_empty(), "no confidence given");
+        for (i, right) in [false, false, true].into_iter().enumerate() {
+            cs.record("B", None, Some(check(right, false, true)), 2 + i as u64);
+        }
+        cs.record("C", None, Some(check(true, true, false)), 9);
+        let c = cs.calibration();
+        assert_eq!((c.sure, c.guessing), ((1, 3), (1, 1)));
+        assert!(c.note().unwrap().starts_with("You're often sure"));
+        let line = c.context().unwrap();
+        assert!(line.contains("right 1 of 3 times when sure, 1 of 1 when guessing"));
+        assert!(cs.context(10).contains("confidently wrong"));
+        let good = Calibration {
+            sure: (5, 5),
+            guessing: (1, 4),
+        };
+        assert_eq!(
+            good.note(),
+            Some("When you're sure, you're almost always right.")
+        );
+        let modest = Calibration {
+            sure: (1, 1),
+            guessing: (3, 4),
+        };
+        assert!(modest.note().unwrap().contains("know more than you think"));
+        assert_eq!(Calibration::default().note(), None);
+        assert_eq!(Calibration::default().context(), None);
     }
 }

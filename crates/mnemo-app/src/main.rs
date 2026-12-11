@@ -537,6 +537,8 @@ pub struct Review {
     /// The current check, options shuffled.
     pub quiz: mnemo_core::quiz::Quiz,
     pub picked: Option<usize>,
+    /// How sure the learner said they were about the current check's pick.
+    pub sure: Option<mnemo_core::quiz::Sure>,
     pub right: usize,
 }
 
@@ -548,6 +550,7 @@ impl Review {
             queue,
             at: 0,
             picked: None,
+            sure: None,
             right: 0,
         })
     }
@@ -564,6 +567,7 @@ impl Review {
     fn next(&mut self, deck: &mnemo_core::checks::Deck, now: u64) {
         self.at += 1;
         self.picked = None;
+        self.sure = None;
         if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
             self.quiz = c.quiz.shuffled(now.wrapping_add(self.at as u64));
         }
@@ -573,9 +577,14 @@ impl Review {
     fn ask_about(&self) -> Option<String> {
         let k = self.picked?;
         let q = &self.quiz;
+        let sure = if self.sure == Some(mnemo_core::quiz::Sure::Sure) {
+            " I was sure of it."
+        } else {
+            ""
+        };
         Some(format!(
-            "I got a quick check wrong in my review: “{}” I picked “{}”, but the answer is “{}”. \
-Can you explain it another way?",
+            "I got a quick check wrong in my review: “{}” I picked “{}”, but the answer is “{}”.\
+{sure} Can you explain it another way?",
             q.question, q.options[k].text, q.options[q.answer].text
         ))
     }
@@ -1574,10 +1583,14 @@ impl App {
                 let now = mnemo_core::chat_store::now_secs();
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
                 self.review = Review::start(&self.checks, queue, now);
+                self.quiz_sure = None;
             }
             Message::ReviewPick(k) => {
+                use mnemo_core::quiz::Sure;
+                let sure = self.quiz_sure;
                 if let Some(r) = &mut self.review {
                     if r.picked.is_none() {
+                        r.sure = sure;
                         r.picked = Some(k);
                         let right = r.quiz.is_right(k);
                         r.right += usize::from(right);
@@ -1592,8 +1605,9 @@ impl App {
                                     chat,
                                     Some(mnemo_core::mastery::Evidence::Check {
                                         right,
-                                        guessed: false,
+                                        guessed: sure == Some(Sure::Guessing),
                                         helped: false,
+                                        sure: sure == Some(Sure::Sure),
                                     }),
                                 );
                             }
@@ -1604,6 +1618,7 @@ impl App {
             Message::ReviewNext => {
                 if let Some(r) = &mut self.review {
                     r.next(&self.checks, mnemo_core::chat_store::now_secs());
+                    self.quiz_sure = None;
                     if r.finished() {
                         self.activity.record(
                             ActivityKind::Brain,
@@ -1613,7 +1628,10 @@ impl App {
                     }
                 }
             }
-            Message::ReviewEnd => self.review = None,
+            Message::ReviewEnd => {
+                self.review = None;
+                self.quiz_sure = None;
+            }
             Message::ReviewAsk => {
                 if let Some(question) = self.review.take().and_then(|r| r.ask_about()) {
                     if !self.conversation.is_streaming() {
@@ -2037,6 +2055,7 @@ right answer shows less than an unaided one: check it again later without help."
                         right,
                         guessed: sure == Some(Sure::Guessing),
                         helped: ruled > 0,
+                        sure: sure == Some(Sure::Sure),
                     }),
                 );
             }

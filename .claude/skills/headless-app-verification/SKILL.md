@@ -141,6 +141,13 @@ sure", the mock answers with a confident-error reply, and Activity shows "Quick 
 yet (was sure)". **Guessing** then the right option gives a "since you were guessing"
 reply and leaves the idea **Shaky** in the You tab ("1 of 1 check right (1 a guess)").
 
+Calibration: a due review also shows the "How sure are you?" row. After answering with
+**Sure**, the You tab's **How well you judge** counts it ("When you're sure 1 of 2
+right"); the advice line appears after three sure (or three guessing) answers. To get
+there quickly, stop the app and append `{"at": …, "kind": "check", "right": false,
+"sure": true}` entries to a concept's `seen` in `Learner/concepts.json` (the evidence is
+flattened into each entry; a malformed file loads as empty).
+
 Rule one out: the same row ends with **Rule one out** while more than two options are
 left. Pressing it strikes one wrong option ("Ruled out", with its why) and, with the mock's
 three options, hides the button. Picking the right one then sends "My answer: “50” · 1
