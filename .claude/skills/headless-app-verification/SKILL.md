@@ -95,12 +95,15 @@ moment, then "Claude: Half" (an answer with "lobe"), "Claude: Missed" ("no idea"
 Adaptive teaching with the mock: a first question gets the lesson tagged as an analogy
 (the "Explained with an analogy · …" line under it, then **I get it** and **Explain it
 another way** at about (231, 712) and (375, 712) in the chat layout; wait about 13 s for the
-reply first or the row isn't there). The picker's menu opens upward; "As a song" sits at
-about (335, 550). A message with "don't get it" or "another way" gets a song (check that
-the lyrics keep one line each), "get it now" gets a check question tagged `understood`.
+reply first or the row isn't there). The picker's menu opens upward and has no song (a memory aid). A message with "don't get
+it" or "another way" gets a story tagged `confused`, "get it now" gets a check question
+tagged `understood`. Once a reply is tagged `understood` (answer the lesson's check right),
+**Help me remember it** appears after **Explain it another way**; "As a song" gets the song
+(check that the lyrics keep one line each) and "In my memory palace" a palace section with
+its block.
 Then check `Learner/learner.json` next to `Projects` (the approach before the "understood"
 reply counts as landed), the Activity steps ("Explaining … another way", "… landed as a
-song") and the "Teaching so far" text in the request log.
+story") and the "Teaching so far" text in the request log.
 
 Quick checks with the mock: the first lesson ends with a **Quick check** card (crank turns
 100 times: A 100, B 50, C 200; B is right) just above the "Explained …" line; its options
@@ -315,7 +318,8 @@ shows hovered in the screenshot.
 
 Slash commands: click the composer (555, 772) and `mnemo_type "/"`: the menu opens above
 the text (on an empty chat only `/review` and `/new` can run; the rest are greyed with
-why). After a lesson, `/s` lists steps, story and song; `mnemo_key Down` then
+why). After a lesson, `/s` lists song, steps and story (`/song` asks for a song to remember
+the idea); `mnemo_key Down` then
 `mnemo_key Return` sends "I don't get it yet. Can you explain it as a story?" (check the
 request log). `/tea` + Return enters teach-back mode, and typing must still land in the
 composer (it keeps focus). `/qu` and the send button sends the quick-check request;

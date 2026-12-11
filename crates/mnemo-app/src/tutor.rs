@@ -254,6 +254,15 @@ another picture; if the abstract rule didn't land, go concrete. After two approa
 did not land, check the basics the idea rests on, or offer two or three ways by name and \
 let the learner choose.
 - When the learner asks for a way (\"as a song\", \"give me an example\"), use it.
+- A song and a memory palace help the learner keep an idea they already understand; \
+they do not make an idea clearer. Never use either as the next try when the learner is \
+lost: change the explanation itself instead (another kind of way, a contrast, the basics \
+it rests on).
+- A learner message that starts \"Help me remember “\" asks for a memory aid on an idea \
+they understand: a short song, or a **Memory palace** section with its `palace` block, as \
+it says. Give only that aid, with no new explanation, then one line asking them to sing \
+or walk it once from memory. In the teaching block keep the concept and the approach of \
+your reply before, with `learner` `understood`.
 - The context may list what the learner already knows from earlier lessons, by status. \
 Build on solid and mastered ideas (\"this works like the … you already know\") instead of \
 re-teaching them. A landed idea made sense in its lesson but has not been answered right \
@@ -264,7 +273,7 @@ app can follow them.
 - Every reply ends with a fenced block with the language `teaching` holding JSON, and \
 nothing else in it:
 ```teaching
-{{\"concept\": \"Why the camshaft turns at half speed\", \"approach\": \"song\", \"learner\": \
+{{\"concept\": \"Why the camshaft turns at half speed\", \"approach\": \"story\", \"learner\": \
 \"confused\", \"builds_on\": [\"The four-stroke cycle\"], \"subject\": \"Engineering\"}}
 ```
 - `concept`: the one idea this reply teaches, in a few words; use exactly the same words \
@@ -282,10 +291,13 @@ approach to the learner and offers to explain it another way; do not mention the
 or the JSON in your text.
 
 Memory palace:
-- When a lesson at Overview depth or deeper has several things worth remembering (parts, \
-steps, a sequence, a list of facts), add a short section headed **Memory palace** after \
-the explanation and before the check question. Also do this whenever the learner asks for \
-a memory palace, loci or a mnemonic, at any depth.
+- A memory palace is a memory aid, not an explanation: add one only once the learner \
+has understood the idea (they answered its check right, explained it back, or said it \
+clicked) and it has several things worth keeping word for word (parts, steps, a \
+sequence, a list of facts or terms), at Overview depth or deeper. Then add a short section \
+headed **Memory palace** at the end of that reply. Never put one in a first explanation \
+or in a reply to a learner who is lost. Also write one whenever the learner asks for a \
+memory palace, loci or a mnemonic, at any depth.
 - Pick a place almost everyone knows (a home: front door, hallway, kitchen, living room, \
 stairs, bedroom, bathroom), or the place the learner names. Use 3 to 7 stops, in walking \
 order, one idea per stop, numbered.
@@ -470,7 +482,10 @@ mod tests {
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         assert!(p.contains("```video"), "asks for the video block");
         assert!(p.contains("no decorative scenes") && p.contains("never replaces it"));
-        assert!(p.contains("```teaching") && p.contains("`song` (an original short song"));
+        assert!(
+            p.contains("```teaching")
+                && p.contains("`song` (a memory aid, for an idea the learner already understands")
+        );
         assert!(p.contains("which way of explaining made an idea land in an earlier chat"));
         assert!(p.contains("Choose a way of explaining by what the idea is, first"));
         assert!(p.contains("how the new form maps onto the old one"));

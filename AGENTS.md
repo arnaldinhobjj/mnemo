@@ -141,6 +141,9 @@ Functions in code meant to be reused:
   context; the You tab shows "Landed …". `Concepts::past(name)` gives a `teaching::Past`
   that `teaching::{untried_with, context_with}` and `chat::another_ways` rank by (the
   way that landed first, marked `AnotherWay::Worked`; missed ways last).
+- `teaching::MemoryAid` and `chat::landed_concept`: **Help me remember it** (a song or the
+  memory palace) once the latest reply says the idea landed, also `/song` and `/palace`;
+  a song is a memory aid (`Approach::memory_aid`), never offered as another way to explain.
 - `chat::{HINTS, hint_step}`: the hint ladder under the latest reply (**Hint**, **Another
   hint**, **Show me**); the prompt's "Hints" section says what each step may give away.
   **Show me** asks for a try first: `App::attempting` (`Message::AttemptFirst`) puts the

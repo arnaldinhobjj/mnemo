@@ -31,7 +31,13 @@ only an example: the method applies to every subject.
 6. **Originality and safety in creative forms.** Songs, poems and stories are original.
    Songs may use a public-domain tune or a stated beat; never copy or parody a copyrighted
    song. No real people as characters unless the subject is history and it's accurate.
-7. **Kind tone.** One short, warm line before switching ("Let's try it another way"), no
+7. **Memory aids are not explanations.** A song (`Approach::memory_aid`) and the memory
+   palace help keep an idea already understood; nothing shows they help understanding.
+   Never offer them as the next try for a lost learner (`untried_with` leaves them out);
+   offer them once the idea has landed (`teaching::MemoryAid`, **Help me remember it**,
+   `/song`, `/palace`). The learner may still ask for a song at any time. A new kind of
+   mnemonic goes in `MemoryAid`, not in the approaches.
+8. **Kind tone.** One short, warm line before switching ("Let's try it another way"), no
    apology, no blame, and a small question at the end to see if the new way landed.
 8. **Checks test understanding, and wrong options are real misconceptions.** A quick
    check asks to predict, apply, compare or explain why; each wrong option is one
@@ -74,7 +80,8 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 | `context(notes, learner)` | same | The "Teaching so far…" text: tries on the latest concept with outcomes, untried ones best-first, a nudge after two misses, and the learner's overall tally. |
 | "Adapting to the learner" section | `crates/mnemo-app/src/tutor.rs` | Signs of being lost or of understanding, the switching rules, the approach list (`approaches()` from `how`), the block format. |
 | `teaching_notes`, `teaching_note`, `ReplyBlock::Teaching`, `teaching_line` | `crates/mnemo-app/src/chat.rs` | Reads notes from finished replies; shows "💡 Explained as a song · concept". |
-| `AnotherWay` (`Any`, `Way`, `Worked`), `another_ways`, `another_way`, `GOT_IT` | same | **I get it** chip and **Explain it another way ▾** picker under the latest finished reply. Its order comes from `teaching::untried_with` and `Concepts::past`: the way that made this idea land before first ("· worked before"), ways that didn't land on it last. |
+| `AnotherWay` (`Any`, `Way`, `Worked`), `another_ways`, `another_way`, `GOT_IT` | same | **I get it** chip and **Explain it another way ▾** picker under the latest finished reply. Its order comes from `teaching::untried_with` and `Concepts::past`: the way that made this idea land before first ("· worked before"), ways that didn't land on it last; never a song (a memory aid). |
+| `teaching::{MemoryAid, MEMORY_AID_PREFIX}`, `Approach::memory_aid`, `chat::landed_concept`, `/song`, `/palace` | `teaching.rs`, `chat.rs`, `slash.rs` | **Help me remember it ▾** after the latest reply tagged `understood` (no open check): a song or the memory palace, as a plain "Help me remember “…”" message. Not counted as the learner's own words. |
 | `keep_quote_lines` | same | Hard breaks between blockquote lines so lyrics and poems keep their lines. |
 | `Quiz`, `parse_block`, `answer_message`, `chosen` | `crates/mnemo-core/src/quiz.rs` | Quick checks: 2 to 5 distinct options, one right, a `why` each; the pick is the learner's next message ("My answer: “…”"). |
 | `rule_out`, `ruled_out`, `answer_message_full` | `crates/mnemo-core/src/quiz.rs` | **Rule one out** on an open check: strikes a random wrong option (never below two left) and shows its why; the answer says "· N ruled out" and is recorded with `helped: true`, which counts for nothing towards solid. |
@@ -92,7 +99,7 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 | `Concepts::to_revisit_but`, `Revisit`, `refresher_message`, `read_refresher` | `mastery.rs` | Ideas to go back to (shaky; unproven, that is landed and rested with no check waiting in the deck (`Deck::covers`), offered as **Lock in**; fading; unfinished; not seen for `REVISIT_AFTER` = 12 h) and the learner's "Refresher · concept" message; `chat::pick_up` shows up to three on the empty chat, and `App::ask` marks a refreshed idea as seen. The prompt's "Coming back to an idea" asks Claude to make them recall it before explaining. |
 | `HINTS`, `hint_step`, the hint chip in `another_way`, `attempt_message`, `CANT_START`, `App::attempting` | `chat.rs`, `main.rs` | The hint ladder: **Hint**, **Another hint**, **Show me**, each an ordinary message (**Show me** first puts the composer in attempt mode: the learner's try is sent with the request for the steps, or **I can't start**); the step is the number of hint requests since the learner's last other message; hidden while a quick check is open and after "Show me". The prompt's "Hints" section says what each step may give away. |
 | `App::record_concept`, the You tab | `main.rs`, `sidebar.rs` | Records evidence from `learn_from_reply` (not for a teach-back reply, counted from its feedback), quiz answers, review picks and `record_feedback`; logs "“c” landed" or "“c” is now solid/shaky/mastered" when the status changes, with what would move it up next. The **You** tab lists concepts by status (a row reopens its lesson) and **How you learn best** (approach tallies with bars, **Start over** with a confirm). |
-| Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`; an answer typed after a "Refresher · " question → `understood` when it contains "300", else `partly`. |
+| Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a story tagged `confused`; "Help me remember “" → the song or a palace section, tagged `understood`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`; an answer typed after a "Refresher · " question → `understood` when it contains "300", else `partly`. |
 
 ## Adding a new approach, step by step
 

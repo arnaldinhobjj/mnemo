@@ -46,6 +46,12 @@ impl Approach {
         Approach::Basics,
     ];
 
+    /// Whether it helps keep an idea already understood rather than explain one (a song):
+    /// never offered as the next try when the learner is lost, only on request.
+    pub fn memory_aid(self) -> bool {
+        matches!(self, Approach::Song)
+    }
+
     /// The word used in the ```` ```teaching ```` block.
     pub fn key(self) -> &'static str {
         match self {
@@ -109,7 +115,8 @@ simple to less simple, then the idea they share"
 goes through the process, so cause and effect become plot"
             }
             Approach::Song => {
-                "an original short song: two verses of 4 lines and a chorus of 2 to 4 lines \
+                "a memory aid, for an idea the learner already understands or when they ask \
+for it, never as the next try when they are lost: an original short song: two verses of 4 lines and a chorus of 2 to 4 lines \
 that holds the key fact, with a strong, regular rhythm and rhymes, written as a \
 blockquote with one line of lyrics per line; give it a title and say \
 the beat (for example \"clap on every second word\") or name a traditional public-domain \
@@ -356,7 +363,7 @@ pub fn untried_with(notes: &[Note], learner: &Learner, past: &Past) -> Vec<Appro
     let tried: Vec<Approach> = tries(notes).iter().map(|t| t.approach).collect();
     let mut rest: Vec<Approach> = Approach::ALL
         .into_iter()
-        .filter(|a| !tried.contains(a))
+        .filter(|a| !tried.contains(a) && !a.memory_aid())
         .collect();
     let rank = |a: &Approach| {
         if past.landed == Some(*a) {
@@ -373,6 +380,47 @@ pub fn untried_with(notes: &[Note], learner: &Learner, past: &Past) -> Vec<Appro
             .then(learner.score(*b).total_cmp(&learner.score(*a)))
     });
     rest
+}
+
+/// A way to keep an idea once it is understood: it helps recall, not understanding, so it
+/// is offered after an idea lands and never in place of a new explanation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryAid {
+    Song,
+    Palace,
+}
+
+/// How a learner's request for a memory aid starts ([`MemoryAid::request`]).
+pub const MEMORY_AID_PREFIX: &str = "Help me remember “";
+
+impl MemoryAid {
+    pub const ALL: [MemoryAid; 2] = [MemoryAid::Song, MemoryAid::Palace];
+
+    /// The learner's message asking for this aid on `concept`.
+    pub fn request(self, concept: &str) -> String {
+        let what = match self {
+            MemoryAid::Song => "turn it into a short song",
+            MemoryAid::Palace => "put it in my memory palace",
+        };
+        format!("{MEMORY_AID_PREFIX}{}”: {what}.", concept.trim())
+    }
+
+    /// Its slash command's name.
+    pub fn command(self) -> &'static str {
+        match self {
+            MemoryAid::Song => "song",
+            MemoryAid::Palace => "palace",
+        }
+    }
+}
+
+impl std::fmt::Display for MemoryAid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            MemoryAid::Song => "As a song",
+            MemoryAid::Palace => "In my memory palace",
+        })
+    }
 }
 
 /// How often each approach landed for this learner, across every chat.
@@ -615,6 +663,16 @@ mod tests {
         );
         let rest = untried(&notes, &Learner::default());
         assert!(!rest.contains(&Song) && rest.contains(&Abstract) && rest.len() == 7);
+        // A song is a memory aid: never offered as the next way to explain, even untried.
+        let fresh = untried(&[note("D", Steps, Confused)], &Learner::default());
+        assert!(!fresh.contains(&Song) && fresh.len() == 9, "{fresh:?}");
+        assert_eq!(
+            MemoryAid::Song.request(" Half speed "),
+            "Help me remember “Half speed”: turn it into a short song."
+        );
+        assert!(MemoryAid::Palace
+            .request("Half speed")
+            .starts_with(MEMORY_AID_PREFIX));
     }
 
     #[test]
@@ -631,19 +689,20 @@ mod tests {
         assert_eq!(l.approaches[&Abstract].tried, 1);
         assert_eq!(l.approaches[&Song].landed, 1);
         assert!(l.score(Song) > l.score(Analogy) && l.score(Analogy) > l.score(Abstract));
-        // Untried approaches come best-first for this learner.
+        // Untried approaches come best-first for this learner (a song, landed or not, is
+        // a memory aid and is not offered).
         let fresh = [note("D", Steps, New)];
-        assert_eq!(untried(&fresh, &l)[0], Song);
+        assert_eq!(untried(&fresh, &l)[0], Analogy);
         assert_eq!(*untried(&fresh, &l).last().unwrap(), Abstract);
         // What happened with this concept before outranks the general tally: the way that
         // landed first, the ones that didn't last.
         let past = Past {
             landed: Some(Abstract),
-            missed: vec![Song],
+            missed: vec![Story],
         };
         let ranked = untried_with(&fresh, &l, &past);
         assert_eq!(ranked[0], Abstract);
-        assert_eq!(*ranked.last().unwrap(), Song);
+        assert_eq!(*ranked.last().unwrap(), Story);
         assert!(context_with(&fresh, &l, &past).contains("most promising first: abstract,"));
 
         let c = context(&notes, &l);

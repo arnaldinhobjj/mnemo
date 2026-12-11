@@ -391,6 +391,7 @@ pub fn own_words(text: &str) -> bool {
         || HINTS.contains(&t)
         || t == GOT_IT
         || t.starts_with(NOT_YET)
+        || t.starts_with(teaching::MEMORY_AID_PREFIX)
         || crate::slash::is_check_request(t))
 }
 
@@ -2469,6 +2470,17 @@ pub fn another_ways(app: &App, notes: &[Note]) -> Vec<AnotherWay> {
     ways
 }
 
+/// The idea the latest finished reply says the learner has understood (its teaching
+/// signal), for the memory aids.
+pub fn landed_concept(messages: &[ChatMessage]) -> Option<String> {
+    let reply = messages
+        .last()
+        .filter(|m| m.speaker == Speaker::Mnemo && !m.streaming && !m.stopped)?;
+    teaching_note(&reply.text)
+        .filter(|n| n.learner == teaching::Signal::Understood)
+        .map(|n| n.concept)
+}
+
 /// The idea to offer **Teach it back** for: the latest reply's, when the learner has just
 /// shown they understood it ("I get it", a right check) and nothing else waits for an
 /// answer (no open check, not a teach-back's or wrap-up's own reply). Not once it has been
@@ -2598,6 +2610,28 @@ fn another_way(app: &App) -> Element<'_, Message> {
     ]
     .spacing(2)
     .align_y(Alignment::Center);
+    // Help me remember it: a song or a memory palace once the idea has landed (they help
+    // recall, not understanding, so they are not offered while the learner is lost).
+    let remember = (!open_quiz)
+        .then(|| landed_concept(&app.conversation.messages))
+        .flatten()
+        .map(|concept| {
+            row![
+                icon(&ui::HOUSE, 13.0, MUTED),
+                pick_list(
+                    &teaching::MemoryAid::ALL[..],
+                    None::<teaching::MemoryAid>,
+                    move |a| { Message::ChatSuggest(a.request(&concept)) }
+                )
+                .placeholder("Help me remember it")
+                .text_size(13)
+                .padding([5, 8])
+                .style(ui::quiet_pick)
+                .menu_style(ui::quiet_menu),
+            ]
+            .spacing(2)
+            .align_y(Alignment::Center)
+        });
     // Wrap up: recall every idea of the chat from memory, once it covered two or more;
     // not while a check is open, nor while a wrap-up is under way or just graded.
     let mut ideas: Vec<String> = Vec::new();
@@ -2642,8 +2676,12 @@ fn another_way(app: &App) -> Element<'_, Message> {
     if offer.is_none() {
         chips = chips.push(teach);
     }
+    let mut chips = chips.push(other);
+    if let Some(remember) = remember {
+        chips = chips.push(remember);
+    }
     // Wraps in the narrow chat beside the 3D workspace.
-    let chips = chips.push(other).wrap().vertical_spacing(8);
+    let chips = chips.wrap().vertical_spacing(8);
     match offer {
         Some(concept) => column![teach_back_card(concept), chips].spacing(10).into(),
         None => chips.into(),
