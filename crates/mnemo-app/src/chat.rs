@@ -532,9 +532,69 @@ pub fn suggestions(app: &App) -> Vec<String> {
     ]
 }
 
-/// Enter sends; Shift+Enter starts a new line.
-fn composer_keys(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+/// What a key does on the open quick check or review (see `App::answer_target`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerKey {
+    /// Pick option k: keys 1–5, or A–E when nothing has focus.
+    Pick(usize),
+    /// Next, Finish or Done on a review: Enter.
+    Next,
+    /// Close the review: Esc, when nothing has focus.
+    Close,
+}
+
+/// The answer key `key` stands for. Letters and Esc count only when nothing has focus
+/// (`letters`): in the composer a message may well start with "a" or "c", but hardly ever
+/// with a lone digit.
+pub fn answer_key(key: &keyboard::Key, letters: bool) -> Option<AnswerKey> {
+    match key {
+        keyboard::Key::Named(key::Named::Enter) => Some(AnswerKey::Next),
+        keyboard::Key::Named(key::Named::Escape) if letters => Some(AnswerKey::Close),
+        keyboard::Key::Character(c) => {
+            let mut chars = c.chars();
+            let (Some(ch), None) = (chars.next(), chars.next()) else {
+                return None;
+            };
+            match ch.to_ascii_lowercase() {
+                d @ '1'..='5' => Some(AnswerKey::Pick(d as usize - '1' as usize)),
+                l @ 'a'..='e' if letters => Some(AnswerKey::Pick(l as usize - 'a' as usize)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A faint reminder that the options can be picked from the keyboard.
+fn keys_hint<'a>(options: usize) -> Element<'a, Message> {
+    text(format!("Keys 1–{}", options.min(5)))
+        .size(11)
+        .color(FAINT)
+        .into()
+}
+
+/// Enter sends; Shift+Enter starts a new line. While the composer is empty, a digit picks
+/// one of the open check's `picks` options and Enter moves a review on (`next`); any other
+/// key types as usual.
+fn composer_keys(
+    press: text_editor::KeyPress,
+    (picks, next): (usize, bool),
+) -> Option<text_editor::Binding<Message>> {
     let focused = matches!(press.status, text_editor::Status::Focused { .. });
+    let plain = !(press.modifiers.shift()
+        || press.modifiers.command()
+        || press.modifiers.control()
+        || press.modifiers.alt());
+    if focused && plain {
+        let live = answer_key(&press.key, false).filter(|k| match k {
+            AnswerKey::Pick(i) => *i < picks,
+            AnswerKey::Next => next,
+            AnswerKey::Close => false,
+        });
+        if let Some(k) = live {
+            return Some(text_editor::Binding::Custom(Message::AnswerKey(k)));
+        }
+    }
     if focused
         && matches!(press.key, keyboard::Key::Named(key::Named::Enter))
         && !press.modifiers.shift()
@@ -1112,7 +1172,9 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     .spacing(8);
     // While it is open: how sure are you? (optional), then the options.
     if open {
-        let mut sure = sure_row(app).push(Space::new().width(Length::Fill));
+        let mut sure = sure_row(app)
+            .push(Space::new().width(Length::Fill))
+            .push(keys_hint(q.options.len()));
         // A hint that rules a wrong option out, until two are left.
         if q.rule_out(&app.quiz_ruled, 0).is_some() {
             sure = sure.push(
@@ -1693,20 +1755,29 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 "Each comes back a little later next time, so it sticks.".to_string()
             } else {
                 format!(
-                    "The {} you missed come{} back in an hour; the others a little later \
-                     each time.",
+                    "The {} you missed come{} back in an hour{}",
                     if missed == 1 { "one" } else { "ones" },
-                    if missed == 1 { "s" } else { "" }
+                    if missed == 1 { "s" } else { "" },
+                    if r.right == 0 {
+                        "."
+                    } else {
+                        "; the others a little later each time."
+                    }
                 )
             })
             .size(13)
             .color(MUTED),
         );
         col = col.push(
-            button(text("Done").size(14).color(ui::ON_ACCENT))
-                .padding([7, 16])
-                .style(ui::round(ui::ACCENT, true))
-                .on_press(Message::ReviewEnd),
+            row![
+                button(text("Done").size(14).color(ui::ON_ACCENT))
+                    .padding([7, 16])
+                    .style(ui::round(ui::ACCENT, true))
+                    .on_press(Message::ReviewEnd),
+                Space::new().width(Length::Fill),
+                text("Enter").size(11).color(FAINT),
+            ]
+            .align_y(Alignment::Center),
         );
     } else if let Some(card) = r.card().and_then(|i| app.checks.cards.get(i)) {
         if !card.concept.is_empty() {
@@ -1720,7 +1791,11 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             Check::Choice(q) => {
                 col = col.push(text(q.question.clone()).size(15).color(TEXT));
                 if r.picked.is_none() {
-                    col = col.push(sure_row(app));
+                    col = col.push(
+                        sure_row(app)
+                            .push(Space::new().width(Length::Fill))
+                            .push(keys_hint(q.options.len())),
+                    );
                 }
                 let pick = Message::ReviewPick;
                 col = col.push(quiz_options(
@@ -1790,6 +1865,9 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                         .on_press(Message::ReviewOpenLesson(chat.clone())),
                 );
             }
+            actions = actions
+                .push(Space::new().width(Length::Fill))
+                .push(text("Enter").size(11).color(FAINT));
             col = col.push(actions);
         }
     }
@@ -2281,7 +2359,7 @@ fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
             if matches!(press.key, keyboard::Key::Named(key::Named::Escape)) {
                 return Some(text_editor::Binding::Custom(Message::EditCancel));
             }
-            composer_keys(press).map(|b| match b {
+            composer_keys(press, (0, false)).map(|b| match b {
                 text_editor::Binding::Custom(Message::ChatSubmit) => {
                     text_editor::Binding::Custom(Message::EditSubmit)
                 }
@@ -2987,7 +3065,14 @@ fn composer(app: &App) -> Element<'_, Message> {
             None => "Ask Mnemo anything…".to_string(),
         })
         .on_action(Message::ChatAction)
-        .key_binding(composer_keys)
+        .key_binding({
+            let live = if app.composer.is_empty() && app.teach_back.is_none() {
+                app.live_answer_keys()
+            } else {
+                (0, false)
+            };
+            move |press| composer_keys(press, live)
+        })
         .size(15)
         .padding(Padding::ZERO)
         .max_height(180.0)
@@ -3065,6 +3150,31 @@ fn composer(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answer_keys_pick_move_on_and_close() {
+        use iced::keyboard::{key::Named, Key};
+        let ch = |c: &str| Key::Character(c.into());
+        assert_eq!(answer_key(&ch("1"), false), Some(AnswerKey::Pick(0)));
+        assert_eq!(answer_key(&ch("5"), true), Some(AnswerKey::Pick(4)));
+        assert_eq!(answer_key(&ch("6"), true), None);
+        assert_eq!(answer_key(&ch("0"), true), None);
+        // Letters only when nothing has focus: in the composer they start a message.
+        assert_eq!(answer_key(&ch("c"), true), Some(AnswerKey::Pick(2)));
+        assert_eq!(answer_key(&ch("C"), true), Some(AnswerKey::Pick(2)));
+        assert_eq!(answer_key(&ch("c"), false), None);
+        assert_eq!(answer_key(&ch("f"), true), None);
+        assert_eq!(answer_key(&ch("ab"), true), None);
+        assert_eq!(
+            answer_key(&Key::Named(Named::Enter), false),
+            Some(AnswerKey::Next)
+        );
+        assert_eq!(
+            answer_key(&Key::Named(Named::Escape), true),
+            Some(AnswerKey::Close)
+        );
+        assert_eq!(answer_key(&Key::Named(Named::Escape), false), None);
+    }
 
     #[test]
     fn quizzes_become_cards_and_are_found_for_answers() {

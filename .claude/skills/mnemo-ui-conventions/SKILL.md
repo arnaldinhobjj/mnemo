@@ -109,6 +109,12 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 - iced's wgpu device allows only two bind groups per pipeline (see `3d-model-quality`).
 - Hover-only controls: wrap the element in `mouse_area(...).on_enter(..).on_exit(..)` and
   keep a `Space` of the same height when hidden, so the layout doesn't jump.
+- Keys that act on what is shown (answer keys): the composer's `text_editor` captures
+  every key while focused, so a global `iced::event::listen_with` only sees keys when
+  nothing has focus (skip `event::Status::Captured`). For keys that should also work from
+  the composer, return `text_editor::Binding::Custom(..)` from its `key_binding` closure,
+  only for keys that would act right now and only while it is empty, so typing is never
+  eaten. Subscribe the listener only while there is something to act on.
 - Focusing an input after a message: give it an id (`text_input(..).id(ID)`,
   `text_editor(..).id(ID)`) and return `iced::widget::operation::focus(ID)` from `update`.
 - A large enum variant (e.g. `markdown::Content`) inside a `Vec` triggers clippy's

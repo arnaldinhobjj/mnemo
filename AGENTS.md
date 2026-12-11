@@ -162,7 +162,7 @@ Functions in code meant to be reused:
   `~/Mnemo/Learner`. `Quiz::shuffled(seed)` reorders options for a review. In the app,
   `App::ask` and `App::record_blank` add the card when a check is answered, `Review` (in
   `main.rs`: `check`, `picked`, `typed`, `was_right`, `ask_about`) runs a review
-  (`Message::{ReviewPick, ReviewFill}`, then `App::review_answered`; `App::leave_review` closes it and logs one left part-way), and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat. The Chats button counts due checks and Past chats shows `review_invite` too; `Message::ReviewStart` opens a new chat for the review when the current one has messages.
+  (`Message::{ReviewPick, ReviewFill}`, then `App::review_answered`; `App::leave_review` closes it and logs one left part-way), and `chat::{review_invite, review_card, quiz_options}` draw it on the empty chat. The Chats button counts due checks and Past chats shows `review_invite` too; `Message::ReviewStart` opens a new chat for the review when the current one has messages. Keyboard answers: `chat::answer_key` maps keys to `chat::AnswerKey` (`Pick`, `Next`, `Close`), `App::answer_target` says what is open (`AnswerTarget::{Review, Lesson}`), `App::live_answer_keys` which keys would act (the composer's `composer_keys` takes only those), and `App::answer_key` sends the buttons' messages.
 - `mnemo_core::teaching::{Approach, Note, parse_block, tries, untried, Learner, context}`:
   adaptive teaching. `Approach::ALL` (key, label, `how` for the prompt); a reply's
   ```` ```teaching ```` block parses to a `Note` (concept, approach, learner `Signal`);

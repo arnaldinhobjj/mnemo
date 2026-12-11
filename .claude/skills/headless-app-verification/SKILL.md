@@ -216,6 +216,14 @@ the **Review N** invite at about (862, 131); starting it from a chat with messag
 a new chat. Closing a review with × after answering some logs "Reviewed 1 of 3 quick
 checks" with "Stopped part-way: 2 still due for next time" (click the step to see it).
 
+Keyboard answers: after `mnemo_ask`, the composer still has focus, so `mnemo_key 2` picks
+B on the reply's quick check (count "My answer" in the request log) while `mnemo_type a`
+must only type. Click an empty spot (about 1050, 300) to drop focus, then `mnemo_key c`
+picks C. In a review, a letter or digit picks, `mnemo_key Return` is Next / Finish / Done
+and `mnemo_key Escape` closes it (focus must be off the composer for letters and Esc).
+Move the pointer off the card first (`xdotool mousemove 1050 150`) or the option under it
+shows hovered in the screenshot.
+
 An empty answer sends nothing (count `<answer>` in the request log); with the mock stopped
 the card shows a grey "Claude couldn't mark it" line and the walk goes on. Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.
