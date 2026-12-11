@@ -31,7 +31,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
-| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, or the "I get it" / "Explain it another way" controls. |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), or the "I get it" / "Teach it back" / "Explain it another way" controls. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -88,6 +88,15 @@ Functions in code meant to be reused:
   `chat::quiz_card` show it (buttons only on the latest finished reply), `chat::quiz_of`
   finds a reply's quiz, and `App::ask` logs the pick and adds a right/wrong note to the
   request context.
+- `mnemo_core::feedback::{Feedback, Level, parse_block, message, read, HEADING}`: teaching
+  it back. `message(concept, text)` is the learner's explanation as a chat message
+  ("Teaching it back · concept", a blank line, the text) and `read` splits it again;
+  `parse_block` reads Claude's ```` ```feedback ```` block (level `solid`, `partial` or
+  `not_yet`; up to 5 points each of `right`, `missing`, `mixed_up`). In the app,
+  `App::teach_back` holds the concept while the composer is in teach-back mode
+  (`Message::TeachBack`/`TeachBackCancel`, the **Teach it back** chip in
+  `chat::another_way`), `ChatSubmit` wraps the text, `chat::feedback_card` draws the block,
+  and `App::record_feedback` logs "Taught back “c”: level" in Activity.
 - `mnemo_core::checks::{Deck, Card, RETRY_AFTER, REVIEW_LIMIT}`: quick checks asked
   again later. `Deck::add(quiz, chat, concept, right, now)` keeps one answered in a lesson
   (same question = same card), `record`, `due(now, limit)`, `due_count`, `load`/`save` in

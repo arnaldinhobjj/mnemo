@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), and the "I get it" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -56,8 +56,10 @@ only an example: the method applies to every subject.
 | `Quiz`, `parse_block`, `answer_message`, `chosen` | `crates/mnemo-core/src/quiz.rs` | Quick checks: 2 to 5 distinct options, one right, a `why` each; the pick is the learner's next message ("My answer: “…”"). |
 | `ReplyBlock::Quiz`, `quiz_card`, `quiz_of` | `crates/mnemo-app/src/chat.rs` | The card: buttons while open (latest finished reply only), then the pick red/green with why and the right one green; "Not answered" when the chat moved on. |
 | Quiz note in `App::ask` | `crates/mnemo-app/src/main.rs` | Logs "Quick check: right / not yet" and puts "The learner just answered … right / not right (that option shows …)" first in the teaching context. |
+| `feedback::{message, read, parse_block}`, `Feedback`, `Level` | `crates/mnemo-core/src/feedback.rs` | Teaching it back: the learner's explanation is a plain message headed "Teaching it back · concept"; Claude answers with a ```` ```feedback ```` block (level, `right`, `missing`, `mixed_up`). |
+| `App::teach_back`, `TeachBack`, `feedback_card`, `App::record_feedback` | `main.rs`, `chat.rs` | The **Teach it back** chip puts the composer in teach-back mode (banner with ×, "Explain “…” in your own words" placeholder); sending wraps the text; the reply's block becomes a card (level badge, You got / Missing / Mixed up); Activity logs "Taught back “c”: level". |
 | `App::learn_from_reply`, `learner_dir` | `crates/mnemo-app/src/main.rs` | When a reply ends: updates and saves the profile, logs "Explaining … another way" / "… landed …" in Activity. |
-| Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`. |
+| Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`. |
 
 ## Adding a new approach, step by step
 
@@ -102,6 +104,21 @@ only an example: the method applies to every subject.
   read back, so nothing needs a separate store.
 - What Claude is told after a pick is built in `App::ask`; keep it factual (right or not,
   the misconception, the right answer).
+
+## Changing teach-back
+
+- What Claude must do with an explanation lives in the prompt's "Teaching it back"
+  section (`tutor.rs`); its example block must parse (a test checks it). Keep the rules
+  that matter for learning: judge the idea, not wording or spelling; never invent a
+  mistake; quote what the learner actually wrote; fix only the most important gap, the
+  adaptive way; tag the teaching block to match the level so the learner profile learns
+  from it.
+- The explanation stays an ordinary chat message (no separate store), so it shows in the
+  conversation, survives reopening and is what Claude reads. If the heading changes,
+  change `feedback::HEADING`, the prompt (it embeds `HEADING`'s words) and the mock.
+- Teach-back is free text the learner writes, so it is the strongest signal of
+  understanding the app gets: prefer offering it after a concept seems to have landed
+  (the chip sits next to **I get it**) rather than as the first check.
 
 ## Checking
 

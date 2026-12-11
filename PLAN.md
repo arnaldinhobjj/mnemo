@@ -181,6 +181,14 @@ due; options are shuffled so position can't be remembered, and a miss offers to 
 Mnemo about it or reopen the lesson. Reviews cost nothing: the card keeps its answer and
 every option's why.
 
+**Built (teach it back):** the Feynman technique. Under a reply, **Teach it back** asks the
+learner to explain the idea in their own words, as if to a friend. Producing an explanation
+shows gaps that recognising the right option hides. Claude replies with feedback (what they
+got right, what is missing, what is mixed up, and a level: solid, getting there, not yet),
+judging the idea rather than the wording, then fixes only the most important gap with an
+approach that hasn't failed yet. The level feeds the same learner profile as every other
+reply.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

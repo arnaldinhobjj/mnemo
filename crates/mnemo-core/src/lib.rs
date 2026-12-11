@@ -4,6 +4,7 @@ pub mod activity;
 pub mod chat;
 pub mod chat_store;
 pub mod checks;
+pub mod feedback;
 pub mod palace;
 pub mod project;
 pub mod quiz;
