@@ -287,6 +287,13 @@ with how much of it is solid and a bar of its ideas' statuses. Seeing "Biology: 
 solid" next to "Engineering: 5 of 6" shows where to spend the next study session, and
 lets a growing list of ideas stay readable.
 
+**Built (coming back):** the You tab opens with the last week, one square per day,
+filled on days the learner reviewed from memory, and a line aiming for three days a week.
+Coming back is what limits learning with a tutor: students used one in only 17% of the
+sessions where they made a mistake, and tutoring works best at three or more sessions a
+week. It counts days with a review, not lessons read, because practice from memory is
+what makes ideas last.
+
 **Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
 how often they are right when sure and when guessing, with one piece of advice. Knowing
 what you don't know is a skill of its own: a learner who is often confidently wrong is
