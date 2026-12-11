@@ -63,14 +63,18 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
   to the sidebar on Activity; with `workspace_open` (the chat's 3D button) the chat narrows
   to `chat::WIDTH` = 430 and the 3D workspace (viewer, run panel, editor, file tabs) sits
   in the middle. A new screen goes in one of these places, not a new top-level column.
+  Anything in the chat must fit 430 px: a row of lists and buttons that doesn't measures its
+  width with `responsive(..).height(Length::Shrink)` and goes onto two lines below a
+  threshold (the composer's controls, `voice_ui::card`'s list and button, the talk line).
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
   animation, palace and video cards (a card's settings open inside it, like the video card's
   **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.
 - `voice_ui.rs`: the composer's microphone (`mic_button`, left of Send: a quiet icon that
-  becomes a red stop button while listening), the line above the text while listening or
-  writing down (`banner`, inside the composer's `above` column) and the **Voice input**
-  card above the composer (`card`, like the Connect Claude card; only one of the two is
-  open). An app-wide setting gets a card there, opened from a link in the footer.
+  becomes a red stop button while listening), the wave button beside it for talking with
+  Mnemo (`talk_button`, a dark round button while talking), the line above the text while
+  listening, writing down or talking (`banner`, `talk_banner`, inside the composer's
+  `above` column) and the **Voice input** card above the composer (`card`, with its **Talk
+  with Mnemo** part; like the Connect Claude card, only one of the two is open). An app-wide setting gets a card there, opened from a link in the footer.
 - `cards.rs`: the memory cards panel (shown in place of the messages, like Past chats,
   from the header's **Cards** toggle), a card's faces in a review, and the card under a
   reply that made some. A panel with a form keeps its text in one `Form` struct on `App`

@@ -485,6 +485,15 @@ pub struct Context<'a> {
     pub teaching: String,
 }
 
+/// Added to the context while the learner talks with Mnemo out loud (`talk.rs`): the reply
+/// is read aloud as it is written, so it should sound right.
+pub const SPOKEN: &str = "The learner is talking with you out loud: Mnemo reads your reply \
+aloud, sentence by sentence, while you write it, and the learner answers by speaking. Write \
+for the ear: two to five short sentences in plain words, no tables, headings or long lists, \
+and say symbols and equations in words. Put the main point in the first sentence, so it is \
+heard at once. End with at most one question. Add your fenced blocks as usual: they are \
+shown on screen, not read aloud.";
+
 pub fn context(c: &Context<'_>) -> String {
     let mut out = format!(
         "Depth chosen by the learner: {} ({}).\n\n3D model on screen: {}",

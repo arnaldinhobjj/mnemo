@@ -37,6 +37,7 @@ use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::notify;
 use mnemo_app::research;
+use mnemo_app::talk::{self, Talk};
 use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
 use mnemo_app::video_player::{self, skip_target, Player, PlayerKey, SKIP_SECONDS};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
@@ -79,6 +80,15 @@ pub enum VoiceMsg {
     Remove,
     /// See what the microphone, the download or Whisper has finished.
     Tick,
+    /// Start or end a spoken conversation.
+    Talk,
+    /// Stop what Mnemo is saying aloud.
+    TalkSkip,
+    PickSpeech(mnemo_voice::speech::SpeechVoice),
+    /// Download the chosen speaking voice.
+    SetUpSpeech,
+    CancelSpeechSetup,
+    RemoveSpeech,
 }
 
 /// Largest text file read into the viewer; bigger files are cut off with a note.
@@ -595,6 +605,10 @@ pub struct App {
     connect_open: bool,
     /// Voice input: the microphone, the Whisper model and its setup.
     voice: Voice,
+    /// A spoken conversation under way: Mnemo listens, and reads its replies aloud.
+    talk: Option<Talk>,
+    /// Why the last spoken conversation ended on its own, shown until the next one.
+    talk_note: Option<String>,
     /// The input to put the cursor in after this update (what was said just landed there).
     focus_after: Option<&'static str>,
     key_draft: String,
@@ -1273,6 +1287,8 @@ impl App {
             api_key: None,
             connect_open: false,
             voice: Voice::load(Path::new(""), Path::new("")),
+            talk: None,
+            talk_note: None,
             focus_after: None,
             key_draft: String::new(),
             key_error: None,
@@ -1473,7 +1489,7 @@ impl App {
             Subscription::none()
         };
         // The microphone's clock and level, the model download and Whisper at work.
-        let voice = if self.voice.busy() {
+        let voice = if self.voice.busy() || self.talk.is_some() {
             iced::time::every(Duration::from_millis(150)).map(|_| Message::Voice(VoiceMsg::Tick))
         } else {
             Subscription::none()
@@ -1498,6 +1514,10 @@ impl App {
     fn voice_message(&mut self, m: VoiceMsg) {
         match m {
             VoiceMsg::Mic(target) => {
+                // The microphone is the conversation's while it lasts.
+                if self.talk.is_some() {
+                    return;
+                }
                 self.voice.mic(target);
                 if self.voice.open {
                     self.connect_open = false;
@@ -1539,11 +1559,68 @@ impl App {
                     Err(e) => self.activity.fail(id, e),
                 }
             }
+            VoiceMsg::Talk => {
+                if self.talk.is_some() {
+                    self.end_talk(None);
+                } else {
+                    self.start_talk();
+                }
+            }
+            VoiceMsg::TalkSkip => {
+                if let Some(t) = &mut self.talk {
+                    t.interrupt();
+                    t.forget_reply();
+                }
+            }
+            VoiceMsg::PickSpeech(v) => {
+                if let Err(e) = self.voice.pick_speech(v) {
+                    let id = self
+                        .activity
+                        .start(ActivityKind::Voice, "Save voice settings");
+                    self.activity.fail(id, e);
+                }
+            }
+            VoiceMsg::SetUpSpeech => self.voice.set_up_speech(),
+            VoiceMsg::CancelSpeechSetup => self.voice.cancel_speech_setup(),
+            VoiceMsg::RemoveSpeech => {
+                let name = self.voice.settings.speech.name();
+                let id = self
+                    .activity
+                    .start(ActivityKind::Voice, format!("Remove the voice {name}"));
+                if self
+                    .talk
+                    .as_ref()
+                    .is_some_and(|t| t.voice == self.voice.settings.speech)
+                {
+                    self.end_talk(None);
+                }
+                match self.voice.remove_speech() {
+                    Ok(()) => self.activity.finish(id),
+                    Err(e) => self.activity.fail(id, e),
+                }
+            }
             VoiceMsg::Tick => {
+                self.talk_step();
                 for event in self.voice.poll() {
                     match event {
                         voice::Event::Heard(target, said) => self.heard(target, &said),
-                        voice::Event::NotHeard(_) | voice::Event::SetupCancelled => {}
+                        voice::Event::NotHeard(_)
+                        | voice::Event::SetupCancelled
+                        | voice::Event::SpeechSetupCancelled => {}
+                        voice::Event::SpeechSetupDone(v) => {
+                            self.activity.record(
+                                ActivityKind::Voice,
+                                format!("Set up the voice {} for talking with Mnemo", v.name()),
+                                vec![],
+                            );
+                        }
+                        voice::Event::SpeechSetupFailed(e) => {
+                            let id = self.activity.start(
+                                ActivityKind::Voice,
+                                "Set up a voice for talking with Mnemo",
+                            );
+                            self.activity.fail(id, e);
+                        }
                         voice::Event::SetupDone(model) => {
                             self.activity.record(
                                 ActivityKind::Voice,
@@ -1561,6 +1638,166 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Starts a spoken conversation, or opens the voice card when Whisper or the voice
+    /// isn't set up yet.
+    fn start_talk(&mut self) {
+        self.talk_note = None;
+        if !self.voice.ready() || !self.voice.speech_ready() {
+            self.voice.open = true;
+            self.connect_open = false;
+            return;
+        }
+        self.voice.discard();
+        let voice = self.voice.settings.speech;
+        let setup = talk::Setup {
+            voice,
+            voices_dir: self.voice.voices_dir().to_path_buf(),
+            whisper: self.voice.engine(),
+            whisper_model: self.voice.model_path(),
+            language: self.voice.settings.language(),
+            mock: std::env::var("MNEMO_VOICE_MOCK")
+                .ok()
+                .filter(|s| !s.is_empty()),
+        };
+        match Talk::start(setup) {
+            Ok(t) => {
+                self.activity.record(
+                    ActivityKind::Voice,
+                    format!("Start talking with Mnemo (voice: {})", voice.name()),
+                    vec!["Listening, writing down and speaking all happen on this computer".into()],
+                );
+                self.talk = Some(t);
+            }
+            Err(e) => {
+                let id = self
+                    .activity
+                    .start(ActivityKind::Voice, "Start talking with Mnemo");
+                self.activity.fail(id, e.clone());
+                self.talk_note = Some(e);
+            }
+        }
+    }
+
+    /// Ends the spoken conversation; `why` when it ended on its own.
+    fn end_talk(&mut self, why: Option<String>) {
+        let Some(t) = self.talk.take() else { return };
+        t.stop();
+        match why {
+            None => {
+                self.activity
+                    .record(ActivityKind::Voice, "Stop talking with Mnemo", vec![]);
+            }
+            Some(e) => {
+                let id = self
+                    .activity
+                    .start(ActivityKind::Voice, "Talking with Mnemo stopped");
+                self.activity.fail(id, e.clone());
+                self.talk_note = Some(e);
+            }
+        }
+    }
+
+    /// Acts on what the spoken conversation did: the learner's turn goes to the tutor as
+    /// their message, talking over Mnemo stops the reply, and each answer's delay is noted.
+    fn talk_step(&mut self) {
+        let Some(t) = &mut self.talk else { return };
+        let events = t.poll();
+        for event in events {
+            match event {
+                talk::Event::Said {
+                    text,
+                    stopped,
+                    whisper,
+                } => {
+                    if self.conversation.is_streaming() {
+                        self.end_stream(true);
+                    }
+                    if let Some(t) = &mut self.talk {
+                        t.interrupt();
+                        t.forget_reply();
+                        t.turn = Some((stopped, whisper));
+                        t.awaiting = true;
+                    }
+                    self.begin(text);
+                    self.follow_reply();
+                }
+                talk::Event::Interrupted => {
+                    if self.conversation.is_streaming() {
+                        self.end_stream(true);
+                    }
+                    if let Some(t) = &mut self.talk {
+                        t.forget_reply();
+                    }
+                    self.activity.record(
+                        ActivityKind::Voice,
+                        "You talked over Mnemo, so it stopped to listen",
+                        vec![],
+                    );
+                }
+                talk::Event::Spoke(at) => {
+                    let Some((stopped, whisper)) = self.talk.as_mut().and_then(|t| t.turn.take())
+                    else {
+                        continue;
+                    };
+                    let total = at.saturating_duration_since(stopped);
+                    let pause = Duration::from_secs_f32(mnemo_voice::listen::PAUSE);
+                    self.activity.record(
+                        ActivityKind::Voice,
+                        format!(
+                            "Answered aloud {} after you stopped talking",
+                            talk::seconds(total)
+                        ),
+                        vec![
+                            format!("Waiting for the end of your turn: {}", talk::seconds(pause)),
+                            format!("Whisper writing it down: {}", talk::seconds(whisper)),
+                            format!(
+                                "Claude's first sentence and the voice: {}",
+                                talk::seconds(total.saturating_sub(pause + whisper))
+                            ),
+                        ],
+                    );
+                }
+                talk::Event::Problem(e) => {
+                    let id = self
+                        .activity
+                        .start(ActivityKind::Voice, "Talking with Mnemo");
+                    self.activity.fail(id, e);
+                }
+                talk::Event::Ended(e) => self.end_talk(Some(e)),
+            }
+        }
+        let busy = self.busy();
+        if let Some(t) = &mut self.talk {
+            if t.awaiting && t.following().is_none() && !t.speaking() && !busy {
+                t.awaiting = false;
+            }
+        }
+    }
+
+    /// Reads the reply aloud as it streams in, during a spoken conversation.
+    fn follow_reply(&mut self) {
+        let Some(t) = &mut self.talk else { return };
+        let messages = &self.conversation.messages;
+        if t.awaiting && t.following().is_none() {
+            if let Some(i) = messages.len().checked_sub(1) {
+                if messages[i].speaker == Speaker::Mnemo && messages[i].streaming {
+                    t.read_reply(i);
+                }
+            }
+        }
+        let Some(i) = t.following() else { return };
+        let Some(m) = messages.get(i) else {
+            t.forget_reply();
+            return;
+        };
+        if m.stopped {
+            t.interrupt();
+            t.forget_reply();
+            return;
+        }
+        t.follow(chat::model_text(&m.text), !m.streaming);
     }
 
     /// Puts what the learner said into the box they spoke into, after anything already
@@ -3007,6 +3244,7 @@ impl App {
             Message::StreamTick => {
                 self.stream_step();
                 self.research_step();
+                self.follow_reply();
             }
             Message::ResearchToggle => self.research_first = !self.research_first,
             Message::ResearchCancel => self.stop_research("Cancelled by the user"),
@@ -3605,6 +3843,12 @@ check it again later without help.",
                             mnemo_core::teaching::context_with(&notes, &self.learner, &past)
                         },
                         self.concepts.context(mnemo_core::chat_store::now_secs()),
+                        // Talking out loud: replies written for the ear.
+                        if self.talk.is_some() {
+                            tutor::SPOKEN.to_string()
+                        } else {
+                            String::new()
+                        },
                         // The reviewed paper this chat teaches from, when there is one.
                         self.paper
                             .as_deref()

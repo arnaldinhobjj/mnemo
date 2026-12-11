@@ -6,6 +6,14 @@
 //! [`download`] fetches once (75 to 466 MiB) into `~/Mnemo/Models/whisper` and checks
 //! against its published SHA-1. [`to_whisper_input`] turns what the microphone gave into
 //! what Whisper wants (16 kHz mono), and [`transcribe`] runs the model.
+//!
+//! For a spoken conversation, [`speech`] holds Mnemo's speaking voices (one download each,
+//! like the model), [`listen`] hears when the learner stops talking or talks over the
+//! voice, and [`sentences`] cuts a streaming reply into sentences to say.
+
+pub mod listen;
+pub mod sentences;
+pub mod speech;
 
 use std::fs;
 use std::io::{Read, Write};
@@ -164,6 +172,9 @@ pub struct VoiceSettings {
     /// The model to set up and to transcribe with.
     #[serde(default)]
     pub model: Model,
+    /// Mnemo's speaking voice in a spoken conversation.
+    #[serde(default)]
+    pub speech: speech::SpeechVoice,
     /// The language spoken: a [`Language`] code, `auto` (the default) to detect it.
     #[serde(default = "auto")]
     pub language: String,
@@ -177,6 +188,7 @@ impl Default for VoiceSettings {
     fn default() -> Self {
         Self {
             model: Model::default(),
+            speech: speech::SpeechVoice::default(),
             language: auto(),
         }
     }
@@ -213,6 +225,8 @@ pub struct Progress {
     pub total: AtomicU64,
     /// Set to stop the download; the half-written file is removed.
     pub cancel: AtomicBool,
+    /// The download is done and is being unpacked (voices only).
+    pub unpacking: AtomicBool,
 }
 
 /// Why a download ended without a model.
@@ -449,6 +463,18 @@ impl Engine {
         samples: &[f32],
         language: Language,
     ) -> Result<String, String> {
+        self.hear(model_path, samples, language)
+            .map(|(text, _)| text)
+    }
+
+    /// Like [`Engine::transcribe`], also giving the language the words were in: `language`
+    /// itself, or Whisper's guess with [`Language::AUTO`].
+    pub fn hear(
+        &self,
+        model_path: &Path,
+        samples: &[f32],
+        language: Language,
+    ) -> Result<(String, Option<&'static str>), String> {
         self.with_model(model_path, |ctx| run(ctx, samples, language))
     }
 
@@ -493,7 +519,7 @@ fn run(
     ctx: &whisper_rs::WhisperContext,
     samples: &[f32],
     language: Language,
-) -> Result<String, String> {
+) -> Result<(String, Option<&'static str>), String> {
     use whisper_rs::{FullParams, SamplingStrategy};
     let mut state = ctx
         .create_state()
@@ -527,11 +553,19 @@ fn run(
         text.push_str(&segment.to_string());
         text.push(' ');
     }
-    Ok(clean(&text))
+    let spoken = if language == Language::AUTO {
+        whisper_rs::get_lang_str(state.full_lang_id_from_state())
+    } else {
+        Language::ALL
+            .into_iter()
+            .find(|l| l == &language)
+            .map(|l| l.code)
+    };
+    Ok((clean(&text), spoken))
 }
 
 #[cfg(not(feature = "whisper"))]
-fn run(_: &(), _: &[f32], _: Language) -> Result<String, String> {
+fn run(_: &(), _: &[f32], _: Language) -> Result<(String, Option<&'static str>), String> {
     Err("This build of Mnemo was made without Whisper.".into())
 }
 
@@ -597,6 +631,7 @@ mod tests {
         assert_eq!(VoiceSettings::load(&dir), VoiceSettings::default());
         let s = VoiceSettings {
             model: Model::Small,
+            speech: speech::SpeechVoice::Male2,
             language: "pt".into(),
         };
         s.save(&dir).unwrap();

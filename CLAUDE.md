@@ -28,10 +28,15 @@ read its two tables before adding or changing a way Mnemo teaches).
   per-provider API key store. `mnemo-brain`: stub.
 - `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
   C++ compiler to build): the model list, the one-time model download, audio conversion and
-  `transcribe`. The microphone and the background work are `mnemo_app::voice`; the composer's
-  microphone and the **Voice input** card are `voice_ui.rs`. Never download a real model in
-  a check: point `MNEMO_WHISPER_URL` at a local server and set `MNEMO_VOICE_MOCK` (see the
-  `headless-app-verification` skill).
+  `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through
+  sherpa-onnx, or the Mac's `say`), `listen.rs` (Silero voice activity detection, talking
+  over the voice) and `sentences.rs` (a streaming reply as sentences to say). The microphone
+  and the background work are `mnemo_app::voice`, the conversation is `mnemo_app::talk`; the
+  composer's microphone and wave button and the **Voice input** card are `voice_ui.rs`.
+  Never download a real model in a check: point `MNEMO_WHISPER_URL` and `MNEMO_VOICES_URL`
+  at local servers and set `MNEMO_VOICE_MOCK` (see the `headless-app-verification` skill).
+  Its build downloads sherpa-onnx's shared libraries from GitHub; where a proxy breaks that,
+  curl the archive into a folder and set `SHERPA_ONNX_ARCHIVE_DIR`.
 - Explainer videos: `video_jobs.rs` (background clips) and the video card in `chat.rs`.
   Test them only against `scripts/mock_claude.py` (see the `headless-app-verification`
   skill); real clips cost the user money, and nothing paid may start before the learner agrees to

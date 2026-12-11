@@ -543,3 +543,26 @@ get the research-paper lesson), scroll down; the microphone is right of the gap 
 596). Its Listening line shows above the composer and the chat scrolls up, so stop it with
 the composer's red button (854, 807), not the blank's. The real engine can be tried from the command line
 with `cargo run -p mnemo-voice --example transcribe -- <model> <wav>`.
+
+Talking with Mnemo (`talk.rs`): the wave button is right of the microphone (about 853, 807
+in the chat layout). Before Whisper and a voice are set up it opens the **Voice input**
+card, whose **Talk with Mnemo** part has the voice list and **Set up voice** (about 846,
+673 when Whisper is ready; the card grows, so take a full shot first). Serve the voice from
+a local folder with `MNEMO_VOICES_URL=http://127.0.0.1:<port>`: it must answer
+`GET /silero_vad.onnx` and `GET /<archive>.tar.bz2` (the voice is
+`sherpa-onnx-supertonic-3-tts-int8-2026-05-11`, 123 MB; the archives come from sherpa-onnx's GitHub releases,
+`tts-models/`, and `silero_vad.onnx` from `asr-models/`, both reachable from a container).
+Throttle the server to see "Downloading the voice · 12 of 123 MB" and **Cancel**; then
+"Unpacking the voice…", "Voice ready · Female voice 1" and the folder in
+`<projects-dir>/../Models/voices`. With `MNEMO_VOICE_MOCK` set the learner "says" the mock
+text once: the line above the text goes Getting ready, Listening (level dots), Hearing
+you, Writing it down (about 3.6 s), Thinking, Speaking with **Skip** and **Stop talking**,
+and the message is sent by itself. The real voice speaks it when it loaded (a container
+has no speakers, so a clock plays the sound away at real speed); a stand-in voice folder
+is read as silence. Activity then shows "Answered aloud N s after you stopped talking"
+with the parts of the delay, and the request log has the tutor's spoken-reply note
+("talking with you out loud"). In the workspace layout (430 px chat) the
+composer's controls take two lines (wave about 349, 790 before connecting), the talk line's
+hint sits under it and the card's buttons sit under their lists. Set `MNEMO_TEST_VOICES` to
+a folder holding the unpacked Supertonic voice and `silero_vad.onnx` to run the real-voice and real-detector tests in
+`mnemo-voice`; without it they skip.
