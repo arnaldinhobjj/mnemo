@@ -249,6 +249,25 @@ pub fn card(app: &App) -> Element<'_, Message> {
             .spacing(8)
             .align_y(Alignment::Center),
         );
+        body = body.push(
+            row![
+                text("You speak").size(13).color(MUTED),
+                pick_list(
+                    &mnemo_voice::Language::ALL[..],
+                    Some(v.settings.language()),
+                    |l| msg(VoiceMsg::PickLanguage(l)),
+                )
+                .text_size(13)
+                .padding([5, 8])
+                .style(ui::quiet_pick)
+                .menu_style(ui::quiet_menu),
+                text("Naming it helps with short answers.")
+                    .size(12)
+                    .color(FAINT),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
     } else {
         let failed = match &v.setup {
             Setup::Failed(e) => Some(e.clone()),

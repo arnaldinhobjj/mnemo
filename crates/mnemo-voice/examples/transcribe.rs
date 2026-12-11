@@ -2,7 +2,7 @@
 //!
 //! ```bash
 //! cargo run --release -p mnemo-voice --example transcribe -- \
-//!     ~/Mnemo/Models/whisper/ggml-base.bin speech.wav
+//!     ~/Mnemo/Models/whisper/ggml-base.bin speech.wav [en]
 //! ```
 //!
 //! The WAV must be 16-bit PCM (any rate, mono or stereo).
@@ -47,9 +47,10 @@ fn read_wav(bytes: &[u8]) -> Result<(Vec<f32>, u16, u32), String> {
 fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(model), Some(wav)) = (args.next(), args.next()) else {
-        eprintln!("usage: transcribe <ggml model file> <16-bit PCM WAV file>");
+        eprintln!("usage: transcribe <ggml model file> <16-bit PCM WAV file> [language code]");
         std::process::exit(2);
     };
+    let language = mnemo_voice::Language::from_code(&args.next().unwrap_or_default());
     let result = std::fs::read(&wav)
         .map_err(|e| e.to_string())
         .and_then(|bytes| read_wav(&bytes))
@@ -60,7 +61,7 @@ fn main() {
                 audio.len() as f32 / mnemo_voice::RATE as f32
             );
             let started = std::time::Instant::now();
-            let text = mnemo_voice::transcribe(Path::new(&model), &audio)?;
+            let text = mnemo_voice::transcribe(Path::new(&model), &audio, language)?;
             eprintln!("transcribed in {:.1} s", started.elapsed().as_secs_f32());
             Ok(text)
         });

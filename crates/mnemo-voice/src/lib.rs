@@ -101,16 +101,93 @@ impl std::fmt::Display for Model {
     }
 }
 
+/// A language Whisper can be told to expect, or [`Language::AUTO`] to let it guess from
+/// the speech. Telling it helps most with short clips, where a guess can go wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Language {
+    /// Whisper's code (`en`, `pt`), or `auto`.
+    pub code: &'static str,
+    /// The language's name in its own words, so the learner finds theirs.
+    pub name: &'static str,
+}
+
+impl Language {
+    pub const AUTO: Language = Language {
+        code: "auto",
+        name: "Detect the language",
+    };
+
+    /// The languages offered, most spoken first after the automatic choice. All are among
+    /// Whisper's; the multilingual models (every model Mnemo offers) know them all.
+    pub const ALL: [Language; 17] = [
+        Language::AUTO,
+        Language::of("en", "English"),
+        Language::of("pt", "Português"),
+        Language::of("es", "Español"),
+        Language::of("fr", "Français"),
+        Language::of("de", "Deutsch"),
+        Language::of("it", "Italiano"),
+        Language::of("nl", "Nederlands"),
+        Language::of("pl", "Polski"),
+        Language::of("ru", "Русский"),
+        Language::of("uk", "Українська"),
+        Language::of("tr", "Türkçe"),
+        Language::of("ar", "العربية"),
+        Language::of("hi", "हिन्दी"),
+        Language::of("ja", "日本語"),
+        Language::of("ko", "한국어"),
+        Language::of("zh", "中文"),
+    ];
+
+    const fn of(code: &'static str, name: &'static str) -> Language {
+        Language { code, name }
+    }
+
+    /// The language with this code; an unknown or empty code means [`Language::AUTO`].
+    pub fn from_code(code: &str) -> Language {
+        Language::ALL
+            .into_iter()
+            .find(|l| l.code.eq_ignore_ascii_case(code.trim()))
+            .unwrap_or(Language::AUTO)
+    }
+}
+
+impl std::fmt::Display for Language {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
 /// The learner's voice choices, kept in `voice.json` in the settings folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceSettings {
     /// The model to set up and to transcribe with.
     #[serde(default)]
     pub model: Model,
+    /// The language spoken: a [`Language`] code, `auto` (the default) to detect it.
+    #[serde(default = "auto")]
+    pub language: String,
+}
+
+fn auto() -> String {
+    Language::AUTO.code.to_string()
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            model: Model::default(),
+            language: auto(),
+        }
+    }
 }
 
 impl VoiceSettings {
     const FILE: &'static str = "voice.json";
+
+    pub fn language(&self) -> Language {
+        Language::from_code(&self.language)
+    }
 
     /// The saved settings, or the defaults when there are none (or they can't be read).
     pub fn load(settings_dir: &Path) -> Self {
@@ -321,27 +398,108 @@ pub fn clean(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Writes down what was said in `samples` (16 kHz mono, see [`to_whisper_input`]) with the
-/// model file at `model_path`. The language is detected from the speech. Slow (seconds):
-/// call it off the UI thread.
+/// Whisper with its model kept loaded between recordings: loading Base takes about a
+/// second, so only the first recording (or the first after a change of model) pays it.
+/// Shared between threads; one transcription runs at a time.
+#[derive(Default)]
+pub struct Engine {
+    #[cfg(feature = "whisper")]
+    loaded: std::sync::Mutex<Option<(PathBuf, whisper_rs::WhisperContext)>>,
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        Engine::default()
+    }
+
+    /// Loads the model at `model_path` now, if it isn't already, so the next
+    /// [`Engine::transcribe`] starts straight away. Slow: call it off the UI thread.
+    pub fn warm(&self, model_path: &Path) -> Result<(), String> {
+        self.with_model(model_path, |_| Ok(()))
+    }
+
+    /// Frees the loaded model's memory (after it is removed, for example).
+    pub fn unload(&self) {
+        #[cfg(feature = "whisper")]
+        {
+            *self.loaded.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    /// Which model file is loaded, if any.
+    pub fn loaded(&self) -> Option<PathBuf> {
+        #[cfg(feature = "whisper")]
+        {
+            self.loaded
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|(p, _)| p.clone())
+        }
+        #[cfg(not(feature = "whisper"))]
+        None
+    }
+
+    /// Writes down what was said in `samples` (16 kHz mono, see [`to_whisper_input`]) with
+    /// the model file at `model_path`, expecting `language`. Slow (seconds): call it off the
+    /// UI thread.
+    pub fn transcribe(
+        &self,
+        model_path: &Path,
+        samples: &[f32],
+        language: Language,
+    ) -> Result<String, String> {
+        self.with_model(model_path, |ctx| run(ctx, samples, language))
+    }
+
+    #[cfg(feature = "whisper")]
+    fn with_model<T>(
+        &self,
+        model_path: &Path,
+        f: impl FnOnce(&whisper_rs::WhisperContext) -> Result<T, String>,
+    ) -> Result<T, String> {
+        use whisper_rs::{WhisperContext, WhisperContextParameters};
+        // whisper.cpp prints its loading notes to stderr unless told not to.
+        static QUIET: std::sync::Once = std::sync::Once::new();
+        QUIET.call_once(whisper_rs::install_logging_hooks);
+
+        let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        if loaded.as_ref().is_none_or(|(p, _)| p != model_path) {
+            // Drop the old model before loading the new one, so both never sit in memory.
+            *loaded = None;
+            let path = model_path
+                .to_str()
+                .ok_or("The model's path isn't valid text.")?;
+            let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default())
+                .map_err(|e| format!("Couldn't load the Whisper model. Set it up again. ({e})"))?;
+            *loaded = Some((model_path.to_path_buf(), ctx));
+        }
+        let (_, ctx) = loaded.as_ref().expect("loaded above");
+        f(ctx)
+    }
+
+    #[cfg(not(feature = "whisper"))]
+    fn with_model<T>(
+        &self,
+        _: &Path,
+        _: impl FnOnce(&()) -> Result<T, String>,
+    ) -> Result<T, String> {
+        Err("This build of Mnemo was made without Whisper.".into())
+    }
+}
+
 #[cfg(feature = "whisper")]
-pub fn transcribe(model_path: &Path, samples: &[f32]) -> Result<String, String> {
-    use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
-
-    // whisper.cpp prints its loading notes to stderr unless told not to.
-    static QUIET: std::sync::Once = std::sync::Once::new();
-    QUIET.call_once(whisper_rs::install_logging_hooks);
-
-    let path = model_path
-        .to_str()
-        .ok_or("The model's path isn't valid text.")?;
-    let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default())
-        .map_err(|e| format!("Couldn't load the Whisper model. Set it up again. ({e})"))?;
+fn run(
+    ctx: &whisper_rs::WhisperContext,
+    samples: &[f32],
+    language: Language,
+) -> Result<String, String> {
+    use whisper_rs::{FullParams, SamplingStrategy};
     let mut state = ctx
         .create_state()
         .map_err(|e| format!("Couldn't start Whisper: {e}"))?;
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some("auto"));
+    params.set_language(Some(language.code));
     params.set_translate(false);
     params.set_no_context(true);
     params.set_suppress_blank(true);
@@ -372,10 +530,18 @@ pub fn transcribe(model_path: &Path, samples: &[f32]) -> Result<String, String> 
     Ok(clean(&text))
 }
 
-/// Without the `whisper` feature there is no engine to run.
 #[cfg(not(feature = "whisper"))]
-pub fn transcribe(_model_path: &Path, _samples: &[f32]) -> Result<String, String> {
+fn run(_: &(), _: &[f32], _: Language) -> Result<String, String> {
     Err("This build of Mnemo was made without Whisper.".into())
+}
+
+/// One transcription with a model loaded just for it (see [`Engine`] to keep it loaded).
+pub fn transcribe(
+    model_path: &Path,
+    samples: &[f32],
+    language: Language,
+) -> Result<String, String> {
+    Engine::new().transcribe(model_path, samples, language)
 }
 
 #[cfg(test)]
@@ -431,9 +597,14 @@ mod tests {
         assert_eq!(VoiceSettings::load(&dir), VoiceSettings::default());
         let s = VoiceSettings {
             model: Model::Small,
+            language: "pt".into(),
         };
         s.save(&dir).unwrap();
         assert_eq!(VoiceSettings::load(&dir), s);
+        assert_eq!(VoiceSettings::load(&dir).language().name, "Português");
+        // Settings saved before the language existed load with automatic detection.
+        fs::write(dir.join("voice.json"), r#"{"model": "tiny"}"#).unwrap();
+        assert_eq!(VoiceSettings::load(&dir).language(), Language::AUTO);
         fs::write(dir.join("voice.json"), "{nonsense").unwrap();
         assert_eq!(VoiceSettings::load(&dir), VoiceSettings::default());
     }
@@ -546,7 +717,26 @@ mod tests {
         let dir = scratch("notmodel");
         let path = dir.join("ggml-base.bin");
         fs::write(&path, b"this is not a model").unwrap();
-        let err = transcribe(&path, &[0.0; 16_000]).unwrap_err();
+        let engine = Engine::new();
+        let err = engine
+            .transcribe(&path, &[0.0; 16_000], Language::AUTO)
+            .unwrap_err();
         assert!(err.starts_with("Couldn't load the Whisper model"), "{err}");
+        assert_eq!(engine.loaded(), None);
+    }
+
+    #[test]
+    fn languages_are_known_and_unknown_codes_mean_detect() {
+        assert_eq!(Language::from_code("PT").name, "Português");
+        assert_eq!(Language::from_code(""), Language::AUTO);
+        assert_eq!(Language::from_code("xx"), Language::AUTO);
+        let mut codes: Vec<&str> = Language::ALL.iter().map(|l| l.code).collect();
+        codes.sort();
+        codes.dedup();
+        assert_eq!(codes.len(), Language::ALL.len());
+        #[cfg(feature = "whisper")]
+        for l in &Language::ALL[1..] {
+            assert!(whisper_rs::get_lang_id(l.code).is_some(), "{}", l.code);
+        }
     }
 }

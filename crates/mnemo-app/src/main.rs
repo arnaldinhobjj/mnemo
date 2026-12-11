@@ -69,6 +69,7 @@ pub enum VoiceMsg {
     /// Show or hide the voice settings card.
     ToggleSettings,
     PickModel(mnemo_voice::Model),
+    PickLanguage(mnemo_voice::Language),
     /// Download the chosen Whisper model.
     SetUp,
     CancelSetup,
@@ -1294,6 +1295,14 @@ impl App {
             }
             VoiceMsg::PickModel(model) => {
                 if let Err(e) = self.voice.pick_model(model) {
+                    let id = self
+                        .activity
+                        .start(ActivityKind::Voice, "Save voice settings");
+                    self.activity.fail(id, e);
+                }
+            }
+            VoiceMsg::PickLanguage(language) => {
+                if let Err(e) = self.voice.pick_language(language) {
                     let id = self
                         .activity
                         .start(ActivityKind::Voice, "Save voice settings");

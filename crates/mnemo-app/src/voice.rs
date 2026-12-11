@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mnemo_voice::{DownloadError, Model, Progress, VoiceSettings};
+use mnemo_voice::{DownloadError, Engine, Language, Model, Progress, VoiceSettings};
 
 /// The longest one recording may run before it stops by itself.
 pub const MAX_RECORDING: Duration = Duration::from_secs(120);
@@ -220,6 +220,8 @@ pub struct Voice {
     pub open: bool,
     /// Why the last recording gave nothing, shown above the composer until the next try.
     pub note: Option<String>,
+    /// Whisper, with its model kept loaded between recordings.
+    engine: Arc<Engine>,
     mock: Option<String>,
 }
 
@@ -234,6 +236,7 @@ impl Voice {
             setup: Setup::Idle,
             open: false,
             note: None,
+            engine: Arc::new(Engine::new()),
             mock: std::env::var("MNEMO_VOICE_MOCK")
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -284,6 +287,7 @@ impl Voice {
                 if self.ready() {
                     self.note = None;
                     self.state = State::Recording(Recording::start(self.mock.clone()));
+                    self.warm();
                 } else {
                     self.open = true;
                 }
@@ -291,6 +295,22 @@ impl Voice {
             State::Recording(r) => self.state = self.transcribe(r),
             busy @ State::Transcribing(_) => self.state = busy,
         }
+    }
+
+    /// Loads the model while the learner speaks, so writing it down starts at once (only
+    /// the first recording after starting Mnemo, or after a change of model, waits for it).
+    fn warm(&self) {
+        if self.mock.is_some() {
+            return;
+        }
+        let engine = self.engine.clone();
+        let model = self.settings.model.path(&self.models_dir);
+        let _ = std::thread::Builder::new()
+            .name("voice-warm".into())
+            .spawn(move || {
+                // A failure here shows when transcribing, which tries again.
+                let _ = engine.warm(&model);
+            });
     }
 
     /// Throws the recording away.
@@ -303,6 +323,8 @@ impl Voice {
     fn transcribe(&mut self, recording: Recording) -> State {
         let (tx, rx) = mpsc::channel();
         let model = self.settings.model.path(&self.models_dir);
+        let language = self.settings.language();
+        let engine = self.engine.clone();
         let mock = recording.mock.clone();
         let spawned = std::thread::Builder::new()
             .name("voice-whisper".into())
@@ -322,7 +344,7 @@ impl Voice {
                                     .to_string(),
                             )
                         } else {
-                            mnemo_voice::transcribe(&model, &samples)
+                            engine.transcribe(&model, &samples, language)
                         }
                     }
                 };
@@ -339,8 +361,16 @@ impl Voice {
         if matches!(self.setup, Setup::Downloading { .. }) {
             return Ok(());
         }
+        if self.settings.model != model {
+            self.engine.unload();
+        }
         self.settings.model = model;
         self.setup = Setup::Idle;
+        self.settings.save(&self.settings_dir)
+    }
+
+    pub fn pick_language(&mut self, language: Language) -> Result<(), String> {
+        self.settings.language = language.code.to_string();
         self.settings.save(&self.settings_dir)
     }
 
@@ -378,6 +408,7 @@ impl Voice {
     /// Deletes the chosen model's file.
     pub fn remove(&mut self) -> Result<(), String> {
         self.discard();
+        self.engine.unload();
         mnemo_voice::remove(self.settings.model, &self.models_dir)
     }
 
@@ -540,6 +571,10 @@ mod tests {
         v.pick_model(Model::Small).unwrap();
         assert!(!v.ready());
         let again = Voice::load(&v.settings_dir, &v.models_dir);
+        assert_eq!(again.settings.model, Model::Small);
+        v.pick_language(Language::from_code("pt")).unwrap();
+        let again = Voice::load(&v.settings_dir, &v.models_dir);
+        assert_eq!(again.settings.language().name, "Português");
         assert_eq!(again.settings.model, Model::Small);
         v.pick_model(Model::Base).unwrap();
         v.remove().unwrap();

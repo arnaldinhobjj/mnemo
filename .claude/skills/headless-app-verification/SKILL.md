@@ -469,6 +469,11 @@ check "Downloading the Base model · 12 of 40 MB" with its bar and **Cancel**, t
 microphone: "Listening · 0:03" with level dots and **Discard** above the text and a red
 stop button; pressing it shows "Writing down what you said, on this computer…", then the
 words in the composer (not sent) and "Wrote down N spoken words with Whisper" in Activity.
-Stop the server and press **Remove model** (about 849, 714), then **Set up Whisper**, to
-see the error in red and **Try again**. The real engine can be tried from the command line
+Once ready, **You speak** sits under the model (its menu at about 360, 714, the card open
+from the footer link); pick Português (about 320, 310 in the open menu) and check
+`"language": "pt"` in `<projects-dir>/../Settings/voice.json`. A stand-in model file (any
+bytes named `ggml-base.bin` in `Models/whisper`) is enough for the ready card with the mock.
+Stop the server and press **Remove model** (about 849, 714 before the language row was
+added; take a crop first), then **Set up Whisper**, to see the error in red and **Try
+again**. The real engine can be tried from the command line
 with `cargo run -p mnemo-voice --example transcribe -- <model> <wav>`.
