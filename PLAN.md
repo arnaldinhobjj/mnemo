@@ -327,7 +327,9 @@ time, so a review asks for recall, not just recognition.
 different earlier lessons, one quick check at a time, without saying which idea each
 question is about. Mixing topics (interleaving) makes the learner work out which idea
 applies, which is what real problems ask of them and makes learning last longer than
-practising one topic at a time.
+practising one topic at a time. It helps most when the ideas are easy to confuse, so the
+practice picks ideas from the same subject, or linked by what they build on, when there
+are some, and then asks questions whose wrong options are the other ideas.
 
 ---
 

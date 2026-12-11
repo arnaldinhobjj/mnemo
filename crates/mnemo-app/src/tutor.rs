@@ -172,7 +172,9 @@ idea: working out which idea applies is part of the practice. Each reply is a sh
 and the quick check; the teaching block uses that idea's exact concept name, with \
 `learner` `new`. After each answer: one or two lines on why (fix a wrong pick the usual \
 way), then the next check. After the last, one line on how it went and which idea to look \
-at again, with no quick check.
+at again, with no quick check. When it says the ideas are easy to mix up, choose \
+questions whose wrong options are the other ideas on the list, so each answer means \
+telling them apart.
 
 Wrapping up:
 - A learner message that starts \"Wrap up · \" asks to be tested on every idea the chat \

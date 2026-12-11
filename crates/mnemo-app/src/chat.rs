@@ -2026,24 +2026,29 @@ fn practice_invite(app: &App) -> Element<'_, Message> {
         return Space::new().height(0).into();
     }
     let names: Vec<&str> = ideas.iter().map(|c| c.name.as_str()).collect();
+    let close = mnemo_core::practice::close(&app.concepts, &ideas);
+    let what = if close {
+        "ideas that are easy to mix up"
+    } else {
+        "ideas from earlier lessons, mixed up"
+    };
     container(
         row![
             icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
             column![
                 text("Mixed practice").size(14).color(TEXT),
-                text(format!(
-                    "{} quick checks on ideas from earlier lessons, mixed up.",
-                    names.len()
-                ))
-                .size(12)
-                .color(MUTED),
+                text(format!("{} quick checks on {what}.", names.len()))
+                    .size(12)
+                    .color(MUTED),
             ]
             .spacing(2)
             .width(Length::Fill),
             button(text("Start").size(13))
                 .padding([5, 12])
                 .style(ui::chip)
-                .on_press(Message::ChatSuggest(mnemo_core::practice::message(&names))),
+                .on_press(Message::ChatSuggest(mnemo_core::practice::message(
+                    &names, close
+                ))),
         ]
         .spacing(10)
         .align_y(Alignment::Center),
@@ -3937,7 +3942,7 @@ come back tomorrow; the other a little later each time."
         ));
         // In a mixed practice each check only asks; a question of the learner's own
         // afterwards gets an explanation.
-        let practice = mnemo_core::practice::message(&["A", "B"]);
+        let practice = mnemo_core::practice::message(&["A", "B"], false);
         let m = chat(&[
             &practice,
             "First:",

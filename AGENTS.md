@@ -165,7 +165,8 @@ Functions in code meant to be reused:
   placed steps (`Message::{OrderPlace, OrderTakeBack, OrderSubmit, ReviewOrder}`);
   `App::record_order` (called from `ask`) tells Claude the swapped pair, logs it, records
   `Evidence::Check` and adds `checks::Check::Order` to the deck.
-- `mnemo_core::practice` (`pick`, `message`, `read`, `HEADING`) and
+- `mnemo_core::practice` (`pick`, `close`, `message`, `read`, `HEADING`; related ideas by
+  `Concepts::related`) and
   `chat::{practice_invite, practising}`: **Mixed practice** on the empty chat; the
   teaching line of the newest reply is hidden in a practice chat until it is answered.
   `mnemo_core::chat::headed` says whether a message has a heading line (teach-back,
