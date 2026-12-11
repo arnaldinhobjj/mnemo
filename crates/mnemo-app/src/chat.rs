@@ -997,7 +997,7 @@ fn history(app: &App) -> Element<'_, Message> {
     if app.chat_search.trim().is_empty() {
         let due = app.checks.due_count(now);
         if due > 0 {
-            list = list.push(container(review_invite(due)).padding(Padding {
+            list = list.push(container(review_invite(app, due)).padding(Padding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 10.0,
@@ -1160,7 +1160,7 @@ fn empty_state(app: &App) -> Element<'_, Message> {
             .color(MUTED)
             .align_x(Alignment::Center),
             Space::new().height(8),
-            review_invite(due),
+            review_invite(app, due),
             pick_up(app),
             practice_invite(app),
             chips,
@@ -1722,11 +1722,16 @@ fn quiz_options<'a>(
 }
 
 /// On the empty chat when quick checks are due: how many, and a button to review them.
-fn review_invite<'a>(due: usize) -> Element<'a, Message> {
+fn review_invite(app: &App, due: usize) -> Element<'_, Message> {
     if due == 0 {
         return Space::new().height(0).into();
     }
     let n = due.min(mnemo_core::checks::REVIEW_LIMIT);
+    // The review mixes its ideas (`Deck::due`); say so when there is more than one.
+    let ideas = app.checks.due_ideas(
+        mnemo_core::chat_store::now_secs(),
+        mnemo_core::checks::REVIEW_LIMIT,
+    );
     container(
         row![
             icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
@@ -1738,9 +1743,13 @@ fn review_invite<'a>(due: usize) -> Element<'a, Message> {
                 })
                 .size(14)
                 .color(TEXT),
-                text("From earlier lessons. A minute now keeps them for months.")
-                    .size(12)
-                    .color(MUTED),
+                text(if ideas > 1 {
+                    format!("{ideas} ideas, mixed together. A minute now keeps them for months.")
+                } else {
+                    "From earlier lessons. A minute now keeps them for months.".to_string()
+                })
+                .size(12)
+                .color(MUTED),
             ]
             .spacing(2)
             .width(Length::Fill),

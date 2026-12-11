@@ -115,6 +115,10 @@ only an example: the method applies to every subject.
   review reminder counts them with the palace's objects (`Reminders::message`), and the
   minute tick runs while `Deck::due_later` is true. Close a review only through
   `App::leave_review`, so one left part-way is logged in Activity.
+- A review takes the most overdue checks, then interleaves their ideas (`Deck::due`):
+  never two on the same idea in a row while another is left, so no answer comes from
+  the check just before it. Keep the selection by overdue and the mixing separate: the
+  limit must still pick the cards that need it most.
 - Keyboard answers go through `App::answer_key`, which sends the same messages as the
   buttons (`ReviewPick`, `ReviewNext`, `ReviewEnd`, or the lesson pick's `ChatSuggest`), so
   keys and clicks are recorded alike. `App::answer_target` says what is open and

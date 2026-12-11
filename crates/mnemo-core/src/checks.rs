@@ -23,8 +23,6 @@ pub const RETRY_AFTER: u64 = 60 * 60;
 /// Most checks in one review.
 pub const REVIEW_LIMIT: usize = 10;
 
-/// What a card asks. Stored as a `"quiz"` or `"blank"` key on the card, so decks saved
-/// before blanks existed load unchanged.
 /// How a check was answered, for its place on the review ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -47,6 +45,8 @@ impl Outcome {
     }
 }
 
+/// What a card asks. Stored as a `"quiz"`, `"blank"` or `"order"` key on the card, so decks
+/// saved before the newer kinds existed load unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Check {
     #[serde(rename = "quiz")]
@@ -162,14 +162,78 @@ impl Deck {
         }
     }
 
-    /// The due cards, most overdue first, at most `limit`.
+    /// The cards for a review: the `limit` most overdue, mixed so that checks on the same
+    /// idea are spread apart (see `interleave`).
     pub fn due(&self, now: u64, limit: usize) -> Vec<usize> {
         let mut due: Vec<usize> = (0..self.cards.len())
             .filter(|&i| self.cards[i].recall.is_due(now))
             .collect();
         due.sort_by_key(|&i| self.cards[i].recall.due);
         due.truncate(limit);
-        due
+        self.interleave(due)
+    }
+
+    /// How many different ideas the next review's cards come from.
+    pub fn due_ideas(&self, now: u64, limit: usize) -> usize {
+        let mut keys: Vec<String> = self
+            .due(now, limit)
+            .into_iter()
+            .map(|i| self.idea(i))
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys.len()
+    }
+
+    /// The idea a card checks, as a key: its concept without case or extra spaces (as
+    /// concepts are matched), or the card itself when it has none.
+    fn idea(&self, i: usize) -> String {
+        let concept = self.cards[i]
+            .concept
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if concept.is_empty() {
+            format!("\u{0}{i}")
+        } else {
+            concept
+        }
+    }
+
+    /// Orders review cards (given most overdue first) so that two checks on the same idea
+    /// never come one after the other while another idea is left. A check straight after
+    /// one on the same idea is answered from what was just seen, not from memory; switching
+    /// between ideas (interleaving) keeps each recall effortful and helps tell similar
+    /// ideas apart. The idea with the most cards left goes next (so none is left bunched
+    /// at the end), the most overdue first on a tie; within an idea the order is kept.
+    fn interleave(&self, cards: Vec<usize>) -> Vec<usize> {
+        let mut groups: Vec<(String, std::collections::VecDeque<usize>)> = Vec::new();
+        for i in cards {
+            let key = self.idea(i);
+            match groups.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, q)) => q.push_back(i),
+                None => groups.push((key, [i].into())),
+            }
+        }
+        let mut order = Vec::new();
+        let mut last = None;
+        loop {
+            let left: Vec<usize> = (0..groups.len())
+                .filter(|&g| !groups[g].1.is_empty())
+                .collect();
+            let others: Vec<usize> = left.iter().copied().filter(|&g| Some(g) != last).collect();
+            let pool = if others.is_empty() { left } else { others };
+            let Some(g) = pool.into_iter().min_by_key(|&g| {
+                let q = &groups[g].1;
+                (std::cmp::Reverse(q.len()), self.cards[q[0]].recall.due, g)
+            }) else {
+                break;
+            };
+            order.extend(groups[g].1.pop_front());
+            last = Some(g);
+        }
+        order
     }
 
     pub fn due_count(&self, now: u64) -> usize {
@@ -238,6 +302,35 @@ mod tests {
         assert_eq!(d.cards[a].recall.tries, 3);
         assert_eq!(d.cards[a].chat.as_deref(), Some("chat1"));
         assert_eq!(d.cards[a].concept, "Idea A");
+    }
+
+    #[test]
+    fn reviews_mix_ideas() {
+        let now = 1_000_000;
+        let mut d = Deck::default();
+        // Three checks on idea A, one on B and one on C, all missed in turn.
+        let a1 = d.add(quiz("A1?"), None, "Idea A", Outcome::Missed, now);
+        let a2 = d.add(quiz("A2?"), None, "idea  a", Outcome::Missed, now + 1);
+        let a3 = d.add(quiz("A3?"), None, "Idea A", Outcome::Missed, now + 2);
+        let b = d.add(quiz("B?"), None, "Idea B", Outcome::Missed, now + 3);
+        let c = d.add(quiz("C?"), None, "Idea C", Outcome::Missed, now + 4);
+        let later = now + 2 * RETRY_AFTER;
+        // Never A twice in a row while B or C is left; A first, as it has most left.
+        assert_eq!(d.due(later, 10), [a1, b, a2, c, a3]);
+        assert_eq!(d.due_ideas(later, 10), 3);
+        // The limit still takes the most overdue cards, then mixes them.
+        assert_eq!(d.due(later, 3), [a1, a2, a3]);
+        assert_eq!(d.due_ideas(later, 3), 1);
+        // Two ideas with two cards each alternate; checks with no concept are their own.
+        let mut e = Deck::default();
+        let x1 = e.add(quiz("X1?"), None, "X", Outcome::Missed, now);
+        let x2 = e.add(quiz("X2?"), None, "X", Outcome::Missed, now + 1);
+        let y1 = e.add(quiz("Y1?"), None, "Y", Outcome::Missed, now + 2);
+        let y2 = e.add(quiz("Y2?"), None, "Y", Outcome::Missed, now + 3);
+        let n1 = e.add(quiz("N1?"), None, "", Outcome::Missed, now + 4);
+        let n2 = e.add(quiz("N2?"), None, " ", Outcome::Missed, now + 5);
+        assert_eq!(e.due(later, 10), [x1, y1, x2, y2, n1, n2]);
+        assert_eq!(e.due_ideas(later, 10), 4);
     }
 
     #[test]

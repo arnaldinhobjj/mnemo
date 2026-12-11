@@ -158,7 +158,7 @@ Functions in code meant to be reused:
 - `mnemo_core::checks::{Deck, Card, Check, RETRY_AFTER, REVIEW_LIMIT}`: quick checks
   asked again later, multiple choice (`Check::Choice`, key `quiz`) or fill in the blank
   (`Check::Blank`, key `blank`) or put in order (`Check::Order`, key `order`). `Deck::add(check, chat, concept, outcome, now)` keeps one
-  answered in a lesson (same question or sentence = same card), `record(i, outcome, now)` (an `Outcome`: `Right`, `Helped` (after a hint: a half grade that keeps the wait) or `Missed`; `Outcome::of(right, helped)`), `due(now, limit)`, `due_count`, `due_later` (keeps the minute tick running), `load`/`save` in
+  answered in a lesson (same question or sentence = same card), `record(i, outcome, now)` (an `Outcome`: `Right`, `Helped` (after a hint: a half grade that keeps the wait) or `Missed`; `Outcome::of(right, helped)`), `due(now, limit)` (the most overdue, mixed so the same idea is never twice in a row while another is left: `interleave`), `due_ideas(now, limit)` (how many ideas the review mixes; the invite says "3 ideas, mixed together."), `due_count`, `due_later` (keeps the minute tick running), `load`/`save` in
   `~/Mnemo/Learner`. `Quiz::shuffled(seed)` reorders options for a review. In the app,
   `App::ask` and `App::record_blank` add the card when a check is answered, `Review` (in
   `main.rs`: `check`, `picked`, `typed`, `was_right`, `ask_about`) runs a review
