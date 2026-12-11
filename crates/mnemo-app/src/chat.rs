@@ -1804,9 +1804,6 @@ fn blank_input<'a>(
         .align_y(Alignment::Center)
         .wrap();
     let mut col = column![worked_steps(b, gap.into())].spacing(10);
-    if let Some(voice) = voice_ui::banner(app, mnemo_app::voice::Target::Blank) {
-        col = col.push(voice);
-    }
     if app.check_hint {
         col = col.push(hint_line(b.hint()));
     }

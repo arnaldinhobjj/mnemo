@@ -1305,7 +1305,7 @@ impl PalaceView {
                 }
                 col = col.push(
                     row![
-                        text_input("Type or say your answer, or just think it", &w.answer)
+                        text_input("Type or say your answer", &w.answer)
                             .id(WALK_INPUT)
                             .on_input(|t| Message::Palace(PalaceMsg::WalkInput(t)))
                             .on_submit(Message::Palace(PalaceMsg::WalkReveal))

@@ -535,5 +535,11 @@ from the footer link); pick Português (about 320, 310 in the open menu) and che
 bytes named `ggml-base.bin` in `Models/whisper`) is enough for the ready card with the mock.
 Stop the server and press **Remove model** (about 849, 714 before the language row was
 added; take a crop first), then **Set up Whisper**, to see the error in red and **Try
-again**. The real engine can be tried from the command line
+again**. Words while speaking: with the mock they appear one every 0.4 s in italics under
+"Listening". Palace walk: **Add an example** on the empty palace, **Walk & recall**, and the
+walk card's microphone sits right of the answer box (about 1058, 200); the words land in
+that box. Blank: in a chat, "fill in the blank please" (as a second message: a first one may
+get the research-paper lesson), scroll down; the microphone is right of the gap (about 586,
+596). Its Listening line shows above the composer and the chat scrolls up, so stop it with
+the composer's red button (854, 807), not the blank's. The real engine can be tried from the command line
 with `cargo run -p mnemo-voice --example transcribe -- <model> <wav>`.

@@ -38,7 +38,9 @@ pub fn mic_button(app: &App, target: Target) -> Element<'_, Message> {
     } else {
         (14.0, 5)
     };
-    let mine = v.target == target;
+    // The composer's also stops a blank's recording: the chat scrolls as the listening
+    // line grows, which moves the blank's own button, but never the composer's.
+    let mine = v.target == target || (target == Target::Composer && v.target == Target::Blank);
     let (face, hint): (Element<'_, Message>, &str) = match &v.state {
         State::Recording(_) if mine => (
             button(icon(&ui::STOP, size, ui::on(ui::BAD)))
@@ -96,9 +98,13 @@ fn so_far(words: &str) -> String {
 
 /// What `target`'s box shows while listening (with the words so far) or writing down, or
 /// why the last try gave nothing. `None` when there is nothing to say.
+///
+/// A blank's line shows above the composer: under the blank, inside the scrolling chat,
+/// its growing words would push the blank (and its stop button) up under the pointer.
 pub fn banner(app: &App, target: Target) -> Option<Element<'_, Message>> {
     let v = &app.voice;
-    if v.target != target {
+    let shows = v.target == target || (target == Target::Composer && v.target == Target::Blank);
+    if !shows {
         return None;
     }
     let wide = target == Target::Composer;
