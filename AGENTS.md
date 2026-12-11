@@ -7,7 +7,9 @@ of task, and which commands check the result, so any assistant can reach the sam
 
 Mnemo is a native desktop AI tutor in Rust: a chat on the left, a 3D model you can explode
 and run in the middle, project files and an activity log on the right. Product design:
-`PLAN.md`. Open work: `TODO.md` (update it when you finish or discover work).
+`PLAN.md`. Open work: `TODO.md` (update it when you finish or discover work). Evidence for
+how to teach: `docs/research/` (a review of the learning-science research; read its two
+tables before adding or changing a way Mnemo teaches).
 
 ## Workspace
 

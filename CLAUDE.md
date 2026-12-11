@@ -3,6 +3,8 @@
 Native macOS AI tutor in Rust. Product design: `PLAN.md`. Open work: `TODO.md` (update it
 when you finish or discover work). `AGENTS.md` is the same guide for every AI assistant
 (tools and functions to run, skills index); keep the two in step when either changes.
+Evidence for how to teach: `docs/research/` (a review of the learning-science research;
+read its two tables before adding or changing a way Mnemo teaches).
 
 ## Workspace
 
