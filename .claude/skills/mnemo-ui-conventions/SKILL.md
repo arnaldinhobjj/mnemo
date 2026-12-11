@@ -63,6 +63,9 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
   to the sidebar on Activity; with `workspace_open` (the chat's 3D button) the chat narrows
   to `chat::WIDTH` = 430 and the 3D workspace (viewer, run panel, editor, file tabs) sits
   in the middle. A new screen goes in one of these places, not a new top-level column.
+  Anything in the chat must fit 430 px: a row of lists and buttons that doesn't measures its
+  width with `responsive(..).height(Length::Shrink)` and goes onto two lines below a
+  threshold (the composer's controls, `voice_ui::card`'s list and button, the talk line).
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
   animation, palace and video cards (a card's settings open inside it, like the video card's
   **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.

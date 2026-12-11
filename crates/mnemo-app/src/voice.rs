@@ -569,16 +569,8 @@ impl Voice {
         self.settings.save(&self.settings_dir)
     }
 
-    /// Also picks the speaking voice for that language, when there is one and the
-    /// current voice isn't set up yet (a voice already downloaded is kept).
     pub fn pick_language(&mut self, language: Language) -> Result<(), String> {
         self.settings.language = language.code.to_string();
-        if let Some(voice) = SpeechVoice::for_language(language.code) {
-            if !self.speech_ready() && !matches!(self.speech_setup, SpeechSetup::Downloading { .. })
-            {
-                self.settings.speech = voice;
-            }
-        }
         self.settings.save(&self.settings_dir)
     }
 

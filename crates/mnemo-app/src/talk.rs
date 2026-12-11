@@ -92,6 +92,9 @@ struct Shared {
     /// Sentences sent to the speaker and not yet played or dropped.
     queued: AtomicUsize,
     player: Player,
+    /// The language Mnemo speaks in (a Whisper code): the one set for voice input, or the
+    /// one Whisper last heard the learner use when it is left to detect.
+    spoken: Mutex<&'static str>,
 }
 
 impl Shared {
@@ -141,6 +144,11 @@ impl Talk {
             generation: AtomicU64::new(0),
             queued: AtomicUsize::new(0),
             player: Player::start(),
+            spoken: Mutex::new(if setup.language == Language::AUTO {
+                "en"
+            } else {
+                setup.language.code
+            }),
         });
         let (events_tx, events) = mpsc::channel();
         let (say, sentences_rx) = mpsc::channel();
@@ -351,11 +359,14 @@ fn listen(
             }
             shared.writing_down.store(true, Ordering::Relaxed);
             let started = Instant::now();
-            let result = whisper.transcribe(model, samples, language);
+            let result = whisper.hear(model, samples, language);
             let took = started.elapsed();
             shared.writing_down.store(false, Ordering::Relaxed);
             match result {
-                Ok(text) if !text.trim().is_empty() => {
+                Ok((text, spoken)) if !text.trim().is_empty() => {
+                    if let Some(code) = spoken {
+                        *shared.spoken.lock().unwrap_or_else(|e| e.into_inner()) = code;
+                    }
                     let stopped = started
                         .checked_sub(Duration::from_secs_f32(PAUSE))
                         .unwrap_or(started);
@@ -428,8 +439,9 @@ fn speak(
             break;
         }
         if generation == shared.generation.load(Ordering::Relaxed) {
+            let language = *shared.spoken.lock().unwrap_or_else(|e| e.into_inner());
             let audio = match &speaker {
-                Some(s) => s.say(&text),
+                Some(s) => s.say(&text, language),
                 None => Ok(silence_for(&text)),
             };
             match audio {
@@ -660,7 +672,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Setup {
-            voice: SpeechVoice::PiperEnglish,
+            voice: SpeechVoice::Female1,
             voices_dir: dir.clone(),
             whisper: Arc::new(Engine::new()),
             whisper_model: dir.join("ggml-base.bin"),

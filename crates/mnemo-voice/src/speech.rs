@@ -1,11 +1,13 @@
-//! Mnemo's speaking voice, on this computer: free open voices (Piper, Kokoro) run through
-//! sherpa-onnx, or the Mac's own voice. Like Whisper, a voice is one download, kept in
-//! `~/Mnemo/Models/voices`, together with the small Silero model that hears when the
-//! learner stops talking ([`crate::listen`]).
+//! Mnemo's speaking voice, on this computer: Supertonic 3, a free open voice for 31
+//! languages run through sherpa-onnx, or the Mac's own voice. Like Whisper, the voice is
+//! one download, kept in `~/Mnemo/Models/voices`, together with the small Silero model
+//! that hears when the learner stops talking ([`crate::listen`]).
 //!
-//! The files come from sherpa-onnx's GitHub releases, where each voice is a `.tar.bz2`
-//! with the model, its tokens and the pronunciation data. [`download`] fetches one,
-//! checks its SHA-1 and unpacks it.
+//! The files come from sherpa-onnx's GitHub releases as one `.tar.bz2`. [`download`]
+//! fetches it, checks its SHA-1 and unpacks it. Supertonic reads plain text, so nothing
+//! else (no espeak-ng, which is GPL) is needed to turn words into sounds. Its code is MIT
+//! and its weights are under the OpenRAIL-M licence (free to use and pass on, with a list
+//! of harmful uses it forbids).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,151 +26,108 @@ pub const RELEASES_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/d
 pub const VAD_FILE: &str = "silero_vad.onnx";
 const VAD_SHA1: &str = "f7b6152f842c088fa7cc858594b5d0c1dcc1d6c9";
 
-/// The voices Mnemo offers.
+/// Supertonic 3's release archive (without `.tar.bz2`; also the folder it unpacks to),
+/// its SHA-1 and size (worked out from the release file on 2026-12-11).
+pub const SUPERTONIC: &str = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
+const SUPERTONIC_SHA1: &str = "4c08a9b8e4f62938af72fbfd9e204058940d1e8a";
+const SUPERTONIC_MIB: u64 = 123;
+/// A file every whole Supertonic folder has.
+const SUPERTONIC_MARK: &str = "voice.bin";
+
+/// The languages Supertonic 3 speaks, as Whisper codes (from its README).
+pub const LANGUAGES: [&str; 31] = [
+    "en", "ko", "ja", "ar", "bg", "cs", "da", "de", "el", "es", "et", "fi", "fr", "hi", "hr", "hu",
+    "id", "it", "lt", "lv", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi",
+];
+
+/// Whether Supertonic speaks `language` (a Whisper code).
+pub fn speaks(language: &str) -> bool {
+    LANGUAGES.contains(&language)
+}
+
+/// The voices Mnemo offers: Supertonic's ten speakers, all in the one download, or the
+/// Mac's own voice. Which speakers sound female or male is a guess from their pitch
+/// (speakers 0 to 4 sit near 160 to 215 Hz, 5 to 9 near 90 to 135 Hz).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SpeechVoice {
     #[default]
-    PiperEnglish,
-    KokoroEnglish,
-    PiperPortuguese,
-    PiperSpanish,
-    PiperFrench,
-    PiperGerman,
-    PiperItalian,
+    Female1,
+    Female2,
+    Female3,
+    Female4,
+    Female5,
+    Male1,
+    Male2,
+    Male3,
+    Male4,
+    Male5,
     /// The voice set in the Mac's System Settings, through `say`.
     Mac,
 }
 
-/// How a voice is run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// A Piper (VITS) model: `onnx` is its file in the unpacked folder.
-    Piper {
-        onnx: &'static str,
-    },
-    /// Kokoro, speaking as one of its built-in speakers.
-    Kokoro {
-        speaker: i32,
-    },
-    Mac,
-}
-
 impl SpeechVoice {
-    pub const ALL: [SpeechVoice; 8] = [
-        SpeechVoice::PiperEnglish,
-        SpeechVoice::KokoroEnglish,
-        SpeechVoice::PiperPortuguese,
-        SpeechVoice::PiperSpanish,
-        SpeechVoice::PiperFrench,
-        SpeechVoice::PiperGerman,
-        SpeechVoice::PiperItalian,
+    pub const ALL: [SpeechVoice; 11] = [
+        SpeechVoice::Female1,
+        SpeechVoice::Female2,
+        SpeechVoice::Female3,
+        SpeechVoice::Female4,
+        SpeechVoice::Female5,
+        SpeechVoice::Male1,
+        SpeechVoice::Male2,
+        SpeechVoice::Male3,
+        SpeechVoice::Male4,
+        SpeechVoice::Male5,
         SpeechVoice::Mac,
     ];
 
-    /// The language it speaks, as a Whisper code (`None`: the Mac's own setting).
-    pub fn language(self) -> Option<&'static str> {
-        match self {
-            SpeechVoice::PiperEnglish | SpeechVoice::KokoroEnglish => Some("en"),
-            SpeechVoice::PiperPortuguese => Some("pt"),
-            SpeechVoice::PiperSpanish => Some("es"),
-            SpeechVoice::PiperFrench => Some("fr"),
-            SpeechVoice::PiperGerman => Some("de"),
-            SpeechVoice::PiperItalian => Some("it"),
-            SpeechVoice::Mac => None,
-        }
+    /// Supertonic's speaker number, or `None` for the Mac's voice.
+    pub fn speaker(self) -> Option<i32> {
+        SpeechVoice::ALL[..10]
+            .iter()
+            .position(|v| *v == self)
+            .map(|i| i as i32)
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            SpeechVoice::PiperEnglish => "English · Lessac",
-            SpeechVoice::KokoroEnglish => "English · Kokoro",
-            SpeechVoice::PiperPortuguese => "Português (Brasil) · Faber",
-            SpeechVoice::PiperSpanish => "Español · Davefx",
-            SpeechVoice::PiperFrench => "Français · Siwis",
-            SpeechVoice::PiperGerman => "Deutsch · Thorsten",
-            SpeechVoice::PiperItalian => "Italiano · Paola",
+            SpeechVoice::Female1 => "Female voice 1",
+            SpeechVoice::Female2 => "Female voice 2",
+            SpeechVoice::Female3 => "Female voice 3",
+            SpeechVoice::Female4 => "Female voice 4",
+            SpeechVoice::Female5 => "Female voice 5",
+            SpeechVoice::Male1 => "Male voice 1",
+            SpeechVoice::Male2 => "Male voice 2",
+            SpeechVoice::Male3 => "Male voice 3",
+            SpeechVoice::Male4 => "Male voice 4",
+            SpeechVoice::Male5 => "Male voice 5",
             SpeechVoice::Mac => "The Mac's own voice",
-        }
-    }
-
-    pub fn kind(self) -> Kind {
-        match self {
-            SpeechVoice::PiperEnglish => Kind::Piper {
-                onnx: "en_US-lessac-medium.onnx",
-            },
-            SpeechVoice::KokoroEnglish => Kind::Kokoro { speaker: 0 },
-            SpeechVoice::PiperPortuguese => Kind::Piper {
-                onnx: "pt_BR-faber-medium.onnx",
-            },
-            SpeechVoice::PiperSpanish => Kind::Piper {
-                onnx: "es_ES-davefx-medium.onnx",
-            },
-            SpeechVoice::PiperFrench => Kind::Piper {
-                onnx: "fr_FR-siwis-medium.onnx",
-            },
-            SpeechVoice::PiperGerman => Kind::Piper {
-                onnx: "de_DE-thorsten-medium.onnx",
-            },
-            SpeechVoice::PiperItalian => Kind::Piper {
-                onnx: "it_IT-paola-medium.onnx",
-            },
-            SpeechVoice::Mac => Kind::Mac,
         }
     }
 
     /// The release archive's name without `.tar.bz2`, which is also the folder it unpacks
     /// to. `None` for the Mac's voice, which needs no download.
     pub fn archive(self) -> Option<&'static str> {
-        Some(match self {
-            SpeechVoice::PiperEnglish => "vits-piper-en_US-lessac-medium",
-            SpeechVoice::KokoroEnglish => "kokoro-int8-en-v0_19",
-            SpeechVoice::PiperPortuguese => "vits-piper-pt_BR-faber-medium",
-            SpeechVoice::PiperSpanish => "vits-piper-es_ES-davefx-medium",
-            SpeechVoice::PiperFrench => "vits-piper-fr_FR-siwis-medium",
-            SpeechVoice::PiperGerman => "vits-piper-de_DE-thorsten-medium",
-            SpeechVoice::PiperItalian => "vits-piper-it_IT-paola-medium",
-            SpeechVoice::Mac => return None,
-        })
+        self.speaker().map(|_| SUPERTONIC)
     }
 
-    /// The archive's SHA-1 (worked out from the release files on 2026-12-11).
     fn sha1(self) -> Option<&'static str> {
-        Some(match self {
-            SpeechVoice::PiperEnglish => "74703204c26c9c6d9cc6aa406a0bac3b462d3866",
-            SpeechVoice::KokoroEnglish => "7083b7e6d3630788571788b040cbcd58090f53e1",
-            SpeechVoice::PiperPortuguese => "dc7839efc3e7c95a2cf030e99069f22f6120922d",
-            SpeechVoice::PiperSpanish => "4eda086b23539ed8a081daf8a910023942bd7652",
-            SpeechVoice::PiperFrench => "909bf09677e9ae8fdaf883154e4bf7d69275e516",
-            SpeechVoice::PiperGerman => "9e6db9a5dd29c4dc29ffcfab8c73581b6a9b457d",
-            SpeechVoice::PiperItalian => "dc6de8ad0fc07f8f5c9d5085380320d0b83c3ff6",
-            SpeechVoice::Mac => return None,
-        })
+        self.speaker().map(|_| SUPERTONIC_SHA1)
     }
 
     /// The download's size in MiB (0 for the Mac's voice).
     pub fn mib(self) -> u64 {
-        match self {
-            SpeechVoice::KokoroEnglish => 98,
-            SpeechVoice::Mac => 0,
-            _ => 64,
+        if self.speaker().is_some() {
+            SUPERTONIC_MIB
+        } else {
+            0
         }
     }
 
-    /// What the learner trades.
-    pub fn note(self) -> &'static str {
-        match self {
-            SpeechVoice::KokoroEnglish => "most natural, slower to start",
-            SpeechVoice::Mac => "no download, more robotic",
-            _ => "quick and natural",
-        }
-    }
-
-    /// The voice that speaks `language` (a Whisper code), if one does.
-    pub fn for_language(language: &str) -> Option<SpeechVoice> {
-        SpeechVoice::ALL
-            .into_iter()
-            .find(|v| v.language() == Some(language) && *v != SpeechVoice::KokoroEnglish)
+    /// Whether it can speak `language` (a Whisper code; the Mac's voice speaks whatever
+    /// the Mac is set to).
+    pub fn speaks(self, language: &str) -> bool {
+        self == SpeechVoice::Mac || speaks(language)
     }
 
     /// Where its unpacked folder sits in `dir`.
@@ -179,7 +138,7 @@ impl SpeechVoice {
     /// Its files are on disk (always, for the Mac's voice), with the detector's.
     pub fn installed(self, dir: &Path) -> bool {
         let voice = match self.folder(dir) {
-            Some(folder) => folder.join("tokens.txt").is_file(),
+            Some(folder) => folder.join(SUPERTONIC_MARK).is_file(),
             None => true,
         };
         voice && dir.join(VAD_FILE).is_file()
@@ -189,8 +148,8 @@ impl SpeechVoice {
 impl std::fmt::Display for SpeechVoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SpeechVoice::Mac => write!(f, "{} · {}", self.name(), self.note()),
-            _ => write!(f, "{} · {} MB · {}", self.name(), self.mib(), self.note()),
+            SpeechVoice::Mac => write!(f, "{} · no download, more robotic", self.name()),
+            _ => write!(f, "{} · Supertonic", self.name()),
         }
     }
 }
@@ -262,7 +221,7 @@ fn unpack(packed: &Path, dir: &Path, name: &str) -> Result<(), String> {
             } else {
                 scratch.clone()
             };
-            if !from.join("tokens.txt").is_file() {
+            if !from.join(SUPERTONIC_MARK).is_file() {
                 return Err("The download isn't a voice Mnemo knows. Try again.".to_string());
             }
             let dest = dir.join(name);
@@ -319,17 +278,17 @@ enum Engine {
 impl Speaker {
     /// Loads `voice` from `dir`. Slow: call it off the UI thread.
     pub fn load(voice: SpeechVoice, dir: &Path) -> Result<Speaker, String> {
-        let engine = match voice.kind() {
-            Kind::Mac => {
+        let engine = match voice.speaker() {
+            None => {
                 if !cfg!(target_os = "macos") {
                     return Err("The Mac's own voice works only on a Mac.".into());
                 }
                 Engine::Mac
             }
             #[cfg(feature = "speech")]
-            kind => load_sherpa(voice, kind, dir)?,
+            Some(speaker) => load_sherpa(voice, speaker, dir)?,
             #[cfg(not(feature = "speech"))]
-            _ => {
+            Some(_) => {
                 let _ = dir;
                 return Err("This build of Mnemo was made without voices.".into());
             }
@@ -337,15 +296,26 @@ impl Speaker {
         Ok(Speaker { engine })
     }
 
-    /// Says `text` into sound. Takes a fraction of the sound's own length with Piper on a
-    /// recent computer; call it off the UI thread.
-    pub fn say(&self, text: &str) -> Result<Audio, String> {
+    /// Says `text`, in `language` (a Whisper code; the Mac's voice ignores it), into
+    /// sound. Takes about a quarter of the sound's own length on a 4-core computer; call
+    /// it off the UI thread.
+    pub fn say(&self, text: &str, language: &str) -> Result<Audio, String> {
         match &self.engine {
             #[cfg(feature = "speech")]
             Engine::Sherpa { tts, speaker } => {
+                let lang = if speaks(language) { language } else { "en" };
+                let extra = std::collections::HashMap::from([(
+                    "lang".to_string(),
+                    serde_json::Value::from(lang),
+                )]);
                 let config = sherpa_onnx::GenerationConfig {
                     sid: *speaker,
-                    speed: 1.0,
+                    // Fewer steps than the 8 of sherpa-onnx's example: about twice as quick
+                    // to start speaking, for a voice that still sounds whole (a guess,
+                    // judged by numbers, not by ear).
+                    num_steps: STEPS,
+                    speed: SPEED,
+                    extra: Some(extra),
                     ..Default::default()
                 };
                 let audio = tts
@@ -356,47 +326,42 @@ impl Speaker {
                     rate: audio.sample_rate().max(1) as u32,
                 })
             }
-            Engine::Mac => mac_say(text),
+            Engine::Mac => {
+                let _ = language;
+                mac_say(text)
+            }
         }
     }
 }
 
+/// Supertonic's denoising steps per sentence (5 took 0.6 s for a 2-second sentence on a
+/// 4-core container, 8 took 0.7 s, and the gap grows with longer sentences).
 #[cfg(feature = "speech")]
-fn load_sherpa(voice: SpeechVoice, kind: Kind, dir: &Path) -> Result<Engine, String> {
-    use sherpa_onnx::{
-        OfflineTts, OfflineTtsConfig, OfflineTtsKokoroModelConfig, OfflineTtsVitsModelConfig,
-    };
+const STEPS: i32 = 5;
+/// A little quicker than Supertonic's own pace, which runs near 2.6 words a second.
+#[cfg(feature = "speech")]
+const SPEED: f32 = 1.1;
+
+#[cfg(feature = "speech")]
+fn load_sherpa(voice: SpeechVoice, speaker: i32, dir: &Path) -> Result<Engine, String> {
+    use sherpa_onnx::{OfflineTts, OfflineTtsConfig, OfflineTtsSupertonicModelConfig};
     let folder = voice
         .folder(dir)
-        .filter(|f| f.join("tokens.txt").is_file())
+        .filter(|f| f.join(SUPERTONIC_MARK).is_file())
         .ok_or("The voice isn't set up yet.")?;
     let path = |name: &str| Some(folder.join(name).to_string_lossy().into_owned());
     let mut config = OfflineTtsConfig::default();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
     config.model.num_threads = threads as i32;
     config.max_num_sentences = 1;
-    let speaker = match kind {
-        Kind::Piper { onnx } => {
-            config.model.vits = OfflineTtsVitsModelConfig {
-                model: path(onnx),
-                tokens: path("tokens.txt"),
-                data_dir: path("espeak-ng-data"),
-                ..Default::default()
-            };
-            0
-        }
-        Kind::Kokoro { speaker } => {
-            config.model.kokoro = OfflineTtsKokoroModelConfig {
-                model: path("model.int8.onnx"),
-                voices: path("voices.bin"),
-                tokens: path("tokens.txt"),
-                data_dir: path("espeak-ng-data"),
-                length_scale: 1.0,
-                ..Default::default()
-            };
-            speaker
-        }
-        Kind::Mac => unreachable!("handled by the caller"),
+    config.model.supertonic = OfflineTtsSupertonicModelConfig {
+        duration_predictor: path("duration_predictor.int8.onnx"),
+        text_encoder: path("text_encoder.int8.onnx"),
+        vector_estimator: path("vector_estimator.int8.onnx"),
+        vocoder: path("vocoder.int8.onnx"),
+        tts_json: path("tts.json"),
+        unicode_indexer: path("unicode_indexer.bin"),
+        voice_style: path(SUPERTONIC_MARK),
     };
     let tts = OfflineTts::create(&config)
         .ok_or("Couldn't load the voice. Remove it and set it up again.")?;
@@ -498,37 +463,33 @@ mod tests {
 
     #[test]
     fn every_voice_has_what_it_needs() {
-        let mut archives = Vec::new();
-        for v in SpeechVoice::ALL {
+        for (i, v) in SpeechVoice::ALL.into_iter().enumerate() {
             assert!(!v.name().is_empty());
             match v.archive() {
                 Some(a) => {
-                    archives.push(a);
+                    assert_eq!(a, SUPERTONIC);
+                    assert_eq!(v.speaker(), Some(i as i32));
                     assert_eq!(v.sha1().unwrap().len(), 40);
                     assert!(v.mib() > 0);
-                    if let Kind::Piper { onnx } = v.kind() {
-                        assert!(a.ends_with(onnx.trim_end_matches(".onnx")), "{a}");
-                    }
                 }
-                None => assert_eq!(v.kind(), Kind::Mac),
+                None => {
+                    assert_eq!(v, SpeechVoice::Mac);
+                    assert_eq!(v.speaker(), None);
+                }
             }
         }
-        archives.sort();
-        archives.dedup();
-        assert_eq!(archives.len(), SpeechVoice::ALL.len() - 1);
-        assert_eq!(
-            SpeechVoice::for_language("pt"),
-            Some(SpeechVoice::PiperPortuguese)
-        );
-        assert_eq!(
-            SpeechVoice::for_language("en"),
-            Some(SpeechVoice::PiperEnglish)
-        );
-        assert_eq!(SpeechVoice::for_language("ja"), None);
-        assert_eq!(
-            SpeechVoice::PiperEnglish.to_string(),
-            "English · Lessac · 64 MB · quick and natural"
-        );
+        assert_eq!(SpeechVoice::default().speaker(), Some(0));
+        assert!(SpeechVoice::Female1.speaks("pt"));
+        assert!(!SpeechVoice::Female1.speaks("zh"));
+        assert!(SpeechVoice::Mac.speaks("zh"));
+        assert_eq!(SpeechVoice::Male2.to_string(), "Male voice 2 · Supertonic");
+        // Every language the learner can pick but one (Chinese) has the voice.
+        let missing: Vec<_> = crate::Language::ALL[1..]
+            .iter()
+            .filter(|l| !speaks(l.code))
+            .map(|l| l.code)
+            .collect();
+        assert_eq!(missing, ["zh"]);
     }
 
     /// A `.tar.bz2` holding `name/` with the given files.
@@ -553,28 +514,31 @@ mod tests {
     #[test]
     fn a_voice_archive_unpacks_into_its_folder() {
         let dir = scratch("unpack");
-        let name = "vits-piper-en_US-lessac-medium";
+        let name = SUPERTONIC;
         let packed = dir.join(format!("{name}.tar.bz2"));
         fs::File::create(&packed)
             .unwrap()
             .write_all(&archive(
                 name,
-                &[("tokens.txt", b"a 1"), ("espeak-ng-data/en_dict", b"x")],
+                &[("voice.bin", b"a 1"), ("tts.json", b"{}")],
             ))
             .unwrap();
         unpack(&packed, &dir, name).unwrap();
-        assert_eq!(fs::read(dir.join(name).join("tokens.txt")).unwrap(), b"a 1");
-        assert!(dir.join(name).join("espeak-ng-data/en_dict").is_file());
+        assert_eq!(fs::read(dir.join(name).join("voice.bin")).unwrap(), b"a 1");
+        assert!(dir.join(name).join("tts.json").is_file());
         assert!(!dir.join(format!(".unpack-{name}")).exists());
         // Not yet installed without the detector.
-        assert!(!SpeechVoice::PiperEnglish.installed(&dir));
+        assert!(!SpeechVoice::Female1.installed(&dir));
         fs::write(dir.join(VAD_FILE), b"vad").unwrap();
-        assert!(SpeechVoice::PiperEnglish.installed(&dir));
+        assert!(SpeechVoice::Female1.installed(&dir));
+        assert!(
+            SpeechVoice::Male3.installed(&dir),
+            "one download for every speaker"
+        );
         assert!(SpeechVoice::Mac.installed(&dir));
-        assert!(!SpeechVoice::PiperGerman.installed(&dir));
-        remove(SpeechVoice::PiperEnglish, &dir).unwrap();
-        assert!(!SpeechVoice::PiperEnglish.installed(&dir));
-        remove(SpeechVoice::PiperEnglish, &dir).unwrap();
+        remove(SpeechVoice::Female1, &dir).unwrap();
+        assert!(!SpeechVoice::Male3.installed(&dir));
+        remove(SpeechVoice::Female1, &dir).unwrap();
         assert!(dir.join(VAD_FILE).is_file(), "the detector stays");
     }
 
@@ -636,7 +600,7 @@ mod tests {
         if !cfg!(target_os = "macos") {
             assert!(Speaker::load(SpeechVoice::Mac, Path::new("/nowhere")).is_err());
         }
-        assert!(Speaker::load(SpeechVoice::PiperEnglish, Path::new("/nowhere")).is_err());
+        assert!(Speaker::load(SpeechVoice::Female1, Path::new("/nowhere")).is_err());
     }
 
     /// With a real voice unpacked in `MNEMO_TEST_VOICES` (not in the repository: see the
@@ -648,15 +612,21 @@ mod tests {
         let Ok(dir) = std::env::var("MNEMO_TEST_VOICES") else {
             return;
         };
-        let speaker = Speaker::load(SpeechVoice::PiperEnglish, Path::new(&dir)).unwrap();
-        let t = std::time::Instant::now();
-        let audio = speaker
-            .say("The camshaft turns once for every two turns of the crank.")
-            .unwrap();
-        let took = t.elapsed().as_secs_f32();
-        assert_eq!(audio.rate, 22_050);
-        assert!((2.0..6.0).contains(&audio.seconds()), "{}", audio.seconds());
-        assert!(crate::peak(&audio.samples) > 0.1);
-        assert!(took < audio.seconds(), "{took} s for {} s", audio.seconds());
+        let speaker = Speaker::load(SpeechVoice::Female1, Path::new(&dir)).unwrap();
+        for (language, sentence) in [
+            (
+                "en",
+                "The camshaft turns once for every two turns of the crank.",
+            ),
+            ("pt", "A árvore cresce devagar, mas as raízes vão fundo."),
+        ] {
+            let t = std::time::Instant::now();
+            let audio = speaker.say(sentence, language).unwrap();
+            let took = t.elapsed().as_secs_f32();
+            assert_eq!(audio.rate, 44_100);
+            assert!((1.5..7.0).contains(&audio.seconds()), "{}", audio.seconds());
+            assert!(crate::peak(&audio.samples) > 0.1);
+            assert!(took < audio.seconds(), "{took} s for {} s", audio.seconds());
+        }
     }
 }

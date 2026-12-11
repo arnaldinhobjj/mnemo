@@ -263,9 +263,9 @@ mod tests {
         };
         let dir = Path::new(&dir);
         let speaker =
-            crate::speech::Speaker::load(crate::speech::SpeechVoice::PiperEnglish, dir).unwrap();
+            crate::speech::Speaker::load(crate::speech::SpeechVoice::Female1, dir).unwrap();
         let audio = speaker
-            .say("How does the camshaft know when to open the valve?")
+            .say("How does the camshaft know when to open the valve?", "en")
             .unwrap();
         let speech = crate::to_whisper_input(&audio.samples, 1, audio.rate);
         let mut sound = vec![0.0f32; 8_000];
@@ -288,9 +288,13 @@ mod tests {
             heard.iter().map(|u| u.samples.len()).collect::<Vec<_>>()
         );
         let u = &heard[0];
-        let words_end = 8_000 + speech.len() as u64;
+        // Voices lead and trail with a little silence of their own.
+        let loud = |x: &&f32| x.abs() > 0.02;
+        let lead = speech.iter().position(|x| loud(&x)).unwrap_or(0) as u64;
+        let trail = speech.iter().rev().position(|x| loud(&x)).unwrap_or(0) as u64;
+        let words_end = 8_000 + speech.len() as u64 - trail;
         assert!(
-            u.start < 8_000 + 4_000,
+            u.start < 8_000 + lead + 4_000,
             "starts near the words: {}",
             u.start
         );

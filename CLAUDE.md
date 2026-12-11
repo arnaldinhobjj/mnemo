@@ -28,7 +28,7 @@ read its two tables before adding or changing a way Mnemo teaches).
   per-provider API key store. `mnemo-brain`: stub.
 - `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
   C++ compiler to build): the model list, the one-time model download, audio conversion and
-  `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Piper and Kokoro through
+  `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through
   sherpa-onnx, or the Mac's `say`), `listen.rs` (Silero voice activity detection, talking
   over the voice) and `sentences.rs` (a streaming reply as sentences to say). The microphone
   and the background work are `mnemo_app::voice`, the conversation is `mnemo_app::talk`; the

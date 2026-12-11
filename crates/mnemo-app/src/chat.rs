@@ -1092,6 +1092,7 @@ fn footer(app: &App) -> Element<'_, Message> {
             link("Connect Claude"),
         ],
     };
+    // Wraps in a narrow chat rather than cutting off its last link.
     line.push(note("·".into()))
         .push(link_to(
             "Voice input",
@@ -1099,6 +1100,8 @@ fn footer(app: &App) -> Element<'_, Message> {
         ))
         .spacing(4)
         .align_y(Alignment::Center)
+        .wrap()
+        .vertical_spacing(2)
         .into()
 }
 
@@ -4068,62 +4071,11 @@ fn composer(app: &App) -> Element<'_, Message> {
             },
         });
 
-    let streaming = app.conversation.is_streaming();
-    let typed = !app.composer.text().trim().is_empty();
-    let send = button(icon(&ui::ARROW_UP, 16.0, ui::ON_ACCENT))
-        .padding(8)
-        .style(ui::round(ui::ACCENT, typed))
-        .on_press_maybe(typed.then_some(Message::ChatSubmit));
-    // While a reply streams, a message typed meanwhile can still be sent: it waits its
-    // turn in the queue above the text.
-    let action: Element<'_, Message> = if app.busy() {
-        let mut both = iced::widget::Row::new()
-            .spacing(6)
-            .align_y(Alignment::Center);
-        if typed {
-            both = both.push(
-                tooltip(
-                    send,
-                    container(text("Send after this reply").size(12))
-                        .padding([4, 8])
-                        .style(ui::tooltip_box),
-                    tooltip::Position::Top,
-                )
-                .gap(4),
-            );
-        }
-        if streaming {
-            both = both.push(
-                button(icon(&ui::STOP, 16.0, ui::on(TEXT)))
-                    .padding(8)
-                    .style(ui::round(TEXT, true))
-                    .on_press(Message::ChatStop),
-            );
-        }
-        both.into()
-    } else {
-        send.into()
-    };
-
-    let controls = row![
-        pick_list(&Depth::ALL[..], Some(app.depth), Message::SetDepth)
-            .text_size(13)
-            .padding([5, 8])
-            .style(ui::quiet_pick)
-            .menu_style(ui::quiet_menu),
-        research_toggle(app),
-        Space::new().width(Length::Fill),
-        pick_list(&ModelChoice::ALL[..], Some(app.model), Message::SetModel)
-            .text_size(13)
-            .padding([5, 8])
-            .style(ui::quiet_pick)
-            .menu_style(ui::quiet_menu),
-        voice_ui::mic_button(app, mnemo_app::voice::Target::Composer),
-        voice_ui::talk_button(app),
-        action,
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+    // In a narrow chat (beside the 3D workspace) the controls take two lines, so the
+    // microphone, the wave and Send are never pushed out of sight.
+    let controls =
+        iced::widget::responsive(move |size| composer_controls(app, size.width < NARROW_CONTROLS))
+            .height(Length::Shrink);
 
     // What sits above the text (the teach-back banner, the slash-command menu) shares one
     // wrapper that is always there, so the editor keeps its place in the widget tree and
@@ -4213,6 +4165,96 @@ fn composer(app: &App) -> Element<'_, Message> {
         })
         .style(ui::composer_box)
         .into()
+}
+
+/// Below 520 px the composer's controls don't fit on one line (the depth, Research first
+/// and model lists take about 370 px, the round buttons 120 more).
+const NARROW_CONTROLS: f32 = 520.0;
+
+/// The composer's controls: how deep, Research first, the model, the microphone, the wave
+/// (talk) and Send / Stop. `narrow` puts them on two lines.
+fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
+    let streaming = app.conversation.is_streaming();
+    let typed = !app.composer.text().trim().is_empty();
+    let send = button(icon(&ui::ARROW_UP, 16.0, ui::ON_ACCENT))
+        .padding(8)
+        .style(ui::round(ui::ACCENT, typed))
+        .on_press_maybe(typed.then_some(Message::ChatSubmit));
+    // While a reply streams, a message typed meanwhile can still be sent: it waits its
+    // turn in the queue above the text.
+    let action: Element<'_, Message> = if app.busy() {
+        let mut both = iced::widget::Row::new()
+            .spacing(6)
+            .align_y(Alignment::Center);
+        if typed {
+            both = both.push(
+                tooltip(
+                    send,
+                    container(text("Send after this reply").size(12))
+                        .padding([4, 8])
+                        .style(ui::tooltip_box),
+                    tooltip::Position::Top,
+                )
+                .gap(4),
+            );
+        }
+        if streaming {
+            both = both.push(
+                button(icon(&ui::STOP, 16.0, ui::on(TEXT)))
+                    .padding(8)
+                    .style(ui::round(TEXT, true))
+                    .on_press(Message::ChatStop),
+            );
+        }
+        both.into()
+    } else {
+        send.into()
+    };
+
+    let depth = pick_list(&Depth::ALL[..], Some(app.depth), Message::SetDepth)
+        .text_size(13)
+        .padding([5, 8])
+        .style(ui::quiet_pick)
+        .menu_style(ui::quiet_menu);
+    let model = pick_list(&ModelChoice::ALL[..], Some(app.model), Message::SetModel)
+        .text_size(13)
+        .padding([5, 8])
+        .style(ui::quiet_pick)
+        .menu_style(ui::quiet_menu);
+    let voice = (
+        voice_ui::mic_button(app, mnemo_app::voice::Target::Composer),
+        voice_ui::talk_button(app),
+    );
+    if narrow {
+        return column![
+            row![depth, research_toggle(app)]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            row![
+                model,
+                Space::new().width(Length::Fill),
+                voice.0,
+                voice.1,
+                action
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(6)
+        .into();
+    }
+    row![
+        depth,
+        research_toggle(app),
+        Space::new().width(Length::Fill),
+        model,
+        voice.0,
+        voice.1,
+        action,
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// The messages waiting to be sent, above the composer's text: each with Edit (back into
