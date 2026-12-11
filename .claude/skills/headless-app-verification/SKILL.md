@@ -135,6 +135,12 @@ on the right (about x 681–692, rows about 45 px apart from y 359). A click sen
 "Refresher · …", titled by that line; the mock answers with a recall question. A new chat
 shows the card without that idea.
 
+Confidence: an open quick check shows **How sure are you? Sure Guessing** above the
+options. Press **Sure**, then a wrong option: the bubble reads "My answer: “100” · I'm
+sure", the mock answers with a confident-error reply, and Activity shows "Quick check: not
+yet (was sure)". **Guessing** then the right option gives a "since you were guessing"
+reply and leaves the idea **Shaky** in the You tab ("1 of 1 check right (1 a guess)").
+
 Hints: a reply without a quick check (a refresher's recall question is easiest) shows
 **Hint** between **I get it** and **Teach it back**. Each reply moves it to **Another
 hint**, then **Show me**, then hides it; the mock answers each step. With the 3D

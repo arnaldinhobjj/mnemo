@@ -164,6 +164,9 @@ pub enum Message {
     /// Explain this concept back in your own words (the composer's teach-back mode).
     TeachBack(String),
     TeachBackCancel,
+    /// How sure the learner is before picking an option in the open quick check (pressing
+    /// the chosen one again clears it).
+    QuizSure(mnemo_core::quiz::Sure),
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
     ReviewPick(usize),
@@ -452,6 +455,8 @@ pub struct App {
     pub learner: mnemo_core::teaching::Learner,
     /// The concept the learner is explaining back, while the composer is in teach-back mode.
     pub teach_back: Option<String>,
+    /// How sure the learner said they are about the open quick check.
+    pub quiz_sure: Option<mnemo_core::quiz::Sure>,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
     pub checks: mnemo_core::checks::Deck,
     /// Every concept taught, with how well it is known (`~/Mnemo/Learner/concepts.json`).
@@ -762,6 +767,7 @@ impl App {
             marking: None,
             learner: Default::default(),
             teach_back: None,
+            quiz_sure: None,
             checks: Default::default(),
             concepts: Default::default(),
             confirm_forget: false,
@@ -1543,6 +1549,9 @@ impl App {
             }
             Message::TeachBack(concept) => self.teach_back = Some(concept),
             Message::TeachBackCancel => self.teach_back = None,
+            Message::QuizSure(s) => {
+                self.quiz_sure = (self.quiz_sure != Some(s)).then_some(s);
+            }
             Message::ReviewStart => {
                 let now = mnemo_core::chat_store::now_secs();
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
@@ -1563,7 +1572,10 @@ impl App {
                                 self.record_concept(
                                     &concept,
                                     chat,
-                                    Some(mnemo_core::mastery::Evidence::Check { right }),
+                                    Some(mnemo_core::mastery::Evidence::Check {
+                                        right,
+                                        guessed: false,
+                                    }),
                                 );
                             }
                         }
@@ -1907,6 +1919,7 @@ impl App {
     fn ask(&mut self, question: String) {
         self.teach_back = None;
         self.review = None;
+        self.quiz_sure = None;
         // Going back over an idea counts as seeing it, so it leaves "Pick up where you left
         // off" at once.
         if let Some((concept, _)) = mnemo_core::mastery::read_refresher(&question) {
@@ -1924,7 +1937,9 @@ impl App {
             .and_then(|m| chat::quiz_of(&m.text))
         {
             if let Some(k) = q.chosen(&question) {
+                use mnemo_core::quiz::Sure;
                 let right = q.is_right(k);
+                let sure = mnemo_core::quiz::confidence(&question);
                 quiz_note = if right {
                     format!(
                         "The learner just answered the quick check \"{}\" with \"{}\": right.",
@@ -1938,9 +1953,34 @@ misconception.",
                         q.question, q.options[k].text, q.options[k].why, q.options[q.answer].text
                     )
                 };
+                match (right, sure) {
+                    (false, Some(Sure::Sure)) => quiz_note.push_str(
+                        " They were sure of it: a confident error. Say warmly that it is a \
+common, understandable mistake, show plainly why that option fails, then why the right one \
+works; a confident error that is corrected well is remembered best.",
+                    ),
+                    (true, Some(Sure::Guessing)) => quiz_note.push_str(
+                        " But they were guessing, so treat it as not known yet: explain briefly \
+why it is right, and check it again soon in a new form.",
+                    ),
+                    (true, Some(Sure::Sure)) => {
+                        quiz_note.push_str(" They were sure, and right: move on.")
+                    }
+                    (false, Some(Sure::Guessing)) => quiz_note.push_str(
+                        " They said they were guessing, so teach it as new rather than as a \
+mistake to undo.",
+                    ),
+                    (_, None) => {}
+                }
+                let how = match (right, sure) {
+                    (true, Some(Sure::Guessing)) => "right (a guess)",
+                    (true, _) => "right",
+                    (false, Some(Sure::Sure)) => "not yet (was sure)",
+                    (false, _) => "not yet",
+                };
                 self.activity.record(
                     ActivityKind::Brain,
-                    format!("Quick check: {}", if right { "right" } else { "not yet" }),
+                    format!("Quick check: {how}"),
                     vec![q.question.clone(), format!("Picked: {}", q.options[k].text)],
                 );
                 let concept = chat::teaching_notes(&self.conversation.messages)
@@ -1960,7 +2000,10 @@ misconception.",
                 self.record_concept(
                     &concept,
                     self.chat_id.clone(),
-                    Some(mnemo_core::mastery::Evidence::Check { right }),
+                    Some(mnemo_core::mastery::Evidence::Check {
+                        right,
+                        guessed: sure == Some(Sure::Guessing),
+                    }),
                 );
             }
         }

@@ -137,6 +137,18 @@ WORKED = """1. A four-stroke cycle takes two crank turns (each turn is two strok
 
 Your turn: if the crank turns 1,000 times, how many times does each exhaust valve open?"""
 
+LUCKY = """Right: 50. Since you were guessing, here is why it is right, so next time you know rather than guess.
+
+Each valve opens once per four-stroke cycle, and a cycle takes two crank turns. So the camshaft turns once for every two crank turns: 100 crank turns, 50 cam turns.
+
+Quick one to make it yours: if the crank turns 40 times, how many times does the camshaft turn?"""
+
+CONFIDENT = """That is one of the most common answers, and it makes sense at first: the shafts are joined, so it feels as if they should turn together. But if the cam turned 100 times, every valve would open twice per cycle, including on strokes where it must stay shut.
+
+The right answer is **50**: one cycle is two crank turns, and each valve needs to open only once in it.
+
+Picture the two shafts side by side: which one has to turn twice for the other's once?"""
+
 def chat_reply(body):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = body['messages'][-1]['content']
@@ -158,6 +170,10 @@ def chat_reply(body):
     if last.startswith('teaching it back'):
         return FEEDBACK + TAUGHT + TEACH % ('picture', 'partly')
     if last.startswith('my answer:'):
+        if '“50”' in last and 'guessing' in last:
+            return LUCKY + TEACH % ('steps', 'partly')
+        if 'sure' in last and '“50”' not in last:
+            return CONFIDENT + TEACH % ('contrast', 'confused')
         if '“50”' in last:
             return RIGHT + TEACH % ('analogy', 'understood')
         return MISCONCEPTION + TEACH % ('story', 'confused')

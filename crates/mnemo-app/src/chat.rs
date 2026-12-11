@@ -975,7 +975,22 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
         text(q.question.clone()).size(15).color(TEXT),
     ]
     .spacing(8);
-    let pick = |k: usize| Message::ChatSuggest(q.answer_message(k));
+    // While it is open: how sure are you? (optional), then the options.
+    if open {
+        let mut sure = row![text("How sure are you?").size(12).color(MUTED)]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        for s in quiz::Sure::ALL {
+            sure = sure.push(
+                button(text(s.label()).size(12))
+                    .padding([3, 10])
+                    .style(ui::pill(app.quiz_sure == Some(s)))
+                    .on_press(Message::QuizSure(s)),
+            );
+        }
+        col = col.push(sure);
+    }
+    let pick = |k: usize| Message::ChatSuggest(q.answer_message_with(k, app.quiz_sure));
     col = col.push(quiz_options(
         q,
         chosen,

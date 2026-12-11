@@ -31,6 +31,38 @@ pub const MAX_OPTIONS: usize = 5;
 /// How a quiz answer starts in the learner's message.
 pub const ANSWER_PREFIX: &str = "My answer: ";
 
+/// How sure the learner said they were before picking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sure {
+    Sure,
+    Guessing,
+}
+
+impl Sure {
+    pub const ALL: [Sure; 2] = [Sure::Sure, Sure::Guessing];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sure::Sure => "Sure",
+            Sure::Guessing => "Guessing",
+        }
+    }
+
+    /// The end of the answer message: " · I'm sure" or " · just guessing".
+    fn suffix(self) -> &'static str {
+        match self {
+            Sure::Sure => " · I'm sure",
+            Sure::Guessing => " · just guessing",
+        }
+    }
+}
+
+/// How sure an answer message said the learner was, if it said.
+pub fn confidence(message: &str) -> Option<Sure> {
+    let m = message.trim_end();
+    Sure::ALL.into_iter().find(|s| m.ends_with(s.suffix()))
+}
+
 fn clean(s: &str, max: usize) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
@@ -85,13 +117,25 @@ pub fn parse_block(json: &str) -> Option<Quiz> {
 impl Quiz {
     /// The learner's message for picking option `i`.
     pub fn answer_message(&self, i: usize) -> String {
-        format!("{ANSWER_PREFIX}“{}”", self.options[i].text)
+        self.answer_message_with(i, None)
+    }
+
+    /// The answer message, saying how sure the learner was when they said.
+    pub fn answer_message_with(&self, i: usize, sure: Option<Sure>) -> String {
+        format!(
+            "{ANSWER_PREFIX}“{}”{}",
+            self.options[i].text,
+            sure.map_or("", Sure::suffix)
+        )
     }
 
     /// Which option a learner's message picked, if it is an answer to this quiz.
     pub fn chosen(&self, message: &str) -> Option<usize> {
+        let mut message = message.trim();
+        if let Some(sure) = confidence(message) {
+            message = message.strip_suffix(sure.suffix()).unwrap_or(message);
+        }
         let picked = message
-            .trim()
             .strip_prefix(ANSWER_PREFIX)?
             .trim()
             .trim_start_matches('“')
@@ -136,6 +180,27 @@ mod tests {
           {"text": "To save fuel", "why": "Speed doesn't change fuel use here."},
           {"text": "Because the cam is lighter", "why": "Weight doesn't set its speed; the gears do."}
         ], "answer": 0}"#;
+
+    #[test]
+    fn answers_can_say_how_sure() {
+        let q = parse_block(
+            r#"{"question": "Q?", "options": [{"text": "A"}, {"text": "B"}], "answer": 1}"#,
+        )
+        .unwrap();
+        let sure = q.answer_message_with(0, Some(Sure::Sure));
+        assert_eq!(sure, "My answer: “A” · I'm sure");
+        assert_eq!(
+            (q.chosen(&sure), confidence(&sure)),
+            (Some(0), Some(Sure::Sure))
+        );
+        let guess = q.answer_message_with(1, Some(Sure::Guessing));
+        assert_eq!(
+            (q.chosen(&guess), confidence(&guess)),
+            (Some(1), Some(Sure::Guessing))
+        );
+        assert_eq!(confidence(&q.answer_message(1)), None);
+        assert_eq!(q.chosen(&q.answer_message(1)), Some(1));
+    }
 
     #[test]
     fn reads_and_checks_the_block() {

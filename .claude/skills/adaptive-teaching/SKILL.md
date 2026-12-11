@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence and status, the sidebar's You tab, the context sent to Claude), the hint ladder (Hint / Another hint / Show me), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence and status, the sidebar's You tab, the context sent to Claude), the hint ladder (Hint / Another hint / Show me), how sure the learner is (the Sure / Guessing pills on a quick check), and the "I get it" / "Teach it back" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -54,6 +54,7 @@ only an example: the method applies to every subject.
 | `AnotherWay`, `another_way`, `GOT_IT` | same | **I get it** chip and **Explain it another way ▾** picker under the latest finished reply. |
 | `keep_quote_lines` | same | Hard breaks between blockquote lines so lyrics and poems keep their lines. |
 | `Quiz`, `parse_block`, `answer_message`, `chosen` | `crates/mnemo-core/src/quiz.rs` | Quick checks: 2 to 5 distinct options, one right, a `why` each; the pick is the learner's next message ("My answer: “…”"). |
+| `Sure`, `confidence`, `answer_message_with` | `crates/mnemo-core/src/quiz.rs` | How sure the learner was (the optional **Sure** / **Guessing** pills on an open check): the pick ends "· I'm sure" / "· just guessing"; `chosen` ignores it. `ask()` turns it into the quiz note (confident error, lucky guess) and `Evidence::Check { guessed }`. |
 | `ReplyBlock::Quiz`, `quiz_card`, `quiz_of` | `crates/mnemo-app/src/chat.rs` | The card: buttons while open (latest finished reply only), then the pick red/green with why and the right one green; "Not answered" when the chat moved on. |
 | Quiz note in `App::ask` | `crates/mnemo-app/src/main.rs` | Logs "Quick check: right / not yet" and puts "The learner just answered … right / not right (that option shows …)" first in the teaching context. |
 | `feedback::{message, read, parse_block}`, `Feedback`, `Level` | `crates/mnemo-core/src/feedback.rs` | Teaching it back: the learner's explanation is a plain message headed "Teaching it back · concept"; Claude answers with a ```` ```feedback ```` block (level, `right`, `missing`, `mixed_up`). |
@@ -121,6 +122,14 @@ only an example: the method applies to every subject.
 - Refreshers start with retrieval, never with re-explaining; keep that in the prompt.
   Messages with a heading line ("Refresher · ", "Teaching it back · ") are titled by that
   line (`Conversation::title`); a new kind of headed message should be added there too.
+
+## Changing confidence
+
+- Asking how sure is always optional: no pill chosen means the answer is read as before.
+- A confident error is treated as the most valuable correction, never as a failure to
+  scold; a right guess is not knowledge (`Evidence::sign` gives it 0), so it can never
+  make an idea solid or mastered.
+- The suffixes are matched in `quiz::confidence` and in the mock; change them together.
 
 ## Changing hints
 

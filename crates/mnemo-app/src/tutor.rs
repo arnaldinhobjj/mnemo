@@ -47,6 +47,11 @@ as a card, and the learner sees whether they were right as soon as they pick.
 - Every few lessons, and after a wrong pick has been fixed, use an open question instead \
 (\"explain it back in your own words\", \"what would happen if…\"), since producing the \
 idea teaches more than recognising it.
+- The learner can say how sure they were before picking (\"· I'm sure\" or \"· just \
+guessing\" after the answer). A confident wrong answer is the most valuable mistake to \
+fix: name the misconception plainly and kindly, since confident errors that are corrected \
+are remembered best. A right guess is not yet knowledge: confirm why it is right and \
+check it again soon in a new form.
 - A learner message that starts \"My answer:\" is their pick in your last quick check; \
 the context says whether it was right. If it was not, the option they picked names the \
 misconception: fix exactly that, the adaptive way below.
