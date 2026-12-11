@@ -174,6 +174,10 @@ misconception it shows, so the next reply fixes exactly that, the adaptive way. 
 "explain it back" questions alternate with them, since producing an idea teaches more than
 recognising it.
 
+**Built (checking the checks):** a new quick check is answered again by Claude without
+its key before reviews ask it; a disagreement, or the learner's **Report a mistake**, takes
+it out of reviews and says so in Activity.
+
 **Built (lesson shape):** longer lessons come in small steps that each end with a "why"
 or "what next" question, and procedures fade from a worked example to **Complete the
 solution** (a ```` ```complete ```` block: the steps with one left out) to a whole problem.

@@ -309,11 +309,30 @@ def chat_reply(body):
     return REPLY + QUIZ + TEACH % ('analogy', 'new')
 
 
+def verify_reply(body):
+    """A check answered without its key. MOCK_WRONG (words from a question) makes the
+    mock answer that one wrongly, to show a check being taken out."""
+    text = body['messages'][-1]['content']
+    if not isinstance(text, str):
+        text = ' '.join(x.get('text', '') for x in text)
+    wrong = os.environ.get('MOCK_WRONG', '')
+    if wrong and wrong.lower() in text.lower():
+        return 'ANSWER: A'
+    for line in text.splitlines():
+        if len(line) > 3 and line[1:3] == '. ' and line[3:].strip() in ('50', '60', 'Power'):
+            return 'ANSWER: ' + line[0]
+    if '600' in text:
+        return 'ANSWER: 300'
+    return 'ANSWER: half'
+
+
 def reply_for(body):
     """The chat reply, or a grade when the app asks Claude to mark a walk answer."""
     system = body.get('system', '')
     if isinstance(system, list):
         system = ' '.join(b.get('text', '') for b in system)
+    if 'You answer one quiz question from a tutoring app.' in system:
+        return verify_reply(body)
     if 'You mark one answer on a memory palace walk.' not in system:
         return chat_reply(body)
     text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)

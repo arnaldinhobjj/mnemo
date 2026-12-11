@@ -1363,6 +1363,9 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     } else if chosen.is_none() && !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
     }
+    if !open {
+        col = col.extend(report_line(app, &q.question));
+    }
     container(col)
         .padding(12)
         .width(Length::Fill)
@@ -1422,6 +1425,9 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
             }
             None => {}
         }
+    }
+    if !open {
+        col = col.extend(report_line(app, &b.prompt));
     }
     container(col)
         .padding(12)
@@ -1508,6 +1514,28 @@ fn blank_input<'a>(
         col = col.push(hint_line(b.hint()));
     }
     col.push(actions).into()
+}
+
+/// Under a check kept for reviews: **Report a mistake**, which takes it out of reviews
+/// (`Message::ReportCheck`), or, once it is out, why. Nothing for a check not in the deck.
+fn report_line<'a>(app: &'a App, question: &str) -> Option<Element<'a, Message>> {
+    let i = app.checks.find(question)?;
+    let line: Element<'a, Message> = match &app.checks.cards[i].flagged {
+        Some(why) => text(format!("Taken out of reviews: {why}."))
+            .size(12)
+            .color(MUTED)
+            .into(),
+        None => button(text("Report a mistake").size(12).color(MUTED))
+            .padding([3, 10])
+            .style(ui::pill(false))
+            .on_press(Message::ReportCheck(i))
+            .into(),
+    };
+    Some(
+        row![Space::new().width(Length::Fill), line]
+            .align_y(Alignment::Center)
+            .into(),
+    )
 }
 
 /// A blank's card title: a single sentence, or a worked solution to complete.
@@ -1608,6 +1636,9 @@ fn order_card<'a>(app: &'a App, msg: usize, o: &'a Order) -> Element<'a, Message
         col = col.push(order_outcome(o, given, hinted));
     } else if !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    if !open {
+        col = col.extend(report_line(app, &o.prompt));
     }
     container(col)
         .padding(12)
@@ -2224,6 +2255,9 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 .push(Space::new().width(Length::Fill))
                 .push(text("Enter").size(11).color(FAINT));
             col = col.push(actions);
+        }
+        if let Some(i) = r.card() {
+            col = col.extend(report_line(app, app.checks.cards[i].check.question()));
         }
     }
     container(col)
