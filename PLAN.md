@@ -174,6 +174,10 @@ misconception it shows, so the next reply fixes exactly that, the adaptive way. 
 "explain it back" questions alternate with them, since producing an idea teaches more than
 recognising it.
 
+**Built (diagnose first):** a chat's first lesson message at Working depth or deeper
+tells Claude which subjects the learner has ideas in; on a new subject it asks what they
+already know before teaching, and sets the amount of guidance by the answer.
+
 **Built (spaced quick checks):** every quick check answered in a lesson is kept with its
 lesson and asked again on the palace's review ladder (a miss comes back at the end of the same review until it
 is right once and then the next day, or an hour later when the review is closed first; a

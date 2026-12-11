@@ -2869,6 +2869,17 @@ check it again later without help.",
                     project: self.project.as_ref().map(|p| p.meta.name.as_str()),
                     teaching: [
                         quiz_note,
+                        // A lesson's first message on a subject that may be new: ask
+                        // what they know first. Not for refreshers, practice or wrap-ups,
+                        // which go back to ideas already taught.
+                        tutor::opening_note(
+                            self.depth,
+                            chat::teaching_notes(&self.conversation.messages).is_empty()
+                                && mnemo_core::mastery::read_refresher(&question).is_none()
+                                && !question.starts_with(mnemo_core::practice::HEADING)
+                                && !question.starts_with(mnemo_core::recall::HEADING),
+                            &self.concepts.subjects(),
+                        ),
                         {
                             let notes = chat::teaching_notes(&self.conversation.messages);
                             let past = notes

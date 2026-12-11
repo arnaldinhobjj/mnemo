@@ -122,6 +122,17 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 - Thresholds (e.g. "after two misses, check the basics or offer a choice") live in both the
   prompt and `context`; change them together.
 
+## Diagnosing before teaching
+
+- A chat's first lesson message at Working depth or deeper gets `tutor::opening_note` in
+  the context (depth plus the subjects with ideas recorded). Claude judges whether the
+  subject is new; the app does not. Keep the rule in the system prompt and the per-learner
+  part in the context, and leave refreshers, mixed practice and wrap-ups out (they go back
+  to ideas already taught).
+- The questions must be skippable ("not sure" is a fine answer) and the next reply sets
+  the guidance by the answer: expertise reversal means the same worked example helps a
+  beginner and slows down someone who knows the basics.
+
 ## Changing quick checks
 
 - Answered checks are kept in `mnemo_core::checks::Deck` and asked again on the palace's

@@ -193,8 +193,34 @@ Nice recall on the cycle. The one gap: the cam turns at half speed **because** e
 Try that one again: why can't the camshaft turn as fast as the crank?"""
 
 
+DIAGNOSE = """Before I explain gear ratios, two quick questions so I start in the right place (\"not sure\" is a fine answer):
+
+1. Have you met gears meshing before, say on a bicycle?
+2. Predict: a small gear with 10 teeth drives a big one with 30. Which turns faster, and by how much?"""
+
+DIAGNOSED = """Good: you have the basics, so let's skip the long explanation. Try this one first and I'll step in only where you get stuck.
+
+A 12-tooth gear drives a 36-tooth gear, which drives a 9-tooth gear. If the first turns 3 times, how many times does the last one turn?"""
+
+
+GEAR_TEACH = '\n\n```teaching\n{"concept": "Gear ratios", "approach": "questions", "learner": "%s", "subject": "Engineering"}\n```'
+
+
+def context_of(body):
+    system = body.get('system', '')
+    if isinstance(system, list):
+        return ' '.join(b.get('text', '') for b in system)
+    return system
+
+
 def chat_reply(body):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
+    if 'gear' in str(body['messages'][0]['content']).lower():
+        # A new subject at Working depth or deeper: ask first, then teach to the answer.
+        if 'This message opens a lesson at' in context_of(body):
+            return DIAGNOSE + GEAR_TEACH % 'new'
+        if len(body['messages']) == 3:
+            return DIAGNOSED + GEAR_TEACH % 'partly'
     last = body['messages'][-1]['content']
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
