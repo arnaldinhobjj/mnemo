@@ -67,10 +67,11 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
   animation, palace and video cards (a card's settings open inside it, like the video card's
   **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.
 - `voice_ui.rs`: the composer's microphone (`mic_button`, left of Send: a quiet icon that
-  becomes a red stop button while listening), the line above the text while listening or
-  writing down (`banner`, inside the composer's `above` column) and the **Voice input**
-  card above the composer (`card`, like the Connect Claude card; only one of the two is
-  open). An app-wide setting gets a card there, opened from a link in the footer.
+  becomes a red stop button while listening), the wave button beside it for talking with
+  Mnemo (`talk_button`, a dark round button while talking), the line above the text while
+  listening, writing down or talking (`banner`, `talk_banner`, inside the composer's
+  `above` column) and the **Voice input** card above the composer (`card`, with its **Talk
+  with Mnemo** part; like the Connect Claude card, only one of the two is open). An app-wide setting gets a card there, opened from a link in the footer.
 - `cards.rs`: the memory cards panel (shown in place of the messages, like Past chats,
   from the header's **Cards** toggle), a card's faces in a review, and the card under a
   reply that made some. A panel with a form keeps its text in one `Form` struct on `App`

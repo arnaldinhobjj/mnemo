@@ -6,6 +6,14 @@
 //! [`download`] fetches once (75 to 466 MiB) into `~/Mnemo/Models/whisper` and checks
 //! against its published SHA-1. [`to_whisper_input`] turns what the microphone gave into
 //! what Whisper wants (16 kHz mono), and [`transcribe`] runs the model.
+//!
+//! For a spoken conversation, [`speech`] holds Mnemo's speaking voices (one download each,
+//! like the model), [`listen`] hears when the learner stops talking or talks over the
+//! voice, and [`sentences`] cuts a streaming reply into sentences to say.
+
+pub mod listen;
+pub mod sentences;
+pub mod speech;
 
 use std::fs;
 use std::io::{Read, Write};
@@ -164,6 +172,9 @@ pub struct VoiceSettings {
     /// The model to set up and to transcribe with.
     #[serde(default)]
     pub model: Model,
+    /// Mnemo's speaking voice in a spoken conversation.
+    #[serde(default)]
+    pub speech: speech::SpeechVoice,
     /// The language spoken: a [`Language`] code, `auto` (the default) to detect it.
     #[serde(default = "auto")]
     pub language: String,
@@ -177,6 +188,7 @@ impl Default for VoiceSettings {
     fn default() -> Self {
         Self {
             model: Model::default(),
+            speech: speech::SpeechVoice::default(),
             language: auto(),
         }
     }
@@ -213,6 +225,8 @@ pub struct Progress {
     pub total: AtomicU64,
     /// Set to stop the download; the half-written file is removed.
     pub cancel: AtomicBool,
+    /// The download is done and is being unpacked (voices only).
+    pub unpacking: AtomicBool,
 }
 
 /// Why a download ended without a model.
@@ -597,6 +611,7 @@ mod tests {
         assert_eq!(VoiceSettings::load(&dir), VoiceSettings::default());
         let s = VoiceSettings {
             model: Model::Small,
+            speech: speech::SpeechVoice::PiperPortuguese,
             language: "pt".into(),
         };
         s.save(&dir).unwrap();

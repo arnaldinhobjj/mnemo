@@ -235,6 +235,10 @@ icon_svg!(
     r#"<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>"#
 );
 icon_svg!(
+    WAVE,
+    r#"<path d="M4 10v4M8 6.5v11M12 4v16M16 8v8M20 10.5v3"/>"#
+);
+icon_svg!(
     CARDS,
     r#"<rect x="7.5" y="8.5" width="13" height="10" rx="2"/><path d="M4 14.5V7.5a2 2 0 0 1 2-2h10.5"/>"#
 );

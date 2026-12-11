@@ -649,9 +649,9 @@ renderer for learners without a video key.
 
 Pipeline: `mic (cpal) → VAD → STT → LLM stream → sentence chunker → TTS → speaker`.
 
-- **VAD**: Silero via `ort` (ONNX Runtime) or `webrtc-vad`.
+- **VAD**: Silero, through sherpa-onnx (which bundles ONNX Runtime); built 2026-12-11.
 - **STT**: local `whisper-rs` (Metal-accelerated) by default, cloud STT through optional adapters.
-- **TTS**: system `AVSpeechSynthesizer` by default, higher-quality cloud or local voices via optional adapters.
+- **TTS**: free local voices by default (Piper in six languages, or Kokoro for English, run through sherpa-onnx after a one-time download), the Mac's own voice (`say`) as the no-download choice; cloud voices could come later as optional adapters.
 - **Barge-in**: if the user speaks while the tutor is talking, TTS is ducked and then stopped on the fast-stop path (§10.2), well under 100 ms for the "Quiet" commands, and the new turn begins.
 - **Latency target**: first audio within ~1.2 s of the user finishing a sentence (streamed LLM + sentence-level TTS).
 - **Visuals in sync**: the palace view advances to the locus being spoken about and the loci cards display while it talks.

@@ -4119,6 +4119,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             .style(ui::quiet_pick)
             .menu_style(ui::quiet_menu),
         voice_ui::mic_button(app, mnemo_app::voice::Target::Composer),
+        voice_ui::talk_button(app),
         action,
     ]
     .spacing(6)
@@ -4168,7 +4169,8 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
-    let voice = voice_ui::banner(app, mnemo_app::voice::Target::Composer);
+    let voice = voice_ui::talk_banner(app)
+        .or_else(|| voice_ui::banner(app, mnemo_app::voice::Target::Composer));
     let queue = queue_list(app);
     let has_queue = queue.is_some();
     if let Some(queue) = queue {

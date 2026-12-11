@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use mnemo_voice::speech::SpeechVoice;
 use mnemo_voice::{DownloadError, Engine, Language, Model, Progress, VoiceSettings};
 
 /// The longest one recording may run before it stops by itself.
@@ -71,7 +72,7 @@ pub struct Recording {
 }
 
 impl Recording {
-    fn start(mock: Option<String>) -> Recording {
+    pub(crate) fn start(mock: Option<String>) -> Recording {
         let shared = Arc::new(Shared::default());
         let thread = if mock.is_some() {
             None
@@ -140,8 +141,21 @@ impl Recording {
         mnemo_voice::to_whisper_input(&samples[from..], channels, rate)
     }
 
-    fn error(&self) -> Option<String> {
+    pub(crate) fn error(&self) -> Option<String> {
         lock(&self.shared.error).clone()
+    }
+
+    /// What the microphone heard since the last call, as 16 kHz mono, for listening as
+    /// it goes (a spoken conversation): the samples are handed over, not kept.
+    pub(crate) fn drain(&self) -> Vec<f32> {
+        let (channels, rate) = lock(&self.shared.format).unwrap_or((1, mnemo_voice::RATE));
+        let channels = channels.max(1) as usize;
+        let mut samples = lock(&self.shared.samples);
+        // Whole frames only, so the channels don't swap.
+        let whole = samples.len() - samples.len() % channels;
+        let taken: Vec<f32> = samples.drain(..whole).collect();
+        drop(samples);
+        mnemo_voice::to_whisper_input(&taken, channels as u16, rate)
     }
 
     /// Stops the microphone and hands back what it heard as 16 kHz mono.
@@ -249,6 +263,17 @@ pub enum Setup {
     Failed(String),
 }
 
+/// Where the speaking voice's one-time setup stands.
+pub enum SpeechSetup {
+    Idle,
+    Downloading {
+        voice: SpeechVoice,
+        progress: Arc<Progress>,
+        rx: mpsc::Receiver<Result<(), DownloadError>>,
+    },
+    Failed(String),
+}
+
 /// Something that finished, for `main.rs` to act on and log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -259,6 +284,9 @@ pub enum Event {
     SetupDone(Model),
     SetupFailed(String),
     SetupCancelled,
+    SpeechSetupDone(SpeechVoice),
+    SpeechSetupFailed(String),
+    SpeechSetupCancelled,
 }
 
 /// Voice input as the app holds it.
@@ -268,6 +296,10 @@ pub struct Voice {
     models_dir: PathBuf,
     pub state: State,
     pub setup: Setup,
+    /// The speaking voice's download, for a spoken conversation.
+    pub speech_setup: SpeechSetup,
+    /// Where the speaking voices live (`~/Mnemo/Models/voices`).
+    voices_dir: PathBuf,
     /// The settings card is showing above the composer.
     pub open: bool,
     /// Why the last recording gave nothing, shown by the box it was for until the next try.
@@ -286,8 +318,10 @@ impl Voice {
             settings: VoiceSettings::load(settings_dir),
             settings_dir: settings_dir.to_path_buf(),
             models_dir: models_dir.to_path_buf(),
+            voices_dir: models_dir.parent().unwrap_or(models_dir).join("voices"),
             state: State::Idle,
             setup: Setup::Idle,
+            speech_setup: SpeechSetup::Idle,
             open: false,
             note: None,
             target: Target::Composer,
@@ -300,6 +334,82 @@ impl Voice {
 
     pub fn models_dir(&self) -> &Path {
         &self.models_dir
+    }
+
+    pub fn voices_dir(&self) -> &Path {
+        &self.voices_dir
+    }
+
+    /// Whisper, shared with a spoken conversation so the model loads once.
+    pub fn engine(&self) -> Arc<Engine> {
+        self.engine.clone()
+    }
+
+    /// The chosen Whisper model's file.
+    pub fn model_path(&self) -> PathBuf {
+        self.settings.model.path(&self.models_dir)
+    }
+
+    /// The chosen speaking voice (and the detector) is on disk.
+    pub fn speech_ready(&self) -> bool {
+        self.settings.speech.installed(&self.voices_dir)
+    }
+
+    /// `(bytes done, bytes in all, unpacking)` while the speaking voice downloads.
+    pub fn speech_downloading(&self) -> Option<(u64, u64, bool)> {
+        match &self.speech_setup {
+            SpeechSetup::Downloading { progress, .. } => Some((
+                progress.done.load(Ordering::Relaxed),
+                progress.total.load(Ordering::Relaxed),
+                progress.unpacking.load(Ordering::Relaxed),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Starts downloading the chosen speaking voice.
+    pub fn set_up_speech(&mut self) {
+        if matches!(self.speech_setup, SpeechSetup::Downloading { .. }) || self.speech_ready() {
+            return;
+        }
+        let voice = self.settings.speech;
+        let progress = Arc::new(Progress::default());
+        let (tx, rx) = mpsc::channel();
+        let dir = self.voices_dir.clone();
+        let shared = progress.clone();
+        let spawned = std::thread::Builder::new()
+            .name("voice-speech-setup".into())
+            .spawn(move || {
+                let _ = tx.send(mnemo_voice::speech::download(voice, &dir, &shared));
+            });
+        self.speech_setup = match spawned {
+            Ok(_) => SpeechSetup::Downloading {
+                voice,
+                progress,
+                rx,
+            },
+            Err(e) => SpeechSetup::Failed(e.to_string()),
+        };
+    }
+
+    pub fn cancel_speech_setup(&mut self) {
+        if let SpeechSetup::Downloading { progress, .. } = &self.speech_setup {
+            progress.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn pick_speech(&mut self, voice: SpeechVoice) -> Result<(), String> {
+        if matches!(self.speech_setup, SpeechSetup::Downloading { .. }) {
+            return Ok(());
+        }
+        self.settings.speech = voice;
+        self.speech_setup = SpeechSetup::Idle;
+        self.settings.save(&self.settings_dir)
+    }
+
+    /// Deletes the chosen speaking voice's files.
+    pub fn remove_speech(&mut self) -> Result<(), String> {
+        mnemo_voice::speech::remove(self.settings.speech, &self.voices_dir)
     }
 
     /// The chosen model is on disk.
@@ -331,7 +441,9 @@ impl Voice {
 
     /// Something runs in the background, so [`Voice::poll`] should be called.
     pub fn busy(&self) -> bool {
-        !matches!(self.state, State::Idle) || matches!(self.setup, Setup::Downloading { .. })
+        !matches!(self.state, State::Idle)
+            || matches!(self.setup, Setup::Downloading { .. })
+            || matches!(self.speech_setup, SpeechSetup::Downloading { .. })
     }
 
     /// A microphone button: start listening for `target`, or stop and write it down. Not
@@ -457,8 +569,16 @@ impl Voice {
         self.settings.save(&self.settings_dir)
     }
 
+    /// Also picks the speaking voice for that language, when there is one and the
+    /// current voice isn't set up yet (a voice already downloaded is kept).
     pub fn pick_language(&mut self, language: Language) -> Result<(), String> {
         self.settings.language = language.code.to_string();
+        if let Some(voice) = SpeechVoice::for_language(language.code) {
+            if !self.speech_ready() && !matches!(self.speech_setup, SpeechSetup::Downloading { .. })
+            {
+                self.settings.speech = voice;
+            }
+        }
         self.settings.save(&self.settings_dir)
     }
 
@@ -561,6 +681,31 @@ impl Voice {
                 Some(Err(DownloadError::Failed(e))) => {
                     self.setup = Setup::Failed(e.clone());
                     events.push(Event::SetupFailed(e));
+                }
+            }
+        }
+        if let SpeechSetup::Downloading { voice, rx, .. } = &self.speech_setup {
+            let voice = *voice;
+            let done = match rx.try_recv() {
+                Ok(r) => Some(r),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(DownloadError::Failed(
+                    "The download stopped unexpectedly. Try again.".into(),
+                ))),
+            };
+            match done {
+                None => {}
+                Some(Ok(())) => {
+                    self.speech_setup = SpeechSetup::Idle;
+                    events.push(Event::SpeechSetupDone(voice));
+                }
+                Some(Err(DownloadError::Cancelled)) => {
+                    self.speech_setup = SpeechSetup::Idle;
+                    events.push(Event::SpeechSetupCancelled);
+                }
+                Some(Err(DownloadError::Failed(e))) => {
+                    self.speech_setup = SpeechSetup::Failed(e.clone());
+                    events.push(Event::SpeechSetupFailed(e));
                 }
             }
         }

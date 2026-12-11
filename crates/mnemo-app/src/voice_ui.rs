@@ -1,10 +1,14 @@
 //! What voice input looks like: the microphone in the composer, the line above the text
-//! while listening or writing down, and the settings card that sets Whisper up.
+//! while listening or writing down, and the settings card that sets Whisper up. Also the
+//! spoken conversation: its wave button beside the microphone, its line above the text
+//! and its part of the card (the speaking voice).
 
 use iced::font::Weight;
 use iced::widget::{button, container, pick_list, row, text, tooltip, Column, Row, Space};
 use iced::{Alignment, Background, Border, Element, Font, Length};
-use mnemo_app::voice::{self, Setup, State, Target};
+use mnemo_app::talk::Phase;
+use mnemo_app::voice::{self, Setup, SpeechSetup, State, Target};
+use mnemo_voice::speech::SpeechVoice;
 use mnemo_voice::Model;
 
 use crate::ui::{self, icon, FAINT, MUTED, TEXT};
@@ -41,6 +45,17 @@ pub fn mic_button(app: &App, target: Target) -> Element<'_, Message> {
     // The composer's also stops a blank's recording: the chat scrolls as the listening
     // line grows, which moves the blank's own button, but never the composer's.
     let mine = v.target == target || (target == Target::Composer && v.target == Target::Blank);
+    if app.talk.is_some() {
+        return tooltip(
+            button(icon(&ui::MIC, size, FAINT))
+                .padding(pad)
+                .style(ui::icon_button),
+            container(text("Mnemo is listening: you're talking with it").size(12)).padding([4, 8]),
+            tooltip::Position::Top,
+        )
+        .style(ui::tooltip_box)
+        .into();
+    }
     let (face, hint): (Element<'_, Message>, &str) = match &v.state {
         State::Recording(_) if mine => (
             button(icon(&ui::STOP, size, ui::on(ui::BAD)))
@@ -175,6 +190,280 @@ pub fn banner(app: &App, target: Target) -> Option<Element<'_, Message>> {
         }
     };
     Some(line.spacing(6).align_y(Alignment::Center).into())
+}
+
+/// The wave button beside the microphone: starts a spoken conversation (or opens the
+/// card to set it up), and while talking is a dark round stop button.
+pub fn talk_button(app: &App) -> Element<'_, Message> {
+    let v = &app.voice;
+    let (face, hint): (Element<'_, Message>, &str) = if app.talk.is_some() {
+        (
+            button(icon(&ui::WAVE, 16.0, ui::on(TEXT)))
+                .padding(8)
+                .style(ui::round(TEXT, true))
+                .on_press(msg(VoiceMsg::Talk))
+                .into(),
+            "Stop talking",
+        )
+    } else {
+        let ready = v.ready() && v.speech_ready();
+        let busy = v.recording().is_some() || v.transcribing();
+        (
+            button(icon(
+                &ui::WAVE,
+                16.0,
+                if ready && !busy { TEXT } else { MUTED },
+            ))
+            .padding(8)
+            .style(ui::icon_button)
+            .on_press_maybe((!busy).then_some(msg(VoiceMsg::Talk)))
+            .into(),
+            if ready {
+                "Talk with Mnemo out loud"
+            } else {
+                "Set up talking with Mnemo"
+            },
+        )
+    };
+    tooltip(
+        face,
+        container(text(hint).size(12)).padding([4, 8]),
+        tooltip::Position::Top,
+    )
+    .style(ui::tooltip_box)
+    .into()
+}
+
+/// The line above the composer's text during a spoken conversation: what it is doing,
+/// the microphone's level while listening, Skip while Mnemo speaks and Stop talking. Or
+/// why the last one ended, until the next.
+pub fn talk_banner(app: &App) -> Option<Element<'_, Message>> {
+    let Some(t) = &app.talk else {
+        let note = app.talk_note.as_ref()?;
+        return Some(
+            row![
+                icon(&ui::WAVE, 13.0, ui::BAD),
+                text(note.clone())
+                    .size(12)
+                    .color(ui::BAD)
+                    .width(Length::Fill),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into(),
+        );
+    };
+    let phase = t.phase();
+    let (label, hint, colour) = match phase {
+        Phase::Starting => ("Getting ready", "Loading the voice…", ui::BUSY),
+        Phase::Listening => (
+            "Listening",
+            "Speak when you're ready. A short pause ends your turn.",
+            ui::BAD,
+        ),
+        Phase::Hearing => ("Hearing you", "Pause when you're done.", ui::BAD),
+        Phase::WritingDown => (
+            "Writing it down",
+            "Whisper is writing down what you said, on this computer…",
+            ui::BUSY,
+        ),
+        Phase::Thinking => ("Thinking", "Mnemo is working out its answer…", ui::BUSY),
+        Phase::Speaking => ("Speaking", "Talk over Mnemo to interrupt it.", ui::OK),
+    };
+    let mut line = row![
+        icon(&ui::WAVE, 13.0, colour),
+        text(format!("Talking with Mnemo · {label}"))
+            .size(12)
+            .color(TEXT)
+            .wrapping(text::Wrapping::None),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if matches!(phase, Phase::Listening | Phase::Hearing) {
+        let lit = (t.level() * 25.0).ceil().clamp(0.0, 5.0) as usize;
+        let mut dots = Row::new().spacing(3).align_y(Alignment::Center);
+        for i in 0..5 {
+            dots = dots.push(dot(if i < lit { ui::BAD } else { ui::BORDER }, 6.0));
+        }
+        line = line.push(dots);
+    }
+    line = line.push(text(hint).size(12).color(MUTED).width(Length::Fill));
+    if phase == Phase::Speaking {
+        line = line.push(
+            button(text("Skip").size(12).wrapping(text::Wrapping::None))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(msg(VoiceMsg::TalkSkip)),
+        );
+    }
+    line = line.push(
+        button(text("Stop talking").size(12).wrapping(text::Wrapping::None))
+            .padding([3, 10])
+            .style(ui::chip)
+            .on_press(msg(VoiceMsg::Talk)),
+    );
+    Some(line.into())
+}
+
+/// The card's part for talking with Mnemo: the speaking voice, its one download, and
+/// whether it is ready.
+fn talk_section(app: &App) -> Element<'_, Message> {
+    let v = &app.voice;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let voice = v.settings.speech;
+    let mut body = Column::new().spacing(8);
+    body = body.push(text("Talk with Mnemo").size(13).font(semibold));
+    body = body.push(
+        text(
+            "Have a spoken conversation: pause when you're done and Mnemo answers aloud, \
+             starting before its whole reply is written. Talk over it to interrupt. The \
+             voices are free and run on this computer.",
+        )
+        .size(13)
+        .color(MUTED),
+    );
+    let picker = |enabled: bool| -> Element<'_, Message> {
+        if enabled {
+            pick_list(&SpeechVoice::ALL[..], Some(voice), |v| {
+                msg(VoiceMsg::PickSpeech(v))
+            })
+            .text_size(13)
+            .padding([5, 8])
+            .style(ui::quiet_pick)
+            .menu_style(ui::quiet_menu)
+            .into()
+        } else {
+            text(voice.to_string()).size(13).color(MUTED).into()
+        }
+    };
+    if let Some((done, total, unpacking)) = v.speech_downloading() {
+        let what = if unpacking {
+            format!("Unpacking the voice {}…", voice.name())
+        } else {
+            format!(
+                "Downloading the voice {} · {}",
+                voice.name(),
+                voice::progress_text(done, total)
+            )
+        };
+        body = body.push(
+            row![
+                text(what).size(13).width(Length::Fill),
+                button(text("Cancel").size(12))
+                    .padding([5, 10])
+                    .style(ui::chip)
+                    .on_press_maybe((!unpacking).then_some(msg(VoiceMsg::CancelSpeechSetup))),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        body = body.push(bar(
+            if unpacking { 1 } else { done },
+            if unpacking { 1 } else { total },
+        ));
+    } else if v.speech_ready() {
+        body = body.push(
+            row![
+                dot(ui::OK, 8.0),
+                text(format!("Voice ready · {}", voice.name()))
+                    .size(13)
+                    .font(semibold),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+        let mut controls = row![picker(true), Space::new().width(Length::Fill)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+        if voice.archive().is_some() {
+            controls = controls.push(
+                button(text("Remove voice").size(12))
+                    .padding([5, 10])
+                    .style(ui::chip)
+                    .on_press(msg(VoiceMsg::RemoveSpeech)),
+            );
+        }
+        body = body.push(controls);
+        body = body.push(
+            text(if v.ready() {
+                "Press the wave button beside the microphone to start. Headphones keep Mnemo \
+                 from hearing itself."
+            } else {
+                "Set up Whisper above too: it writes down what you say."
+            })
+            .size(12)
+            .color(FAINT),
+        );
+    } else {
+        let failed = match &v.speech_setup {
+            SpeechSetup::Failed(e) => Some(e.clone()),
+            _ => None,
+        };
+        // One primary button per card: the voice's waits until Whisper is set up.
+        let primary = v.ready();
+        body = body.push(
+            row![
+                picker(true),
+                Space::new().width(Length::Fill),
+                button(
+                    text(if failed.is_some() {
+                        "Try again"
+                    } else {
+                        "Set up voice"
+                    })
+                    .size(if primary { 14 } else { 12 })
+                    .color(if primary { ui::ON_ACCENT } else { TEXT })
+                    .wrapping(text::Wrapping::None)
+                )
+                .padding(if primary { [6, 14] } else { [5, 10] })
+                .style(move |theme, status| {
+                    if primary {
+                        ui::round(ui::ACCENT, true)(theme, status)
+                    } else {
+                        ui::chip(theme, status)
+                    }
+                })
+                .on_press(msg(VoiceMsg::SetUpSpeech)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        if let Some(e) = failed {
+            body = body.push(text(e).size(12).color(ui::BAD));
+        }
+        let folder = short_path(v.voices_dir());
+        body = body.push(
+            text(if voice.archive().is_some() {
+                format!(
+                    "One free download of {} MB, kept in {folder}. Nothing else to install.",
+                    voice.mib() + 1
+                )
+            } else {
+                format!("Nothing to download but the 1 MB listener, kept in {folder}.")
+            })
+            .size(12)
+            .color(FAINT),
+        );
+    }
+    // A voice for another language reads the replies with the wrong accent.
+    let spoken = v.settings.language();
+    if let (Some(says), Some(better)) = (voice.language(), SpeechVoice::for_language(spoken.code)) {
+        if says != spoken.code {
+            body = body.push(
+                text(format!(
+                    "For {}, pick the voice {}: this one reads it with an accent.",
+                    spoken.name,
+                    better.name()
+                ))
+                .size(12)
+                .color(ui::ACCENT_INK),
+            );
+        }
+    }
+    body.into()
 }
 
 /// A thin download bar: ink on a quiet rail.
@@ -364,6 +653,8 @@ pub fn card(app: &App) -> Element<'_, Message> {
             .color(FAINT),
         );
     }
+    body = body.push(ui::line(Length::Fill, Length::Fixed(1.0), ui::BORDER));
+    body = body.push(talk_section(app));
     container(body)
         .padding([12, 14])
         .width(Length::Fill)
