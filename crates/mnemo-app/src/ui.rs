@@ -442,6 +442,73 @@ pub fn count_badge<'a, M: 'a>(n: usize) -> Element<'a, M> {
         .into()
 }
 
+/// How wide `content` is, in logical pixels, on one line at `size` in `font`. Measured
+/// with the same text engine that draws it, so it matches what is shown.
+pub fn text_width(content: &str, size: f32, font: iced::Font) -> f32 {
+    use iced::advanced::text::Paragraph as _;
+    let paragraph =
+        iced::advanced::graphics::text::Paragraph::with_text(iced::advanced::text::Text {
+            content,
+            bounds: iced::Size::INFINITE,
+            size: size.into(),
+            line_height: text::LineHeight::default(),
+            font,
+            align_x: text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::Auto,
+            wrapping: text::Wrapping::None,
+        });
+    paragraph.min_width()
+}
+
+/// `content` shortened with "…" so that it is at most `max` wide by `width`, or unchanged
+/// when it already fits. iced cannot end a line with an ellipsis itself, so one-line labels
+/// that may not fit (the chat title) go through this instead of being clipped mid-letter.
+/// It cuts at a word break when that keeps at least three quarters of what fits, and never
+/// leaves a space or stray punctuation before the "…".
+pub fn ellipsize(content: &str, max: f32, width: impl Fn(&str) -> f32) -> String {
+    let content = content.trim();
+    if width(content) <= max {
+        return content.to_string();
+    }
+    let ends: Vec<usize> = content
+        .char_indices()
+        .map(|(i, c)| i + c.len_utf8())
+        .collect();
+    let shortened = |end: usize| {
+        let kept = content[..end].trim_end_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ';' | ':' | '.' | '-' | '–' | '—')
+        });
+        format!("{kept}…")
+    };
+    // The most characters that still fit with the "…" (fitting grows with length).
+    let (mut lo, mut hi) = (0, ends.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if width(&shortened(ends[mid - 1])) <= max {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 {
+        return "…".to_string();
+    }
+    let end = ends[lo - 1];
+    let cut_inside_word = content[end..]
+        .chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace());
+    if cut_inside_word {
+        if let Some(space) = content[..end].rfind(char::is_whitespace) {
+            if content[..space].chars().count() * 4 >= lo * 3 {
+                return shortened(space);
+            }
+        }
+    }
+    shortened(end)
+}
+
 /// The box behind a hover tooltip.
 pub fn tooltip_box(_: &Theme) -> container::Style {
     container::Style {
@@ -455,7 +522,6 @@ pub fn tooltip_box(_: &Theme) -> container::Style {
 /// A pale wash of the accent behind the learner's own messages.
 pub const USER_BUBBLE: Color = rgb(0xfb, 0xfd, 0xb8);
 
-/// An outlined chip, used for suggested questions.
 /// A bordered chip that stays pressed while `active` (the chat's 3D and Chats buttons).
 pub fn toggle_chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
@@ -468,6 +534,7 @@ pub fn toggle_chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
     }
 }
 
+/// An outlined chip, used for suggested questions.
 pub fn chip(_: &Theme, status: button::Status) -> button::Style {
     let (bg, shadow) = match status {
         button::Status::Hovered => (ACCENT, hard_shadow(2.0)),
@@ -601,5 +668,62 @@ pub fn quiet_menu(_: &Theme) -> iced::overlay::menu::Style {
         selected_text_color: ON_ACCENT,
         selected_background: Background::Color(SELECTED),
         shadow: hard_shadow(3.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ellipsize;
+
+    /// Every character is 10 px wide, so `max` reads as a character count times ten.
+    fn width(s: &str) -> f32 {
+        s.chars().count() as f32 * 10.0
+    }
+
+    #[test]
+    fn short_titles_are_left_alone() {
+        assert_eq!(ellipsize("Engines", 200.0, width), "Engines");
+        assert_eq!(ellipsize("  Engines ", 70.0, width), "Engines");
+    }
+
+    #[test]
+    fn long_titles_end_with_an_ellipsis_at_a_word_break() {
+        let title = "why does the camshaft turn at half the speed";
+        let short = ellipsize(title, 230.0, width);
+        assert_eq!(short, "why does the camshaft…");
+        assert!(width(&short) <= 230.0);
+        // The last word break would drop over a quarter of what fits, so cut mid-word.
+        assert_eq!(ellipsize(title, 200.0, width), "why does the camsha…");
+        // Cutting mid-word only when a word break would throw away too much.
+        assert_eq!(
+            ellipsize("Turbochargerwastegatecontrol", 120.0, width),
+            "Turbocharge…"
+        );
+        assert_eq!(
+            ellipsize("a Turbochargerwastegate", 120.0, width),
+            "a Turbochar…"
+        );
+    }
+
+    #[test]
+    fn no_space_or_punctuation_before_the_ellipsis() {
+        assert_eq!(
+            ellipsize("Valves, cams and springs", 100.0, width),
+            "Valves…"
+        );
+        assert_eq!(ellipsize("Cams — how they work", 80.0, width), "Cams…");
+    }
+
+    #[test]
+    fn too_narrow_for_any_text_leaves_just_the_ellipsis() {
+        assert_eq!(ellipsize("Camshaft", 15.0, width), "…");
+        assert_eq!(ellipsize("Camshaft", 0.0, width), "…");
+    }
+
+    #[test]
+    fn handles_text_beyond_ascii() {
+        let short = ellipsize("Über die Nockenwelle und ihre Drehzahl", 150.0, width);
+        assert!(short.ends_with('…'));
+        assert!(width(&short) <= 150.0);
     }
 }

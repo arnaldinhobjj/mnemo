@@ -8,8 +8,8 @@
 use iced::font::Weight;
 use iced::keyboard::{self, key};
 use iced::widget::{
-    button, canvas, column, container, markdown, mouse_area, pick_list, row, scrollable, text,
-    text_editor, text_input, tooltip, Column, Space,
+    button, canvas, column, container, markdown, mouse_area, pick_list, responsive, row,
+    scrollable, text, text_editor, text_input, tooltip, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::blank::{self, Blank};
@@ -561,6 +561,38 @@ fn reading<'a>(app: &App, content: impl Into<Element<'a, Message>>) -> Element<'
     }
 }
 
+/// The chat's title in the header, shortened with "…" to the room the buttons leave (the
+/// column is narrow while the 3D workspace is open). When shortened, hovering shows it whole.
+fn header_title<'a>(title: String) -> Element<'a, Message> {
+    const SIZE: f32 = 14.0;
+    const FONT: Font = Font {
+        weight: Weight::Medium,
+        ..Font::DEFAULT
+    };
+    responsive(move |room| {
+        let shown = ui::ellipsize(&title, room.width, |s| ui::text_width(s, SIZE, FONT));
+        let label = text(shown.clone())
+            .size(SIZE)
+            .font(FONT)
+            .wrapping(text::Wrapping::None);
+        if shown == title.trim() {
+            return label.into();
+        }
+        tooltip(
+            label,
+            container(text(title.clone()).size(12))
+                .padding([4, 8])
+                .max_width(360)
+                .style(ui::tooltip_box),
+            tooltip::Position::Bottom,
+        )
+        .gap(4)
+        .into()
+    })
+    .height(Length::Shrink)
+    .into()
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
     let history_button = button(
         row![
@@ -619,24 +651,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .padding([5, 14])
     .style(ui::toggle_chip(app.workspace_open))
     .on_press(Message::ToggleWorkspace);
+    let title = if app.history_open {
+        "Past chats".to_string()
+    } else {
+        app.chat_title
+            .clone()
+            .unwrap_or_else(|| app.conversation.title())
+    };
     let mut header = row![
-        container(
-            text(if app.history_open {
-                "Past chats".to_string()
-            } else {
-                app.chat_title
-                    .clone()
-                    .unwrap_or_else(|| app.conversation.title())
-            })
-            .size(14)
-            .font(Font {
-                weight: Weight::Medium,
-                ..Font::DEFAULT
-            })
-            .wrapping(text::Wrapping::None)
-        )
-        .width(Length::Fill)
-        .clip(true),
+        header_title(title),
         history_button,
         palace_button,
         workspace_button,

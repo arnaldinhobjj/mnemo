@@ -119,5 +119,9 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 - A card over the 3D view does not stop clicks reaching the view below: wrap it in
   `mouse_area` with an `on_press`, and use `on_enter`/`on_exit` to hide the tooltip while
   the pointer is on the card.
-- Header titles beside buttons: put the text in `container(..).width(Fill).clip(true)`,
-  or a long title draws over the buttons.
+- iced 0.14 can't end a line with "…" (no ellipsis in `iced_core`), so clipping a
+  one-line label cuts it mid-letter. For a title beside buttons, use
+  `responsive(..).height(Length::Shrink)`, measure with `ui::text_width(s, size, font)`
+  (the same text engine that draws it) and shorten with `ui::ellipsize(s, room, width)`;
+  when it was shortened, put the whole text in a `tooltip` (see `chat::header_title`).
+  `responsive` fills its parent's height unless told `Shrink`, which would stretch a row.
