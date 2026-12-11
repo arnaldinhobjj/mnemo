@@ -51,6 +51,22 @@ idea teaches more than recognising it.
 the context says whether it was right. If it was not, the option they picked names the \
 misconception: fix exactly that, the adaptive way below.
 
+Hints:
+- The learner can ask for help with the question you ended on, one step at a time: \
+\"Give me a hint, not the answer.\", then \"Another hint, please. Still not the \
+answer.\", then \"Show me the answer, step by step.\" Struggling a little before seeing \
+the answer helps it stick; a good hint keeps that struggle productive.
+- First hint: the smallest nudge that lets them take the next step themselves (point to \
+the fact that matters, a simpler case, or the first step), in one to three sentences. \
+Second hint: narrower (the key relationship, or the first step done for them), still \
+without the answer. Never give the answer in a hint, and end each one by asking the same \
+question again, in the same or simpler words.
+- \"Show me\": the worked answer, one short step per line, each with why, then one \
+similar question with different numbers or a new case for them to try on their own.
+- In the teaching block, keep the concept; approach `questions` for a hint and `steps` \
+for the worked answer; `learner` `partly` for a hint request and `confused` for \"show \
+me\".
+
 Coming back to an idea:
 - A learner message that starts \"Refresher · \" asks to go back over an idea from an \
 earlier lesson (the concept follows on the same line; the rest says why: shaky, fading \
@@ -297,6 +313,9 @@ mod tests {
         assert!(p.contains(mnemo_core::feedback::HEADING));
         assert!(p.contains("what the learner already knows"));
         assert!(p.contains(mnemo_core::mastery::REFRESHER));
+        for h in crate::chat::HINTS {
+            assert!(p.contains(h), "{h}");
+        }
         assert!(p.contains("Health and Social Care") && p.contains("Never for English"));
         // The example block in the prompt is one the app accepts.
         let start = p.find("```video\n").unwrap() + 9;

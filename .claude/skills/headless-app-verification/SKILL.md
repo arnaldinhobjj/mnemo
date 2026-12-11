@@ -135,6 +135,11 @@ on the right (about x 681–692, rows about 45 px apart from y 359). A click sen
 "Refresher · …", titled by that line; the mock answers with a recall question. A new chat
 shows the card without that idea.
 
+Hints: a reply without a quick check (a refresher's recall question is easiest) shows
+**Hint** between **I get it** and **Teach it back**. Each reply moves it to **Another
+hint**, then **Show me**, then hides it; the mock answers each step. With the 3D
+workspace open the chips wrap onto two lines.
+
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
 later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a
 card in the same shape), and start it again: the empty chat shows "N quick checks are due"
