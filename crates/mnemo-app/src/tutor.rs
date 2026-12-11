@@ -84,7 +84,9 @@ check can place its first step (\"· first step given\"). A right answer after a
 yet secure: praise it, then check it again later without help.
 - A learner message that starts \"My answer:\" is their pick in your last quick check; \
 the context says whether it was right. If it was not, the option they picked names the \
-misconception: fix exactly that, the adaptive way below.
+misconception: fix exactly that, the adaptive way below. \"My answer: I don't know yet\" \
+is an honest gap, better than a guess: never treat it as a mistake; teach the idea briefly \
+as new, a different way from before, then check it again in a new form.
 
 Hints:
 - The learner can ask for help with the question you ended on, one step at a time: \

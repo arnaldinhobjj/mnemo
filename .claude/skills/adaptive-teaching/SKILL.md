@@ -127,8 +127,13 @@ only an example: the method applies to every subject.
 - New kinds (ordering, fill in the blank) get their own field in the block and their own
   card; keep the answer as a plain learner message that `chosen` (or its equivalent) can
   read back, so nothing needs a separate store.
-- What Claude is told after a pick is built in `App::ask`; keep it factual (right or not,
-  the misconception, the right answer).
+- What Claude is told after a pick is built in `App::record_quiz`; keep it factual (right
+  or not, the misconception, the right answer).
+- Every kind of check offers **I don't know yet** (`quiz::DONT_KNOW`, `blank::DONT_KNOW`).
+  It is an honest gap, not a wrong answer: Claude teaches the idea as new, a different
+  way, never "corrects" it; it counts as a miss in the deck and in the evidence, and
+  carries no sure / guessing, so calibration ignores it. Keep it one calm click, never
+  hidden behind a confirmation.
 
 ## Changing what the learner knows
 

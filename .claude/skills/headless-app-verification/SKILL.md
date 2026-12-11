@@ -161,6 +161,14 @@ the mock says "Close…" unless the order is right, the card marks each step wit
 and the request log holds "They put \"Power\" before \"Compression\"". The review card is
 centred, so it moves up about 19 px per placed step: screenshot between taps.
 
+I don't know yet on multiple choice: the lesson's quick check (after "how does the valve
+timing work?", scroll down) has **I don't know yet** under the options (about (267, 633)
+once scrolled to the bottom); pressing it marks B "50" green with why, sends "My answer:
+I don't know yet", and the mock replies "Good call saying so. Fresh angle…". Activity:
+"Quick check: didn't know yet"; the deck card is due in 60 minutes. In a review the chip
+sits under the options (about (372, 524) on a three-option card); afterwards **Ask Mnemo
+about it** sends "I didn't know a quick check in my review: …".
+
 Hints on these: an open blank shows a faint **Hint** pill at the right of the Check row
 (about (771, 469) on a review card); pressing it shows "Starts with “h”, 4 letters" under
 the sentence and hides the pill. An ordering card shows **Hint** next to **Check** until
