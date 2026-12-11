@@ -66,6 +66,10 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
   animation, palace and video cards (a card's settings open inside it, like the video card's
   **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.
+- `cards.rs`: the memory cards panel (shown in place of the messages, like Past chats,
+  from the header's **Cards** toggle), a card's faces in a review, and the card under a
+  reply that made some. A panel with a form keeps its text in one `Form` struct on `App`
+  and one wrapped message enum (`Message::Card(FormMsg)`).
 - `slash.rs`: the composer's slash commands as a pure list (`slash::matches` over a
   `Ctx`); `chat::slash_menu` draws them inside the composer, above the text.
 - Anything that spends the learner's money (paid video clips today) shows its estimate in

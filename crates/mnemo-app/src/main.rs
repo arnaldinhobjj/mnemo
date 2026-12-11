@@ -9,6 +9,7 @@
 //!
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
+mod cards;
 mod chat;
 mod editor;
 mod engine_captions;
@@ -217,6 +218,23 @@ pub enum Message {
     OrderHint,
     /// Reviewing quick checks from earlier lessons (on the empty chat).
     ReviewStart,
+    /// A memory card in a review: show its palace hint, turn it over, mark it.
+    FlashHint,
+    FlashShow,
+    FlashGrade(mnemo_core::palace::Grade),
+    /// Opens or closes the memory cards panel.
+    ToggleCards,
+    /// The memory card form (a new card, or the one being edited).
+    Card(cards::FormMsg),
+    /// Shows one pack in the cards panel (`None`: every card; "" the cards in no pack).
+    CardPack(Option<String>),
+    /// Reviews the due cards of one pack.
+    ReviewPack(String),
+    /// Asks Mnemo for more cards like the learner's own card at this deck index, in a
+    /// new chat (so a lesson under way is left as it is).
+    CardMore(usize),
+    /// Shows one of the cards panel's tabs, opening the panel if it is closed.
+    CardTab(cards::Tab),
     ReviewPick(usize),
     /// "I don't know yet" on a multiple-choice check in a review.
     ReviewDontKnow,
@@ -512,6 +530,13 @@ pub struct App {
     /// Past chats, newest first, and whether the list is showing.
     chat_history: Vec<ChatSummary>,
     history_open: bool,
+    /// The memory cards panel is showing, with its form.
+    pub cards_open: bool,
+    pub card_form: cards::Form,
+    /// The pack the cards panel shows (`None`: every card).
+    pub card_pack: Option<String>,
+    /// The cards panel's tab: the learner's own cards, or the generated ones.
+    pub card_tab: cards::Tab,
     /// Chat waiting for a second press to be deleted.
     confirm_delete: Option<String>,
     /// The open chat's own title, if the user renamed it.
@@ -696,6 +721,13 @@ pub struct Review {
     pub dont_know: bool,
     /// The current check was answered after its hint (`App::check_hint`).
     pub hinted: bool,
+    /// A memory card's back is showing.
+    pub turned: bool,
+    /// How the learner marked the memory card shown.
+    pub grade: Option<mnemo_core::palace::Grade>,
+    /// What the review holds, in the singular: "quick check", "memory card", or "item"
+    /// when it mixes the two.
+    pub what: &'static str,
     /// First tries answered right.
     pub right: usize,
     /// Of the right answers, those given after a hint: they keep their wait.
@@ -721,7 +753,7 @@ fn plural(n: usize) -> &'static str {
 /// part-way; then the score, how many of the right ones took a hint, and how many missed
 /// ones came right on another try.
 fn review_summary(r: &Review, done: usize) -> (String, Vec<String>) {
-    let total = r.first;
+    let (total, what) = (r.first, r.what);
     let mut detail = vec![format!("{} of {done} right", r.right)];
     if r.helped > 0 {
         detail.push(format!("{} after a hint", r.helped));
@@ -730,13 +762,13 @@ fn review_summary(r: &Review, done: usize) -> (String, Vec<String>) {
         detail.push(format!("{} right on another try", r.relearnt));
     }
     let title = if done >= total {
-        format!("Reviewed {total} quick check{}", plural(total))
+        format!("Reviewed {total} {what}{}", plural(total))
     } else {
         detail.push(format!(
             "Stopped part-way: {} still due for next time",
             total - done
         ));
-        format!("Reviewed {done} of {total} quick check{}", plural(total))
+        format!("Reviewed {done} of {total} {what}{}", plural(total))
     };
     (title, detail)
 }
@@ -745,7 +777,16 @@ impl Review {
     fn start(deck: &mnemo_core::checks::Deck, queue: Vec<usize>, now: u64) -> Option<Review> {
         let first = *queue.first()?;
         let (check, fresh) = Self::shown(&deck.cards[first], now);
+        let cards = queue
+            .iter()
+            .filter(|&&i| deck.cards[i].check.is_flash())
+            .count();
         Some(Review {
+            what: match cards {
+                0 => "quick check",
+                n if n == queue.len() => "memory card",
+                _ => "item",
+            },
             check,
             fresh,
             first: queue.len(),
@@ -757,6 +798,8 @@ impl Review {
             sure: None,
             dont_know: false,
             hinted: false,
+            turned: false,
+            grade: None,
             right: 0,
             helped: 0,
             relearnt: 0,
@@ -822,7 +865,16 @@ impl Review {
     }
 
     pub fn answered(&self) -> bool {
-        self.picked.is_some() || self.dont_know || self.typed.is_some() || self.ordered.is_some()
+        self.picked.is_some()
+            || self.dont_know
+            || self.typed.is_some()
+            || self.ordered.is_some()
+            || self.grade.is_some()
+    }
+
+    /// Whether the answer shown took help: a hint, or a memory card half remembered.
+    pub fn helped(&self) -> bool {
+        self.hinted || self.grade == Some(mnemo_core::palace::Grade::Half)
     }
 
     /// Whether the current check was answered right (a misspelt blank counts).
@@ -832,6 +884,10 @@ impl Review {
             (Check::Choice(q), Some(k), _) => q.is_right(k),
             (Check::Blank(b), _, Some(Some(t))) => b.grade(t).counts(),
             (Check::Order(o), _, _) => self.ordered.as_ref().is_some_and(|k| o.is_right(k)),
+            // A memory card is marked by the learner: half counts, as a hinted answer does.
+            (Check::Flash(_), _, _) => {
+                matches!(self.grade, Some(g) if g != mnemo_core::palace::Grade::Missed)
+            }
             _ => false,
         }
     }
@@ -870,6 +926,8 @@ impl Review {
         self.sure = None;
         self.dont_know = false;
         self.hinted = false;
+        self.turned = false;
+        self.grade = None;
         if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
             (self.check, self.fresh) = Self::shown(c, now.wrapping_add(self.at as u64));
         }
@@ -903,6 +961,11 @@ is “{}”. Can you explain it another way?",
                 "I couldn't fill in a blank in my review: “{}” (the answer is “{}”). Can you \
 help me remember it?",
                 b.prompt, b.answers[0]
+            )),
+            (Check::Flash(f), _, _) => Some(format!(
+                "I couldn't remember one of my memory cards: “{}” (the answer is “{}”). Can \
+you help me remember it?",
+                f.front, f.back
             )),
             (Check::Order(o), _, _) => {
                 let given = self.ordered.as_ref()?;
@@ -1092,6 +1155,10 @@ impl App {
             chat_created: 0,
             chat_history: Vec::new(),
             history_open: false,
+            cards_open: false,
+            card_form: Default::default(),
+            card_pack: None,
+            card_tab: Default::default(),
             confirm_delete: None,
             chat_title: None,
             chat_search: String::new(),
@@ -1320,7 +1387,7 @@ impl App {
     /// What the answer keys act on now, if anything: the review on the empty chat, or the
     /// open multiple-choice check in the latest reply. Both only while the chat is shown.
     pub fn answer_target(&self) -> Option<AnswerTarget> {
-        if !self.chat_open || self.history_open || self.editing.is_some() {
+        if !self.chat_open || self.history_open || self.cards_open || self.editing.is_some() {
             return None;
         }
         if self.conversation.is_empty() {
@@ -1364,6 +1431,9 @@ impl App {
             (Some(AnswerTarget::Review), Some(r)) if r.finished() || r.answered() => (0, true),
             (Some(AnswerTarget::Review), Some(r)) => match &r.check {
                 Check::Choice(q) => (q.options.len(), false),
+                // A memory card: Enter turns it over, then 1 to 3 mark it.
+                Check::Flash(_) if r.turned => (3, false),
+                Check::Flash(_) => (0, true),
                 _ => (0, false),
             },
             (Some(AnswerTarget::Lesson(q)), _) => (q.options.len(), false),
@@ -1379,10 +1449,16 @@ impl App {
         match (self.answer_target(), key) {
             (Some(AnswerTarget::Review), AnswerKey::Pick(k)) => {
                 if let Some(r) = &self.review {
-                    if let Check::Choice(q) = &r.check {
-                        if !r.answered() && k < q.options.len() {
+                    match &r.check {
+                        Check::Choice(q) if !r.answered() && k < q.options.len() => {
                             self.apply(Message::ReviewPick(k));
                         }
+                        Check::Flash(_) if !r.answered() && r.turned => {
+                            if let Some(&g) = cards::GRADES.get(k) {
+                                self.apply(Message::FlashGrade(g));
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1392,6 +1468,8 @@ impl App {
                         self.apply(Message::ReviewEnd);
                     } else if r.answered() {
                         self.apply(Message::ReviewNext);
+                    } else if r.check.is_flash() && !r.turned {
+                        self.apply(Message::FlashShow);
                     }
                 }
             }
@@ -1416,14 +1494,14 @@ impl App {
     /// in Activity.
     fn remind_if_due(&mut self) {
         let now = chat_store::now_secs();
-        let (objects, checks) = (self.palace.due_now(), self.checks.due_count(now));
+        let (objects, (checks, cards)) = (self.palace.due_now(), self.checks.due_kinds(now));
         if !self
             .reminders
-            .should_send(objects + checks, self.focused, now)
+            .should_send(objects + checks + cards, self.focused, now)
         {
             return;
         }
-        let (title, body) = Reminders::message(objects, checks);
+        let (title, body) = Reminders::message_for(objects, checks, cards);
         let id = self.activity.start(ActivityKind::Brain, "Review reminder");
         self.activity.note(id, body.clone());
         match notify::send(&title, &body) {
@@ -2197,19 +2275,39 @@ impl App {
                 }
             }
             Message::ReviewStart => {
-                // The review card lives on the empty chat: started from Past chats or from
-                // the middle of a conversation, it gets a new chat (the old one is saved).
-                self.history_open = false;
-                if !self.conversation.is_empty() {
-                    self.apply(Message::ChatNew);
-                }
                 let now = mnemo_core::chat_store::now_secs();
                 let queue = self.checks.due(now, mnemo_core::checks::REVIEW_LIMIT);
-                self.review = Review::start(&self.checks, queue, now);
-                self.quiz_sure = None;
-                self.blank_draft.clear();
-                self.check_hint = false;
-                self.order_draft.clear();
+                self.start_review(queue, now);
+            }
+            Message::ReviewPack(pack) => {
+                let now = mnemo_core::chat_store::now_secs();
+                let queue = self
+                    .checks
+                    .due_in_pack(&pack, now, mnemo_core::checks::REVIEW_LIMIT);
+                self.start_review(queue, now);
+            }
+            Message::CardMore(i) => {
+                let request = match self.checks.cards.get(i).map(|c| &c.check) {
+                    Some(mnemo_core::checks::Check::Flash(f)) => mnemo_core::flash::more_like(f),
+                    _ => return,
+                };
+                if !self.conversation.is_streaming() {
+                    if !self.conversation.is_empty() {
+                        self.apply(Message::ChatNew);
+                    }
+                    self.ask(request);
+                }
+            }
+            Message::CardTab(tab) => {
+                if !self.cards_open {
+                    self.apply(Message::ToggleCards);
+                }
+                self.card_tab = tab;
+                self.card_form = Default::default();
+            }
+            Message::CardPack(pack) => {
+                self.card_pack = pack;
+                self.card_form = Default::default();
             }
             Message::ReviewPick(k) => {
                 if let Some(r) = &mut self.review {
@@ -2220,6 +2318,48 @@ impl App {
                     }
                 }
             }
+            Message::FlashHint => {
+                if let Some(r) = &mut self.review {
+                    if r.check.is_flash() && !r.answered() {
+                        r.hinted = true;
+                    }
+                }
+            }
+            Message::FlashShow => {
+                if let Some(r) = &mut self.review {
+                    if r.check.is_flash() && !r.answered() {
+                        r.turned = true;
+                    }
+                }
+            }
+            Message::FlashGrade(grade) => {
+                let mut marked = false;
+                if let Some(r) = &mut self.review {
+                    if r.check.is_flash() && r.turned && !r.answered() {
+                        r.grade = Some(grade);
+                        marked = true;
+                    }
+                }
+                if marked {
+                    self.review_answered();
+                    // A card that was remembered needs no second look: straight on. A
+                    // missed one stays, with its answer and what to do about it.
+                    if grade != mnemo_core::palace::Grade::Missed {
+                        self.apply(Message::ReviewNext);
+                    }
+                }
+            }
+            Message::ToggleCards => {
+                self.cards_open = !self.cards_open;
+                self.history_open = false;
+                self.card_form = Default::default();
+                if self.cards_open {
+                    // Cards are edited and deleted here, which a review under way would
+                    // lose track of.
+                    self.leave_review();
+                }
+            }
+            Message::Card(m) => self.card_form_update(m),
             Message::ReviewDontKnow => {
                 if let Some(r) = &mut self.review {
                     if !r.answered() {
@@ -2277,6 +2417,7 @@ impl App {
             }
             Message::ChatStop => self.end_stream(true),
             Message::ToggleHistory => {
+                self.cards_open = false;
                 self.history_open = !self.history_open;
                 self.confirm_delete = None;
                 self.renaming = None;
@@ -2377,6 +2518,7 @@ impl App {
                 self.stop_research("Left for a new chat");
                 self.set_paper(None);
                 self.history_open = false;
+                self.cards_open = false;
                 self.confirm_delete = None;
                 self.chat_id = None;
                 self.chat_title = None;
@@ -2645,17 +2787,23 @@ impl App {
             return;
         };
         let right = r.was_right();
-        let (sure, hinted) = (r.sure, r.hinted);
+        let (sure, hinted) = (r.sure, r.helped());
         r.count(right, hinted);
         let Some(card) = r.card() else {
             return;
         };
+        let flash = r.check.is_flash();
         self.checks.record(
             card,
             mnemo_core::checks::Outcome::of(right, hinted),
             mnemo_core::chat_store::now_secs(),
         );
         self.save_checks();
+        // A memory card is marked by the learner, so it moves on the ladder but is not
+        // evidence for its idea: only an answer the app or Claude marks is.
+        if flash {
+            return;
+        }
         if let Some(c) = self.checks.cards.get(card) {
             let (concept, chat) = (c.concept.clone(), c.chat.clone());
             self.record_concept(
@@ -3237,6 +3385,7 @@ check it again later without help.",
             activity: id,
         });
         self.history_open = false;
+        self.cards_open = false;
         self.save_chat();
         self.tie_paper();
     }
@@ -3333,6 +3482,7 @@ check it again later without help.",
         );
         self.set_paper(None);
         self.history_open = false;
+        self.cards_open = false;
         self.research = Some(Research {
             question,
             events,
@@ -3610,6 +3760,7 @@ given to the tutor.",
             // Saved first so what is learned can point back to this chat.
             self.save_chat();
             self.store_in_palace();
+            self.keep_cards();
             self.learn_from_reply();
             self.record_feedback();
             self.record_recall();
@@ -3697,7 +3848,7 @@ given to the tutor.",
             let key = match &asked {
                 Check::Choice(q) => q.options[q.answer].text.clone(),
                 Check::Blank(b) => b.answers[0].clone(),
-                Check::Order(_) => continue,
+                Check::Order(_) | Check::Flash(_) => continue,
             };
             let lines = vec![
                 asked.question().to_string(),
@@ -4168,6 +4319,197 @@ given to the tutor.",
         }
     }
 
+    /// Keeps the memory cards the finished reply made (its ```` ```cards ```` blocks) in the
+    /// review deck, first due in an hour: by then answering one is remembering, not
+    /// repeating the lesson still on screen. Cards the deck already has are left alone.
+    fn keep_cards(&mut self) {
+        let Some(reply) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+        else {
+            return;
+        };
+        let sets = chat::card_sets(&reply.text);
+        if sets.is_empty() {
+            return;
+        }
+        self.save_chat();
+        let now = chat_store::now_secs();
+        let mut fronts = Vec::new();
+        for set in sets {
+            for card in set.cards {
+                let front = card.front.clone();
+                let added = self.checks.add_card(
+                    card,
+                    self.chat_id.clone(),
+                    &set.concept,
+                    now + mnemo_core::checks::RETRY_AFTER,
+                    now,
+                );
+                if added.is_some() {
+                    fronts.push(front);
+                }
+            }
+        }
+        if fronts.is_empty() {
+            return;
+        }
+        self.save_checks();
+        fronts.push("First review in an hour.".to_string());
+        self.activity.record(
+            ActivityKind::Brain,
+            format!(
+                "Made {} memory card{}",
+                fronts.len() - 1,
+                plural(fronts.len() - 1)
+            ),
+            fronts,
+        );
+    }
+
+    /// Starts a review of the deck cards in `queue`.
+    fn start_review(&mut self, queue: Vec<usize>, now: u64) {
+        // The review card lives on the empty chat: started from Past chats, the cards
+        // panel or the middle of a conversation, it gets a new chat (the old one is saved).
+        self.history_open = false;
+        self.cards_open = false;
+        if !self.conversation.is_empty() {
+            self.apply(Message::ChatNew);
+        }
+        self.review = Review::start(&self.checks, queue, now);
+        self.quiz_sure = None;
+        self.blank_draft.clear();
+        self.check_hint = false;
+        self.order_draft.clear();
+    }
+
+    /// The memory card form: typing, saving a new or edited card, deleting one.
+    fn card_form_update(&mut self, m: cards::FormMsg) {
+        use cards::FormMsg;
+        let form = &mut self.card_form;
+        match m {
+            FormMsg::Front(v) => form.front = v,
+            FormMsg::Back(v) => form.back = v,
+            FormMsg::Hint(v) => form.hint = v,
+            FormMsg::Pack(v) => form.pack = Some(v),
+            FormMsg::Place(p) => form.place = p.0,
+            FormMsg::Edit(i) => {
+                if let Some(mnemo_core::checks::Check::Flash(f)) =
+                    self.checks.cards.get(i).map(|c| &c.check)
+                {
+                    self.card_form = cards::Form::editing(i, f);
+                }
+                return;
+            }
+            FormMsg::Cancel => {
+                self.card_form = Default::default();
+                return;
+            }
+            FormMsg::Keep(i) => {
+                let front = self
+                    .checks
+                    .cards
+                    .get(i)
+                    .map(|c| c.check.question().to_string());
+                self.card_form = Default::default();
+                if self.checks.keep_as_mine(i) {
+                    self.save_checks();
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        "Kept a generated card as your own".to_string(),
+                        front.into_iter().collect(),
+                    );
+                }
+                return;
+            }
+            FormMsg::Delete(i) => {
+                self.card_form = cards::Form {
+                    deleting: Some(i),
+                    ..Default::default()
+                };
+                return;
+            }
+            FormMsg::DeleteConfirm => {
+                let Some(i) = form.deleting else {
+                    return;
+                };
+                let front = self
+                    .checks
+                    .cards
+                    .get(i)
+                    .map(|c| c.check.question().to_string());
+                self.card_form = Default::default();
+                if self.checks.remove_card(i) {
+                    if let Some(shown) = &self.card_pack {
+                        if self.checks.in_pack(shown).is_empty() {
+                            self.card_pack = None;
+                        }
+                    }
+                    self.save_checks();
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        "Deleted a memory card".to_string(),
+                        front.into_iter().collect(),
+                    );
+                }
+                return;
+            }
+            FormMsg::Save => {
+                // A new card goes in the pack being shown unless another was typed.
+                let pack = form
+                    .pack
+                    .clone()
+                    .or_else(|| self.card_pack.clone())
+                    .unwrap_or_default();
+                let Some(card) = mnemo_core::flash::Flash::new(
+                    &form.front,
+                    &form.back,
+                    &form.hint,
+                    form.place.clone(),
+                ) else {
+                    form.error = Some("A card needs a front and a back.".to_string());
+                    return;
+                };
+                // Spelt as the pack already is, so "biology" joins "Biology".
+                let pack = self
+                    .checks
+                    .packs()
+                    .into_iter()
+                    .find(|p| mnemo_core::flash::same_pack(p, &pack))
+                    .unwrap_or(pack);
+                // Written here, so the learner's own (an edit keeps who made the card).
+                let card = card.in_pack(&pack).by_me();
+                let front = card.front.clone();
+                let now = chat_store::now_secs();
+                let (saved, title) = match form.editing {
+                    Some(i) => (self.checks.edit_card(i, card), "Edited a memory card"),
+                    None => (
+                        self.checks.add_card(card, None, "", now, now).is_some(),
+                        "Made a memory card",
+                    ),
+                };
+                if !saved {
+                    self.card_form.error = Some("Another card already has that front.".to_string());
+                    return;
+                }
+                self.card_form = Default::default();
+                // A pack left empty (its last card moved out) is no longer shown.
+                if let Some(shown) = &self.card_pack {
+                    if self.checks.in_pack(shown).is_empty() {
+                        self.card_pack = None;
+                    }
+                }
+                self.save_checks();
+                self.activity
+                    .record(ActivityKind::Brain, title.to_string(), vec![front]);
+                return;
+            }
+        }
+        self.card_form.error = None;
+    }
+
     fn save_checks(&mut self) {
         if let Err(e) = self.checks.save(&learner_dir(&self.projects_dir)) {
             let id = self
@@ -4544,6 +4886,7 @@ given to the tutor.",
         self.teach_back = None;
         self.attempting = false;
         self.history_open = false;
+        self.cards_open = false;
         self.confirm_delete = None;
         match chat_store::load(&self.chats_dir, id) {
             Ok(saved) => {
@@ -5127,6 +5470,9 @@ mod review_tests {
             sure: None,
             dont_know: false,
             hinted: false,
+            turned: false,
+            grade: None,
+            what: "quick check",
             right,
             helped,
             relearnt: 0,

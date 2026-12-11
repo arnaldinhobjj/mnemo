@@ -51,6 +51,8 @@ pub enum ReplyBlock {
     Feedback(Feedback),
     /// How well each idea was recalled when wrapping up.
     Recall(Recall),
+    /// Memory cards the reply made for later reviews.
+    Cards(mnemo_core::flash::Set),
     /// The questions asked before a lesson, to find out what the learner already knows.
     Diagnose(Diagnosis),
 }
@@ -138,11 +140,20 @@ fn rest_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                         &|t, out| {
                             fenced(
                                 t,
-                                DIAGNOSE_FENCE,
-                                diagnosis::parse_block,
-                                ReplyBlock::Diagnose,
+                                CARDS_FENCE,
+                                mnemo_core::flash::parse_block,
+                                ReplyBlock::Cards,
                                 out,
-                                &plain_blocks,
+                                &|t, out| {
+                                    fenced(
+                                        t,
+                                        DIAGNOSE_FENCE,
+                                        diagnosis::parse_block,
+                                        ReplyBlock::Diagnose,
+                                        out,
+                                        &plain_blocks,
+                                    )
+                                },
                             )
                         },
                     )
@@ -188,6 +199,19 @@ const RECALL_FENCE: &str = "```recall";
 const BLANK_FENCE: &str = "```blank";
 const COMPLETE_FENCE: &str = "```complete";
 const ORDER_FENCE: &str = "```order";
+const CARDS_FENCE: &str = "```cards";
+
+/// The memory cards a finished reply made, to keep.
+pub fn card_sets(reply: &str) -> Vec<mnemo_core::flash::Set> {
+    blocks(reply)
+        .into_iter()
+        .filter_map(|b| match b {
+            ReplyBlock::Cards(set) => Some(set),
+            _ => None,
+        })
+        .collect()
+}
+
 const DIAGNOSE_FENCE: &str = "```diagnose";
 
 /// The questions a reply asks before a lesson, if any (the ones a "Before we start:"
@@ -808,7 +832,7 @@ fn wide(app: &App) -> bool {
 }
 
 /// Centres `content` at reading width when the chat fills the window.
-fn reading<'a>(app: &App, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+pub fn reading<'a>(app: &App, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     if wide(app) {
         container(container(content).max_width(READING_WIDTH))
             .width(Length::Fill)
@@ -853,7 +877,8 @@ fn header_title<'a>(title: String) -> Element<'a, Message> {
 
 pub fn view(app: &App) -> Element<'_, Message> {
     // Quick checks due for review: counted on the Chats button, whose panel offers them.
-    let checks_due = app.checks.due_count(mnemo_core::chat_store::now_secs());
+    // Memory cards due are counted on the Cards button instead; one review takes both.
+    let (checks_due, cards_due) = app.checks.due_kinds(mnemo_core::chat_store::now_secs());
     let mut history_label = row![
         icon(
             &ui::HISTORY,
@@ -877,8 +902,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
             history_button,
             container(
                 text(format!(
-                    "{checks_due} quick check{} due for review",
-                    if checks_due == 1 { "" } else { "s" }
+                    "{} due for review",
+                    mnemo_core::checks::due_words(checks_due, 0)
                 ))
                 .size(12),
             )
@@ -890,6 +915,39 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .into()
     } else {
         history_button
+    };
+    let mut cards_label = row![
+        icon(&ui::CARDS, 15.0, if app.cards_open { TEXT } else { MUTED }),
+        text("Cards").size(13),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if cards_due > 0 {
+        cards_label = cards_label.push(ui::count_badge(cards_due));
+    }
+    let cards_button: Element<'_, Message> = button(cards_label)
+        .padding([5, 10])
+        .style(ui::toggle_chip(app.cards_open))
+        .on_press(Message::ToggleCards)
+        .into();
+    let cards_button: Element<'_, Message> = if cards_due > 0 {
+        tooltip(
+            cards_button,
+            container(
+                text(format!(
+                    "{} due for review",
+                    mnemo_core::checks::due_words(0, cards_due)
+                ))
+                .size(12),
+            )
+            .padding([4, 8])
+            .style(ui::tooltip_box),
+            tooltip::Position::Bottom,
+        )
+        .gap(4)
+        .into()
+    } else {
+        cards_button
     };
     let palace_on = app.workspace_open && app.palace_shown && app.active.is_none();
     let due = app.palace.due_now();
@@ -935,6 +993,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .on_press(Message::ToggleWorkspace);
     let title = if app.history_open {
         "Past chats".to_string()
+    } else if app.cards_open {
+        "Memory cards".to_string()
     } else {
         app.chat_title
             .clone()
@@ -943,6 +1003,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let mut header = row![
         header_title(title),
         history_button,
+        cards_button,
         palace_button,
         workspace_button,
         button(icon(&ui::PLUS, 17.0, MUTED))
@@ -965,6 +1026,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     let body: Element<'_, Message> = if app.history_open {
         history(app)
+    } else if app.cards_open {
+        crate::cards::panel(app)
     } else if app.conversation.is_empty() && app.research.is_some() {
         research_screen(app)
     } else if app.conversation.is_empty() {
@@ -2130,7 +2193,7 @@ fn quiz_options<'a>(
 }
 
 /// On the empty chat when quick checks are due: how many, and a button to review them.
-fn review_invite(app: &App, due: usize) -> Element<'_, Message> {
+pub fn review_invite(app: &App, due: usize) -> Element<'_, Message> {
     if due == 0 {
         return Space::new().height(0).into();
     }
@@ -2144,15 +2207,23 @@ fn review_invite(app: &App, due: usize) -> Element<'_, Message> {
         row![
             icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
             column![
-                text(if due == 1 {
-                    "1 quick check is due".to_string()
-                } else {
-                    format!("{due} quick checks are due")
+                text({
+                    let (checks, cards) = app.checks.due_kinds(mnemo_core::chat_store::now_secs());
+                    format!(
+                        "{} {} due",
+                        mnemo_core::checks::due_words(checks, cards),
+                        if due == 1 { "is" } else { "are" }
+                    )
                 })
                 .size(14)
                 .color(TEXT),
                 text(if ideas > 1 {
                     format!("{ideas} ideas, mixed together. A minute now keeps them for months.")
+                } else if app.checks.due_kinds(mnemo_core::chat_store::now_secs()).1 > 0 {
+                    format!(
+                        "A minute now keeps {} for months.",
+                        if due == 1 { "it" } else { "them" }
+                    )
                 } else {
                     "From earlier lessons. A minute now keeps them for months.".to_string()
                 })
@@ -2364,7 +2435,8 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                     .color(MUTED),
             );
         }
-        if !card.concept.is_empty() {
+        // A memory card's idea often names its answer: shown once the card is turned.
+        if !card.concept.is_empty() && (!r.check.is_flash() || r.turned) {
             col = col.push(
                 text(format!("From “{}”", card.concept))
                     .size(12)
@@ -2422,6 +2494,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                     col = col.push(blank_outcome(b, t.as_deref(), r.hinted));
                 }
             },
+            Check::Flash(f) => col = col.push(crate::cards::face(app, r, card, f)),
             Check::Order(o) => {
                 col = col.push(text(o.prompt.clone()).size(15).color(TEXT));
                 col = col.push(match &r.ordered {
@@ -2479,7 +2552,8 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 .push(text("Enter").size(11).color(FAINT));
             col = col.push(actions);
         }
-        if let Some(i) = r.card() {
+        // A memory card is the learner's to edit or delete in the cards panel.
+        if let Some(i) = r.card().filter(|_| !r.check.is_flash()) {
             col = col.extend(report_line(app, app.checks.cards[i].check.question()));
         }
     }
@@ -3024,6 +3098,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Order(o) => order_card(app, i, o),
                             ReplyBlock::Feedback(f) => feedback_card(f),
                             ReplyBlock::Recall(r) => recall_card(r),
+                            ReplyBlock::Cards(set) => crate::cards::reply_card(app, set),
                             ReplyBlock::Diagnose(d) => diagnose_card(app, i, d),
                         });
                     }
@@ -4738,6 +4813,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Order(_) => "order",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
+                ReplyBlock::Cards(_) => "cards",
                 ReplyBlock::Diagnose(_) => "diagnose",
             })
             .collect();
@@ -4774,6 +4850,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Order(_) => "order",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
+                ReplyBlock::Cards(_) => "cards",
                 ReplyBlock::Diagnose(_) => "diagnose",
             })
             .collect();

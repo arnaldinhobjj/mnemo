@@ -32,7 +32,7 @@ fails it and the reviewer (told so in
 "perpetual" never gets a clean rewrite, to check a paper that does not pass. The tutor's
 reply cites the paper ([1], [2]) when its context holds "Research paper for this chat".
 """
-import base64, json, os, subprocess, sys, tempfile, time
+import base64, json, os, re, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GEMINI_KEY = 'test-gemini-key'
@@ -81,6 +81,14 @@ cam-valve
 Walk it back from the door: what does each stop mean?
 
 Quick check: why does the camshaft turn at half the crank's speed?
+
+```cards
+{"concept": "Why the camshaft turns at half speed", "topic": "Cars", "cards": [
+ {"front": "How fast does a camshaft turn compared with the crankshaft?", "back": "At half the crankshaft's speed.", "palace": "Half speed"},
+ {"front": "What closes an engine valve once the cam lobe has passed?", "back": "The valve spring.", "palace": "Valve spring"},
+ {"front": "What is the egg-shaped bump on a camshaft called?", "back": "A lobe.", "hint": "It shares its name with part of your ear."}
+]}
+```
 
 ```video
 {"subject": "Design and Technology", "title": "How a camshaft opens valves", "cast": "A bright orange camshaft with one egg-shaped lobe and a small silver valve; deep navy background with teal accents", "scenes": [
@@ -332,6 +340,14 @@ def chat_reply(body, system=''):
     last = body['messages'][-1]['content']
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
+    if last.startswith('Make me 3 more memory cards like this one'):
+        # More cards like one of the learner's own, for the pack it names.
+        pack = re.search(r'for my “(.+?)” pack', last)
+        cards = {"concept": "", "topic": "", "pack": pack.group(1) if pack else "",
+                 "cards": [{"front": "More like yours: question %d?" % n,
+                            "back": "Answer %d" % n, "hint": "Cue %d" % n} for n in (1, 2, 3)]}
+        return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
+                + "\n```")
     last = last.lower()
     # Before a lesson: the app says when a deeper lesson opens a chat. The mock asks its two
     # questions unless Engineering already has ideas recorded, then pitches the lesson.

@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence, status and subject, the sidebar's You tab and its subject groups, the context sent to Claude), proof of learning (an idea lands in its lesson and becomes solid only on a right answer from memory on a later day), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), Coming back (days with a review this week, rhythm.rs, first in the You tab), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), the "I get it" / "Teach it back" / "Explain it another way" controls under a reply, and the card that offers Teach it back when an idea has just landed, the slash commands typed in the composer (slash.rs), and the questions asked before a lesson to find out what the learner already knows (diagnosis.rs, the ```diagnose block, the Before we start card, the teaching block's start). Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence, status and subject, the sidebar's You tab and its subject groups, the context sent to Claude), proof of learning (an idea lands in its lesson and becomes solid only on a right answer from memory on a later day), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), Coming back (days with a review this week, rhythm.rs, first in the You tab), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), memory cards (flash.rs, cards.rs: front and back, the ```cards block, the Cards panel, the Hint from the memory palace), the "I get it" / "Teach it back" / "Explain it another way" controls under a reply, and the card that offers Teach it back when an idea has just landed, the slash commands typed in the composer (slash.rs), and the questions asked before a lesson to find out what the learner already knows (diagnosis.rs, the ```diagnose block, the Before we start card, the teaching block's start). Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -70,6 +70,7 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 | `order::{parse_block, Order::{shuffled, read, is_right, mix_up, hinted}, HINT_SUFFIX}`, `order_card`, `record_order` | `crates/mnemo-core/src/order.rs`, `chat.rs`, `main.rs` | **Put in order**: the learner taps shuffled steps into order (how the parts of an idea connect). Each step is marked in or out of place; Claude is told the first swapped pair to explain. **Hint** places the first step. Recorded as a check and kept for reviews (`Check::Order`). |
 | `practice::{pick, close, message, read}`, `Concepts::related`, `practice_invite`, `practising` | `crates/mnemo-core/src/practice.rs`, `mastery.rs`, `chat.rs` | **Mixed practice** (interleaving): up to three ideas rested an hour or more: the weakest, then ideas easily confused with it (same subject, one building on the other, or a shared foundation) from other lessons, then any from other lessons. When all are related the request asks for questions where telling them apart is the hard part. Claude asks one quick check at a time without naming the idea; the teaching line stays hidden until the check is answered. |
 | `mastery::{Way, WayResult}`, `Concepts::{record_way, ways_context}`, `Concept::{landed_way, missed_ways}` | `crates/mnemo-core/src/mastery.rs`, `main.rs`, `sidebar.rs` | **What worked on each idea**: every try's outcome is also kept on its concept across chats (the last 12). Claude is told which way made the idea land and which didn't, for the idea being taught or the one a refresher goes back to; the You tab shows "Landed as a song". |
+| `flash::{Flash, Place, Hint, Set, parse_block}`, `Check::Flash`, `Deck::{add_card, edit_card, remove_card, flash_cards, due_kinds}`, `cards::{panel, face, reply_card}`, `App::keep_cards` | `crates/mnemo-core/src/flash.rs`, `checks.rs`, `crates/mnemo-app/src/cards.rs`, `main.rs` | **Memory cards**: front and back, written by the learner in the **Cards** panel or by Claude in a ```` ```cards ```` block. They sit in the review deck with the quick checks. A review shows the front, **Hint** (the palace object's house and picture, or the card's own words), **Show answer**, then the learner's own mark. |
 | `store::load_json` | `crates/mnemo-core/src/store.rs` | How every learner file loads: an unreadable one is copied to `name.unreadable-<seconds>.json` before starting empty, so a save can't wipe the learner's history. New learner files must load through it. |
 | `context(notes, learner)` | same | The "Teaching so far…" text: tries on the latest concept with outcomes, untried ones best-first, a nudge after two misses, and the learner's overall tally. |
 | "Adapting to the learner" section | `crates/mnemo-app/src/tutor.rs` | Signs of being lost or of understanding, the switching rules, the approach list (`approaches()` from `how`), the block format. |
@@ -328,6 +329,39 @@ a delayed test taken without help is the only proof of it.
   variant with its own serde key (never rename `quiz` or `blank`: saved decks use them),
   a way to show it in `review_card`, and its answer in `Review` (`was_right`,
   `ask_about`).
+
+## Changing memory cards
+
+- A card is one fact with a plain answer. Reviewing is retrieval and spacing, the two
+  best-supported practices in the review; a card must be answerable without its chat.
+- The learner marks their own card, so it moves on the ladder (`Deck::record`) but is
+  never evidence for its idea (rule 9): `review_answered` returns before
+  `record_concept` for a `Check::Flash`. Don't add evidence from a self-mark.
+- The Hint is a cue, never the answer: the house and the object's picture, not its title
+  (the title names the idea). The card's idea ("From …") shows only once it is turned,
+  for the same reason. A hint or **Half** keeps the wait, like a hinted check.
+- Claude's cards are first due `RETRY_AFTER` after the lesson; the learner's own at once.
+  A front the deck already has is left alone (`add_card` returns `None`), history and all.
+- Cards are edited and deleted only in the Cards panel, which closes any review first
+  (`ToggleCards`): removing a card shifts the deck's indices under a running review.
+- Due counts: `Deck::due_count` is everything a review would ask; `due_kinds` splits it
+  for the words (`checks::due_words`) and the two badges (Chats: quick checks, Cards:
+  memory cards). They are not checked by Claude (`verify`) and have no Report a mistake.
+- Packs only sort cards for the learner (`Flash::pack`, `Deck::{packs, in_pack,
+  due_in_pack}`); they never change a card's schedule. Compare names with
+  `flash::same_pack` and keep the first spelling. The full review still takes every due
+  card; **Review N in this pack** takes one pack's. Claude's cards go in the pack named
+  after the block's `topic`, so the prompt asks for the same topic each time.
+- The Cards panel has two tabs (`cards::Tab`): **Created by me** (`Deck::is_mine`: the
+  learner typed it, or kept it; a card with no chat counts too) and **Generated**
+  (Claude's). They share the packs, the picked pack and the one review. **Keep as mine**
+  on a generated card (`Deck::keep_as_mine`) moves it across with its schedule untouched;
+  **More like this** on the learner's own card (`Message::CardMore`, `flash::more_like`)
+  asks Claude, in a new chat, for three more in the same pack, which land in Generated.
+  Editing a card never changes its tab. The form shows on Created by me only.
+- The mock's lesson ends with three cards (two with palace objects, one with a hint in
+  words); it answers "Make me 3 more memory cards like this one" with three cards in
+  the pack named; the prompt's example block must parse (a test checks it).
 
 ## Changing mixed practice
 
