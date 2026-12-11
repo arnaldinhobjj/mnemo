@@ -5,6 +5,7 @@ pub mod chat;
 pub mod chat_store;
 pub mod palace;
 pub mod project;
+pub mod quiz;
 pub mod reminders;
 pub mod teaching;
 pub mod video;

@@ -166,6 +166,14 @@ approach's outcome from the next reply's signal, keeps a tally per approach acro
 lesson starts with what works for this learner. Under the latest reply the learner can say
 **I get it** or pick **Explain it another way** (untried approaches, best-suited first).
 
+**Built (quick checks):** most lessons end with a one-click check (a ```` ```quiz ````
+block): a question that asks to predict, apply or explain why, 3 or 4 options whose wrong
+ones are real misconceptions, and one sentence per option. A pick is marked at once and
+sent as "My answer: “…”"; the context tells Claude whether it was right and which
+misconception it shows, so the next reply fixes exactly that, the adaptive way. Open
+"explain it back" questions alternate with them, since producing an idea teaches more than
+recognising it.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

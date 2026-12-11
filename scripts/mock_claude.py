@@ -96,6 +96,18 @@ Does the chorus make it click? Why does the cam turn once while the crank turns 
 
 GOT_IT = """Great, you've got it. Say it back in one line: what would go wrong if the cam turned at the same speed as the crank?"""
 
+QUIZ = '\n\n```quiz\n{"question": "The crank turns 100 times. How many times does the camshaft turn?", "options": [{"text": "100", "why": "That would open each valve twice per cycle."}, {"text": "50", "why": "Right: it turns once for every two crank turns."}, {"text": "200", "why": "That mixes up which shaft is the faster one."}], "answer": 1}\n```'
+
+MISCONCEPTION = """Close, but that would open every valve twice in each cycle. Let's look at it as a story.
+
+**The lazy gatekeeper.** The crank is a runner doing laps; the cam is a gatekeeper who opens the gate once for every *two* laps, because the gate only needs to open once per cycle (intake, compression, power, exhaust), and the runner needs two laps for those four strokes.
+
+So if the runner does 100 laps, how many times does the gatekeeper turn?"""
+
+RIGHT = """Yes: 50. The camshaft turns once for every two crank turns, so each valve opens once per four-stroke cycle.
+
+Now say it in your own words: why would the engine run badly if the cam turned as fast as the crank?"""
+
 def chat_reply(body):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = body['messages'][-1]['content']
@@ -104,9 +116,13 @@ def chat_reply(body):
     last = last.lower()
     if "don't get it" in last or 'another way' in last:
         return SONG + TEACH % ('song', 'confused')
+    if last.startswith('my answer:'):
+        if '“50”' in last:
+            return RIGHT + TEACH % ('analogy', 'understood')
+        return MISCONCEPTION + TEACH % ('story', 'confused')
     if 'get it now' in last:
         return GOT_IT + TEACH % ('questions', 'understood')
-    return REPLY + TEACH % ('analogy', 'new')
+    return REPLY + QUIZ + TEACH % ('analogy', 'new')
 
 
 def reply_for(body):

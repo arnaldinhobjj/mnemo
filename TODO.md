@@ -148,7 +148,8 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Adaptive teaching: sing the song (a melody from a public-domain tune plus text-to-speech, or the voice milestone's TTS) and draw the picture approach with the diagram DSL.
 - [ ] Adaptive teaching: per-concept approach memory in the Brain (which way made *this* concept land) and approach stats in a learner panel the learner can see and reset.
 - [ ] Adaptive teaching: an eval with simulated confused learners (does Claude switch approach, does it avoid repeats, do songs stay original).
-- [ ] Quiz widgets in chat (multiple choice, free recall, ordering), graded by the Examiner role.
+- [x] Quick checks in chat (`mnemo_core::quiz`): a lesson ends with a ```` ```quiz ```` block (question, 2 to 5 options, the right one, and a `why` per option). Wrong options are real misconceptions, one each. The card shows the options as buttons on the latest reply; a pick marks it at once (picked option red or green with its why, the right one green) and sends "My answer: “…”" as the learner's message, so the conversation shows it and the card stays answered after reopening (the pick is read back from that message). The request context then says plainly whether it was right and which misconception the pick shows, and Claude fixes exactly that with another approach; Activity logs "Quick check: right / not yet". Every few lessons Claude asks an open "explain it back" question instead.
+- [ ] Quick checks: ordering and fill-in-the-blank kinds; a per-concept quiz history in the Brain; re-asking a missed check a day later (spaced, like the palace).
 - [ ] Lesson cards, diagrams (own diagram DSL rendered with `resvg`/`tiny-skia`) and images inline in chat.
 - [ ] Lesson notes saved as Markdown to the project's `notes/`; rendered Markdown view for notes.
 - [ ] LLM eval suite: topics × depth levels scored by a rubric (accuracy, palace quality, quiz validity).

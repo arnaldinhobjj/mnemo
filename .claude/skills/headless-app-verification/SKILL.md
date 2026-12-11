@@ -102,6 +102,14 @@ Then check `Learner/learner.json` next to `Projects` (the approach before the "u
 reply counts as landed), the Activity steps ("Explaining … another way", "… landed as a
 song") and the "Teaching so far" text in the request log.
 
+Quick checks with the mock: the first lesson ends with a **Quick check** card (crank turns
+100 times: A 100, B 50, C 200; B is right) just above the "Explained …" line; its options
+are about 40 px apart, A at about (400, 550) once the reply has scrolled to the bottom.
+Clicking A sends "My answer: “100”": the card turns A red with its why and B green, and the
+reply is a story aimed at that misconception; "50" gets a "Yes" reply tagged `understood`.
+Check the "Quick check: not yet" step in Activity and "The learner just answered the quick
+check" in the request log.
+
 An empty answer sends nothing (count `<answer>` in the request log); with the mock stopped
 the card shows a grey "Claude couldn't mark it" line and the walk goes on. Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.

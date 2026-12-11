@@ -1740,6 +1740,38 @@ impl App {
     /// Sends a question to the main chat and starts streaming the reply: from Claude when a
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
+        // An answer to the latest reply's quick check: log it, and say plainly to Claude
+        // whether it was right.
+        let mut quiz_note = String::new();
+        if let Some(q) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::quiz_of(&m.text))
+        {
+            if let Some(k) = q.chosen(&question) {
+                let right = q.is_right(k);
+                quiz_note = if right {
+                    format!(
+                        "The learner just answered the quick check \"{}\" with \"{}\": right.",
+                        q.question, q.options[k].text
+                    )
+                } else {
+                    format!(
+                        "The learner just answered the quick check \"{}\" with \"{}\": not \
+right (that option shows: {}). The right answer is \"{}\". Address that exact \
+misconception.",
+                        q.question, q.options[k].text, q.options[k].why, q.options[q.answer].text
+                    )
+                };
+                self.activity.record(
+                    ActivityKind::Brain,
+                    format!("Quick check: {}", if right { "right" } else { "not yet" }),
+                    vec![q.question.clone(), format!("Picked: {}", q.options[k].text)],
+                );
+            }
+        }
         let selected = self.selected.map(|i| &self.scene.parts[i]);
         let selected_name = selected.map(|p| p.name.clone());
 
@@ -1799,10 +1831,18 @@ impl App {
                     parts: self.scene.parts.iter().map(|p| p.name.as_str()).collect(),
                     selected: selected.map(|p| (p.name.as_str(), p.description.as_str())),
                     project: self.project.as_ref().map(|p| p.meta.name.as_str()),
-                    teaching: mnemo_core::teaching::context(
-                        &chat::teaching_notes(&self.conversation.messages),
-                        &self.learner,
-                    ),
+                    teaching: [
+                        quiz_note,
+                        mnemo_core::teaching::context(
+                            &chat::teaching_notes(&self.conversation.messages),
+                            &self.learner,
+                        ),
+                    ]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n"),
                 }),
                 turns,
                 effort: tutor::effort(self.depth),

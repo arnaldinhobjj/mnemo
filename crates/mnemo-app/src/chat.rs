@@ -14,6 +14,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::chat::{ChatMessage, Speaker};
 use mnemo_core::palace::{self, Lesson};
+use mnemo_core::quiz::{self, Quiz};
 use mnemo_core::teaching::{self, Approach, Note};
 use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
@@ -32,6 +33,8 @@ pub enum ReplyBlock {
     Video(Storyboard),
     /// How this reply teaches: shown as one small line ("Explained as a song").
     Teaching(Note),
+    /// A check question answered with one click.
+    Quiz(Quiz),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -39,39 +42,59 @@ pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
     let mut out = Vec::new();
     for piece in split_palace(reply) {
         match piece {
+            Err(lesson) => out.push(ReplyBlock::Palace(lesson)),
             Ok(text) => {
                 for piece in split_fence(text, VIDEO_FENCE, video::parse_block) {
                     match piece {
-                        Ok(text) => {
-                            for piece in split_fence(text, TEACHING_FENCE, teaching::parse_block) {
-                                match piece {
-                                    Ok(text) => {
-                                        out.extend(animations::split(text).into_iter().map(|seg| {
-                                            match seg {
-                                                Segment::Text(t) => ReplyBlock::Markdown(Box::new(
-                                                    markdown::Content::parse(&keep_quote_lines(t)),
-                                                )),
-                                                Segment::Animation(a) => ReplyBlock::Animation(a),
-                                            }
-                                        }))
-                                    }
-                                    Err(note) => out.push(ReplyBlock::Teaching(note)),
-                                }
-                            }
-                        }
                         Err(board) => out.push(ReplyBlock::Video(board)),
+                        Ok(text) => text_blocks(text, &mut out),
                     }
                 }
             }
-            Err(lesson) => out.push(ReplyBlock::Palace(lesson)),
         }
     }
     out
 }
 
+/// The teaching notes, quizzes, animations and Markdown in a piece of reply text.
+fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    for piece in split_fence(text, TEACHING_FENCE, teaching::parse_block) {
+        match piece {
+            Err(note) => out.push(ReplyBlock::Teaching(note)),
+            Ok(text) => {
+                for piece in split_fence(text, QUIZ_FENCE, quiz::parse_block) {
+                    match piece {
+                        Err(q) => out.push(ReplyBlock::Quiz(q)),
+                        Ok(text) => {
+                            out.extend(animations::split(text).into_iter().map(|seg| match seg {
+                                Segment::Text(t) => ReplyBlock::Markdown(Box::new(
+                                    markdown::Content::parse(&keep_quote_lines(t)),
+                                )),
+                                Segment::Animation(a) => ReplyBlock::Animation(a),
+                            }))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 const PALACE_FENCE: &str = "```palace";
 const VIDEO_FENCE: &str = "```video";
 const TEACHING_FENCE: &str = "```teaching";
+const QUIZ_FENCE: &str = "```quiz";
+
+/// The last quiz in a reply, if any (the one a "My answer" message answers).
+pub fn quiz_of(reply: &str) -> Option<Quiz> {
+    let mut found = None;
+    for b in blocks(reply) {
+        if let ReplyBlock::Quiz(q) = b {
+            found = Some(q);
+        }
+    }
+    found
+}
 
 /// Keeps each line of a blockquote on its own line (a song's lyrics, a poem), which
 /// Markdown would otherwise join into one paragraph: a hard break ends every quoted line
@@ -851,6 +874,111 @@ fn empty_state(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// A check question: its options as buttons while it can be answered (the latest reply,
+/// finished); once answered (the next message is "My answer: …"), the picked option in
+/// green or red with why, and the right one in green.
+fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let chosen = messages
+        .get(msg + 1)
+        .filter(|m| m.speaker == Speaker::User)
+        .and_then(|m| q.chosen(&m.text));
+    let open = chosen.is_none()
+        && msg + 1 == messages.len()
+        && !messages[msg].streaming
+        && !messages[msg].stopped;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![
+        row![
+            icon(&ui::CHECK, 16.0, ui::ACCENT),
+            text("Quick check").size(13).font(semibold),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(q.question.clone()).size(15).color(TEXT),
+    ]
+    .spacing(8);
+    for (k, option) in q.options.iter().enumerate() {
+        let letter = (b'A' + k as u8) as char;
+        let picked = chosen == Some(k);
+        let right = q.is_right(k);
+        // After an answer: the picked one and the right one stand out, with why.
+        let mark: Option<(Color, &std::sync::LazyLock<iced::widget::svg::Handle>)> = match chosen {
+            Some(_) if right => Some((ui::OK, &ui::CHECK)),
+            Some(_) if picked => Some((ui::BAD, &ui::CLOSE)),
+            _ => None,
+        };
+        let colour = match (chosen, mark) {
+            (_, Some((c, _))) => c,
+            (Some(_), None) => FAINT,
+            (None, _) => TEXT,
+        };
+        let mut line = row![text(format!("{letter}")).size(14).color(match mark {
+            Some((c, _)) => c,
+            None => MUTED,
+        })]
+        .spacing(10)
+        .align_y(Alignment::Start);
+        line = line.push(
+            text(option.text.clone())
+                .size(14)
+                .color(colour)
+                .width(Length::Fill),
+        );
+        if let Some((c, i)) = mark {
+            line = line.push(icon(i, 15.0, c));
+        }
+        let mut body = column![line].spacing(3);
+        let show_why = picked || (right && chosen.is_some_and(|c| c != k));
+        if show_why && !option.why.is_empty() {
+            body = body.push(
+                container(text(option.why.clone()).size(12).color(MUTED))
+                    .padding(Padding::default().left(24.0)),
+            );
+        }
+        let tint = mark.filter(|_| picked || right).map(|(c, _)| c);
+        col = col.push(if open {
+            Element::from(
+                button(body)
+                    .width(Length::Fill)
+                    .padding([7, 10])
+                    .style(ui::chip)
+                    .on_press(Message::ChatSuggest(q.answer_message(k))),
+            )
+        } else {
+            container(body)
+                .width(Length::Fill)
+                .padding([7, 10])
+                .style(move |_: &Theme| quiz_option(tint))
+                .into()
+        });
+    }
+    if chosen.is_none() && !open && !messages[msg].streaming {
+        col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// An answered (or closed) quiz option: tinted when it is the right or the picked one.
+fn quiz_option(tint: Option<Color>) -> container::Style {
+    container::Style {
+        background: tint.map(|c| Background::Color(Color { a: 0.08, ..c })),
+        border: Border {
+            color: tint.map_or(BORDER, |c| Color { a: 0.45, ..c }),
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
 /// The small line saying how a reply teaches.
 fn teaching_line(note: &Note) -> Element<'static, Message> {
     row![
@@ -990,6 +1118,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
                             ReplyBlock::Teaching(note) => teaching_line(note),
+                            ReplyBlock::Quiz(q) => quiz_card(app, i, q),
                         });
                     }
                 }
@@ -1786,6 +1915,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quizzes_become_cards_and_are_found_for_answers() {
+        let reply = "Lesson.\n\n```quiz\n{\"question\": \"Q?\", \"options\": [{\"text\": \"A\"}, \
+{\"text\": \"B\"}], \"answer\": 1}\n```\n\n```teaching\n{\"concept\": \"C\", \"approach\": \
+\"steps\"}\n```";
+        let kinds: Vec<&str> = blocks(reply)
+            .iter()
+            .map(|b| match b {
+                ReplyBlock::Markdown(_) => "md",
+                ReplyBlock::Quiz(_) => "quiz",
+                ReplyBlock::Teaching(_) => "teaching",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["md", "quiz", "teaching"]);
+        let q = quiz_of(reply).unwrap();
+        assert_eq!(q.chosen(&q.answer_message(1)), Some(1));
+        assert!(quiz_of("No quiz here.").is_none());
+    }
+
+    #[test]
     fn quoted_lines_keep_their_breaks() {
         assert_eq!(
             keep_quote_lines("Intro\n> one\n> two\n>\n> three\nafter"),
@@ -1835,6 +1984,7 @@ mod tests {
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
+                ReplyBlock::Quiz(_) => "quiz",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -1865,6 +2015,7 @@ mod tests {
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
+                ReplyBlock::Quiz(_) => "quiz",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

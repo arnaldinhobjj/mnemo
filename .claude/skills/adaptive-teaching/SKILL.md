@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), and the "I get it" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, and the "I get it" / "Explain it another way" controls under a reply. Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -33,7 +33,12 @@ only an example: the method applies to every subject.
    song. No real people as characters unless the subject is history and it's accurate.
 7. **Kind tone.** One short, warm line before switching ("Let's try it another way"), no
    apology, no blame, and a small question at the end to see if the new way landed.
-8. **Verify with the mock and headless** (see below) before saying a change works.
+8. **Checks test understanding, and wrong options are real misconceptions.** A quick
+   check asks to predict, apply, compare or explain why; each wrong option is one
+   mistake learners really make, with a `why` naming it, so a pick tells Claude what to
+   fix. Alternate with open "explain it back" questions. Never reveal the right option
+   before the pick.
+9. **Verify with the mock and headless** (see below) before saying a change works.
 
 ## How it fits together
 
@@ -48,6 +53,9 @@ only an example: the method applies to every subject.
 | `teaching_notes`, `teaching_note`, `ReplyBlock::Teaching`, `teaching_line` | `crates/mnemo-app/src/chat.rs` | Reads notes from finished replies; shows "💡 Explained as a song · concept". |
 | `AnotherWay`, `another_way`, `GOT_IT` | same | **I get it** chip and **Explain it another way ▾** picker under the latest finished reply. |
 | `keep_quote_lines` | same | Hard breaks between blockquote lines so lyrics and poems keep their lines. |
+| `Quiz`, `parse_block`, `answer_message`, `chosen` | `crates/mnemo-core/src/quiz.rs` | Quick checks: 2 to 5 distinct options, one right, a `why` each; the pick is the learner's next message ("My answer: “…”"). |
+| `ReplyBlock::Quiz`, `quiz_card`, `quiz_of` | `crates/mnemo-app/src/chat.rs` | The card: buttons while open (latest finished reply only), then the pick red/green with why and the right one green; "Not answered" when the chat moved on. |
+| Quiz note in `App::ask` | `crates/mnemo-app/src/main.rs` | Logs "Quick check: right / not yet" and puts "The learner just answered … right / not right (that option shows …)" first in the teaching context. |
 | `App::learn_from_reply`, `learner_dir` | `crates/mnemo-app/src/main.rs` | When a reply ends: updates and saves the profile, logs "Explaining … another way" / "… landed …" in Activity. |
 | Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`. |
 
@@ -80,6 +88,16 @@ only an example: the method applies to every subject.
 - Thresholds (e.g. "after two misses, check the basics or offer a choice") live in both the
   prompt and `context`; change them together.
 
+## Changing quick checks
+
+- What makes a good check lives in the prompt (`tutor.rs`, the bullets after "End a
+  lesson"); the example block there must parse (a test checks it).
+- New kinds (ordering, fill in the blank) get their own field in the block and their own
+  card; keep the answer as a plain learner message that `chosen` (or its equivalent) can
+  read back, so nothing needs a separate store.
+- What Claude is told after a pick is built in `App::ask`; keep it factual (right or not,
+  the misconception, the right answer).
+
 ## Checking
 
 1. `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
@@ -87,7 +105,8 @@ only an example: the method applies to every subject.
 2. Headless with the mock (`headless-app-verification` skill, "Adaptive teaching with the
    mock"): ask a question, wait for the reply, check the "Explained …" line and the two
    controls; open the picker (already-tried approaches must be missing); pick one; press
-   **I get it**. Then check `Learner/learner.json` next to `Projects`, the Activity steps,
+   **I get it**. For quick checks, pick a wrong option and then the right one in a new
+   chat (see that skill's "Quick checks with the mock"). Then check `Learner/learner.json` next to `Projects`, the Activity steps,
    and the "Teaching so far" text in the mock's request log.
 3. Look at every screenshot: lyrics on separate lines, the controls only under the latest
    finished reply, nothing under a stopped or streaming one.
