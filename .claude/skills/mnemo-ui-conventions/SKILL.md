@@ -78,7 +78,7 @@ so new screens look like they belong.
 - System notifications go through `mnemo_app::notify::send` (never a new crate), only when
   the window is not focused (track `window::Event::Focused`/`Unfocused` with
   `iced::event::listen_with`), rate-limited, logged in Activity, and with a visible
-  control to turn them off. `sidebar.rs`: Files and Activity. `viewer.rs`: the 3D shader widget.
+  control to turn them off. `sidebar.rs`: Files, Activity, You (what the learner knows and how they learn best) and Part. `viewer.rs`: the 3D shader widget.
 - Library code that examples or tests need without the app lives in `lib.rs` modules
   (`animations`, `stroke`, `engine_sound`, `renderer`, `viewer`); app-only views stay in the
   binary.

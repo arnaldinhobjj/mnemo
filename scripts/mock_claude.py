@@ -116,6 +116,8 @@ One thing to flip: the **crank drives the cam** (through the timing belt), not t
 
 Which shaft would you have to stop to stop the other one?"""
 
+SOLID = '```feedback\n{"concept": "Why the camshaft turns at half speed", "level": "solid", "right": ["The crank drives the cam through the belt", "One cam turn per two crank turns", "So each valve opens once per cycle"]}\n```\n\nThat is a clear explanation you could give a friend. One edge case: a two-stroke engine has no camshaft at all. Why does it not need one?'
+
 def chat_reply(body):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = body['messages'][-1]['content']
@@ -124,6 +126,8 @@ def chat_reply(body):
     last = last.lower()
     if "don't get it" in last or 'another way' in last:
         return SONG + TEACH % ('song', 'confused')
+    if last.startswith('teaching it back') and 'crank drives the cam' in last:
+        return SOLID + TEACH % ('questions', 'understood')
     if last.startswith('teaching it back'):
         return FEEDBACK + TAUGHT + TEACH % ('picture', 'partly')
     if last.startswith('my answer:'):

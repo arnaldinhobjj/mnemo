@@ -189,6 +189,13 @@ judging the idea rather than the wording, then fixes only the most important gap
 approach that hasn't failed yet. The level feeds the same learner profile as every other
 reply.
 
+**Built (what you know):** a record of each concept across chats, built only from
+evidence (how each explanation was taken, quick checks, reviews, teach-backs), with a
+status: learning, shaky, solid or mastered (explained back well and answered right).
+The learner sees it in the sidebar's **You** tab next to which ways of explaining work for
+them, and Claude gets the recent concepts by status in each request, so lessons build on
+what is solid and check what is shaky or fading before relying on it.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

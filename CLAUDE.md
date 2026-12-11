@@ -8,13 +8,14 @@ when you finish or discover work). `AGENTS.md` is the same guide for every AI as
 
 - `crates/mnemo-3d`: assembly spec, mesh builders, scene, picking, camera, glTF import,
   templates (engine; memory palace houses and objects), reusable parts library (`library.rs`).
-- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / Part),
+- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / You / Part),
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
   (`palace_view.rs`) and the chat's teaching animations (`animations.rs`).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
   review reminders, explainer video storyboards (`video.rs`) and adaptive teaching
   (`teaching.rs`: approaches, the reply's `teaching` block, the learner profile; `quiz.rs`
-  and `checks.rs`: quick checks and their reviews; `feedback.rs`: teaching it back).
+  and `checks.rs`: quick checks and their reviews; `feedback.rs`: teaching it back;
+  `mastery.rs`: what the learner knows).
   `mnemo-llm`: Claude (Messages API over SSE), Gemini's video model (Interactions API), and the
   per-provider API key store. `mnemo-brain`: stub.
 - Explainer videos: `video_jobs.rs` (background clips) and the video card in `chat.rs`.
@@ -43,8 +44,9 @@ Current skills:
   subject.
 - `adaptive-teaching`: adding or changing ways of explaining (song, story, abstract rule…),
   how confusion is spotted and the next approach chosen, the learner profile, the
-  one-click quick checks and their spaced reviews, teaching it back (`feedback` blocks), and
-  the "I get it" / "Teach it back" / "Explain it another way" controls.
+  one-click quick checks and their spaced reviews, teaching it back (`feedback` blocks),
+  what the learner knows (the You tab), and the "I get it" / "Teach it back" / "Explain it
+  another way" controls.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
   any screen, panel, card or button.
 - `headless-app-verification`: running and screenshotting the app headless before saying a

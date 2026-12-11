@@ -79,6 +79,8 @@ pub enum Tab {
     Files,
     Activity,
     Part,
+    /// What the learner knows, and which ways of explaining work for them.
+    You,
 }
 
 /// The collapsible step lists in the Activity panel.
@@ -210,6 +212,9 @@ pub enum Message {
     /// Show or hide the list of past chats.
     ToggleHistory,
     OpenChat(String),
+    /// Forget which ways of explaining worked (asks first).
+    ForgetApproaches,
+    ForgetApproachesConfirm(bool),
     /// First press asks for confirmation; the second deletes.
     DeleteChat(String),
     CancelDelete,
@@ -449,6 +454,10 @@ pub struct App {
     pub teach_back: Option<String>,
     /// Quick checks answered in lessons, asked again on a spaced schedule.
     pub checks: mnemo_core::checks::Deck,
+    /// Every concept taught, with how well it is known (`~/Mnemo/Learner/concepts.json`).
+    pub concepts: mnemo_core::mastery::Concepts,
+    /// The You tab is asking whether to forget the ways-that-work tally.
+    pub confirm_forget: bool,
     /// A review of due quick checks in progress.
     pub review: Option<Review>,
     marking: Option<(
@@ -754,6 +763,8 @@ impl App {
             learner: Default::default(),
             teach_back: None,
             checks: Default::default(),
+            concepts: Default::default(),
+            confirm_forget: false,
             review: None,
             video_files: HashMap::new(),
             video_joins: HashMap::new(),
@@ -769,6 +780,7 @@ impl App {
         app.reminders = Reminders::load(&palace_dir(&app.projects_dir));
         app.learner = mnemo_core::teaching::Learner::load(&learner_dir(&app.projects_dir));
         app.checks = mnemo_core::checks::Deck::load(&learner_dir(&app.projects_dir));
+        app.concepts = mnemo_core::mastery::Concepts::load(&learner_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
@@ -1546,6 +1558,14 @@ impl App {
                             self.checks
                                 .record(card, right, mnemo_core::chat_store::now_secs());
                             self.save_checks();
+                            if let Some(c) = self.checks.cards.get(card) {
+                                let (concept, chat) = (c.concept.clone(), c.chat.clone());
+                                self.record_concept(
+                                    &concept,
+                                    chat,
+                                    Some(mnemo_core::mastery::Evidence::Check { right }),
+                                );
+                            }
                         }
                     }
                 }
@@ -1589,6 +1609,25 @@ impl App {
                 }
             }
             Message::OpenChat(id) => self.open_chat(&id),
+            Message::ForgetApproaches => self.confirm_forget = true,
+            Message::ForgetApproachesConfirm(yes) => {
+                self.confirm_forget = false;
+                if yes {
+                    self.learner = Default::default();
+                    if let Err(e) = self.learner.save(&learner_dir(&self.projects_dir)) {
+                        let id = self
+                            .activity
+                            .start(ActivityKind::Brain, "Save the learner profile");
+                        self.activity.fail(id, e.to_string());
+                    } else {
+                        self.activity.record(
+                            ActivityKind::Brain,
+                            "Forgot which ways of explaining work",
+                            Vec::new(),
+                        );
+                    }
+                }
+            }
             Message::DeleteChat(id) => {
                 if self.confirm_delete.as_deref() == Some(id.as_str()) {
                     self.delete_chat(&id);
@@ -1912,6 +1951,11 @@ misconception.",
                     mnemo_core::chat_store::now_secs(),
                 );
                 self.save_checks();
+                self.record_concept(
+                    &concept,
+                    self.chat_id.clone(),
+                    Some(mnemo_core::mastery::Evidence::Check { right }),
+                );
             }
         }
         let selected = self.selected.map(|i| &self.scene.parts[i]);
@@ -1979,6 +2023,7 @@ misconception.",
                             &chat::teaching_notes(&self.conversation.messages),
                             &self.learner,
                         ),
+                        self.concepts.context(mnemo_core::chat_store::now_secs()),
                     ]
                     .iter()
                     .filter(|s| !s.is_empty())
@@ -2149,6 +2194,8 @@ misconception.",
         if stopped {
             self.activity.note(stream.activity, "Stopped by the user");
         } else {
+            // Saved first so what is learned can point back to this chat.
+            self.save_chat();
             self.store_in_palace();
             self.learn_from_reply();
             self.record_feedback();
@@ -2563,10 +2610,40 @@ misconception.",
         }
     }
 
-    /// Counts, in the learner profile, how the previous way of explaining went, now that
-    /// the finished reply says how the learner took it; and notes a change of approach in
-    /// Activity.
-    /// Records in Activity how a teach-back went (the finished reply's feedback block).
+    /// Notes evidence about a concept in what the learner knows, saves it, and records in
+    /// Activity when its status changes.
+    fn record_concept(
+        &mut self,
+        name: &str,
+        chat: Option<String>,
+        evidence: Option<mnemo_core::mastery::Evidence>,
+    ) {
+        use mnemo_core::mastery::Status;
+        let before = self.concepts.get(name).map(|c| c.status());
+        let now = mnemo_core::chat_store::now_secs();
+        if !self.concepts.record(name, chat.as_deref(), evidence, now) {
+            return;
+        }
+        if let Err(e) = self.concepts.save(&learner_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::Brain, "Save what you know");
+            self.activity.fail(id, e.to_string());
+        }
+        let Some(c) = self.concepts.get(name) else {
+            return;
+        };
+        let after = c.status();
+        if before.is_some_and(|b| b != after) && after != Status::Learning {
+            let title = format!("“{}” is now {}", c.name, after.label().to_lowercase());
+            let summary = c.summary();
+            self.activity
+                .record(ActivityKind::Brain, title, vec![summary]);
+        }
+    }
+
+    /// Records in Activity how a teach-back went (the finished reply's feedback block), and
+    /// counts it in what the learner knows.
     fn record_feedback(&mut self) {
         let Some(reply) = self
             .conversation
@@ -2593,13 +2670,44 @@ misconception.",
             format!("Taught back {concept}: {}", f.level.label().to_lowercase()),
             lines,
         );
+        let name = if f.concept.is_empty() {
+            chat::teaching_notes(&self.conversation.messages)
+                .last()
+                .map(|n| n.concept.clone())
+                .unwrap_or_default()
+        } else {
+            f.concept.clone()
+        };
+        self.record_concept(
+            &name,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::teach_back(f.level)),
+        );
     }
 
+    /// Counts, in the learner profile, how the previous way of explaining went, now that
+    /// the finished reply says how the learner took it, and in what the learner knows how
+    /// they took the concept; and notes a change of approach in Activity.
     fn learn_from_reply(&mut self) {
         let notes = chat::teaching_notes(&self.conversation.messages);
         let Some(last) = notes.last() else {
             return;
         };
+        // A teach-back's level is counted from its feedback block instead.
+        let teach_back = self
+            .conversation
+            .messages
+            .last()
+            .is_some_and(|m| chat::feedback_of(&m.text).is_some());
+        self.record_concept(
+            &last.concept,
+            self.chat_id.clone(),
+            if teach_back {
+                None
+            } else {
+                mnemo_core::mastery::Evidence::taught(last.learner)
+            },
+        );
         if self.learner.learn(&notes) {
             if let Err(e) = self.learner.save(&learner_dir(&self.projects_dir)) {
                 let id = self
