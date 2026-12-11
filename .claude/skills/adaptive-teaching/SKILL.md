@@ -122,6 +122,17 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 - Thresholds (e.g. "after two misses, check the basics or offer a choice") live in both the
   prompt and `context`; change them together.
 
+## Checking the checks
+
+- Every new deck card (and each other version of a quiz) is answered by Claude without
+  its key (`verify::request`, then `verify::agrees`); `App::verify_new` runs after
+  `Deck::add` grows the deck, `App::poll_verdicts` on `MarkTick`. Ordering checks are
+  not checked. Compare blanks with `Blank::grade`, never with string equality.
+- A card with `flagged` set is out of reviews everywhere: go through
+  `Card::asked_in_reviews` (`due`, `due_count`, `due_later`, `covers` already do).
+  **Report a mistake** (`Message::ReportCheck`, `chat::report_line`) sits on every answered
+  check card; in a review use `Review::drop_card`, which keeps the count right.
+
 ## Lesson shape and faded examples
 
 - Small steps with a question each, and fading (worked example → **Complete the solution**

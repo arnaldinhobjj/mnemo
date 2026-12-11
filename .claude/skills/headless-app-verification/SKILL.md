@@ -151,6 +151,13 @@ pick-up card then offers the idea with **Lock in** (about 695, 432). It sends "R
 of about 172800 in `concepts.json`); any other answer is tagged `partly` and leaves it
 shaky.
 
+Checking the checks: start the mock with `MOCK_WRONG="crank turns 100"` in its
+environment and it answers that check wrongly when the app re-asks it without the key:
+after the lesson's right pick the card ends "Taken out of reviews: Claude, answering it
+without the key, said “100”." and Activity has "A quick check may be wrong". Without it
+the mock agrees and nothing is logged. **Report a mistake** sits at the card's bottom right
+(about 738, 542 on an unanswered review card with three options).
+
 Complete the solution: ask "Give me a solution to complete on valve openings"; the mock
 replies with a three-step worked solution whose step 2 has the gap (the text box at about
 495, 306). Type "300" and press Return: "You wrote “300”: right." Aged two days, the
