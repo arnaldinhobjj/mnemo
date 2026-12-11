@@ -116,6 +116,16 @@ pub fn check_request(kind: &str, concept: &str) -> String {
     }
 }
 
+/// Whether a learner message is one of [`check_request`]'s: it asks to be checked, not
+/// taught, so the reply puts nothing in front of the learner but the question.
+pub fn is_check_request(text: &str) -> bool {
+    ["quiz", "blank", "order"].iter().any(|kind| {
+        let whole = check_request(kind, "\u{0}");
+        let (before, after) = whole.split_once('\u{0}').unwrap_or((&whole, ""));
+        text.len() > before.len() + after.len() && text.starts_with(before) && text.ends_with(after)
+    })
+}
+
 /// Every command, in menu order: the everyday ones, then one per way of explaining.
 fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
     const WAIT: &str = "Wait for the reply to finish";

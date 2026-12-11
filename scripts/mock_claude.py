@@ -146,6 +146,14 @@ RECALL = """Good idea to come back to this. Before I explain anything, try it fr
 
 **If the crank turns 600 times, how many times does each intake valve open, and why that number?**"""
 
+RECALL_RIGHT = """Yes: **300**, and you gave the reason from memory: each valve opens once per cycle, and a cycle takes two crank turns.
+
+New case: an engine idles at 800 crank turns a minute. How many times a minute does one exhaust valve open?"""
+
+RECALL_PART = """You have part of it. The number is **300**: each valve opens once per cycle, and a cycle takes two crank turns, so 600 turns make 300 cycles.
+
+Try it on a new case: the crank turns 1,000 times. How many times does each intake valve open?"""
+
 HINT1 = """Think about one valve: how many times does it need to open in a full cycle of four strokes?
 
 So: if the crank turns 600 times, how many times does each intake valve open?"""
@@ -254,6 +262,11 @@ def chat_reply(body):
         if '“50”' in last:
             return RIGHT + TEACH % ('analogy', 'understood')
         return MISCONCEPTION + TEACH % ('story', 'confused')
+    # The learner's own answer to a refresher's recall question: graded from memory.
+    if isinstance(prev, str) and prev.lower().startswith('refresher'):
+        if '300' in last:
+            return RECALL_RIGHT + TEACH % ('questions', 'understood')
+        return RECALL_PART + TEACH % ('steps', 'partly')
     if 'four-stroke' in last or 'four strokes' in last:
         return CYCLE % ('confused' if 'lost' in last else 'new')
     if 'get it now' in last:

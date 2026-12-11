@@ -350,6 +350,7 @@ fn status_colour(s: Status) -> Color {
     match s {
         Status::Mastered => ui::ACCENT_INK,
         Status::Solid => OK,
+        Status::Landed => ui::LANDED,
         Status::Shaky => BUSY,
         Status::Learning => FAINT,
     }
@@ -385,32 +386,55 @@ fn known_section(app: &App) -> Element<'_, Message> {
     let concepts = app.concepts.by_recent();
     if concepts.is_empty() {
         return text(
-            "Nothing yet. Each idea Mnemo teaches you appears here and grows from \
-learning to mastered as you answer quick checks and explain it back.",
+            "Nothing yet. Each idea Mnemo teaches you appears here. It lands in its \
+lesson, becomes solid when you get it right on a later day, and is mastered after three \
+such days and explaining it back.",
         )
         .size(13)
         .color(MUTED)
         .into();
     }
     let counts = app.concepts.counts();
+    // Five statuses don't fit on one line of the sidebar: the tally wraps. Hovering a
+    // count says what the status takes.
     let mut tally = Row::new().spacing(12).align_y(Alignment::Center);
     for status in Status::ALL {
         if let Some(n) = counts.get(&status) {
-            tally = tally.push(
-                row![
-                    dot(status_colour(status)),
-                    text(format!("{n} {}", status.label().to_lowercase()))
-                        .size(12)
-                        .color(MUTED)
-                        .wrapping(text::Wrapping::None),
-                ]
-                .spacing(5)
-                .align_y(Alignment::Center),
-            );
+            let count = row![
+                dot(status_colour(status)),
+                text(format!("{n} {}", status.label().to_lowercase()))
+                    .size(12)
+                    .color(MUTED)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center);
+            tally = tally.push(tooltip(
+                count,
+                container(text(status.meaning()).size(12))
+                    .padding([4, 8])
+                    .max_width(230)
+                    .style(ui::tooltip_box),
+                // Under the pointer: centred on a count at the sidebar's edge it
+                // would spill over the chat.
+                tooltip::Position::FollowCursor,
+            ));
         }
     }
     let now = mnemo_core::chat_store::now_secs();
-    let mut col = column![tally].spacing(14);
+    let mut head = column![tally.wrap().vertical_spacing(4)].spacing(6);
+    if counts.contains_key(&Status::Landed) {
+        // Landing is the day's success; say once what turns it into learning.
+        head = head.push(
+            text(
+                "A landed idea becomes solid when you get it right, without help, a day \
+or more later.",
+            )
+            .size(12)
+            .color(FAINT),
+        );
+    }
+    let mut col = column![head].spacing(14);
     // Ideas from two or more subjects: one foldable block per subject.
     let groups = app.concepts.by_subject();
     if groups.iter().filter(|g| g.subject.is_some()).count() >= 2 {
@@ -514,25 +538,30 @@ fn idea_row<'a>(
     now: u64,
     with_status: bool,
 ) -> Element<'a, Message> {
+    let status = c.status();
     let mut summary = c.summary();
     if c.fading(now) {
         summary.push_str(" · due a refresher");
+    } else if c.ready(now) {
+        summary.push_str(" · ready to lock in");
+    }
+    // "Landed today" is said on the row even under a "Landed" heading.
+    let words = c.status_words(now);
+    if with_status || words != status.label() {
+        summary = if summary.is_empty() {
+            words
+        } else {
+            format!("{words} · {summary}")
+        };
     }
     let summary: Element<'a, Message> = if with_status {
-        let status = c.status();
         // The dot sits on the first line when the summary wraps.
         row![
             container(dot(status_colour(status))).padding(iced::Padding {
                 top: 4.0,
                 ..iced::Padding::ZERO
             }),
-            text(if summary.is_empty() {
-                status.label().to_string()
-            } else {
-                format!("{} · {summary}", status.label())
-            })
-            .size(12)
-            .color(MUTED),
+            text(summary).size(12).color(MUTED),
         ]
         .spacing(5)
         .into()
@@ -589,7 +618,7 @@ fn idea_row<'a>(
         .on_press_maybe(c.chat.clone().map(Message::OpenChat))]
     .spacing(2);
     if open {
-        out = out.push(idea_history(&history, now));
+        out = out.push(idea_history(c.next_step(now), &history, now));
     }
     out.into()
 }
@@ -621,10 +650,18 @@ fn history_toggle<'a>(name: &str, open: bool) -> Element<'a, Message> {
 /// Most lines of an idea's history shown at once.
 const HISTORY_LINES: usize = 10;
 
-/// An idea's history under its row, newest first: a dot for how it went (green showed
-/// understanding, amber half, red not yet), what happened and when.
-fn idea_history<'a>(history: &[mnemo_core::mastery::Event], now: u64) -> Element<'a, Message> {
+/// An idea's history under its row: what would move it up a status (`next`), then what
+/// happened, newest first, with a dot for how it went (green showed understanding, amber
+/// half, red not yet) and when.
+fn idea_history<'a>(
+    next: Option<String>,
+    history: &[mnemo_core::mastery::Event],
+    now: u64,
+) -> Element<'a, Message> {
     let mut col = column![].spacing(5);
+    if let Some(next) = next {
+        col = col.push(text(next).size(12).color(TEXT));
+    }
     for e in history.iter().take(HISTORY_LINES) {
         col = col.push(
             row![

@@ -33,7 +33,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
-| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, or the slash commands in the composer. |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), proof of learning (landed, then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, or the slash commands in the composer. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -54,6 +54,7 @@ the result, and the mistakes made before.
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. |
 | `cargo run -q -p mnemo-app --example engine_sound -- <out.wav>` | The synthesised engine sound as a WAV file. |
 | `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API and Google's Interactions API (video): start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. For videos also set `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` (key `test-gemini-key`) and `MNEMO_VIDEO_POLL_MS=1000`; clips are ffmpeg test patterns, odd jobs inline and even ones by link. |
+| `python3 scripts/age_learner.py <Learner folder> <seconds>` | Moves a throwaway learner's saved times into the past (172800 = two days), to check what only shows on a later day: a landed idea turning solid, quick checks coming due. Stop the app first. |
 | `source scripts/headless.sh` | Shell functions to drive the real app under Xvfb: `mnemo_start`, `mnemo_ask`, `mnemo_palace`, `mnemo_click`, `mnemo_type`, `mnemo_key`, `mnemo_scroll`, `mnemo_shot`, `mnemo_frames`, `mnemo_stop`. |
 
 Functions in code meant to be reused:
@@ -107,13 +108,28 @@ Functions in code meant to be reused:
 - `mnemo_core::mastery::{Concepts, Concept, Evidence, Status, FADING_AFTER}`: what the
   learner knows. `Concepts::record(name, chat, evidence, now)` notes a concept (by name,
   without case) and what showed how well it is known; `Concept::status()` is Learning,
-  Shaky, Solid or Mastered, `fading(now)`, `summary()`; `context(now)` is the text Claude
-  gets; `load`/`save` in `~/Mnemo/Learner/concepts.json`. In the app,
+  Shaky, Landed, Solid or Mastered, `fading(now)`, `summary()`; `context(now)` is the text
+  Claude gets; `load`/`save` in `~/Mnemo/Learner/concepts.json`. In the app,
   `App::record_concept` records and logs status changes, and `sidebar::you` draws the
   **You** tab (concepts by status, approach tallies, **Start over**).
-  `Concepts::to_revisit(now, limit)` picks ideas to go back to (`Revisit`: shaky, fading,
-  unfinished), `refresher_message`/`read_refresher` build and read "Refresher · concept",
-  and `chat::pick_up` offers them on the empty chat.
+  `Concepts::to_revisit_but(now, limit, covered)` picks ideas to go back to (`Revisit`:
+  shaky, unproven, fading, unfinished), `refresher_message`/`read_refresher` build and
+  read "Refresher · concept", and `chat::pick_up` offers them on the empty chat.
+- Proof of learning (`mastery::{LATER, MASTERY_PROOFS}`): going right in a lesson only
+  lands an idea. `Concept::proofs()` counts answers that pass (`Evidence::passes`: a check
+  right with no hint or guess, a solid teach-back or recall; never "I get it") given when
+  the idea had been out of sight for `LATER` (20 h), since the last miss: one makes it
+  Solid, `MASTERY_PROOFS` (3) plus a solid teach-back Mastered. `Concept::shown` is when it
+  was last in front of the learner (`Concepts::explained`, or a marked answer in `record`)
+  and `Seen::rested` how long it had been out of sight when the evidence came.
+  `ready(now)`, `status_words(now)` ("Landed today") and `next_step(now)` word it for the
+  You tab. In the app, `chat::asks_only(messages, i)` says whether a reply only asked (a
+  refresher, wrap-up or mixed-practice reply) or explained; `App::check_in_sight` marks the
+  idea as in sight before a lesson's check is counted, `chat::recalled_for` spots an answer
+  in the learner's own words (`chat::own_words`) to a refresher's question, recorded as
+  `Evidence::recalled(signal)`, and `Deck::covers(concept)` keeps ideas with a check
+  waiting off the pick-up card's **Lock in**. `scripts/age_learner.py` moves a throwaway
+  learner back in time to check all this headless.
 - `mastery::{Way, WayResult, KEEP_WAYS}`, `Concepts::{record_way, ways_context}` and
   `Concept::{ways, landed_way, missed_ways}`: which ways of explaining landed on each idea
   across chats (`Way::at`: when; 0 for older ones). `Concept::history()` gives the
