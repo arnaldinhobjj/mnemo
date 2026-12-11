@@ -27,6 +27,13 @@ fn vs(@builtin(vertex_index) i: u32) -> VOut {
     return o;
 }
 
+/// A per-pixel hash in [0, 1): the paper grain behind the model.
+fn grain(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(0.1031, 0.1030));
+    let r = q + dot(q, q.yx + 33.33);
+    return fract((r.x + r.y) * r.x);
+}
+
 fn aces(x: vec3<f32>) -> vec3<f32> {
     let a = 2.51;
     let b = 0.03;
@@ -62,13 +69,15 @@ fn blurred_ao(uv: vec2<f32>) -> f32 {
 fn fs(i: VOut) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(hdr, samp, i.uv, 0.0);
 
-    // Background: a light, warm studio sweep matching the app's light theme (linear values;
-    // sRGB #f6f5f1 at the top to #e4e2db at the bottom), with a faint vignette.
-    let top = vec3<f32>(0.922, 0.913, 0.879);
-    let bottom = vec3<f32>(0.776, 0.761, 0.708);
+    // Background: a paper sweep matching the app's paper-and-ink theme (linear values; sRGB
+    // #fbf8f4 at the top to #ece5d8 at the bottom), a faint vignette and a fine paper grain.
+    let top = vec3<f32>(0.965, 0.939, 0.905);
+    let bottom = vec3<f32>(0.839, 0.784, 0.687);
     var bg = mix(top, bottom, smoothstep(0.0, 1.0, i.uv.y));
-    let vig = 1.0 - 0.12 * pow(length((i.uv - 0.5) * vec2<f32>(1.2, 1.0)), 2.0);
+    let vig = 1.0 - 0.1 * pow(length((i.uv - 0.5) * vec2<f32>(1.2, 1.0)), 2.0);
     bg *= vig;
+    let px = floor(i.uv / u.texel.xy);
+    bg *= 1.0 + (grain(px) - 0.5) * 0.035;
 
     let a = scene.a;
     let ao = blurred_ao(i.uv);
@@ -80,11 +89,12 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     var mmax = 0.0;
     for (var k = 0; k < 12; k++) {
         let ang = f32(k) * 0.5235988;
-        let off = vec2<f32>(cos(ang), sin(ang)) * u.texel.xy * 2.5;
+        let off = vec2<f32>(cos(ang), sin(ang)) * u.texel.xy * 3.0;
         mmax = max(mmax, textureSampleLevel(mask, samp, i.uv + off, 0.0).r);
     }
-    let edge = clamp((mmax - m0) * 2.5, 0.0, 1.0);
-    let outline = select(vec3<f32>(1.0, 0.72, 0.2), vec3<f32>(0.25, 0.65, 1.0), mmax > 0.75);
+    let edge = clamp((mmax - m0) * 3.0, 0.0, 1.0);
+    // Selected: black ink; hovered: deep olive (the theme's link colour). Linear values.
+    let outline = select(vec3<f32>(0.102, 0.107, 0.001), vec3<f32>(0.0033), mmax > 0.75);
     c = mix(c, outline, edge);
 
     if (u.texel.z < 0.5) {

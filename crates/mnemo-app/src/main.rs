@@ -644,7 +644,7 @@ fn load_model(path: &Path) -> Result<Scene, String> {
 fn highlight(body: &str, ext: &str) -> Vec<Vec<Chunk>> {
     use iced::highlighter::{Settings, Stream, Theme as Palette};
     let mut stream = Stream::new(&Settings {
-        theme: Palette::InspiredGitHub,
+        theme: Palette::Base16Ocean,
         token: ext.to_string(),
     });
     body.lines()
@@ -655,7 +655,7 @@ fn highlight(body: &str, ext: &str) -> Vec<Vec<Chunk>> {
                 .highlight_line(&line)
                 .map(|(range, h)| Chunk {
                     text: line[range].to_string(),
-                    color: h.color(),
+                    color: h.color().map(ui::code_colour),
                     font: h.font(),
                 })
                 .collect();
@@ -3491,10 +3491,18 @@ right answer shows less than an unaided one: check it again later without help."
 
         let controls = row![
             text("Explode").width(70),
-            slider(0.0..=1.0, self.explode, Message::SetExplode).step(0.001f32),
+            slider(0.0..=1.0, self.explode, Message::SetExplode)
+                .step(0.001f32)
+                .style(ui::slider),
             text(format!("{:>3.0}%", self.explode * 100.0)).width(48),
-            button("Reset view").on_press(Message::ResetView),
-            button("Open editor").on_press(Message::ShowEditor),
+            button(text("Reset view").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::ResetView),
+            button(text("Open editor").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::ShowEditor),
         ]
         .spacing(12)
         .align_y(iced::Alignment::Center);
@@ -3521,5 +3529,32 @@ right answer shows less than an unaided one: check it again later without help."
             col = col.push(panel);
         }
         col.into()
+    }
+}
+
+#[cfg(test)]
+mod code_colour_tests {
+    use super::*;
+
+    /// Every Base16Ocean colour in real highlighted code maps to an ink colour from the
+    /// theme: comments faint, keywords, strings and numbers each their own colour.
+    #[test]
+    fn code_is_highlighted_in_ink() {
+        let src = "// a comment\nfn main() {\n    let s: String = \"hi\".to_string();\n    let n = 42;\n}\n";
+        let lines = highlight(src, "rs");
+        let colour_of = |needle: &str| {
+            lines
+                .iter()
+                .flatten()
+                .find(|c| c.text.contains(needle))
+                .and_then(|c| c.color)
+        };
+        assert_eq!(colour_of("a comment"), Some(ui::FAINT));
+        assert_eq!(colour_of("fn"), Some(ui::CODE_KEYWORD));
+        assert_eq!(
+            colour_of("\"hi\"").or(colour_of("hi")),
+            Some(ui::CODE_STRING)
+        );
+        assert_eq!(colour_of("42"), Some(ui::CODE_NUMBER));
     }
 }

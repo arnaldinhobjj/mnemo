@@ -1839,7 +1839,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         slider(0.0..=1.0, p.explode, |v| Message::Palace(
             PalaceMsg::SetExplode(v)
         ))
-        .step(0.001f32),
+        .step(0.001f32)
+        .style(ui::slider),
         button(text("Reset view").size(13))
             .padding([5, 12])
             .style(ui::chip)

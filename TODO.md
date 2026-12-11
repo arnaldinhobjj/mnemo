@@ -59,7 +59,7 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Opened files: rendered Markdown view (it shows highlighted source now), editing and saving notes, tab overflow scrolling.
 - [ ] Theme: add the dark theme back as an option and follow the macOS appearance setting (light is the only theme now).
 - [ ] Theme: the selection tint makes the red valve cover look pink on the light background; use only the outline, or a subtler tint.
-- [ ] Theme: the 3D studio background, the code view's syntax colours and the 3D models' highlight outline still use the earlier palette; bring them into the paper-and-yellow style.
+- [x] Theme in 3D and code: paper background with a fine grain and an ink graph-paper floor (`composite.wgsl`, `shader.wgsl`); a selected part gets a yellow highlighter wash and a black outline, a hovered one an olive outline; sliders have an ink rail and a yellow handle (`ui::slider`); code in files and in chat replies is highlighted with `Base16Ocean` and mapped to ink colours on white (`ui::code_colour`, chat's `PaperCode` markdown viewer).
 - [ ] 3D viewer: the light floor's contact shadow is faint under the model in the rear view; strengthen it a little.
 - [ ] Code view: Rust names (modules, types) are not coloured by the current grammar; try a richer syntax set.
 - [x] Opened files: video files play in their tab (the in-app player).

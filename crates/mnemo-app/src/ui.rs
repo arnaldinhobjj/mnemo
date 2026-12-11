@@ -95,6 +95,32 @@ pub fn kind_colour(kind: ActivityKind) -> Color {
 }
 
 // ---------------------------------------------------------------------------------------
+// Code: syntax colours in ink on white. Code is highlighted with iced's `Base16Ocean`
+// theme (the one chat code blocks use) and each of its colours is mapped to one of these.
+
+pub const CODE_KEYWORD: Color = rgb(0x6b, 0x2f, 0xd6);
+pub const CODE_STRING: Color = LINK;
+pub const CODE_NUMBER: Color = rgb(0xc2, 0x41, 0x0c);
+pub const CODE_FUNCTION: Color = rgb(0x1d, 0x4e, 0xd8);
+pub const CODE_TYPE: Color = rgb(0x0f, 0x76, 0x6e);
+pub const CODE_VARIABLE: Color = rgb(0xc0, 0x26, 0x3a);
+
+/// The ink colour for a `Base16Ocean` syntax colour; anything unknown reads as plain text.
+pub fn code_colour(c: Color) -> Color {
+    let [r, g, b, _] = c.into_rgba8();
+    match (r, g, b) {
+        (0x65, 0x73, 0x7e) | (0x4f, 0x5b, 0x66) => FAINT, // comments
+        (0xb4, 0x8e, 0xad) => CODE_KEYWORD,
+        (0xa3, 0xbe, 0x8c) => CODE_STRING,
+        (0xd0, 0x87, 0x70) | (0xab, 0x79, 0x67) => CODE_NUMBER,
+        (0x8f, 0xa1, 0xb3) => CODE_FUNCTION,
+        (0xeb, 0xcb, 0x8b) | (0x96, 0xb5, 0xb4) => CODE_TYPE,
+        (0xbf, 0x61, 0x6a) => CODE_VARIABLE,
+        _ => TEXT,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Icons: 24×24 line drawings, tinted with the colour passed in.
 
 macro_rules! icon_svg {
@@ -463,6 +489,29 @@ pub fn chip(_: &Theme, status: button::Status) -> button::Style {
         },
         shadow,
         ..button::Style::default()
+    }
+}
+
+/// A slider: an ink rail (filled part black, the rest a quiet line) and a yellow handle
+/// with a black outline that grows when hovered or dragged.
+pub fn slider(_: &Theme, status: iced::widget::slider::Status) -> iced::widget::slider::Style {
+    use iced::widget::slider;
+    let radius = match status {
+        slider::Status::Active => 7.0,
+        slider::Status::Hovered | slider::Status::Dragged => 8.5,
+    };
+    slider::Style {
+        rail: slider::Rail {
+            backgrounds: (Background::Color(LINE), Background::Color(BORDER)),
+            width: 3.0,
+            border: border::rounded(2),
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Circle { radius },
+            background: Background::Color(ACCENT),
+            border_width: 1.5,
+            border_color: LINE,
+        },
     }
 }
 

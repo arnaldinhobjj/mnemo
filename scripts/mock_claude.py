@@ -173,6 +173,16 @@ def chat_reply(body):
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
     last = last.lower()
+    if last.startswith('show me the code'):
+        return ("Here is the crank-to-cam ratio in code:\n\n```rust\n"
+                "// The camshaft turns once for every two crank turns.\n"
+                "fn cam_turns(crank_turns: u32) -> f32 {\n"
+                "    let ratio: f32 = 0.5;\n"
+                "    crank_turns as f32 * ratio\n"
+                "}\n\n"
+                "fn main() {\n"
+                "    println!(\"{}\", cam_turns(100));\n"
+                "}\n```\n\nRun it and it prints 50.")
     if last.startswith('mixed practice'):
         return "Let's mix it up. First one:" + QUIZ + TEACH % ('questions', 'new')
     if last.startswith('wrap up'):

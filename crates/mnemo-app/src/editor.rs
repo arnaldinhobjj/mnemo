@@ -1037,6 +1037,7 @@ impl Editor {
         let size = row![
             label("Size"),
             slider(0.25..=3.0, p.scale, move |s| e(EditorMsg::SetScale(s)))
+                .style(ui::slider)
                 .step(0.05f32)
                 .width(Length::Fill),
             text(format!("{:.0}%", p.scale * 100.0)).size(13).width(44),
