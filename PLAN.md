@@ -174,6 +174,10 @@ misconception it shows, so the next reply fixes exactly that, the adaptive way. 
 "explain it back" questions alternate with them, since producing an idea teaches more than
 recognising it.
 
+**Built (attempt after watching):** an animation or video with no check after it offers
+**Try a question on it**; storyboards leave out decoration and point at the part that
+matters.
+
 **Built (content first):** the way of explaining is chosen by what the idea is (process,
 structure, concept, procedure); what has landed for this learner only breaks ties, and the
 You tab shows it as **What has worked so far**, a record rather than a style.

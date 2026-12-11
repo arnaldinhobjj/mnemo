@@ -238,6 +238,9 @@ def chat_reply(body):
         if last.split(' · ')[0] == 'my order: intake → compression → power → exhaust':
             return "Exactly right: in, squeeze, bang, out." + TEACH % ('steps', 'understood')
         return ("Close. Compression has to come before power: the spark only gives a big push when the mixture is squeezed tight first." + TEACH % ('steps', 'partly'))
+    if last.startswith('show me it moving'):
+        return ("Here is the cam and valve moving: watch the lobe as it comes round."
+                + "\n\n```animation\ncam-valve\n```\n" + TEACH % ('picture', 'new'))
     if 'complete' in last and 'solution' in last:
         return ("You've seen the worked example; now finish this one." + COMPLETE
                 + TEACH % ('steps', 'new'))

@@ -151,6 +151,10 @@ pick-up card then offers the idea with **Lock in** (about 695, 432). It sends "R
 of about 172800 in `concepts.json`); any other answer is tagged `partly` and leaves it
 shaky.
 
+After watching: ask "Show me it moving: the cam and valve"; the mock replies with only an
+animation, whose card ends with **Try a question on it** (about 828, 491). It sends "Give
+me a quick check on “…”." (the mock answers that with its usual lesson).
+
 Checking the checks: start the mock with `MOCK_WRONG="crank turns 100"` in its
 environment and it answers that check wrongly when the app re-asks it without the key:
 after the lesson's right pick the card ends "Taken out of reviews: Claude, answering it
