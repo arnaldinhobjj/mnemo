@@ -20,6 +20,7 @@ pub mod reminders;
 pub mod rhythm;
 pub mod store;
 pub mod teaching;
+pub mod team;
 pub mod video;
 
 use serde::{Deserialize, Serialize};

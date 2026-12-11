@@ -8,6 +8,7 @@ pub mod renderer;
 pub mod research;
 pub mod stroke;
 pub mod talk;
+pub mod team;
 pub mod verify;
 pub mod video_jobs;
 pub mod video_player;

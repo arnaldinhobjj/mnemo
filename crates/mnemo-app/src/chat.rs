@@ -27,7 +27,7 @@ use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
-use crate::{slash, voice_ui, App, Message, PlayerPlace, Playing, VoiceMsg};
+use crate::{ai_ui, slash, voice_ui, AiMsg, App, Message, PlayerPlace, Playing, VoiceMsg};
 use mnemo_app::animations::{self, Animation, Segment};
 use mnemo_app::research;
 
@@ -585,7 +585,7 @@ impl std::fmt::Display for ModelChoice {
             ModelChoice::ClaudeOpus => "Claude Opus 5.5",
             ModelChoice::ClaudeSonnet => "Claude Sonnet 5.5",
             ModelChoice::ClaudeHaiku => "Claude Haiku 5.5",
-            ModelChoice::Local => "Local model (Ollama)",
+            ModelChoice::Local => "Local AI",
         })
     }
 }
@@ -667,7 +667,8 @@ pub fn placeholder_reply(c: &ReplyContext<'_>) -> String {
          - {project}\n\
          - what you already know, from the Brain\n\n\
          To get real answers, press **Connect Claude** under the message box and paste an \
-         Anthropic API key. Local models come later.\
+         Anthropic API key, or press **AI team** there to connect an AI that runs on this \
+         computer.\
          {animations}",
         depth = c.depth,
         goal = c.depth.goal(),
@@ -1044,13 +1045,21 @@ pub fn view(app: &App) -> Element<'_, Message> {
         container(body).height(Length::Fill),
         reading(
             app,
-            container(column![connect_card(app), voice_ui::card(app), composer(app)].spacing(8))
-                .padding(Padding {
-                    top: 6.0,
-                    right: 16.0,
-                    bottom: 4.0,
-                    left: 16.0
-                })
+            container(
+                column![
+                    connect_card(app),
+                    ai_ui::card(app),
+                    voice_ui::card(app),
+                    composer(app)
+                ]
+                .spacing(8)
+            )
+            .padding(Padding {
+                top: 6.0,
+                right: 16.0,
+                bottom: 4.0,
+                left: 16.0
+            })
         ),
         container(footer(app))
             .width(Length::Fill)
@@ -1077,9 +1086,15 @@ fn footer(app: &App) -> Element<'_, Message> {
     let link = |label: &'static str| link_to(label, Message::ToggleConnect);
     let note = |s: String| text(s).size(11).color(FAINT);
     let line = match (&app.api_key, app.model.claude()) {
-        (_, None) => row![note(
-            "Local models aren't connected yet · replies are placeholders".into()
-        )],
+        (_, None) if app.ai.local_ready() => row![note(format!(
+            "Local AI · {} · runs on this computer and can make mistakes, so check \
+             important facts",
+            app.ai.local_model
+        ))],
+        (_, None) => row![
+            note("No local AI connected · replies are placeholders ·".into()),
+            link_to("Connect a local AI", Message::Ai(AiMsg::Toggle)),
+        ],
         (Some(_), Some(_)) => row![
             note(format!(
                 "{} · Claude can make mistakes, so check important facts ·",
@@ -1094,6 +1109,15 @@ fn footer(app: &App) -> Element<'_, Message> {
     };
     // Wraps in a narrow chat rather than cutting off its last link.
     line.push(note("·".into()))
+        .push(link_to(
+            if app.ai.team {
+                "AI team: on"
+            } else {
+                "AI team"
+            },
+            Message::Ai(AiMsg::Toggle),
+        ))
+        .push(note("·".into()))
         .push(link_to(
             "Voice input",
             Message::Voice(VoiceMsg::ToggleSettings),
@@ -3119,10 +3143,18 @@ fn messages(app: &App) -> Element<'_, Message> {
                         });
                     }
                 }
+                if !m.streaming {
+                    if let Some(note) = &m.team {
+                        reply = reply.push(ai_ui::note_line(note));
+                    }
+                }
                 if last && !m.streaming && !m.stopped && teaching_note(&m.text).is_some() {
                     reply = reply.push(another_way(app));
                 }
                 if m.streaming {
+                    if let Some(stage) = app.team_stage.filter(|_| last) {
+                        reply = reply.push(ai_ui::stage_line(stage));
+                    }
                     reply = reply.push(text("●").size(12).color(ui::ACCENT_INK));
                 } else if m.stopped {
                     reply = reply.push(text("Stopped").size(12).color(FAINT));
