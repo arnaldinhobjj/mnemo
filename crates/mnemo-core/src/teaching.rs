@@ -189,6 +189,9 @@ pub struct Note {
     /// The subject the idea belongs to ("Physics", "Engineering"), tidied by
     /// [`subject_name`].
     pub subject: Option<String>,
+    /// Where the lesson starts after the questions asked before it
+    /// ([`crate::diagnosis`]): only on the first lesson reply after them.
+    pub start: Option<crate::diagnosis::Start>,
 }
 
 /// Most prerequisites kept for one idea.
@@ -247,6 +250,8 @@ pub fn parse_block(json: &str) -> Option<Note> {
         builds_on: Vec<String>,
         #[serde(default)]
         subject: Option<String>,
+        #[serde(default)]
+        start: Option<String>,
     }
     let raw: Raw = serde_json::from_str(json.trim()).ok()?;
     let concept = raw.concept.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -277,6 +282,10 @@ pub fn parse_block(json: &str) -> Option<Note> {
             names
         },
         subject: raw.subject.as_deref().and_then(subject_name),
+        start: raw
+            .start
+            .as_deref()
+            .and_then(crate::diagnosis::Start::from_key),
         concept: concept.chars().take(80).collect(),
     })
 }
@@ -521,6 +530,7 @@ mod tests {
             learner: l,
             builds_on: Vec::new(),
             subject: None,
+            start: None,
         }
     }
 

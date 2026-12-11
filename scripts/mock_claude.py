@@ -8,6 +8,11 @@ appended to the log file as JSON (path, headers, body) so you can check what the
 The reply streams slowly (SSE, like the real API) and includes an animation block, a
 memory palace and an explainer video storyboard.
 
+Before a lesson: when the app's context says "This message opens a new chat at" Working
+depth or deeper and names no Engineering ideas, the reply is two questions in a `diagnose`
+block; the answers ("Before we start: …", or "Skip the questions…") get a lesson pitched
+from the basics, to the gaps or ahead, with `start` in its teaching block.
+
 Videos: also set GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765 (key test-gemini-key) and
 MNEMO_VIDEO_POLL_MS=1000 so the app polls quickly. Each clip is "made" after 3 polls (set
 MOCK_VIDEO_POLLS on the mock for slower clips, e.g. to test Cancel) and is
@@ -18,6 +23,14 @@ becomes "cancelled"). MOCK_VIDEO_FLAKY=N makes the first N clip starts answer 42
 Retry-After: 3) and each clip's first poll answer 503, to check retrying. A start may send a
 reference still (input as a list of text and image items, task reference_to_video);
 MOCK_NO_REFERENCE=1 refuses those with a 400, to check the app falls back to words alone.
+
+Research first: a request whose system prompt starts as the research agent's gets two web
+searches (server_tool_use and web_search_tool_result blocks, three pages) and then a paper.
+The first draft cites a fourth page the searches never returned, so the app's own check
+fails it and the reviewer (told so in
+<automatic_check>) sends it back; the rewrite is clean and passes. A question with
+"perpetual" never gets a clean rewrite, to check a paper that does not pass. The tutor's
+reply cites the paper ([1], [2]) when its context holds "Research paper for this chat".
 """
 import base64, json, os, re, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -194,6 +207,36 @@ WRAP_ASK = """Good idea: let's see what stuck. No scrolling back! In a sentence 
 1. **The four-stroke cycle:** what are the strokes, and in what order?
 2. **Why the camshaft turns at half speed:** how fast does it turn, and why?"""
 
+DIAGNOSE = """Happy to. Two quick questions first, so I start in the right place for you.
+
+```diagnose
+{"questions": [
+ {"question": "How many times does the crankshaft turn in one full four-stroke cycle?", "options": [{"text": "Once", "why": "One turn is only two strokes: down and up."}, {"text": "Twice", "why": "Right: four strokes, two per turn."}, {"text": "Four times", "why": "That counts each stroke as a whole turn."}], "answer": 1},
+ {"question": "What do you think opens an engine's valves?", "options": [{"text": "Bumps on a turning shaft", "why": "Right: the lobes of the camshaft."}, {"text": "The spark plug firing", "why": "The spark only lights the mixture; it moves nothing."}, {"text": "Pressure inside the cylinder", "why": "Pressure holds the valves shut; it does not open them."}], "answer": 0}
+]}
+```"""
+
+BASICS = """Good, that tells me where to begin: **from the ground up**, one small step at a time.
+
+1. An engine works in a cycle of **four strokes**: intake, compression, power, exhaust. Each stroke is the piston going once down or once up.
+2. Two strokes make one turn of the crank, so a full cycle is **two crank turns**.
+3. Air gets in and burnt gas gets out through **valves**. A turning rod with bumps on it, the **camshaft**, pushes each valve open as a bump (a **lobe**) comes round; a spring shuts it again.
+4. **Worked example:** each valve must open once per cycle. One cycle is two crank turns. So the camshaft has to turn once while the crank turns twice: **half speed**.
+
+Now you try one."""
+
+GAPS = """You already have the cycle right: **two crank turns** for the four strokes. So I'll skip that and fill the one gap.
+
+It is a common idea that pressure in the cylinder opens the valves. It is **not so**: pressure pushes the valves *shut* against their seats. What opens them is the **camshaft**, a turning rod with bumps (**lobes**) that push each valve down as they come round; a spring closes it again.
+
+Put the two together: each valve opens once per cycle, and a cycle is two crank turns, so the camshaft turns at **half** the crank's speed."""
+
+AHEAD = """You know the basics already (two crank turns per cycle, and lobes on the camshaft open the valves), so I'll skip them and go to the harder part.
+
+Try this before I explain it: on a real engine the intake valve opens a little **before** the exhaust valve has closed. Why might a designer want both open at once for a moment?
+
+That moment is **valve overlap**: the outgoing exhaust gas helps pull the fresh charge in. How long it lasts is set by the shape and spacing of the lobes, which is why cam timing is specified in degrees of crank rotation: the cam turns at half speed, so 1° on the cam is 2° on the crank."""
+
 RECALLED = '```recall\n{"ideas": [{"concept": "The four-stroke cycle", "level": "solid", "note": "All four strokes, in the right order."}, {"concept": "Why the camshaft turns at half speed", "level": "partial", "note": "You had half speed, but not why: each valve opens once per cycle."}]}\n```' + """
 
 Nice recall on the cycle. The one gap: the cam turns at half speed **because** each valve must open once per cycle, and a cycle takes two crank turns.
@@ -201,19 +244,88 @@ Nice recall on the cycle. The one gap: the cam turns at half speed **because** e
 Try that one again: why can't the camshaft turn as fast as the crank?"""
 
 
+def start_block(start):
+    """The lesson's teaching block, saying where it starts after the questions before it."""
+    return TEACH % ('steps', 'new" , "start": "' + start)
+
+
 COMPLETE = '\n\n```complete\n{"task": "The crank turns 600 times. How often does each intake valve open?", "steps": ["One four-stroke cycle takes two crank turns.", "So 600 crank turns are ___ cycles.", "Each intake valve opens once in every cycle, so it opens as many times as there are cycles."], "answers": ["300", "three hundred"], "why": "600 ÷ 2 = 300: one cycle for every two crank turns."}\n```'
 
-DIAGNOSE = """Before I explain gear ratios, two quick questions so I start in the right place (\"not sure\" is a fine answer):
+PAGES = [
+    ("Four-stroke engine - an engineering reference", "https://example.org/four-stroke"),
+    ("Camshaft: function and drive", "https://example.org/camshaft"),
+    ("Valve timing in four-stroke engines (course notes)", "https://example.edu/valve-timing"),
+]
 
-1. Have you met gears meshing before, say on a bicycle?
-2. Predict: a small gear with 10 teeth drives a big one with 30. Which turns faster, and by how much?"""
+PAPER = """# Why the camshaft turns at half crankshaft speed
 
-DIAGNOSED = """Good: you have the basics, so let's skip the long explanation. Try this one first and I'll step in only where you get stuck.
+## Abstract
 
-A 12-tooth gear drives a 36-tooth gear, which drives a 9-tooth gear. If the first turns 3 times, how many times does the last one turn?"""
+In every four-stroke engine the camshaft turns once for every two turns of the crankshaft. This review explains where that 2:1 ratio comes from, how it is enforced by the timing drive, and what goes wrong when it is lost.
+
+## Background
+
+A four-stroke engine completes one working cycle in four piston strokes: intake, compression, power and exhaust [1]. Each stroke is one trip of the piston along the cylinder, and two strokes make one full turn of the crankshaft, so a whole cycle takes two crankshaft turns, or 720 degrees [1].
+
+The camshaft is a shaft with one egg-shaped lobe for each valve. As the shaft turns, a lobe pushes its valve open and a spring closes it again once the lobe has passed [2].
+
+## Findings
+
+Each valve must open exactly once in a cycle: the intake valve during the intake stroke and the exhaust valve during the exhaust stroke [3]. Because one cycle takes two crankshaft turns, a shaft that opens each valve once per cycle has to turn once in that time, which is half the crankshaft's speed [2][3].
+
+The ratio is fixed mechanically by the timing drive. The camshaft sprocket has twice as many teeth as the crankshaft sprocket, and a chain, a toothed belt or gears join them, so the two shafts cannot drift apart [2].%s
+
+## What is uncertain or debated
+
+Nothing about the 2:1 ratio is in doubt for four-stroke engines. A common misconception is that the camshaft turns at crankshaft speed; that would open every valve twice in a cycle, including once during compression [3]. Two-stroke engines are different and most have no camshaft at all [1].
+
+## Key ideas for teaching
+
+1. The four-stroke cycle takes two crankshaft turns (builds on: what a stroke is).
+2. Each valve opens once per cycle (builds on idea 1).
+3. So the camshaft turns once per two crank turns (builds on ideas 1 and 2).
+4. The timing drive's 2:1 tooth count enforces it (builds on idea 3).
+
+```sources
+%s
+```"""
+
+# The first draft rests one paragraph on a source no search returned.
+PAPER_FLAWS = """
+
+If the chain or belt slips by even one tooth the valves open at the wrong moment, and in many engines a valve can then be struck by a rising piston, which bends the valve and can wreck the engine within a single turn of the crankshaft, so the drive is replaced on a schedule [4]."""
+PAPER_FIXED = """
+
+If the chain or belt slips, the valves open at the wrong moment and, in many engines, a valve can be struck by a rising piston, so the drive is replaced on a schedule [2]."""
 
 
-GEAR_TEACH = '\n\n```teaching\n{"concept": "Gear ratios", "approach": "questions", "learner": "%s", "subject": "Engineering"}\n```'
+def sources(extra):
+    out = [{"n": i + 1, "title": t, "url": u} for i, (t, u) in enumerate(PAGES)]
+    if extra:
+        out.append({"n": 4, "title": "Timing belt failures", "url": "https://made-up.example.com/belts"})
+    return json.dumps(out)
+
+
+REVIEW_BACK = '```review\n{"accuracy": 4, "sources": 3, "clarity": 4, "verdict": "revise", "issues": [{"place": "Findings, last paragraph", "problem": "The claim about a slipped belt rests on a page the search never returned.", "fix": "Support it from a page the search returned, or cut it."}], "summary": "Accurate and well ordered, but one source cannot be traced."}\n```'
+REVIEW_PASS = '```review\n{"accuracy": 5, "sources": 4, "clarity": 5, "verdict": "pass", "issues": [], "summary": "Every claim is tied to a page the search returned, and the order suits teaching."}\n```'
+
+PAPER_LESSON = """Your paper is ready, so let's learn from it.
+
+One **cycle** of a four-stroke engine is four strokes (intake, compression, power, exhaust), and that takes **two full turns** of the crankshaft, 720 degrees [1].
+
+Each valve only needs to open **once** in that cycle [3]. So the **camshaft**, whose lobes push the valves open, turns once while the crank turns twice: half speed. A sprocket with twice as many teeth makes sure of it [2]."""
+
+
+def research_reply(body, system):
+    """The research agent's paper, or the reviewer's marks."""
+    text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)
+                    for c in (m['content'] for m in body['messages']))
+    if system.startswith("You are the reviewer of Mnemo's research papers"):
+        check = text.split('<automatic_check>')[-1]
+        return REVIEW_PASS if 'Every cited source is a page the search returned' in check else REVIEW_BACK
+    revised = 'A reviewer read your paper and did not pass it.' in text
+    clean = revised and 'perpetual' not in text.lower()
+    return PAPER % (PAPER_FIXED if clean else PAPER_FLAWS, sources(not clean))
 
 
 def context_of(body):
@@ -223,14 +335,8 @@ def context_of(body):
     return system
 
 
-def chat_reply(body):
+def chat_reply(body, system=''):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
-    if 'gear' in str(body['messages'][0]['content']).lower():
-        # A new subject at Working depth or deeper: ask first, then teach to the answer.
-        if 'This message opens a lesson at' in context_of(body):
-            return DIAGNOSE + GEAR_TEACH % 'new'
-        if len(body['messages']) == 3:
-            return DIAGNOSED + GEAR_TEACH % 'partly'
     last = body['messages'][-1]['content']
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
@@ -243,6 +349,24 @@ def chat_reply(body):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    # Before a lesson: the app says when a deeper lesson opens a chat. The mock asks its two
+    # questions unless Engineering already has ideas recorded, then pitches the lesson.
+    opens = system.split('This message opens a new chat at', 1)
+    recorded = opens[1].split(')', 1)[0] if len(opens) > 1 else None
+    if recorded is not None and 'Engineering' not in recorded \
+            and 'four-stroke' not in last and 'photosynthesis' not in last:
+        return DIAGNOSE
+    if last.startswith('before we start:'):
+        known = ('“twice”' in last) + ('“bumps on a turning shaft”' in last)
+        if known == 2:
+            return AHEAD + QUIZ + start_block('ahead')
+        if known == 1:
+            return GAPS + QUIZ + start_block('gaps')
+        return BASICS + QUIZ + start_block('basics')
+    if last.startswith('skip the questions'):
+        return BASICS + QUIZ + start_block('basics')
+    if 'Research paper for this chat' in context_of(body) and len(body['messages']) == 1:
+        return PAPER_LESSON + QUIZ + TEACH % ('steps', 'new')
     if last.startswith('fill in') or 'blank' in last:
         return ("Let's see if you can recall it without options." + BLANK
                 + TEACH % ('questions', 'new'))
@@ -354,10 +478,12 @@ def reply_for(body):
     system = body.get('system', '')
     if isinstance(system, list):
         system = ' '.join(b.get('text', '') for b in system)
+    if system.startswith(('You are the research agent of Mnemo', "You are the reviewer of Mnemo's research papers")):
+        return research_reply(body, system)
     if 'You answer one quiz question from a tutoring app.' in system:
         return verify_reply(body)
     if 'You mark one answer on a memory palace walk.' not in system:
-        return chat_reply(body)
+        return chat_reply(body, system)
     text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)
                     for c in (m['content'] for m in body['messages']))
     answer = text.split('<answer>')[-1].split('</answer>')[0].lower()
@@ -478,6 +604,13 @@ class H(BaseHTTPRequestHandler):
         ev({"type":"message_start","message":{"id":"msg_1","model":body["model"]}})
         ev({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}})
         time.sleep(0.8)
+        if body.get('tools'):
+            # Web searches: the research agent finds pages; the reviewer spot-checks one.
+            researcher = 'research agent' in str(body.get('system', ''))[:200]
+            for n, pages in enumerate([PAGES[:2], PAGES[2:]] if researcher else [PAGES[:1]]):
+                ev({"type":"content_block_start","index":10+2*n,"content_block":{"type":"server_tool_use","id":f"srv{n}","name":"web_search","input":{}}})
+                time.sleep(1.2)
+                ev({"type":"content_block_start","index":11+2*n,"content_block":{"type":"web_search_tool_result","tool_use_id":f"srv{n}","content":[{"type":"web_search_result","title":t,"url":u,"encrypted_content":"x","page_age":None} for t, u in pages]}})
         ev({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}})
         words = reply_for(body).split(' ')
         for i in range(0, len(words), 3):

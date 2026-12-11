@@ -15,6 +15,7 @@ use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding,
 use mnemo_core::blank::{self, Blank};
 use mnemo_core::chat::{ChatMessage, Speaker};
 use mnemo_core::checks::Check;
+use mnemo_core::diagnosis::{self, Diagnosis, Pick};
 use mnemo_core::feedback::{self, Feedback};
 use mnemo_core::mastery;
 use mnemo_core::order::{self, Order};
@@ -28,6 +29,7 @@ use mnemo_core::Depth;
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
 use crate::{slash, App, Message, PlayerPlace, Playing};
 use mnemo_app::animations::{self, Animation, Segment};
+use mnemo_app::research;
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
 /// put in the memory palace.
@@ -51,6 +53,8 @@ pub enum ReplyBlock {
     Recall(Recall),
     /// Memory cards the reply made for later reviews.
     Cards(mnemo_core::flash::Set),
+    /// The questions asked before a lesson, to find out what the learner already knows.
+    Diagnose(Diagnosis),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -140,7 +144,16 @@ fn rest_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                                 mnemo_core::flash::parse_block,
                                 ReplyBlock::Cards,
                                 out,
-                                &plain_blocks,
+                                &|t, out| {
+                                    fenced(
+                                        t,
+                                        DIAGNOSE_FENCE,
+                                        diagnosis::parse_block,
+                                        ReplyBlock::Diagnose,
+                                        out,
+                                        &plain_blocks,
+                                    )
+                                },
                             )
                         },
                     )
@@ -197,6 +210,17 @@ pub fn card_sets(reply: &str) -> Vec<mnemo_core::flash::Set> {
             _ => None,
         })
         .collect()
+}
+
+const DIAGNOSE_FENCE: &str = "```diagnose";
+
+/// The questions a reply asks before a lesson, if any (the ones a "Before we start:"
+/// message answers).
+pub fn diagnosis_of(reply: &str) -> Option<Diagnosis> {
+    split_fence(reply, DIAGNOSE_FENCE, diagnosis::parse_block)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
 }
 
 /// The last ordering check in a reply, if any (the one a "My order" message answers).
@@ -282,8 +306,12 @@ pub fn teaching_notes(messages: &[ChatMessage]) -> Vec<Note> {
         .collect()
 }
 
-/// The teaching note of one reply.
+/// The teaching note of one reply. A reply that only asks what the learner already knows
+/// teaches nothing yet, so it has none, whatever it holds.
 pub fn teaching_note(reply: &str) -> Option<Note> {
+    if diagnosis_of(reply).is_some() {
+        return None;
+    }
     split_fence(reply, TEACHING_FENCE, teaching::parse_block)
         .into_iter()
         .filter_map(Result::err)
@@ -413,6 +441,7 @@ pub fn own_words(text: &str) -> bool {
         || check_answer(t)
         || HINTS.contains(&t)
         || t == GOT_IT
+        || diagnosis::skipped(t)
         || t.starts_with(NOT_YET)
         || crate::slash::is_check_request(t))
 }
@@ -999,6 +1028,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         history(app)
     } else if app.cards_open {
         crate::cards::panel(app)
+    } else if app.conversation.is_empty() && app.research.is_some() {
+        research_screen(app)
     } else if app.conversation.is_empty() {
         reading(app, empty_state(app))
     } else {
@@ -1448,6 +1479,173 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     }
     if !open {
         col = col.extend(report_line(app, &q.question));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// The questions asked before a lesson. While open (the latest reply, finished): each
+/// question's options and **I don't know yet** as choices the learner can change, then
+/// **Start the lesson** once each has one, and **Skip** beside it. Once answered (the next
+/// message is "Before we start: …"), every question is marked like a quick check, so the
+/// answer follows the attempt at once.
+fn diagnose_card<'a>(app: &'a App, msg: usize, d: &'a Diagnosis) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let next = messages.get(msg + 1).filter(|m| m.speaker == Speaker::User);
+    let answered = next.and_then(|m| d.read(&m.text));
+    let skipped = next.is_some_and(|m| diagnosis::skipped(&m.text));
+    let open = next.is_none()
+        && msg + 1 == messages.len()
+        && !messages[msg].streaming
+        && !messages[msg].stopped;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let many = d.questions.len() > 1;
+    let mut col = column![row![
+        icon(&ui::BULB, 16.0, ui::ACCENT_INK),
+        text("Before we start").size(13).font(semibold),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center),]
+    .spacing(14);
+    if open {
+        col = col.push(
+            text(format!(
+                "{} so the lesson starts at your level. This isn't a test: “I don't know \
+                 yet” is a useful answer.",
+                if many {
+                    "Two quick questions"
+                } else {
+                    "One quick question"
+                }
+            ))
+            .size(12)
+            .color(MUTED),
+        );
+    }
+    for (k, q) in d.questions.iter().enumerate() {
+        let question = if many {
+            format!("{}. {}", k + 1, q.question)
+        } else {
+            q.question.clone()
+        };
+        let mut block = column![text(question).size(15).color(TEXT)].spacing(8);
+        match &answered {
+            Some(picks) => {
+                let (chosen, passed) = match picks.get(k) {
+                    Some(Pick::Option(i)) => (Some(*i), false),
+                    _ => (None, true),
+                };
+                block = block.push(quiz_options(q, chosen, passed, &[], None));
+                if passed {
+                    block = block.push(text("You didn't know this one yet.").size(12).color(MUTED));
+                }
+            }
+            None if open => {
+                let picked = app.diagnose_picks.get(k).copied().flatten();
+                for (i, option) in q.options.iter().enumerate() {
+                    let letter = (b'A' + i as u8) as char;
+                    block = block.push(
+                        button(
+                            row![
+                                text(format!("{letter}")).size(14).color(MUTED),
+                                text(option.text.clone()).size(14).width(Length::Fill),
+                            ]
+                            .spacing(10),
+                        )
+                        .width(Length::Fill)
+                        .padding([7, 10])
+                        .style(ui::choice(picked == Some(Pick::Option(i))))
+                        .on_press(Message::DiagnosePick(k, Pick::Option(i))),
+                    );
+                }
+                block = block.push(
+                    button(text("I don't know yet").size(13))
+                        .padding([5, 12])
+                        .style(ui::choice(picked == Some(Pick::DontKnow)))
+                        .on_press(Message::DiagnosePick(k, Pick::DontKnow)),
+                );
+            }
+            // Skipped, or the chat moved on: the questions stay readable, unmarked.
+            None => {
+                for (i, option) in q.options.iter().enumerate() {
+                    let letter = (b'A' + i as u8) as char;
+                    block = block.push(
+                        container(
+                            row![
+                                text(format!("{letter}")).size(14).color(FAINT),
+                                text(option.text.clone())
+                                    .size(14)
+                                    .color(FAINT)
+                                    .width(Length::Fill),
+                            ]
+                            .spacing(10),
+                        )
+                        .width(Length::Fill)
+                        .padding([7, 10])
+                        .style(|_: &Theme| quiz_option(None)),
+                    );
+                }
+            }
+        }
+        col = col.push(block);
+    }
+    if open {
+        let picks: Option<Vec<Pick>> = (0..d.questions.len())
+            .map(|k| app.diagnose_picks.get(k).copied().flatten())
+            .collect();
+        let ready = picks.is_some();
+        col = col.push(
+            row![
+                button(
+                    text("Start the lesson")
+                        .size(14)
+                        .color(ui::ON_ACCENT)
+                        .wrapping(text::Wrapping::None)
+                )
+                .padding([6, 14])
+                .style(ui::round(ui::ACCENT, ready))
+                .on_press_maybe(picks.map(|p| Message::ChatSuggest(d.answer_message(&p)))),
+                button(text("Skip").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::ChatSuggest(diagnosis::SKIP.to_string())),
+                text(if ready {
+                    ""
+                } else if many {
+                    "Answer both to start, or skip."
+                } else {
+                    "Pick an answer to start, or skip."
+                })
+                .size(12)
+                .color(FAINT),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    } else if let Some(picks) = &answered {
+        col = col.push(
+            text(format!(
+                "{} of {} known already. The lesson is pitched to that.",
+                d.right(picks),
+                d.questions.len()
+            ))
+            .size(12)
+            .color(MUTED),
+        );
+    } else if skipped {
+        col = col.push(
+            text("Skipped: the lesson starts from the basics.")
+                .size(12)
+                .color(FAINT),
+        );
+    } else if !messages[msg].streaming {
+        col = col.push(text("Not answered").size(12).color(FAINT));
     }
     container(col)
         .padding(12)
@@ -2507,9 +2705,12 @@ fn teaching_line(note: &Note) -> Element<'static, Message> {
     row![
         icon(&ui::BULB, 13.0, FAINT),
         text(format!(
-            "Explained {} · {}",
+            "Explained {} · {}{}",
             note.approach.label(),
-            note.concept
+            note.concept,
+            note.start
+                .map(|s| format!(" · {}", s.label()))
+                .unwrap_or_default()
         ))
         .size(12)
         .color(FAINT),
@@ -2790,6 +2991,10 @@ fn messages(app: &App) -> Element<'_, Message> {
         bottom: 16.0,
         left: 16.0,
     });
+    // The reviewed paper this chat is taught from sits above the conversation.
+    if let Some(card) = paper_card(app) {
+        col = col.push(card);
+    }
     for (i, m) in app.conversation.messages.iter().enumerate() {
         match m.speaker {
             Speaker::User => {
@@ -2870,7 +3075,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                 let last = i + 1 == app.conversation.messages.len();
                 // In mixed practice, which idea a question is about stays hidden until it
                 // has been answered.
-                let hide_idea = last && practising(app);
+                let hide_idea = (last && practising(app)) || diagnosis_of(&m.text).is_some();
                 if !m.text.is_empty() {
                     for (b, block) in app.chat_blocks.get(i).into_iter().flatten().enumerate() {
                         reply = reply.push(match block {
@@ -2894,6 +3099,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Feedback(f) => feedback_card(f),
                             ReplyBlock::Recall(r) => recall_card(r),
                             ReplyBlock::Cards(set) => crate::cards::reply_card(app, set),
+                            ReplyBlock::Diagnose(d) => diagnose_card(app, i, d),
                         });
                     }
                 }
@@ -3324,14 +3530,21 @@ fn attempt_row(on_press: Message) -> Element<'static, Message> {
 pub fn player_view(p: &Playing) -> Element<'_, Message> {
     use mnemo_app::video_player::clock_text;
     let player = &p.player;
+    // Full window: the picture takes all the height the controls leave.
+    let tall = if p.full { Length::Fill } else { Length::Shrink };
     let picture: Element<'_, Message> = match &p.image {
         Some(handle) => iced::widget::image(handle.clone())
             .width(Length::Fill)
+            .height(tall)
             .content_fit(iced::ContentFit::Contain)
             .into(),
         None => container(text("Loading…").size(12).color(FAINT))
             .center_x(Length::Fill)
-            .center_y(Length::Fixed(160.0))
+            .center_y(if p.full {
+                Length::Fill
+            } else {
+                Length::Fixed(160.0)
+            })
             .style(|_: &Theme| container::Style {
                 background: Some(Background::Color(Color::BLACK)),
                 ..container::Style::default()
@@ -3365,6 +3578,27 @@ pub fn player_view(p: &Playing) -> Element<'_, Message> {
             .step(0.05_f32)
             .width(Length::Fill),
         tooltip(
+            button(icon(
+                if p.full { &ui::SHRINK } else { &ui::EXPAND },
+                14.0,
+                MUTED
+            ))
+            .padding(4)
+            .style(ui::icon_button)
+            .on_press(Message::PlayerFull(!p.full)),
+            container(
+                text(if p.full {
+                    "Back to the chat (Esc)"
+                } else {
+                    "Full window (F)"
+                })
+                .size(12)
+            )
+            .padding([4, 8]),
+            tooltip::Position::Top,
+        )
+        .style(ui::tooltip_box),
+        tooltip(
             button(icon(&ui::EXTERNAL, 14.0, MUTED))
                 .padding(4)
                 .style(ui::icon_button)
@@ -3380,16 +3614,41 @@ pub fn player_view(p: &Playing) -> Element<'_, Message> {
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    // On the black full-window backdrop, the controls sit on a light strip.
+    let controls: Element<'_, Message> = if p.full {
+        container(controls)
+            .padding([6, 10])
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(ui::BG)),
+                border: iced::border::rounded(8),
+                ..container::Style::default()
+            })
+            .into()
+    } else {
+        controls.into()
+    };
     column![
-        text(&p.label).size(12).color(MUTED),
-        container(picture).style(|_: &Theme| container::Style {
-            background: Some(Background::Color(Color::BLACK)),
-            border: iced::border::rounded(6),
-            ..container::Style::default()
-        }),
+        text(&p.label)
+            .size(12)
+            .color(if p.full { FAINT } else { MUTED }),
+        container(picture)
+            .height(tall)
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                border: iced::border::rounded(6),
+                ..container::Style::default()
+            }),
         controls,
+        text(if p.full {
+            "Space plays or pauses · ← → jump 5 s · Esc back to the chat"
+        } else {
+            "Space plays or pauses · ← → jump 5 s · F full window"
+        })
+        .size(11)
+        .color(FAINT),
     ]
     .spacing(6)
+    .height(tall)
     .into()
 }
 
@@ -3816,6 +4075,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             .padding([5, 8])
             .style(ui::quiet_pick)
             .menu_style(ui::quiet_menu),
+        research_toggle(app),
         Space::new().width(Length::Fill),
         pick_list(&ModelChoice::ALL[..], Some(app.model), Message::SetModel)
             .text_size(13)
@@ -3902,6 +4162,294 @@ fn composer(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// **Research first**, by the depth picker while a chat is still empty: with it on, the
+/// first question goes to the research agent and its reviewer before the tutor. Always
+/// an element, so the pickers beside it keep their place.
+fn research_toggle(app: &App) -> Element<'_, Message> {
+    if !app.conversation.is_empty() || app.research.is_some() {
+        return Space::new().width(0).into();
+    }
+    let on = app.research_first;
+    let can = app.can_research();
+    let pill = button(
+        row![
+            icon(&ui::SEARCH, 13.0, if on { ui::ON_ACCENT } else { MUTED }),
+            text("Research first")
+                .size(12)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 10])
+    .style(ui::pill(on))
+    // It can always be turned off.
+    .on_press_maybe((on || can.is_ok()).then_some(Message::ResearchToggle));
+    tooltip(
+        pill,
+        container(
+            text(match can {
+                Err(why) if !on => why.to_string(),
+                _ => "A research agent searches the web and writes a paper with its sources. \
+A separate reviewer checks it, and the lesson is taught from it only if it passes. Runs \
+on your Claude key: web searches and several long requests."
+                    .to_string(),
+            })
+            .size(12),
+        )
+        .padding([4, 8])
+        .max_width(330)
+        .style(ui::tooltip_box),
+        tooltip::Position::Top,
+    )
+    .gap(4)
+    .into()
+}
+
+/// The chat while the research runs (or after it ended without a paper to teach from):
+/// the learner's question and the card.
+fn research_screen(app: &App) -> Element<'_, Message> {
+    let Some(r) = &app.research else {
+        return Space::new().height(0).into();
+    };
+    let bubble = row![
+        Space::new().width(Length::Fill),
+        container(text(r.question.clone()).size(15))
+            .padding([10, 14])
+            .max_width(WIDTH * 0.78)
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(ui::USER_BUBBLE)),
+                border: Border {
+                    radius: 14.0.into(),
+                    ..Border::default()
+                },
+                text_color: Some(TEXT),
+                ..container::Style::default()
+            }),
+    ]
+    .width(Length::Fill);
+    let mut col = column![bubble, research_card(r)]
+        .spacing(20)
+        .padding(Padding {
+            top: 16.0,
+            right: 18.0,
+            bottom: 16.0,
+            left: 16.0,
+        });
+    if let Some(card) = paper_card(app) {
+        col = col.push(card);
+    }
+    scrollable(reading(app, col)).height(Length::Fill).into()
+}
+
+/// Where a research run stands: the researcher, the reviewer, then the tutor.
+fn research_card(r: &crate::Research) -> Element<'_, Message> {
+    use mnemo_core::paper::MAX_REVISIONS;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let running = r.ended.is_none();
+    let mut head = row![
+        icon(&ui::SEARCH, 16.0, ui::ACCENT_INK),
+        text("Research first")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if running {
+        head = head.push(
+            button(text("Cancel").size(12))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::ResearchCancel),
+        );
+    }
+    // One line per role: a dot for its state, its name, and what it is doing.
+    let step = |state: Color, name: &'static str, what: String| {
+        row![
+            container(Space::new().width(8).height(8)).style(move |_: &Theme| container::Style {
+                background: Some(Background::Color(state)),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            }),
+            text(name).size(13).font(semibold).width(96),
+            text(what).size(13).color(MUTED).width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+    };
+    let pages = match r.pages {
+        0 => String::new(),
+        1 => " · 1 page found".to_string(),
+        n => format!(" · {n} pages found"),
+    };
+    let researcher = if running && !r.reviewing {
+        (
+            ui::BUSY,
+            if r.round == 0 {
+                format!("Searching the web and writing the paper…{pages}")
+            } else {
+                format!(
+                    "Revising from the reviewer's notes ({} of {MAX_REVISIONS})…{pages}",
+                    r.round
+                )
+            },
+        )
+    } else {
+        match &r.title {
+            Some(title) => (ui::OK, format!("Wrote “{title}”{pages}")),
+            None => (ui::BAD, "Did not finish a paper".to_string()),
+        }
+    };
+    let passed = r.reviews.last().is_some_and(|(_, _, passed)| *passed);
+    let reviewer = if running && r.reviewing {
+        (
+            ui::BUSY,
+            "Checking accuracy, sources and clarity…".to_string(),
+        )
+    } else {
+        match r.reviews.last() {
+            Some((review, _, true)) => (ui::OK, format!("Passed · {}", research::marks(review))),
+            Some((review, _, false)) => (
+                if running { ui::FAINT } else { ui::BAD },
+                format!("Sent it back · {}", research::marks(review)),
+            ),
+            None => (ui::FAINT, "Waits for the paper".to_string()),
+        }
+    };
+    let tutor = if passed {
+        (ui::OK, "Teaching from the paper".to_string())
+    } else if running {
+        (
+            ui::FAINT,
+            "Waits for a paper that passes review".to_string(),
+        )
+    } else {
+        (ui::FAINT, "Was not given the paper".to_string())
+    };
+    let mut col = column![
+        head,
+        step(researcher.0, "Researcher", researcher.1),
+        step(reviewer.0, "Reviewer", reviewer.1),
+        step(tutor.0, "Tutor", tutor.1),
+    ]
+    .spacing(8);
+    // What the reviewer last asked for: while the researcher revises, and when it ends.
+    if let Some((review, citations, false)) = r.reviews.last() {
+        let mut notes: Vec<String> = citations.problems();
+        notes.extend(review.issues.iter().map(|i| {
+            if i.place.trim().is_empty() {
+                i.problem.clone()
+            } else {
+                format!("{}: {}", i.place.trim(), i.problem)
+            }
+        }));
+        if !notes.is_empty() {
+            let mut list = column![text("The reviewer's notes").size(12).font(semibold)].spacing(3);
+            for n in notes.iter().take(4) {
+                list = list.push(text(format!("• {n}")).size(12).color(MUTED));
+            }
+            if notes.len() > 4 {
+                list = list.push(
+                    text(format!("and {} more", notes.len() - 4))
+                        .size(12)
+                        .color(FAINT),
+                );
+            }
+            col = col.push(list);
+        }
+    }
+    if let Some(why) = &r.ended {
+        col = col.push(text(why.clone()).size(13).color(ui::BAD));
+        let actions = row![
+            button(text("Try again").size(13).color(ui::ON_ACCENT))
+                .padding([6, 12])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::ResearchRetry),
+            button(text("Teach without a paper").size(13))
+                .padding([6, 12])
+                .style(ui::chip)
+                .on_press(Message::ResearchSkip),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        col = col.push(actions);
+    } else {
+        col = col.push(
+            text("Runs on your Claude key: web searches and several long requests.")
+                .size(12)
+                .color(FAINT),
+        );
+    }
+    container(col)
+        .padding([12, 14])
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// The chat's research paper: its title, how the review went, and **Read**, which opens
+/// the whole paper inside the card. `None` when the chat has no paper.
+fn paper_card(app: &App) -> Option<Element<'_, Message>> {
+    let p = app.shown_paper()?;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![
+        row![
+            icon(&ui::DOC, 16.0, ui::ACCENT_INK),
+            text(format!("Research paper · {}", p.paper.title))
+                .size(13)
+                .font(semibold)
+                .width(Length::Fill),
+            button(text(if app.paper_open { "Hide" } else { "Read" }).size(12))
+                .padding([3, 10])
+                .style(ui::toggle_chip(app.paper_open))
+                .on_press(Message::PaperToggle),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(format!("{} · {}", p.line(), research::marks(&p.review)))
+            .size(12)
+            .color(if p.passed { MUTED } else { ui::BAD }),
+        text(if p.passed {
+            "The lesson is taught from this paper. Numbers in square brackets point to its \
+references."
+        } else {
+            "Not used for teaching. You can still read it, with care."
+        })
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(6);
+    if app.paper_open {
+        col = col.push(ui::line(Length::Fill, Length::Fixed(1.0), BORDER));
+        for block in &app.paper_blocks {
+            if let ReplyBlock::Markdown(content) = block {
+                col = col.push(markdown::view_with(
+                    content.items(),
+                    markdown_settings(),
+                    &PaperCode,
+                ));
+            }
+        }
+    }
+    Some(
+        container(col)
+            .padding([12, 14])
+            .width(Length::Fill)
+            .style(ui::editor_panel)
+            .into(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3964,6 +4512,44 @@ come back tomorrow; the other a little later each time."
             Some(AnswerKey::Close)
         );
         assert_eq!(answer_key(&Key::Named(Named::Escape), false), None);
+    }
+
+    #[test]
+    fn questions_before_a_lesson_become_a_card_and_teach_nothing_yet() {
+        let reply = "Two quick questions first.\n\n```diagnose\n{\"questions\": [{\"question\": \
+\"Q1?\", \"options\": [{\"text\": \"A\"}, {\"text\": \"B\"}], \"answer\": 1}, {\"question\": \
+\"Q2?\", \"options\": [{\"text\": \"C\"}, {\"text\": \"D\"}], \"answer\": 0}]}\n```\n\n\
+```teaching\n{\"concept\": \"X\", \"approach\": \"questions\"}\n```";
+        let kinds: Vec<&str> = blocks(reply)
+            .iter()
+            .map(|b| match b {
+                ReplyBlock::Markdown(_) => "md",
+                ReplyBlock::Diagnose(_) => "diagnose",
+                ReplyBlock::Teaching(_) => "teaching",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["md", "diagnose", "teaching"]);
+        let d = diagnosis_of(reply).unwrap();
+        assert_eq!(d.questions.len(), 2);
+        // Nothing was taught, so the reply has no teaching note even if Claude wrote one:
+        // no concept is recorded and no "I get it" row shows under it.
+        assert!(teaching_note(reply).is_none());
+        assert!(diagnosis_of("A lesson.").is_none());
+
+        // The lesson that follows is pitched, and says so on its teaching line.
+        let lesson = "Lesson.\n\n```teaching\n{\"concept\": \"X\", \"approach\": \"steps\", \
+\"start\": \"gaps\"}\n```";
+        assert_eq!(
+            teaching_note(lesson).unwrap().start,
+            Some(diagnosis::Start::Gaps)
+        );
+
+        // The card's messages are not the learner's own words.
+        assert!(!own_words(diagnosis::SKIP));
+        assert!(!own_words(
+            &d.answer_message(&[Pick::Option(1), Pick::DontKnow])
+        ));
     }
 
     #[test]
@@ -4228,6 +4814,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
                 ReplyBlock::Cards(_) => "cards",
+                ReplyBlock::Diagnose(_) => "diagnose",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -4264,6 +4851,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
                 ReplyBlock::Cards(_) => "cards",
+                ReplyBlock::Diagnose(_) => "diagnose",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

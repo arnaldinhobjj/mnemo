@@ -168,10 +168,22 @@ replies with a three-step worked solution whose step 2 has the gap (the text box
 495, 306). Type "300" and press Return: "You wrote “300”: right." Aged two days, the
 review shows the same numbered steps under "Complete the solution".
 
-Diagnose first: pick **Working** in the depth menu (about 250, 807, then 241, 726) and ask
-"How do gear ratios work?" in a new chat: the mock asks two questions instead of teaching
-(only when the request's context has "This message opens a lesson at"), and any answer
-gets a problem to try first. Overview depth sends no such note.
+Research first: with the mock connected, press **Research first** by the depth picker
+(about 372, 807; it turns yellow) or type `/res` and Return, then ask "Why does the
+camshaft turn at half speed?". The chat shows the question and a card with three lines
+(Researcher, Reviewer, Tutor): about 2.5 s in "Searching the web… · 2 pages found", about
+12 s in the reviewer is checking, about 17 s in "Revising from the reviewer's notes (1 of
+2)" with the notes under it (the mock's first draft cites a page no search returned), and
+after about 30 s the lesson streams under a **Research paper** card ("Passed review · 3
+sources · 1 revision"); **Read** (about 876, 62 once scrolled down, 878, 85 at the top)
+opens the paper in the card. Check the request log: researcher (8 searches), reviewer (one
+turn, 4 searches), researcher again (three turns), reviewer, then the tutor with "Research
+paper for this chat" in its context; and `Papers/papers.json` beside `Projects`, whose
+`chat` is set. Reopen the chat after a restart: the card is still there. A question with
+"perpetual" never passes (about 45 s): the card ends in red with **Try again** and **Teach
+without a paper** (about 383, 349), the paper card says "Did not pass review", and the
+tutor's request then has no paper. **Cancel** (about 872, 145 under a one-line question)
+returns to the empty chat and no further request is logged.
 
 Pick up where you left off: seed `Learner/concepts.json` with concepts whose `last` is
 more than 12 hours ago (shaky, landed, fading at 30 days, learning) before starting. The
@@ -307,6 +319,28 @@ composer in attempt mode (a banner with **I can't start**); type a try and press
 or press **I can't start**, and the mock answers with the worked steps. With the 3D
 workspace open the chips wrap onto two lines.
 
+Before a lesson (asking what the learner already knows): the depth picker is at the left
+of the composer's bottom row (about 255, 807; **Working** is then at about 241, 726). On a
+fresh projects folder at Working depth, `mnemo_ask "Teach me how valve timing works" 6`
+gets one line and the **Before we start** card with two questions (options about 40 px
+apart from y 295 and y 484, **I don't know yet** at about (266, 412) and (266, 601),
+**Start the lesson** at about (271, 644), greyed until both have an answer, **Skip** at
+about (376, 644)). A pick turns yellow and can be changed. **Start the lesson** sends
+"Before we start:" with a numbered line each; the card then marks every question like a
+quick check and says "1 of 2 known already" (scroll up, button 4, to see it). The mock
+pitches the lesson by the picks: "Twice" and "Bumps on a turning shaft" (both right) get
+the harder part (`start` `ahead`), one of them the gap only (`gaps`), anything else or
+**Skip** the full lesson from the basics (`basics`); the line under the lesson ends
+"· filling the gaps in what you know" and Activity has "Before the lesson: 1 of 2 known
+already" and "Lesson on “…”: filling the gaps in what you know". The request log holds
+"This message opens a new chat at Working depth (nothing is recorded for this learner
+yet)" with the first message and "The learner answered the questions asked before the
+lesson (1 of 2 right)" with the answers. Nothing from the card may reach
+`Learner/checks.json` or `concepts.json`. A second lesson in a new chat (the mock tags its
+lessons Engineering, now recorded) and any lesson at Overview depth start at once, with
+no card. The key is not kept between projects folders: connect again after each fresh
+start.
+
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
 later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a
 card in the same shape), and start it again: the empty chat shows "N quick checks are due"
@@ -432,7 +466,11 @@ slider's middle to seek (about 0:03 of 0:06), **Pause** must hold the time. `pgr
 ffmpeg` is 1 while playing headless (the sound process needs an audio device, which the
 container lacks) and 0 after closing the player or its tab. For a video file in Files, write
 `mnemo-project.json` (`{"name":…,"created":0}`) in a folder under the projects dir, put an
-MP4 in it and start with `--project <folder>`.
+MP4 in it and start with `--project <folder>`. Keys: call `_mnemo_env` first (it sets
+`DISPLAY`), `xdotool windowfocus --sync $(mnemo_window)`, then `xdotool key space` (the
+button turns to **Play**), `f` (the player fills the window on black, hint ends "Esc back
+to the chat"), `Right` (the time jumps 5 s), `Left`, `Escape`. Then click the message box and
+type: the text must appear there and the video must not move.
 
 Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a
 log (`printf '%s|' "$@" >> log`), `export PATH=…` before `mnemo_start`, seed due objects

@@ -243,6 +243,14 @@ icon_svg!(
     BELL_OFF,
     r#"<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/><path d="M4 4l16 16"/>"#
 );
+icon_svg!(
+    EXPAND,
+    r#"<path d="M4.5 9.5v-5h5M19.5 9.5v-5h-5M4.5 14.5v5h5M19.5 14.5v5h-5"/>"#
+);
+icon_svg!(
+    SHRINK,
+    r#"<path d="M9.5 4.5v5h-5M14.5 4.5v5h5M9.5 19.5v-5h-5M14.5 19.5v-5h5"/>"#
+);
 icon_svg!(PLUS, r#"<path d="M12 5.5v13M5.5 12h13"/>"#);
 icon_svg!(
     EXTERNAL,
@@ -579,6 +587,19 @@ pub fn chip(_: &Theme, status: button::Status) -> button::Style {
         },
         shadow,
         ..button::Style::default()
+    }
+}
+
+/// One of a set of answers the learner can still change (the questions before a lesson):
+/// a chip that stays filled with the accent while it is the chosen one.
+pub fn choice(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let mut style = chip(theme, status);
+        if chosen {
+            style.background = Some(Background::Color(ACCENT));
+            style.text_color = ON_ACCENT;
+        }
+        style
     }
 }
 

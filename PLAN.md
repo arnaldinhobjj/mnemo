@@ -190,10 +190,6 @@ it out of reviews and says so in Activity.
 or "what next" question, and procedures fade from a worked example to **Complete the
 solution** (a ```` ```complete ```` block: the steps with one left out) to a whole problem.
 
-**Built (diagnose first):** a chat's first lesson message at Working depth or deeper
-tells Claude which subjects the learner has ideas in; on a new subject it asks what they
-already know before teaching, and sets the amount of guidance by the answer.
-
 **Built (spaced quick checks):** every quick check answered in a lesson is kept with its
 lesson and asked again on the palace's review ladder (a miss comes back at the end of the same review until it
 is right once and then the next day, or an hour later when the review is closed first; a
@@ -341,6 +337,16 @@ applies, which is what real problems ask of them and makes learning last longer 
 practising one topic at a time. It helps most when the ideas are easy to confuse, so the
 practice picks ideas from the same subject, or linked by what they build on, when there
 are some, and then asks questions whose wrong options are the other ideas.
+
+**Built (diagnose before teaching):** when a chat opens with a lesson at Working depth or
+deeper on a subject the learner has no ideas recorded for, Mnemo first asks one or two
+one-click questions on a **Before we start** card (each with **I don't know yet**, and a
+**Skip**). The answers are marked at once and the lesson is pitched to them: from the
+basics with full guidance, only the gaps (a wrong belief is named and corrected), or
+straight to the harder parts with less guidance. What a learner already knows decides
+which way of teaching works, and a question shows it where a self-rating does not; when
+the level is unknown, Mnemo explains first, because too much help costs a beginner less
+than too little. These answers are not evidence of learning and never enter the reviews.
 
 ---
 
