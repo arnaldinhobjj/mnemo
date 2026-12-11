@@ -237,6 +237,12 @@ their ideas so two checks on the same idea are never back to back while another 
 Answering one right after a check on the same idea is recall from what was just seen;
 interleaving makes each answer come from memory and trains telling similar ideas apart.
 
+**Built (an idea's history):** each idea in the You tab opens a short timeline of what
+happened with it: which explanations landed, every check and how it went, teach-backs and
+wrap-ups. Seeing progress over time (a shaky start, a hinted answer, then unaided ones)
+shows the learner that struggle turns into knowing, and shows which way of explaining
+finally worked for them.
+
 **Built (calibration):** reviews ask how sure the learner is too, and the You tab shows
 how often they are right when sure and when guessing, with one piece of advice. Knowing
 what you don't know is a skill of its own: a learner who is often confidently wrong is

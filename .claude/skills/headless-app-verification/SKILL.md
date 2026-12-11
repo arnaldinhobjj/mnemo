@@ -178,6 +178,12 @@ given"; the request log holds "They took a hint first" / "was given to them as a
 Activity "…: right, after a hint", and the deck card `last_half: true` with its wait
 unchanged. A finished review with a hinted right says "(1 with a hint)".
 
+The You tab (sidebar tab at about (1302, 25)): a row with any history has a small clock
+left of its chevron (about (1383, 182) for the first idea); clicking it opens the
+timeline under the row without opening the lesson. Ways kept before `Way::at` existed
+have no time and are left off: answer a lesson's check right (the mock tags the reply
+understood) to get "Explained with an analogy: landed · just now".
+
 Reviews mix ideas: with due cards on several concepts the invite says "3 ideas, mixed
 together." and each card's "From “…”" line changes from one card to the next (seed
 `recall.due` so one idea's cards are the most overdue to see it). Edit `checks.json` only
