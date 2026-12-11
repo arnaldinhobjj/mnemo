@@ -14,6 +14,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::blank::{self, Blank};
 use mnemo_core::chat::{ChatMessage, Speaker};
+use mnemo_core::checks::Check;
 use mnemo_core::feedback::{self, Feedback};
 use mnemo_core::mastery;
 use mnemo_core::palace::{self, Lesson};
@@ -1088,72 +1089,18 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
     .spacing(8)
     .align_y(Alignment::Center)]
     .spacing(10);
-    let (before, after) = b.parts();
     if open {
-        let ready = !app.blank_draft.trim().is_empty();
-        let input = iced::widget::text_input("type the missing word", &app.blank_draft)
-            .on_input(Message::BlankInput)
-            .on_submit_maybe(ready.then_some(Message::BlankSubmit))
-            .padding([5, 10])
-            .size(15)
-            .width(Length::Fixed(190.0))
-            .style(ui::filter_input);
-        col = col.push(
-            iced::widget::Row::new()
-                .push(text(before.trim_end().to_string()).size(15).color(TEXT))
-                .push(input)
-                .push(text(after.trim_start().to_string()).size(15).color(TEXT))
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .wrap(),
-        );
-        col = col.push(
-            row![
-                button(text("Check").size(13).color(ui::ON_ACCENT))
-                    .padding([5, 14])
-                    .style(ui::round(ui::ACCENT, ready))
-                    .on_press_maybe(ready.then_some(Message::BlankSubmit)),
-                button(text("I don't know yet").size(13))
-                    .padding([5, 12])
-                    .style(ui::chip)
-                    .on_press(Message::ChatSuggest(blank::DONT_KNOW.to_string())),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
+        col = col.push(blank_input(
+            app,
+            b,
+            Message::BlankSubmit,
+            Message::ChatSuggest(blank::DONT_KNOW.to_string()),
+        ));
     } else {
         let shown = &b.answers[0];
         col = col.push(text(b.filled(&format!("“{shown}”"))).size(15).color(TEXT));
         match typed {
-            Some(t) => {
-                let grade = t.map_or(blank::Grade::DontKnow, |t| b.grade(t));
-                let (mark, colour, line) = match (grade, t) {
-                    (blank::Grade::Right, Some(t)) => {
-                        (&ui::CHECK, ui::OK, format!("You wrote “{t}”: right."))
-                    }
-                    (blank::Grade::Close, Some(t)) => (
-                        &ui::CHECK,
-                        ui::OK,
-                        format!("You wrote “{t}”: right, spelt “{shown}”."),
-                    ),
-                    (blank::Grade::Wrong, Some(t)) => {
-                        (&ui::CLOSE, ui::BAD, format!("You wrote “{t}”: not quite."))
-                    }
-                    _ => (
-                        &ui::BULB,
-                        MUTED,
-                        "You didn't know it yet: now you've seen it.".to_string(),
-                    ),
-                };
-                col = col.push(
-                    row![icon(mark, 14.0, colour), text(line).size(13).color(colour)]
-                        .spacing(6)
-                        .align_y(Alignment::Center),
-                );
-                if !b.why.is_empty() {
-                    col = col.push(text(b.why.clone()).size(13).color(MUTED));
-                }
-            }
+            Some(t) => col = col.push(blank_outcome(b, t)),
             None if !messages[msg].streaming => {
                 col = col.push(text("Not answered").size(12).color(FAINT));
             }
@@ -1165,6 +1112,79 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
+}
+
+/// How a typed blank went (`None`: "I don't know yet"), then why.
+fn blank_outcome<'a>(b: &Blank, t: Option<&str>) -> Element<'a, Message> {
+    let shown = &b.answers[0];
+    let grade = t.map_or(blank::Grade::DontKnow, |t| b.grade(t));
+    let (mark, colour, line) = match (grade, t) {
+        (blank::Grade::Right, Some(t)) => (&ui::CHECK, ui::OK, format!("You wrote “{t}”: right.")),
+        (blank::Grade::Close, Some(t)) => (
+            &ui::CHECK,
+            ui::OK,
+            format!("You wrote “{t}”: right, spelt “{shown}”."),
+        ),
+        (blank::Grade::Wrong, Some(t)) => {
+            (&ui::CLOSE, ui::BAD, format!("You wrote “{t}”: not quite."))
+        }
+        _ => (
+            &ui::BULB,
+            MUTED,
+            "You didn't know it yet: now you've seen it.".to_string(),
+        ),
+    };
+    let mut col = column![
+        row![icon(mark, 14.0, colour), text(line).size(13).color(colour)]
+            .spacing(6)
+            .align_y(Alignment::Center)
+    ]
+    .spacing(10);
+    if !b.why.is_empty() {
+        col = col.push(text(b.why.clone()).size(13).color(MUTED));
+    }
+    col.into()
+}
+
+/// The sentence with a text box in its gap, then Check and "I don't know yet".
+fn blank_input<'a>(
+    app: &'a App,
+    b: &'a Blank,
+    submit: Message,
+    dont_know: Message,
+) -> Element<'a, Message> {
+    let (before, after) = b.parts();
+    let ready = !app.blank_draft.trim().is_empty();
+    let input = iced::widget::text_input("type the missing word", &app.blank_draft)
+        .on_input(Message::BlankInput)
+        .on_submit_maybe(ready.then_some(submit.clone()))
+        .padding([5, 10])
+        .size(15)
+        .width(Length::Fixed(190.0))
+        .style(ui::filter_input);
+    column![
+        iced::widget::Row::new()
+            .push(text(before.trim_end().to_string()).size(15).color(TEXT))
+            .push(input)
+            .push(text(after.trim_start().to_string()).size(15).color(TEXT))
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .wrap(),
+        row![
+            button(text("Check").size(13).color(ui::ON_ACCENT))
+                .padding([5, 14])
+                .style(ui::round(ui::ACCENT, ready))
+                .on_press_maybe(ready.then_some(submit)),
+            button(text("I don't know yet").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(dont_know),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(10)
+    .into()
 }
 
 /// "How sure are you?" with the optional Sure / Guessing pills, before an answer.
@@ -1467,18 +1487,41 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                     .color(FAINT),
             );
         }
-        col = col.push(text(r.quiz.question.clone()).size(15).color(TEXT));
-        if r.picked.is_none() {
-            col = col.push(sure_row(app));
+        match &r.check {
+            Check::Choice(q) => {
+                col = col.push(text(q.question.clone()).size(15).color(TEXT));
+                if r.picked.is_none() {
+                    col = col.push(sure_row(app));
+                }
+                let pick = Message::ReviewPick;
+                col = col.push(quiz_options(
+                    q,
+                    r.picked,
+                    &[],
+                    Some(&pick as &dyn Fn(usize) -> Message),
+                ));
+            }
+            Check::Blank(b) => match &r.typed {
+                None => {
+                    col = col.push(text("Fill in the blank").size(12).color(MUTED));
+                    col = col.push(blank_input(
+                        app,
+                        b,
+                        Message::ReviewFill(true),
+                        Message::ReviewFill(false),
+                    ));
+                }
+                Some(t) => {
+                    col = col.push(
+                        text(b.filled(&format!("“{}”", b.answers[0])))
+                            .size(15)
+                            .color(TEXT),
+                    );
+                    col = col.push(blank_outcome(b, t.as_deref()));
+                }
+            },
         }
-        let pick = Message::ReviewPick;
-        col = col.push(quiz_options(
-            &r.quiz,
-            r.picked,
-            &[],
-            Some(&pick as &dyn Fn(usize) -> Message),
-        ));
-        if let Some(k) = r.picked {
+        if r.answered() {
             let last = r.at + 1 == total;
             let mut actions = row![button(
                 text(if last { "Finish" } else { "Next" })
@@ -1490,7 +1533,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             .on_press(Message::ReviewNext)]
             .spacing(8)
             .align_y(Alignment::Center);
-            if !r.quiz.is_right(k) {
+            if !r.was_right() {
                 actions = actions.push(
                     button(text("Ask Mnemo about it").size(13))
                         .padding([6, 12])

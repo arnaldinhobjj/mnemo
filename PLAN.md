@@ -237,6 +237,8 @@ check asks the learner to type the missing word from memory. Recalling an answer
 stronger memory than recognising it among options. The app grades the answer kindly but
 honestly (small typos and other ways of writing a number count), and "I don't know yet" is
 an honest answer that gets the idea taught as new rather than corrected as a mistake.
+Blanks come back in the spaced reviews like the multiple-choice checks, typed again each
+time, so a review asks for recall, not just recognition.
 
 **Built (mixed practice):** the empty chat offers a short practice mixing ideas from
 different earlier lessons, one quick check at a time, without saying which idea each

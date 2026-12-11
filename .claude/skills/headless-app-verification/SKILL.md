@@ -152,7 +152,11 @@ Fill in the blank: ask "fill in the blank…" and the mock replies with a blank 
 in the sentence, **Check** disabled until something is typed). Type "double" and Enter: red
 "not quite" with the answer and why, and "Fill in the blank: not yet" in Activity. "hlaf"
 counts as right (misspelt); **I don't know yet** shows the answer as new. The You tab counts
-each as a check.
+each as a check, and `checks.json` gains a card with a `blank` key (due in a day if right).
+In a review a blank card shows the sentence with a text box at about (576, 404) for the
+first card, **Check** and **I don't know yet** under it; Enter submits. A seeded deck can
+mix `{"blank": {prompt, answers, why}, …}` and `{"quiz": …}` cards (a card's `recall`
+needs `tries`, `remembered`, `last` and `last_ok`).
 
 Code and 3D style: "show me the code…" gets a Rust code block from the mock (it should be
 a white outlined card in ink colours); open a `.rs` file with `--project <folder>` for the
