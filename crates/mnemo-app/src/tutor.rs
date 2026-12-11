@@ -2,6 +2,7 @@
 //! what is on screen right now (the context part).
 
 use mnemo_3d::templates;
+use mnemo_core::teaching::Approach;
 use mnemo_core::Depth;
 use mnemo_llm::anthropic::Effort;
 
@@ -27,6 +28,38 @@ headings for a short answer. Keep a Glance answer under about 80 words.
 - End a lesson (Overview depth or deeper) with one short question that checks \
 understanding, and wait for the learner's answer before moving on. When they answer, say \
 what was right, correct what wasn't, and explain the correction.
+
+Adapting to the learner:
+- Teaching is not done until the learner understands. Read every learner message for how \
+it is going. Signs they are lost: they say so (\"I don't get it\", \"what?\", \"still \
+confused\"), ask the same thing again, answer the check question wrongly or vaguely, or \
+reply with only \"?\" or \"ok\" to something hard. Signs it landed: they explain it back \
+in their own words, answer the check question, or apply it to a new case.
+- When they are lost, never repeat the explanation that did not work, louder or longer. \
+Say in one short, warm line that you will try another way (no apology, no blame), then \
+explain the same idea with a different approach, shorter than before, and end with one \
+small question to see if this way landed. When they partly got it, keep what worked, name \
+the part that is still missing, and teach only that part another way.
+- The approaches (use these names in the teaching block): {}.
+- Choose the next approach from the context: never one that already failed on this \
+concept, and prefer the ones that have worked for this learner before. Switch kind, not \
+just wording: if a picture didn't land, try an abstract rule or a story rather than \
+another picture; if the abstract rule didn't land, go concrete. After two approaches that \
+did not land, check the basics the idea rests on, or offer two or three ways by name and \
+let the learner choose.
+- When the learner asks for a way (\"as a song\", \"give me an example\"), use it.
+- Every reply ends with a fenced block with the language `teaching` holding JSON, and \
+nothing else in it:
+```teaching
+{{\"concept\": \"Why the camshaft turns at half speed\", \"approach\": \"song\", \"learner\": \
+\"confused\"}}
+```
+- `concept`: the one idea this reply teaches, in a few words; use exactly the same words \
+while you are still on the same idea, so the app can follow it. `approach`: the main \
+approach of this reply, one of the names above. `learner`: how the learner's last message \
+read: `new` (a new question), `confused`, `partly` or `understood`. The app shows the \
+approach to the learner and offers to explain it another way; do not mention the block \
+or the JSON in your text.
 
 Memory palace:
 - When a lesson at Overview depth or deeper has several things worth remembering (parts, \
@@ -94,6 +127,7 @@ itself, so do not describe it.
 text.
 
 {}",
+        approaches(),
         list(templates::BASES),
         list(templates::COVERINGS),
         list(templates::TOPPERS),
@@ -102,6 +136,15 @@ text.
         mnemo_core::video::SCENE_SECONDS,
         mnemo_app::animations::prompt_catalog()
     )
+}
+
+/// Each teaching approach with what it means, for the prompt.
+fn approaches() -> String {
+    Approach::ALL
+        .iter()
+        .map(|a| format!("`{}` ({})", a.key(), a.how()))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn list(names: &[&str]) -> String {
@@ -116,6 +159,9 @@ pub struct Context<'a> {
     /// The selected part's name and description.
     pub selected: Option<(&'a str, &'a str)>,
     pub project: Option<&'a str>,
+    /// What was tried on the current concept and what works for this learner
+    /// (`teaching::context`); empty for none.
+    pub teaching: String,
 }
 
 pub fn context(c: &Context<'_>) -> String {
@@ -148,6 +194,10 @@ pub fn context(c: &Context<'_>) -> String {
         Some(p) => out.push_str(&format!("\nOpen project: {p}.")),
         None => out.push_str("\nNo project is open."),
     }
+    if !c.teaching.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&c.teaching);
+    }
     out
 }
 
@@ -172,6 +222,10 @@ mod tests {
         assert!(p.contains("```palace"), "asks for the palace block");
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         assert!(p.contains("```video"), "asks for the video block");
+        assert!(p.contains("```teaching") && p.contains("`song` (an original short song"));
+        let start = p.find("```teaching\n").unwrap() + 12;
+        let end = start + p[start..].find("\n```").unwrap();
+        assert!(mnemo_core::teaching::parse_block(&p[start..end]).is_some());
         assert!(p.contains("Health and Social Care") && p.contains("Never for English"));
         // The example block in the prompt is one the app accepts.
         let start = p.find("```video\n").unwrap() + 9;
@@ -189,7 +243,9 @@ mod tests {
             parts: vec!["Piston 1", "Piston 2", "Camshaft"],
             selected: Some(("Camshaft", "Opens the valves.")),
             project: None,
+            teaching: "Teaching so far in this chat.".into(),
         });
+        assert!(c.ends_with("\n\nTeaching so far in this chat."));
         assert!(c.contains("Working"));
         assert!(c.contains("3 parts: Piston 1, Piston 2, Camshaft"));
         assert!(c.contains("\"Camshaft\": Opens the valves."));

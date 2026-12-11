@@ -77,13 +77,45 @@ Quick check: why does the camshaft turn at half the crank's speed?
 ]}
 ```"""
 
+TEACH = '\n\n```teaching\n{"concept": "Why the camshaft turns at half speed", "approach": "%s", "learner": "%s"}\n```'
+
+SONG = """No worries, let's try it as a song.
+
+**Two Turns, One Breath** *(to the tune of Twinkle Twinkle Little Star)*
+
+> Crankshaft spins round, one, two,
+> Four strokes later, then we're through.
+> Every valve just opens **once**,
+> So the cam turns **half** as much.
+> *Chorus:* Two for the crank, and one for the cam,
+> Half the speed is the timing plan!
+
+The chorus carries the fact: two crank turns for every cam turn.
+
+Does the chorus make it click? Why does the cam turn once while the crank turns twice?"""
+
+GOT_IT = """Great, you've got it. Say it back in one line: what would go wrong if the cam turned at the same speed as the crank?"""
+
+def chat_reply(body):
+    """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
+    last = body['messages'][-1]['content']
+    if not isinstance(last, str):
+        last = ' '.join(x.get('text', '') for x in last)
+    last = last.lower()
+    if "don't get it" in last or 'another way' in last:
+        return SONG + TEACH % ('song', 'confused')
+    if 'get it now' in last:
+        return GOT_IT + TEACH % ('questions', 'understood')
+    return REPLY + TEACH % ('analogy', 'new')
+
+
 def reply_for(body):
     """The chat reply, or a grade when the app asks Claude to mark a walk answer."""
     system = body.get('system', '')
     if isinstance(system, list):
         system = ' '.join(b.get('text', '') for b in system)
     if 'You mark one answer on a memory palace walk.' not in system:
-        return REPLY
+        return chat_reply(body)
     text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)
                     for c in (m['content'] for m in body['messages']))
     answer = text.split('<answer>')[-1].split('</answer>')[0].lower()

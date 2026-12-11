@@ -12,8 +12,9 @@ use iced::widget::{
     text_editor, text_input, tooltip, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
-use mnemo_core::chat::Speaker;
+use mnemo_core::chat::{ChatMessage, Speaker};
 use mnemo_core::palace::{self, Lesson};
+use mnemo_core::teaching::{self, Approach, Note};
 use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
@@ -29,6 +30,8 @@ pub enum ReplyBlock {
     Palace(Lesson),
     /// A lesson's explainer video (its storyboard; the clips are made in the background).
     Video(Storyboard),
+    /// How this reply teaches: shown as one small line ("Explained as a song").
+    Teaching(Note),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -40,12 +43,21 @@ pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
                 for piece in split_fence(text, VIDEO_FENCE, video::parse_block) {
                     match piece {
                         Ok(text) => {
-                            out.extend(animations::split(text).into_iter().map(|seg| match seg {
-                                Segment::Text(t) => {
-                                    ReplyBlock::Markdown(Box::new(markdown::Content::parse(t)))
+                            for piece in split_fence(text, TEACHING_FENCE, teaching::parse_block) {
+                                match piece {
+                                    Ok(text) => {
+                                        out.extend(animations::split(text).into_iter().map(|seg| {
+                                            match seg {
+                                                Segment::Text(t) => ReplyBlock::Markdown(Box::new(
+                                                    markdown::Content::parse(&keep_quote_lines(t)),
+                                                )),
+                                                Segment::Animation(a) => ReplyBlock::Animation(a),
+                                            }
+                                        }))
+                                    }
+                                    Err(note) => out.push(ReplyBlock::Teaching(note)),
                                 }
-                                Segment::Animation(a) => ReplyBlock::Animation(a),
-                            }))
+                            }
                         }
                         Err(board) => out.push(ReplyBlock::Video(board)),
                     }
@@ -59,6 +71,80 @@ pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
 
 const PALACE_FENCE: &str = "```palace";
 const VIDEO_FENCE: &str = "```video";
+const TEACHING_FENCE: &str = "```teaching";
+
+/// Keeps each line of a blockquote on its own line (a song's lyrics, a poem), which
+/// Markdown would otherwise join into one paragraph: a hard break ends every quoted line
+/// that is followed by another non-empty quoted line.
+pub fn keep_quote_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let quoted = |l: &str| {
+        let t = l.trim_start();
+        t.starts_with('>') && !t.trim_start_matches('>').trim().is_empty()
+    };
+    let mut out = String::with_capacity(text.len() + 16);
+    for (i, line) in lines.iter().enumerate() {
+        out.push_str(line);
+        let next_quoted = lines.get(i + 1).is_some_and(|n| quoted(n));
+        if quoted(line) && next_quoted && !line.ends_with("  ") && !line.ends_with('\\') {
+            out.push_str("  ");
+        }
+        if i + 1 < lines.len() {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The teaching note of each finished reply in a conversation, oldest first (the last
+/// block of a reply, if it has several).
+pub fn teaching_notes(messages: &[ChatMessage]) -> Vec<Note> {
+    messages
+        .iter()
+        .filter(|m| m.speaker == Speaker::Mnemo && !m.streaming)
+        .filter_map(|m| teaching_note(&m.text))
+        .collect()
+}
+
+/// The teaching note of one reply.
+pub fn teaching_note(reply: &str) -> Option<Note> {
+    split_fence(reply, TEACHING_FENCE, teaching::parse_block)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
+}
+
+/// A choice in the "Explain it another way" picker under the latest reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnotherWay {
+    /// Let Mnemo choose.
+    Any,
+    Way(Approach),
+}
+
+impl AnotherWay {
+    /// What the learner's message says when they pick it.
+    pub fn request(self) -> String {
+        match self {
+            AnotherWay::Any => "I don't get it yet. Can you explain it another way?".into(),
+            AnotherWay::Way(a) => {
+                format!("I don't get it yet. Can you explain it {}?", a.label())
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for AnotherWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AnotherWay::Any => f.write_str("Your choice"),
+            AnotherWay::Way(a) => write!(f, "{a}"),
+        }
+    }
+}
+
+/// What the learner says with "I get it".
+pub const GOT_IT: &str = "I get it now.";
 
 /// Splits reply text at its ```` ```palace ```` blocks: text pieces, and the lessons the
 /// blocks hold. A block still streaming in is hidden; one that isn't valid is dropped.
@@ -765,6 +851,60 @@ fn empty_state(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// The small line saying how a reply teaches.
+fn teaching_line(note: &Note) -> Element<'static, Message> {
+    row![
+        icon(&ui::BULB, 13.0, FAINT),
+        text(format!(
+            "Explained {} · {}",
+            note.approach.label(),
+            note.concept
+        ))
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(5)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Under the latest reply: "I get it", or explain it another way (Mnemo's choice, or one
+/// of the approaches not yet tried on this concept, the ones that suit this learner first).
+fn another_way(app: &App) -> Element<'_, Message> {
+    let notes = teaching_notes(&app.conversation.messages);
+    let mut ways = vec![AnotherWay::Any];
+    ways.extend(
+        teaching::untried(&notes, &app.learner)
+            .into_iter()
+            .map(AnotherWay::Way),
+    );
+    let got_it = button(
+        row![icon(&ui::CHECK, 13.0, ui::OK), text("I get it").size(13)]
+            .spacing(5)
+            .align_y(Alignment::Center),
+    )
+    .padding([5, 10])
+    .style(ui::chip)
+    .on_press(Message::ChatSuggest(GOT_IT.into()));
+    let other = row![
+        icon(&ui::RETRY, 13.0, MUTED),
+        pick_list(ways, None::<AnotherWay>, |w| Message::ChatSuggest(
+            w.request()
+        ))
+        .placeholder("Explain it another way")
+        .text_size(13)
+        .padding([5, 8])
+        .style(ui::quiet_pick)
+        .menu_style(ui::quiet_menu),
+    ]
+    .spacing(2)
+    .align_y(Alignment::Center);
+    row![got_it, other]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
+}
+
 pub fn markdown_settings() -> markdown::Settings {
     let mut style = markdown::Style::from_palette(ui::theme().palette());
     style.inline_code_color = TEXT;
@@ -849,8 +989,13 @@ fn messages(app: &App) -> Element<'_, Message> {
                             }
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
+                            ReplyBlock::Teaching(note) => teaching_line(note),
                         });
                     }
+                }
+                let last = i + 1 == app.conversation.messages.len();
+                if last && !m.streaming && !m.stopped && teaching_note(&m.text).is_some() {
+                    reply = reply.push(another_way(app));
                 }
                 if m.streaming {
                     reply = reply.push(text("●").size(12).color(ui::ACCENT));
@@ -1641,6 +1786,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quoted_lines_keep_their_breaks() {
+        assert_eq!(
+            keep_quote_lines("Intro\n> one\n> two\n>\n> three\nafter"),
+            "Intro\n> one  \n> two\n>\n> three\nafter"
+        );
+        assert_eq!(keep_quote_lines("a\nb"), "a\nb");
+    }
+
+    #[test]
+    fn teaching_notes_follow_the_replies() {
+        let mut c = mnemo_core::chat::Conversation::default();
+        c.push_user("Why?");
+        c.start_reply();
+        c.append("Like a bike.\n\n```teaching\n{\"concept\": \"Half speed\", \"approach\": \"analogy\"}\n```");
+        c.end_reply(false);
+        c.push_user("I don't get it");
+        c.start_reply();
+        c.append("A song\n```teaching\n{\"concept\": \"Half speed\", \"approach\": \"song\", \"learner\": \"confused\"}");
+        // Still streaming: not counted yet.
+        assert_eq!(teaching_notes(&c.messages).len(), 1);
+        c.append("\n```");
+        c.end_reply(false);
+        let notes = teaching_notes(&c.messages);
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[1].approach, Approach::Song);
+        let kinds: Vec<_> = blocks(&c.messages[3].text)
+            .iter()
+            .map(|b| matches!(b, ReplyBlock::Teaching(_)))
+            .collect();
+        assert_eq!(kinds, [false, true]);
+        assert_eq!(
+            AnotherWay::Way(Approach::Story).request(),
+            "I don't get it yet. Can you explain it as a story?"
+        );
+    }
+
+    #[test]
     fn palace_blocks_become_cards_and_lessons() {
         let block = "```palace\n{\"topic\": \"Physics\", \"items\": [{\"title\": \"Radio waves\", \
                      \"base\": \"bed\", \"covering\": \"chocolate\", \"on_top\": \"radio\"}]}\n```";
@@ -1652,6 +1834,7 @@ mod tests {
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
+                ReplyBlock::Teaching(_) => "teaching",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -1681,6 +1864,7 @@ mod tests {
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
+                ReplyBlock::Teaching(_) => "teaching",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

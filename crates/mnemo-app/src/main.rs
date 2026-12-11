@@ -431,6 +431,8 @@ pub struct App {
     video_tx: mpsc::Sender<News>,
     video_rx: mpsc::Receiver<News>,
     /// Claude marking a typed answer on a palace walk: the stop, and where the mark arrives.
+    /// Which ways of explaining tend to work for this learner (`~/Mnemo/Learner`).
+    pub learner: mnemo_core::teaching::Learner,
     marking: Option<(
         palace_view::Stop,
         mpsc::Receiver<mnemo_app::marking::Marking>,
@@ -489,6 +491,14 @@ fn settings_dir(projects_dir: &Path) -> PathBuf {
 /// Where the memory palace is kept (`~/Mnemo/Palace`).
 fn palace_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Palace")
+}
+
+/// Where the learner profile is kept (`~/Mnemo/Learner`): which ways of explaining work.
+fn learner_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir
+        .parent()
+        .unwrap_or(projects_dir)
+        .join("Learner")
 }
 
 fn chats_dir(projects_dir: &Path) -> PathBuf {
@@ -671,6 +681,7 @@ impl App {
             video_tx,
             video_rx,
             marking: None,
+            learner: Default::default(),
             video_files: HashMap::new(),
             video_joins: HashMap::new(),
             video_join_activity: HashMap::new(),
@@ -683,6 +694,7 @@ impl App {
         app.chats_dir = chats_dir(&app.projects_dir);
         app.palace = PalaceView::new(palace_dir(&app.projects_dir));
         app.reminders = Reminders::load(&palace_dir(&app.projects_dir));
+        app.learner = mnemo_core::teaching::Learner::load(&learner_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
@@ -1787,6 +1799,10 @@ impl App {
                     parts: self.scene.parts.iter().map(|p| p.name.as_str()).collect(),
                     selected: selected.map(|p| (p.name.as_str(), p.description.as_str())),
                     project: self.project.as_ref().map(|p| p.meta.name.as_str()),
+                    teaching: mnemo_core::teaching::context(
+                        &chat::teaching_notes(&self.conversation.messages),
+                        &self.learner,
+                    ),
                 }),
                 turns,
                 effort: tutor::effort(self.depth),
@@ -1952,6 +1968,7 @@ impl App {
             self.activity.note(stream.activity, "Stopped by the user");
         } else {
             self.store_in_palace();
+            self.learn_from_reply();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
@@ -2349,6 +2366,53 @@ impl App {
                 self.activity.fail(
                     a,
                     format!("{bad} scene{} not made", if bad == 1 { "" } else { "s" }),
+                );
+            }
+        }
+    }
+
+    /// Counts, in the learner profile, how the previous way of explaining went, now that
+    /// the finished reply says how the learner took it; and notes a change of approach in
+    /// Activity.
+    fn learn_from_reply(&mut self) {
+        let notes = chat::teaching_notes(&self.conversation.messages);
+        let Some(last) = notes.last() else {
+            return;
+        };
+        if self.learner.learn(&notes) {
+            if let Err(e) = self.learner.save(&learner_dir(&self.projects_dir)) {
+                let id = self
+                    .activity
+                    .start(ActivityKind::Brain, "Save the learner profile");
+                self.activity.fail(id, e.to_string());
+            }
+        }
+        if last.learner != mnemo_core::teaching::Signal::New {
+            let tries = mnemo_core::teaching::tries(&notes);
+            if tries.len() > 1 {
+                let lines = tries
+                    .iter()
+                    .map(|t| {
+                        format!(
+                            "{}: {}",
+                            t.approach,
+                            mnemo_core::teaching::outcome_words(t.outcome)
+                        )
+                    })
+                    .collect();
+                self.activity.record(
+                    ActivityKind::Brain,
+                    match (last.learner, tries.iter().rev().nth(1)) {
+                        (mnemo_core::teaching::Signal::Understood, Some(prev)) => {
+                            format!("“{}” landed {}", last.concept, prev.approach.label())
+                        }
+                        _ => format!(
+                            "Explaining “{}” another way: {}",
+                            last.concept,
+                            last.approach.label()
+                        ),
+                    },
+                    lines,
                 );
             }
         }

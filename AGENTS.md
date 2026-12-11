@@ -31,6 +31,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, or the "I get it" / "Explain it another way" controls. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -81,6 +82,16 @@ Functions in code meant to be reused:
   Remembered) keeps walk results in the item's `Recall` (tries, remembered, half, last,
   last_ok, last_half, and the spaced-repetition `streak` and `due`); `Palace::locate(chat, topic, title)` finds what a chat's lesson stored even after a rename or move (by the chat id and `first_title`); `Object::describe` puts an object in words; `Palace::{edit_item, rename_house, set_style}` change an item (an `ItemEdit`; a new topic moves it, keeping its recall) or a house, refusing empty names and clashes; `Palace::due(now, house, limit)` lists the due items in walking order and
   `next_due(now)` says when the next one comes due.
+- `mnemo_core::teaching::{Approach, Note, parse_block, tries, untried, Learner, context}`:
+  adaptive teaching. `Approach::ALL` (key, label, `how` for the prompt); a reply's
+  ```` ```teaching ```` block parses to a `Note` (concept, approach, learner `Signal`);
+  `outcomes`/`tries` say how each approach went on the latest concept; `Learner` keeps the
+  tally per approach across chats (`learn`, `score`, `load`/`save` in `~/Mnemo/Learner`);
+  `context(notes, learner)` is the text added to the request context
+  (`tutor::Context::teaching`). In the app, `chat::teaching_notes` reads the notes from a
+  conversation, `ReplyBlock::Teaching` shows the "Explained …" line, `chat::AnotherWay`
+  is the picker under the latest reply (it sends `ChatSuggest`), `App::learn_from_reply`
+  updates the profile when a reply ends, and `chat::keep_quote_lines` keeps lyrics' lines.
 - `mnemo_app::marking::{request, parse, spawn, Mark, Marking}`: Claude marks a typed walk
   answer (one Haiku request; `parse` reads the `GRADE:` and `WHY:` lines). The app sends it
   on reveal (`App::mark_answer`, from `PalaceView::answer_to_mark`), polls the channel on
