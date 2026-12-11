@@ -268,8 +268,12 @@ card in the same shape), and start it again: the empty chat shows "N quick check
 with **Review N** at about (685, 389). The review card is centred; options are shuffled,
 so take a crop (`520x330+295+220`) before clicking one. After a pick: **Next**/**Finish**,
 then **Ask Mnemo about it** (misses only) and **Open the lesson** (cards with a chat) in a
-row under the options. Check the new `due` in `checks.json` (an hour after a miss, the next
-ladder step after a right answer) and "Reviewed N quick checks" in Activity. With checks
+row under the options. A missed check says "It comes back at the end of
+this review." and is asked again after the others as "Try again · 1 of 1" (no How sure
+row; **Finish** only on the last card of the queue; at most three asks per check); the
+finish card then adds "The one you missed came right on another try." Check the new `due`
+in `checks.json` (an hour after a miss that was not put right, a day after one that was,
+the next ladder step after a right first answer) and "Reviewed N quick checks" in Activity. With checks
 due, the Chats button carries a count badge (Chats is then about 805, 22 in the wide
 layout; hover it twice for "N quick checks due for review"), and Past chats opens with
 the **Review N** invite at about (862, 131); starting it from a chat with messages opens
