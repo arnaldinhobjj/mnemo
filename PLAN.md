@@ -155,10 +155,13 @@ The tutor adapts mid-lesson. If the user fails a check, it re-explains with a di
 **Built (adaptive teaching):** teaching isn't done until the learner understands. Claude
 judges every learner message (lost, partly, understood) and, when they are lost, explains
 the same idea with a different *kind* of approach: analogy, picture (animation, 3D model or
-text diagram), steps, worked examples, story, an original song (verses and a chorus that
-holds the key fact, to a beat or a public-domain tune), the abstract rule or pattern,
+text diagram), steps, worked examples, story, the abstract rule or pattern,
 hands-on, guiding questions, contrast with what it's often confused with, or back to the
-basics it rests on. It never repeats an approach that failed on that concept, and after two
+basics it rests on. An original song (verses and a chorus that holds the key fact, to a
+beat or a public-domain tune) and the memory palace are memory aids, not explanations:
+they help recall (method of loci g = 0.65) but nothing shows they help understanding, so
+they are offered under **Help me remember it** once an idea has landed, and never as the
+next try for a learner who is lost. It never repeats an approach that failed on that concept, and after two
 misses checks prerequisites or lets the learner choose. Each reply ends with a hidden
 ```` ```teaching ```` block (concept, approach, learner signal); the app derives each
 approach's outcome from the next reply's signal, keeps a tally per approach across chats

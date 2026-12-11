@@ -103,7 +103,15 @@ Chlorophyll catches the light and uses it to build **glucose**, a sugar that sto
 
 So a plant doesn't eat soil: it makes its own food out of light, water and air. Where does most of a tree's mass come from?""" + '\n\n```teaching\n{"concept": "How photosynthesis stores energy", "approach": "analogy", "learner": "new", "subject": "biology"}\n```'
 
-SONG = """No worries, let's try it as a song.
+STORY_WAY = """No worries, let's try it as a story.
+
+Valve Vera guards the door of cylinder one. She opens only for the intake stroke, once in every four strokes. The crank, Crank Carl, has to spin round **twice** to get through all four strokes, so Vera's cam friend only needs to turn **once** in that time to tap her shoulder at the right moment.
+
+Vera is the intake valve, Carl is the crankshaft, and the friend is the cam lobe in the picture before.
+
+Why does Vera's friend only turn once while Carl turns twice?"""
+
+SONG = """Here is a song to keep it.
 
 **Two Turns, One Breath** *(to the tune of Twinkle Twinkle Little Star)*
 
@@ -116,7 +124,21 @@ SONG = """No worries, let's try it as a song.
 
 The chorus carries the fact: two crank turns for every cam turn.
 
-Does the chorus make it click? Why does the cam turn once while the crank turns twice?"""
+Sing the chorus once from memory: how many cam turns for two crank turns?"""
+
+PALACE_AID = """**Memory palace**
+
+1. **Front door:** a grandfather clock dripping honey, with a giant egg-shaped gear on top that shoves the door open: the *lobe* opening the valve.
+2. **Hallway:** a bed covered in snow with a magnet on top that snaps the door shut behind you: the *valve spring*.
+
+```palace
+{"topic": "Cars", "items": [
+ {"title": "Cam lobe", "image": "A grandfather clock dripping honey with a gear on top", "base": "grandfather clock", "covering": "honey", "on_top": "gear", "content": "A **cam lobe** pushes the valve open as the camshaft turns."},
+ {"title": "Valve spring", "image": "A bed covered in snow with a magnet on top", "base": "bed", "covering": "snow", "on_top": "magnet", "content": "The **valve spring** pulls the valve shut once the lobe has passed."}
+]}
+```
+
+Walk it once from the door: what does each stop mean?"""
 
 GOT_IT = """Great, you've got it. Say it back in one line: what would go wrong if the cam turned at the same speed as the crank?"""
 
@@ -270,8 +292,12 @@ def chat_reply(body):
     prev = earlier[-1]['content'] if earlier else ''
     if isinstance(prev, str) and prev.lower().startswith('wrap up'):
         return RECALLED + TEACH % ('steps', 'partly')
+    if last.startswith('help me remember') and 'song' in last:
+        return SONG + TEACH % ('analogy', 'understood')
+    if last.startswith('help me remember'):
+        return PALACE_AID + TEACH % ('analogy', 'understood')
     if "don't get it" in last or 'another way' in last:
-        return SONG + TEACH % ('song', 'confused')
+        return STORY_WAY + TEACH % ('story', 'confused')
     if last.startswith('give me a hint'):
         return HINT1 + TEACH % ('questions', 'partly')
     if last.startswith('another hint'):

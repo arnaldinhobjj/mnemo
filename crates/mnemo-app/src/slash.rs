@@ -279,7 +279,21 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
             &["clear", "reset", "chat"],
         ),
     ];
-    for a in Approach::ALL {
+    // Memory aids, for an idea already understood (the learner may still ask at any time).
+    for aid in mnemo_core::teaching::MemoryAid::ALL {
+        out.push((
+            Entry {
+                name: aid.command().into(),
+                label: format!("Help me remember it · {}", aid.to_string().to_lowercase()),
+                run: match &ctx.concept {
+                    Some(c) => send(aid.request(c), true, false),
+                    None => Err(LESSON),
+                },
+            },
+            &["remember", "mnemonic"],
+        ));
+    }
+    for a in Approach::ALL.into_iter().filter(|a| !a.memory_aid()) {
         let tried = ctx.tried.contains(&a);
         out.push((
             Entry {
@@ -306,7 +320,11 @@ pub fn matches(ctx: &Ctx, query: &str) -> Vec<Entry> {
         .into_iter()
         .filter(|(e, aliases)| {
             if query.is_empty() {
+                // Ways of explaining and memory aids come by name only.
                 !ways.contains(&e.name)
+                    && !mnemo_core::teaching::MemoryAid::ALL
+                        .iter()
+                        .any(|a| a.command() == e.name)
             } else {
                 // Other words only from three letters on, so "/s" lists the names with s.
                 e.name.starts_with(query)
@@ -322,7 +340,6 @@ pub fn matches(ctx: &Ctx, query: &str) -> Vec<Entry> {
 /// The line under a bare "/" naming the ways of explaining that have commands too.
 pub fn ways_hint() -> String {
     let names: Vec<String> = [
-        Approach::Song,
         Approach::Story,
         Approach::Picture,
         Approach::Analogy,
@@ -331,7 +348,10 @@ pub fn ways_hint() -> String {
     .iter()
     .map(|a| format!("/{}", approach_name(*a)))
     .collect();
-    format!("Or a way of explaining: {}…", names.join(", "))
+    format!(
+        "Or a way of explaining: {}… To remember an idea: /song, /palace",
+        names.join(", ")
+    )
 }
 
 /// How many of `entries` can run now (they come first).
@@ -371,6 +391,7 @@ mod tests {
     fn a_bare_slash_lists_everyday_commands_runnable_first() {
         let all = matches(&lesson(), "");
         assert!(!names(&all).contains(&"song"), "ways come by name only");
+        assert!(!names(&all).contains(&"palace"), "memory aids too");
         let n = runnable(&all);
         assert_eq!(
             names(&all[..n]),
@@ -391,7 +412,15 @@ mod tests {
     #[test]
     fn commands_match_by_name_or_another_word() {
         let ctx = lesson();
-        assert_eq!(names(&matches(&ctx, "s")), ["steps", "story", "song"]);
+        assert_eq!(names(&matches(&ctx, "s")), ["song", "steps", "story"]);
+        // A song is a memory aid now: it asks to remember the idea, not to explain it.
+        match &matches(&ctx, "song")[0].run {
+            Ok(Message::ChatSuggest(m)) => {
+                assert!(m.starts_with("Help me remember “") && m.ends_with("short song."))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(names(&matches(&ctx, "remember")), ["song", "palace"]);
         assert_eq!(names(&matches(&ctx, "test")), ["quiz"]);
         assert_eq!(names(&matches(&ctx, "hands")), ["hands-on"]);
         assert!(matches(&ctx, "zzz").is_empty());
