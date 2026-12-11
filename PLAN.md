@@ -183,7 +183,10 @@ every option's why. Mid-conversation, the Chats button counts the checks due and
 chats offers the same review; the review reminder counts them with the palace's objects,
 and a review left part-way is logged in Activity with how far it got. Checks and
 reviews can be answered from the keyboard: digits (letters when nothing has focus) pick,
-Enter moves on, Esc closes a review.
+Enter moves on, Esc closes a review. Typing "/" in the message box lists **slash
+commands** for everything under a reply and on the empty chat (`/hint`, `/teach`, `/quiz`,
+`/wrap`, `/review`, `/song`…), so a learner who knows what they want never has to find
+its button; ones that can't run now say why.
 
 **Built (teach it back):** the Feynman technique. Under a reply, **Teach it back** asks the
 learner to explain the idea in their own words, as if to a friend. Producing an explanation

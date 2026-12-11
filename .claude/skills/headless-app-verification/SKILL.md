@@ -268,6 +268,15 @@ and `mnemo_key Escape` closes it (focus must be off the composer for letters and
 Move the pointer off the card first (`xdotool mousemove 1050 150`) or the option under it
 shows hovered in the screenshot.
 
+Slash commands: click the composer (555, 772) and `mnemo_type "/"`: the menu opens above
+the text (on an empty chat only `/review` and `/new` can run; the rest are greyed with
+why). After a lesson, `/s` lists steps, story and song; `mnemo_key Down` then
+`mnemo_key Return` sends "I don't get it yet. Can you explain it as a story?" (check the
+request log). `/tea` + Return enters teach-back mode, and typing must still land in the
+composer (it keeps focus). `/qu` and the send button sends the quick-check request;
+`mnemo_key Escape` closes the menu and clears the text; "/etc" + Return is sent as a
+message. With a check open, `/hint` is greyed "Answer the open check first".
+
 An empty answer sends nothing (count `<answer>` in the request log); with the mock stopped
 the card shows a grey "Claude couldn't mark it" line and the walk goes on. Check the finished card, the
 "Walked the … house" step in Activity and the `recall` fields in `palace.json`.

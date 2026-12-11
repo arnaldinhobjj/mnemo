@@ -48,7 +48,7 @@ Current skills:
   what the learner knows (the You tab, grouped by subject), hints, Rule one out, Sure / Guessing confidence
   and calibration, prerequisites (`builds_on`), fill-in-the-blank and put-in-order checks, Wrap up (free recall), Mixed practice
   (interleaving), the "I get it" / "Teach it back" / "Explain it another way" controls,
-  and the Teach it back offer when an idea lands.
+  the Teach it back offer when an idea lands, and the composer's slash commands.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
   any screen, panel, card or button.
 - `headless-app-verification`: running and screenshotting the app headless before saying a
