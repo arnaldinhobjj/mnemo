@@ -151,6 +151,11 @@ pick-up card then offers the idea with **Lock in** (about 695, 432). It sends "R
 of about 172800 in `concepts.json`); any other answer is tagged `partly` and leaves it
 shaky.
 
+Complete the solution: ask "Give me a solution to complete on valve openings"; the mock
+replies with a three-step worked solution whose step 2 has the gap (the text box at about
+495, 306). Type "300" and press Return: "You wrote “300”: right." Aged two days, the
+review shows the same numbered steps under "Complete the solution".
+
 Diagnose first: pick **Working** in the depth menu (about 250, 807, then 241, 726) and ask
 "How do gear ratios work?" in a new chat: the mock asks two questions instead of teaching
 (only when the request's context has "This message opens a lesson at"), and any answer

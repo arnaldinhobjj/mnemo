@@ -95,31 +95,43 @@ fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                         &|t, out| {
                             fenced(
                                 t,
-                                ORDER_FENCE,
-                                order::parse_block,
-                                ReplyBlock::Order,
+                                COMPLETE_FENCE,
+                                blank::parse_complete,
+                                ReplyBlock::Blank,
                                 out,
-                                &|t, out| {
-                                    fenced(
-                                        t,
-                                        FEEDBACK_FENCE,
-                                        feedback::parse_block,
-                                        ReplyBlock::Feedback,
-                                        out,
-                                        &|t, out| {
-                                            fenced(
-                                                t,
-                                                RECALL_FENCE,
-                                                recall::parse_block,
-                                                ReplyBlock::Recall,
-                                                out,
-                                                &plain_blocks,
-                                            )
-                                        },
-                                    )
-                                },
+                                &rest_blocks,
                             )
                         },
+                    )
+                },
+            )
+        },
+    );
+}
+
+/// Ordering checks, teach-back feedback, wrap-up grades, then animations and Markdown.
+fn rest_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    fenced(
+        text,
+        ORDER_FENCE,
+        order::parse_block,
+        ReplyBlock::Order,
+        out,
+        &|t, out| {
+            fenced(
+                t,
+                FEEDBACK_FENCE,
+                feedback::parse_block,
+                ReplyBlock::Feedback,
+                out,
+                &|t, out| {
+                    fenced(
+                        t,
+                        RECALL_FENCE,
+                        recall::parse_block,
+                        ReplyBlock::Recall,
+                        out,
+                        &plain_blocks,
                     )
                 },
             )
@@ -161,6 +173,7 @@ const QUIZ_FENCE: &str = "```quiz";
 const FEEDBACK_FENCE: &str = "```feedback";
 const RECALL_FENCE: &str = "```recall";
 const BLANK_FENCE: &str = "```blank";
+const COMPLETE_FENCE: &str = "```complete";
 const ORDER_FENCE: &str = "```order";
 
 /// The last ordering check in a reply, if any (the one a "My order" message answers).
@@ -1376,7 +1389,7 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
     };
     let mut col = column![row![
         icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
-        text("Fill in the blank").size(13).font(semibold),
+        text(blank_title(b)).size(13).font(semibold),
     ]
     .spacing(8)
     .align_y(Alignment::Center)]
@@ -1390,7 +1403,13 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
         ));
     } else {
         let shown = &b.answers[0];
-        col = col.push(text(b.filled(&format!("“{shown}”"))).size(15).color(TEXT));
+        col = col.push(worked_steps(
+            b,
+            text(b.filled(&format!("“{shown}”")))
+                .size(15)
+                .color(TEXT)
+                .into(),
+        ));
         match typed {
             Some(t) => {
                 let hinted = messages
@@ -1477,18 +1496,53 @@ fn blank_input<'a>(
             .push(Space::new().width(Length::Fill))
             .push(hint_button(Message::BlankHint));
     }
-    let mut col = column![iced::widget::Row::new()
+    let gap = iced::widget::Row::new()
         .push(text(before.trim_end().to_string()).size(15).color(TEXT))
         .push(input)
         .push(text(after.trim_start().to_string()).size(15).color(TEXT))
         .spacing(8)
         .align_y(Alignment::Center)
-        .wrap(),]
-    .spacing(10);
+        .wrap();
+    let mut col = column![worked_steps(b, gap.into())].spacing(10);
     if app.check_hint {
         col = col.push(hint_line(b.hint()));
     }
     col.push(actions).into()
+}
+
+/// A blank's card title: a single sentence, or a worked solution to complete.
+fn blank_title(b: &Blank) -> &'static str {
+    if b.is_complete() {
+        "Complete the solution"
+    } else {
+        "Fill in the blank"
+    }
+}
+
+/// The line with the gap (`gap`: typed into, or filled in); for a worked solution, the
+/// problem above it and the steps shown around it, numbered.
+fn worked_steps<'a>(b: &Blank, gap: Element<'a, Message>) -> Element<'a, Message> {
+    if !b.is_complete() {
+        return gap;
+    }
+    let step = |n: usize, body: Element<'a, Message>| -> Element<'a, Message> {
+        row![
+            text(format!("{n}.")).size(14).color(MUTED).width(22),
+            container(body).width(Length::Fill)
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    };
+    let mut col = column![text(b.task.clone()).size(15).color(TEXT)].spacing(8);
+    for (i, s) in b.before.iter().enumerate() {
+        col = col.push(step(i + 1, text(s.clone()).size(14).color(TEXT).into()));
+    }
+    col = col.push(step(b.before.len() + 1, gap));
+    for (i, s) in b.after.iter().enumerate() {
+        let n = b.before.len() + 2 + i;
+        col = col.push(step(n, text(s.clone()).size(14).color(TEXT).into()));
+    }
+    col.into()
 }
 
 /// The **Hint** pill on a fill-in-the-blank or ordering check (one per check; the answer
@@ -2095,7 +2149,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             }
             Check::Blank(b) => match &r.typed {
                 None => {
-                    col = col.push(text("Fill in the blank").size(12).color(MUTED));
+                    col = col.push(text(blank_title(b)).size(12).color(MUTED));
                     col = col.push(blank_input(
                         app,
                         b,
@@ -2104,11 +2158,13 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                     ));
                 }
                 Some(t) => {
-                    col = col.push(
+                    col = col.push(worked_steps(
+                        b,
                         text(b.filled(&format!("“{}”", b.answers[0])))
                             .size(15)
-                            .color(TEXT),
-                    );
+                            .color(TEXT)
+                            .into(),
+                    ));
                     col = col.push(blank_outcome(b, t.as_deref(), r.hinted));
                 }
             },

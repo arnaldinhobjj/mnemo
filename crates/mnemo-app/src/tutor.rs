@@ -74,6 +74,25 @@ unambiguous. `answers` lists every reasonable way to write it (synonyms, a numbe
 and in words); the app forgives case, punctuation and small typos. `why`: one sentence. \
 Include the `teaching` block as usual. When the learner answers (\"Filled in: …\", or \"I \
 don't know yet\"), the context says whether it was right: reply to that.
+- Teach a longer lesson (Working depth or deeper, or an idea with several parts) in small \
+steps, one reply each: a short step, then a \"why does that happen?\" or \"what comes next?\" \
+question the learner answers in their own words before the next step. Explaining each step \
+to themselves is what makes it stick; a long reply and one check at the end skips that.
+- For a procedure (a calculation, a method, a proof), fade the help: first a full worked \
+example with the reasoning of each step said; then the same kind of problem with one step \
+left out, as a fenced block with the language `complete` holding JSON (one step holds the \
+gap, written as `___`):
+```complete
+{{\"task\": \"The crank turns 600 times. How often does each intake valve open?\", \"steps\": \
+[\"One four-stroke cycle takes two crank turns.\", \"So 600 crank turns are ___ cycles.\", \
+\"Each intake valve opens once in every cycle, so it opens as many times as there are \
+cycles.\"], \"answers\": [\"300\", \"three hundred\"], \
+\"why\": \"600 ÷ 2 = 300: one cycle for every two crank turns.\"}}
+```
+  Then a whole problem for them to solve. Two to eight steps; leave out the step that \
+carries the idea, not the arithmetic around it, and never let a step shown after the gap \
+give its answer away (leaving out the last step is often simplest). The answer comes back as \"Filled in: …\", \
+like a fill-in-the-blank, and is graded the same way.
 - When an idea is a process, a sequence of events or a chain of cause and effect, check \
 it with an ordering question: the learner taps the steps into place, which tests how they \
 connect. Use a fenced block with the language `order` holding JSON, the steps in the right \
@@ -431,6 +450,11 @@ mod tests {
         let start = p.find("```quiz\n").unwrap() + 8;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::quiz::parse_block(&p[start..end]).is_some());
+        let start = p.find("```complete\n").unwrap() + 12;
+        let end = start + p[start..].find("\n```").unwrap();
+        let c = mnemo_core::blank::parse_complete(&p[start..end]).unwrap();
+        assert_eq!(c.grade("300"), mnemo_core::blank::Grade::Right);
+        assert!(p.contains("small steps, one reply each"));
         let start = p.find("```blank\n").unwrap() + 9;
         let end = start + p[start..].find("\n```").unwrap();
         let b = mnemo_core::blank::parse_block(&p[start..end]).unwrap();
