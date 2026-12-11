@@ -247,6 +247,13 @@ pub enum Message {
     /// A key for the open quick check or review: pick an option, move on, close.
     AnswerKey(chat::AnswerKey),
     ChatStop,
+    /// Takes a queued message out without sending it.
+    QueueRemove(usize),
+    /// Puts a queued message back in the composer to change it (whatever the composer
+    /// held takes its place in the queue).
+    QueueEdit(usize),
+    /// Sends the first queued message now (the queue holds after a stop or a failure).
+    QueueSendNext,
     ChatNew,
     /// Show or hide the Connect Claude card (API key).
     ToggleConnect,
@@ -592,6 +599,8 @@ pub struct App {
     pub teach_back: Option<String>,
     /// Whether the composer is waiting for the learner's try before the worked answer.
     pub attempting: bool,
+    /// Messages written while the tutor was answering, sent in turn.
+    pub outbox: Outbox,
     /// How sure the learner said they are about the open quick check.
     pub quiz_sure: Option<mnemo_core::quiz::Sure>,
     /// Options of the open quick check that hints ruled out, in order.
@@ -688,6 +697,57 @@ fn settings_dir(projects_dir: &Path) -> PathBuf {
 /// Where the memory palace is kept (`~/Mnemo/Palace`).
 fn palace_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Palace")
+}
+
+/// A message the learner wrote while the tutor was still answering, waiting its turn,
+/// with the composer's mode when it was written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Queued {
+    pub text: String,
+    /// The concept being taught back, when it was written in teach-back mode.
+    pub teach_back: Option<String>,
+    /// Whether it is the learner's try before the worked answer.
+    pub attempting: bool,
+}
+
+/// Messages waiting to go to the tutor, sent one by one, each when the reply before it
+/// has finished.
+#[derive(Debug, Default)]
+pub struct Outbox {
+    pub items: Vec<Queued>,
+}
+
+impl Outbox {
+    pub fn push(&mut self, q: Queued) {
+        self.items.push(q);
+    }
+
+    /// The next message to send, taken out of the queue.
+    pub fn take_next(&mut self) -> Option<Queued> {
+        (!self.items.is_empty()).then(|| self.items.remove(0))
+    }
+
+    pub fn remove(&mut self, i: usize) -> Option<Queued> {
+        (i < self.items.len()).then(|| self.items.remove(i))
+    }
+
+    /// Takes message `i` out to edit it; `draft` (what the composer held, if anything)
+    /// takes its place, so nothing typed is lost.
+    pub fn edit(&mut self, i: usize, draft: Option<Queued>) -> Option<Queued> {
+        let item = self.items.get_mut(i)?;
+        match draft {
+            Some(d) => Some(std::mem::replace(item, d)),
+            None => Some(self.items.remove(i)),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
 }
 
 /// A review of due quick checks: one at a time, options shuffled; blanks are typed.
@@ -1196,6 +1256,7 @@ impl App {
             learner: Default::default(),
             teach_back: None,
             attempting: false,
+            outbox: Outbox::default(),
             quiz_sure: None,
             quiz_ruled: Vec::new(),
             diagnose_picks: Vec::new(),
@@ -1407,18 +1468,60 @@ impl App {
         Some(slash::matches(&slash::Ctx::of(self), &q))
     }
 
-    /// Sends what the composer holds (wrapped as a teach-back or a try while in that mode).
+    /// Whether the tutor (or a research run) is still busy, so a message must wait.
+    pub fn busy(&self) -> bool {
+        self.conversation.is_streaming() || self.researching()
+    }
+
+    /// What the composer holds, with its mode, taking it out (and leaving the mode).
+    fn take_composer(&mut self) -> Option<Queued> {
+        let text = self.composer.text().trim().to_string();
+        if text.is_empty() {
+            return None;
+        }
+        self.composer = text_editor::Content::new();
+        let attempting = std::mem::take(&mut self.attempting);
+        Some(Queued {
+            text,
+            teach_back: self.teach_back.take(),
+            attempting,
+        })
+    }
+
+    /// Sends what the composer holds (wrapped as a teach-back or a try while in that
+    /// mode). While the tutor is still answering it joins the queue instead.
     fn send_composer(&mut self) {
         self.slash_sel = 0;
-        let question = self.composer.text().trim().to_string();
-        if !question.is_empty() && !self.conversation.is_streaming() && !self.researching() {
-            self.composer = text_editor::Content::new();
-            let question = match self.teach_back.take() {
-                Some(concept) => mnemo_core::feedback::message(&concept, &question),
-                None if self.attempting => chat::attempt_message(&question),
-                None => question,
-            };
-            self.begin(question);
+        let Some(q) = self.take_composer() else {
+            return;
+        };
+        if self.busy() || !self.outbox.is_empty() {
+            self.outbox.push(q);
+            // Nothing running (the queue held after a stop): send the first now.
+            if !self.busy() {
+                self.send_next_queued();
+            }
+        } else {
+            self.send_queued(q);
+        }
+    }
+
+    fn send_queued(&mut self, q: Queued) {
+        let question = match &q.teach_back {
+            Some(concept) => mnemo_core::feedback::message(concept, &q.text),
+            None if q.attempting => chat::attempt_message(&q.text),
+            None => q.text,
+        };
+        self.begin(question);
+    }
+
+    /// Sends the first queued message, when nothing is running.
+    fn send_next_queued(&mut self) {
+        if self.busy() {
+            return;
+        }
+        if let Some(q) = self.outbox.take_next() {
+            self.send_queued(q);
         }
     }
 
@@ -1839,7 +1942,11 @@ impl App {
             || matches!(message, Message::VideoKeyForget);
         let focus_composer = matches!(
             message,
-            Message::ChatNew | Message::OpenChat(_) | Message::TeachBack(_) | Message::AttemptFirst
+            Message::ChatNew
+                | Message::OpenChat(_)
+                | Message::TeachBack(_)
+                | Message::AttemptFirst
+                | Message::QueueEdit(_)
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
         if focus_search {
@@ -2416,6 +2523,20 @@ impl App {
                 }
             }
             Message::ChatStop => self.end_stream(true),
+            Message::QueueRemove(i) => {
+                self.outbox.remove(i);
+            }
+            Message::QueueEdit(i) => {
+                let draft = self.take_composer();
+                if let Some(q) = self.outbox.edit(i, draft) {
+                    self.composer = text_editor::Content::with_text(&q.text);
+                    self.composer
+                        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                    self.teach_back = q.teach_back;
+                    self.attempting = q.attempting;
+                }
+            }
+            Message::QueueSendNext => self.send_next_queued(),
             Message::ToggleHistory => {
                 self.cards_open = false;
                 self.history_open = !self.history_open;
@@ -2526,6 +2647,7 @@ impl App {
                 self.teach_back = None;
                 self.attempting = false;
                 self.conversation = Conversation::default();
+                self.outbox.clear();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
                 self.video_connect = None;
@@ -3776,6 +3898,10 @@ given to the tutor.",
                 self.make_video(i);
             }
         }
+        // The next queued message goes once a reply has finished; a stop holds the queue.
+        if !stopped {
+            self.send_next_queued();
+        }
     }
 
     /// Moves the open video `by` seconds, keeping it playing or paused.
@@ -4883,6 +5009,7 @@ given to the tutor.",
     fn open_chat(&mut self, id: &str) {
         self.end_stream(true);
         self.stop_research("Left for another chat");
+        self.outbox.clear();
         self.teach_back = None;
         self.attempting = false;
         self.history_open = false;
@@ -4989,6 +5116,7 @@ given to the tutor.",
                 if self.chat_id.as_deref() == Some(id) {
                     // The open chat was deleted: start a fresh one.
                     self.end_stream(true);
+                    self.outbox.clear();
                     self.chat_id = None;
                     self.chat_title = None;
                     self.editing = None;
@@ -5587,5 +5715,54 @@ mod review_tests {
             (vec![0, 2], 2),
             "its retry goes"
         );
+    }
+}
+
+#[cfg(test)]
+mod outbox_tests {
+    use super::*;
+
+    fn q(text: &str) -> Queued {
+        Queued {
+            text: text.into(),
+            teach_back: None,
+            attempting: false,
+        }
+    }
+
+    #[test]
+    fn sends_in_the_order_written() {
+        let mut o = Outbox::default();
+        o.push(q("a"));
+        o.push(q("b"));
+        assert_eq!(o.take_next(), Some(q("a")));
+        assert_eq!(o.take_next(), Some(q("b")));
+        assert_eq!(o.take_next(), None);
+    }
+
+    #[test]
+    fn remove_takes_one_out() {
+        let mut o = Outbox::default();
+        o.push(q("a"));
+        o.push(q("b"));
+        assert_eq!(o.remove(5), None);
+        assert_eq!(o.remove(0), Some(q("a")));
+        assert_eq!(o.items, [q("b")]);
+    }
+
+    #[test]
+    fn edit_keeps_the_composer_draft_in_its_place() {
+        let mut o = Outbox::default();
+        o.push(q("a"));
+        o.push(q("b"));
+        o.push(q("c"));
+        // Empty composer: the item simply comes out.
+        assert_eq!(o.edit(0, None), Some(q("a")));
+        assert_eq!(o.items, [q("b"), q("c")]);
+        // Something typed: it takes the edited item's turn, so nothing is lost.
+        assert_eq!(o.edit(1, Some(q("draft"))), Some(q("c")));
+        assert_eq!(o.items, [q("b"), q("draft")]);
+        assert_eq!(o.edit(9, Some(q("x"))), None);
+        assert_eq!(o.items.len(), 2);
     }
 }

@@ -4056,17 +4056,40 @@ fn composer(app: &App) -> Element<'_, Message> {
         });
 
     let streaming = app.conversation.is_streaming();
-    let can_send = !streaming && !app.composer.text().trim().is_empty();
-    let action = if streaming {
-        button(icon(&ui::STOP, 16.0, ui::on(TEXT)))
-            .padding(8)
-            .style(ui::round(TEXT, true))
-            .on_press(Message::ChatStop)
+    let typed = !app.composer.text().trim().is_empty();
+    let send = button(icon(&ui::ARROW_UP, 16.0, ui::ON_ACCENT))
+        .padding(8)
+        .style(ui::round(ui::ACCENT, typed))
+        .on_press_maybe(typed.then_some(Message::ChatSubmit));
+    // While a reply streams, a message typed meanwhile can still be sent: it waits its
+    // turn in the queue above the text.
+    let action: Element<'_, Message> = if app.busy() {
+        let mut both = iced::widget::Row::new()
+            .spacing(6)
+            .align_y(Alignment::Center);
+        if typed {
+            both = both.push(
+                tooltip(
+                    send,
+                    container(text("Send after this reply").size(12))
+                        .padding([4, 8])
+                        .style(ui::tooltip_box),
+                    tooltip::Position::Top,
+                )
+                .gap(4),
+            );
+        }
+        if streaming {
+            both = both.push(
+                button(icon(&ui::STOP, 16.0, ui::on(TEXT)))
+                    .padding(8)
+                    .style(ui::round(TEXT, true))
+                    .on_press(Message::ChatStop),
+            );
+        }
+        both.into()
     } else {
-        button(icon(&ui::ARROW_UP, 16.0, ui::ON_ACCENT))
-            .padding(8)
-            .style(ui::round(ui::ACCENT, can_send))
-            .on_press_maybe(can_send.then_some(Message::ChatSubmit))
+        send.into()
     };
 
     let controls = row![
@@ -4131,8 +4154,13 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    let queue = queue_list(app);
+    let has_queue = queue.is_some();
+    if let Some(queue) = queue {
+        above = above.push(queue);
+    }
     let menu = slash_menu(app);
-    let gap = if app.teach_back.is_some() || app.attempting || menu.is_some() {
+    let gap = if app.teach_back.is_some() || app.attempting || menu.is_some() || has_queue {
         10.0
     } else {
         0.0
@@ -4160,6 +4188,127 @@ fn composer(app: &App) -> Element<'_, Message> {
         })
         .style(ui::composer_box)
         .into()
+}
+
+/// The messages waiting to be sent, above the composer's text: each with Edit (back into
+/// the composer) and × (take it out). They go one by one as each reply finishes; after
+/// a stop or a failed reply the queue holds, and **Send next** starts it again.
+fn queue_list(app: &App) -> Option<Element<'_, Message>> {
+    if app.outbox.is_empty() {
+        return None;
+    }
+    let n = app.outbox.items.len();
+    let held = !app.busy();
+    let mut head = row![
+        icon(&ui::HISTORY, 13.0, MUTED),
+        text(if held {
+            format!("{n} queued · paused")
+        } else if n == 1 {
+            "Queued · goes when this reply ends".to_string()
+        } else {
+            format!("{n} queued · sent one by one as each reply ends")
+        })
+        .size(12)
+        .color(MUTED)
+        .wrapping(text::Wrapping::None)
+        .width(Length::Fill),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if held {
+        head = head.push(
+            button(text("Send next").size(12).wrapping(text::Wrapping::None))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::QueueSendNext),
+        );
+    }
+    let mut list = Column::new().spacing(4).push(head);
+    for (i, q) in app.outbox.items.iter().enumerate() {
+        let shown: String = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mode = match (&q.teach_back, q.attempting) {
+            (Some(c), _) => Some(format!("Teaching it back · {c}")),
+            (None, true) => Some("Your try".to_string()),
+            _ => None,
+        };
+        let mut body = Column::new().spacing(1);
+        if let Some(mode) = mode {
+            body = body.push(text(mode).size(11).color(FAINT));
+        }
+        body = body.push(queued_text(shown));
+        list = list.push(
+            container(
+                row![
+                    text(format!("{}", i + 1)).size(12).color(FAINT),
+                    container(body).width(Length::Fill),
+                    tooltip(
+                        button(icon(&ui::PENCIL, 12.0, MUTED))
+                            .padding(3)
+                            .style(ui::icon_button)
+                            .on_press(Message::QueueEdit(i)),
+                        container(text("Edit").size(12))
+                            .padding([4, 8])
+                            .style(ui::tooltip_box),
+                        tooltip::Position::Left,
+                    )
+                    .gap(4),
+                    tooltip(
+                        button(icon(&ui::CLOSE, 12.0, MUTED))
+                            .padding(3)
+                            .style(ui::icon_button)
+                            .on_press(Message::QueueRemove(i)),
+                        container(text("Don't send").size(12))
+                            .padding([4, 8])
+                            .style(ui::tooltip_box),
+                        tooltip::Position::Left,
+                    )
+                    .gap(4),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([5, 10])
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(ui::USER_BUBBLE)),
+                border: Border {
+                    color: BORDER,
+                    width: 1.0,
+                    radius: 10.0.into(),
+                },
+                ..container::Style::default()
+            }),
+        );
+    }
+    Some(list.into())
+}
+
+/// A queued message on one line, shortened to fit, whole in a tooltip when cut.
+fn queued_text<'a>(shown: String) -> Element<'a, Message> {
+    const SIZE: f32 = 13.0;
+    responsive(move |room| {
+        let cut = ui::ellipsize(&shown, room.width, |s| {
+            ui::text_width(s, SIZE, Font::DEFAULT)
+        });
+        let label = text(cut.clone())
+            .size(SIZE)
+            .color(TEXT)
+            .wrapping(text::Wrapping::None);
+        if cut == shown {
+            return label.into();
+        }
+        tooltip(
+            label,
+            container(text(shown.clone()).size(12))
+                .padding([4, 8])
+                .max_width(420)
+                .style(ui::tooltip_box),
+            tooltip::Position::Top,
+        )
+        .gap(4)
+        .into()
+    })
+    .height(Length::Shrink)
+    .into()
 }
 
 /// **Research first**, by the depth picker while a chat is still empty: with it on, the
