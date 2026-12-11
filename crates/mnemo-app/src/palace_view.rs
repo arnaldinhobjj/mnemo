@@ -345,6 +345,21 @@ wave: long wavelengths, low energy."
 }
 
 impl PalaceView {
+    /// What is typed at the walk's current stop, while its answer is still hidden.
+    pub fn walk_answer(&self) -> Option<&str> {
+        self.walk
+            .as_ref()
+            .filter(|w| w.revealed.is_none())
+            .map(|w| w.answer.as_str())
+    }
+
+    /// Replaces the walk's typed answer (what the learner said, by voice).
+    pub fn set_walk_answer(&mut self, answer: String) {
+        if let Some(w) = &mut self.walk {
+            w.answer = answer;
+        }
+    }
+
     pub fn new(dir: PathBuf) -> Self {
         let (palace, error) = match Palace::load(&dir) {
             Ok(p) => (p, None),
@@ -985,7 +1000,13 @@ impl PalaceView {
         )
     }
 
-    fn card(&self) -> Option<Element<'_, Message>> {
+    /// The card over the palace. `mic` and `voice` (the line under the answer while
+    /// listening) go beside a walk's answer box.
+    fn card<'a>(
+        &'a self,
+        mic: Element<'a, Message>,
+        voice: Option<Element<'a, Message>>,
+    ) -> Option<Element<'a, Message>> {
         let semibold = Font {
             weight: Weight::Semibold,
             ..Font::DEFAULT
@@ -995,7 +1016,7 @@ impl PalaceView {
             .style(ui::icon_button)
             .on_press(Message::Palace(PalaceMsg::Close));
         if let Some(w) = &self.walk {
-            return self.walk_card(w);
+            return self.walk_card(w, mic, voice);
         }
         if let Some(e) = &self.editing {
             return Some(side_card(edit_form(e, &self.palace)));
@@ -1166,7 +1187,12 @@ impl PalaceView {
 
     /// The walk's card: the question at a stop, the answer once shown, and the result at
     /// the end.
-    fn walk_card<'a>(&'a self, w: &'a Walk) -> Option<Element<'a, Message>> {
+    fn walk_card<'a>(
+        &'a self,
+        w: &'a Walk,
+        mic: Element<'a, Message>,
+        voice: Option<Element<'a, Message>>,
+    ) -> Option<Element<'a, Message>> {
         let semibold = Font {
             weight: Weight::Semibold,
             ..Font::DEFAULT
@@ -1277,17 +1303,24 @@ impl PalaceView {
                         ..Font::DEFAULT
                     }));
                 }
-                col = col
-                    .push(
-                        text_input("Type your answer, or just think it", &w.answer)
+                col = col.push(
+                    row![
+                        text_input("Type or say your answer, or just think it", &w.answer)
                             .id(WALK_INPUT)
                             .on_input(|t| Message::Palace(PalaceMsg::WalkInput(t)))
                             .on_submit(Message::Palace(PalaceMsg::WalkReveal))
                             .padding([7, 10])
                             .size(14)
                             .style(ui::filter_input),
-                    )
-                    .push(primary("Show the answer", PalaceMsg::WalkReveal));
+                        mic,
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                );
+                if let Some(voice) = voice {
+                    col = col.push(voice);
+                }
+                col = col.push(primary("Show the answer", PalaceMsg::WalkReveal));
             }
             Some(content) => {
                 col = col.push(text(&it.title).size(18).font(semibold));
@@ -1765,7 +1798,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if p.palace.houses.is_empty() {
         stack = stack.push(p.empty_state());
     }
-    if let Some(card) = p.card() {
+    if let Some(card) = p.card(
+        crate::voice_ui::mic_button(app, mnemo_app::voice::Target::Walk),
+        crate::voice_ui::banner(app, mnemo_app::voice::Target::Walk),
+    ) {
         stack = stack.push(card);
     }
     if let Some(tip) = p.tooltip() {

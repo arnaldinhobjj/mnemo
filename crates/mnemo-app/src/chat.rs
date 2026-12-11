@@ -494,6 +494,8 @@ pub const RENAME: &str = "chat-rename";
 pub const EDIT: &str = "chat-edit";
 pub const KEY: &str = "chat-api-key";
 pub const VIDEO_KEY: &str = "chat-video-key";
+/// The text box of the open fill-in-the-blank check.
+pub const BLANK: &str = "chat-blank";
 
 /// The model the next reply is meant to use (shown in the composer's model picker).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1509,6 +1511,7 @@ fn blank_input<'a>(
     let (before, after) = b.parts();
     let ready = !app.blank_draft.trim().is_empty();
     let input = iced::widget::text_input("type the missing word", &app.blank_draft)
+        .id(BLANK)
         .on_input(Message::BlankInput)
         .on_submit_maybe(ready.then_some(submit.clone()))
         .padding([5, 10])
@@ -1535,11 +1538,15 @@ fn blank_input<'a>(
     let gap = iced::widget::Row::new()
         .push(text(before.trim_end().to_string()).size(15).color(TEXT))
         .push(input)
+        .push(voice_ui::mic_button(app, mnemo_app::voice::Target::Blank))
         .push(text(after.trim_start().to_string()).size(15).color(TEXT))
         .spacing(8)
         .align_y(Alignment::Center)
         .wrap();
     let mut col = column![worked_steps(b, gap.into())].spacing(10);
+    if let Some(voice) = voice_ui::banner(app, mnemo_app::voice::Target::Blank) {
+        col = col.push(voice);
+    }
     if app.check_hint {
         col = col.push(hint_line(b.hint()));
     }
@@ -3757,7 +3764,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             .padding([5, 8])
             .style(ui::quiet_pick)
             .menu_style(ui::quiet_menu),
-        voice_ui::mic_button(app),
+        voice_ui::mic_button(app, mnemo_app::voice::Target::Composer),
         action,
     ]
     .spacing(6)
@@ -3807,7 +3814,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
-    let voice = voice_ui::banner(app);
+    let voice = voice_ui::banner(app, mnemo_app::voice::Target::Composer);
     let menu = slash_menu(app);
     let gap = if app.teach_back.is_some() || app.attempting || menu.is_some() || voice.is_some() {
         10.0

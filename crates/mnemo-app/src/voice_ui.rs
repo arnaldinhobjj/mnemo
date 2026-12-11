@@ -4,7 +4,7 @@
 use iced::font::Weight;
 use iced::widget::{button, container, pick_list, row, text, tooltip, Column, Row, Space};
 use iced::{Alignment, Background, Border, Element, Font, Length};
-use mnemo_app::voice::{self, Setup, State};
+use mnemo_app::voice::{self, Setup, State, Target};
 use mnemo_voice::Model;
 
 use crate::ui::{self, icon, FAINT, MUTED, TEXT};
@@ -28,36 +28,47 @@ fn short_path(path: &std::path::Path) -> String {
     }
 }
 
-/// The microphone button beside Send: starts listening, and while listening is a stop
-/// button. Before Whisper is set up it opens the settings card.
-pub fn mic_button(app: &App) -> Element<'_, Message> {
+/// A microphone for `target`'s box: starts listening, and while listening is a stop
+/// button. Before Whisper is set up it opens the settings card. While another box is
+/// listening it is greyed out. The composer's sits beside Send; the others are smaller.
+pub fn mic_button(app: &App, target: Target) -> Element<'_, Message> {
     let v = &app.voice;
+    let (size, pad) = if target == Target::Composer {
+        (16.0, 8)
+    } else {
+        (14.0, 5)
+    };
+    let mine = v.target == target;
     let (face, hint): (Element<'_, Message>, &str) = match &v.state {
-        State::Recording(_) => (
-            button(icon(&ui::STOP, 16.0, ui::on(ui::BAD)))
-                .padding(8)
+        State::Recording(_) if mine => (
+            button(icon(&ui::STOP, size, ui::on(ui::BAD)))
+                .padding(pad)
                 .style(ui::round(ui::BAD, true))
-                .on_press(msg(VoiceMsg::Mic))
+                .on_press(msg(VoiceMsg::Mic(target)))
                 .into(),
             "Stop and write it down",
         ),
-        State::Transcribing(_) => (
-            button(icon(&ui::MIC, 16.0, FAINT))
-                .padding(8)
+        State::Recording(_) | State::Transcribing(_) => (
+            button(icon(&ui::MIC, size, FAINT))
+                .padding(pad)
                 .style(ui::icon_button)
                 .into(),
-            "Writing down what you said",
+            if mine {
+                "Writing down what you said"
+            } else {
+                "Listening for another box"
+            },
         ),
         State::Idle => (
-            button(icon(&ui::MIC, 16.0, if v.ready() { TEXT } else { MUTED }))
-                .padding(8)
+            button(icon(&ui::MIC, size, if v.ready() { TEXT } else { MUTED }))
+                .padding(pad)
                 .style(ui::icon_button)
-                .on_press(msg(VoiceMsg::Mic))
+                .on_press(msg(VoiceMsg::Mic(target)))
                 .into(),
-            if v.ready() {
-                "Speak instead of typing"
-            } else {
-                "Set up voice input"
+            match (v.ready(), target) {
+                (false, _) => "Set up voice input",
+                (true, Target::Composer) => "Speak instead of typing",
+                (true, _) => "Say your answer",
             },
         ),
     };
@@ -70,10 +81,27 @@ pub fn mic_button(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-/// The line above the composer's text while listening or writing down, or why the last
-/// try gave nothing. `None` when there is nothing to say.
-pub fn banner(app: &App) -> Option<Element<'_, Message>> {
+/// The words heard so far, newest last: only the end of a long stretch fits.
+fn so_far(words: &str) -> String {
+    const MAX: usize = 160;
+    let count = words.chars().count();
+    if count <= MAX {
+        return words.to_string();
+    }
+    let tail: String = words.chars().skip(count - MAX).collect();
+    // Start at a word, not in the middle of one.
+    let tail = tail.split_once(' ').map_or(tail.as_str(), |(_, rest)| rest);
+    format!("…{tail}")
+}
+
+/// What `target`'s box shows while listening (with the words so far) or writing down, or
+/// why the last try gave nothing. `None` when there is nothing to say.
+pub fn banner(app: &App, target: Target) -> Option<Element<'_, Message>> {
     let v = &app.voice;
+    if v.target != target {
+        return None;
+    }
+    let wide = target == Target::Composer;
     let line = match &v.state {
         State::Recording(r) => {
             // Five dots that fill with how loud the microphone is.
@@ -82,28 +110,52 @@ pub fn banner(app: &App) -> Option<Element<'_, Message>> {
             for i in 0..5 {
                 dots = dots.push(dot(if i < lit { ui::BAD } else { ui::BORDER }, 6.0));
             }
-            row![
+            let mut line = row![
                 icon(&ui::MIC, 13.0, ui::BAD),
                 text(format!("Listening · {}", voice::clock(r.elapsed())))
                     .size(12)
-                    .color(TEXT),
+                    .color(TEXT)
+                    .wrapping(text::Wrapping::None),
                 dots,
-                text("Press stop when you're done")
-                    .size(12)
-                    .color(MUTED)
-                    .width(Length::Fill),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            line = line.push(if wide {
+                Element::from(
+                    text("Press stop when you're done")
+                        .size(12)
+                        .color(MUTED)
+                        .width(Length::Fill),
+                )
+            } else {
+                Space::new().width(Length::Fill).into()
+            });
+            line = line.push(
                 button(text("Discard").size(12))
                     .padding([3, 10])
                     .style(ui::chip)
                     .on_press(msg(VoiceMsg::Discard)),
-            ]
+            );
+            let heard = r.partial();
+            let mut col = Column::new().spacing(6).push(line);
+            if !heard.trim().is_empty() {
+                col = col.push(text(so_far(heard.trim())).size(13).color(MUTED).font(Font {
+                    style: iced::font::Style::Italic,
+                    ..Font::DEFAULT
+                }));
+            }
+            return Some(col.into());
         }
         State::Transcribing(_) => row![
             icon(&ui::MIC, 13.0, ui::BUSY),
-            text("Writing down what you said, on this computer…")
-                .size(12)
-                .color(MUTED)
-                .width(Length::Fill),
+            text(if wide {
+                "Writing down what you said, on this computer…"
+            } else {
+                "Writing down what you said…"
+            })
+            .size(12)
+            .color(MUTED)
+            .width(Length::Fill),
         ],
         State::Idle => {
             let note = v.note.as_ref()?;
@@ -311,4 +363,19 @@ pub fn card(app: &App) -> Element<'_, Message> {
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::so_far;
+
+    #[test]
+    fn long_words_so_far_keep_their_end() {
+        assert_eq!(so_far("the valve opens"), "the valve opens");
+        let long = "word ".repeat(60);
+        let shown = so_far(long.trim());
+        assert!(shown.starts_with("…word"));
+        assert!(shown.chars().count() <= 161);
+        assert!(shown.ends_with("word"));
+    }
 }

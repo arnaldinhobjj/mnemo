@@ -62,8 +62,8 @@ use crate::ui::{icon, FAINT, MUTED, TEXT};
 /// What the microphone and the voice settings card can ask for.
 #[derive(Debug, Clone)]
 pub enum VoiceMsg {
-    /// The microphone button: start listening, or stop and write it down.
-    Mic,
+    /// A microphone button: start listening for that box, or stop and write it down.
+    Mic(voice::Target),
     /// Throw the recording away.
     Discard,
     /// Show or hide the voice settings card.
@@ -513,8 +513,8 @@ pub struct App {
     connect_open: bool,
     /// Voice input: the microphone, the Whisper model and its setup.
     voice: Voice,
-    /// Put the cursor in the composer after this update (what was said just landed there).
-    focus_composer: bool,
+    /// The input to put the cursor in after this update (what was said just landed there).
+    focus_after: Option<&'static str>,
     key_draft: String,
     key_error: Option<String>,
     stream: Option<Stream>,
@@ -1080,7 +1080,7 @@ impl App {
             api_key: None,
             connect_open: false,
             voice: Voice::load(Path::new(""), Path::new("")),
-            focus_composer: false,
+            focus_after: None,
             key_draft: String::new(),
             key_error: None,
             stream: None,
@@ -1280,8 +1280,8 @@ impl App {
 
     fn voice_message(&mut self, m: VoiceMsg) {
         match m {
-            VoiceMsg::Mic => {
-                self.voice.mic();
+            VoiceMsg::Mic(target) => {
+                self.voice.mic(target);
                 if self.voice.open {
                     self.connect_open = false;
                 }
@@ -1325,7 +1325,7 @@ impl App {
             VoiceMsg::Tick => {
                 for event in self.voice.poll() {
                     match event {
-                        voice::Event::Heard(said) => self.heard(&said),
+                        voice::Event::Heard(target, said) => self.heard(target, &said),
                         voice::Event::NotHeard(_) | voice::Event::SetupCancelled => {}
                         voice::Event::SetupDone(model) => {
                             self.activity.record(
@@ -1346,21 +1346,45 @@ impl App {
         }
     }
 
-    /// Puts what the learner said into the composer, after anything already typed there,
-    /// for them to check and send.
-    fn heard(&mut self, said: &str) {
+    /// Puts what the learner said into the box they spoke into, after anything already
+    /// typed there, for them to check before sending. A walk or check that closed while
+    /// Whisper worked gets nothing.
+    fn heard(&mut self, target: voice::Target, said: &str) {
         use text_editor::{Action, Edit, Motion};
-        self.composer.perform(Action::Move(Motion::DocumentEnd));
-        let typed = self.composer.text();
-        let typed = typed.trim_end_matches('\n');
-        let gap = if typed.is_empty() || typed.ends_with(char::is_whitespace) {
-            ""
-        } else {
-            " "
+        let joined = |typed: &str| {
+            let typed = typed.trim_end_matches('\n');
+            if typed.is_empty() || typed.ends_with(char::is_whitespace) {
+                format!("{typed}{said}")
+            } else {
+                format!("{typed} {said}")
+            }
         };
-        self.composer
-            .perform(Action::Edit(Edit::Paste(Arc::new(format!("{gap}{said}")))));
-        self.focus_composer = true;
+        match target {
+            voice::Target::Composer => {
+                self.composer.perform(Action::Move(Motion::DocumentEnd));
+                let text = self.composer.text();
+                let typed = text.trim_end_matches('\n');
+                let added = joined(typed)[typed.len()..].to_string();
+                self.composer
+                    .perform(Action::Edit(Edit::Paste(Arc::new(added))));
+                self.focus_after = Some(chat::COMPOSER);
+            }
+            voice::Target::Walk => {
+                let Some(typed) = self.palace.walk_answer() else {
+                    return;
+                };
+                let answer = joined(typed);
+                self.palace.set_walk_answer(answer);
+                self.focus_after = Some(palace_view::WALK_INPUT);
+            }
+            voice::Target::Blank => {
+                // Only a single word or short phrase fits a gap.
+                self.blank_draft = joined(&self.blank_draft)
+                    .trim_end_matches(['.', '!', '?'])
+                    .to_string();
+                self.focus_after = Some(chat::BLANK);
+            }
+        }
         let words = said.split_whitespace().count();
         self.activity.record(
             ActivityKind::Voice,
@@ -1819,7 +1843,9 @@ impl App {
             Message::ChatNew | Message::OpenChat(_) | Message::TeachBack(_) | Message::AttemptFirst
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
-        let focus_composer = focus_composer || std::mem::take(&mut self.focus_composer);
+        if let Some(id) = self.focus_after.take() {
+            return iced::widget::operation::focus(id);
+        }
         if focus_search {
             iced::widget::operation::focus(chat::SEARCH)
         } else if focus_rename {

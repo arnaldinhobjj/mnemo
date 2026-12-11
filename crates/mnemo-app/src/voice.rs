@@ -20,6 +20,25 @@ use mnemo_voice::{DownloadError, Engine, Language, Model, Progress, VoiceSetting
 /// The longest one recording may run before it stops by itself.
 pub const MAX_RECORDING: Duration = Duration::from_secs(120);
 
+/// How often the words so far are written down while the learner speaks.
+const PARTIAL_EVERY: Duration = Duration::from_millis(1500);
+
+/// The most recent sound written down for the words so far: older words are already on
+/// screen, and Whisper works through 30 s at a time.
+const PARTIAL_WINDOW: Duration = Duration::from_secs(20);
+
+/// Where what was said goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Target {
+    /// The chat's message box.
+    #[default]
+    Composer,
+    /// The answer box at a stop of a memory palace walk.
+    Walk,
+    /// The open fill-in-the-blank check, in a lesson or a review.
+    Blank,
+}
+
 /// What the microphone thread shares with the app.
 #[derive(Default)]
 struct Shared {
@@ -44,6 +63,11 @@ pub struct Recording {
     thread: Option<std::thread::JoinHandle<()>>,
     started: Instant,
     mock: Option<String>,
+    /// The words so far, written down every [`PARTIAL_EVERY`] while the learner speaks.
+    partial: Arc<Mutex<String>>,
+    /// A writing-down of the words so far is under way.
+    partial_busy: Arc<AtomicBool>,
+    last_partial: Instant,
 }
 
 impl Recording {
@@ -72,6 +96,9 @@ impl Recording {
             thread,
             started: Instant::now(),
             mock,
+            partial: Arc::default(),
+            partial_busy: Arc::default(),
+            last_partial: Instant::now(),
         }
     }
 
@@ -86,6 +113,31 @@ impl Recording {
             return 0.35 + 0.3 * (self.started.elapsed().as_secs_f32() * 5.0).sin().abs();
         }
         f32::from_bits(self.shared.level.load(Ordering::Relaxed))
+    }
+
+    /// The words heard so far (a rough draft: the final writing-down can differ).
+    pub fn partial(&self) -> String {
+        if let Some(text) = &self.mock {
+            // The mock "hears" a word every 0.4 s.
+            let n = (self.started.elapsed().as_millis() / 400) as usize;
+            return text
+                .split_whitespace()
+                .take(n)
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        lock(&self.partial).clone()
+    }
+
+    /// The last `window` of sound so far, as 16 kHz mono, without stopping.
+    fn snapshot(&self, window: Duration) -> Vec<f32> {
+        let (channels, rate) = lock(&self.shared.format).unwrap_or((1, mnemo_voice::RATE));
+        let keep = (window.as_secs_f64() * rate as f64) as usize * channels.max(1) as usize;
+        let samples = lock(&self.shared.samples);
+        let from = samples.len().saturating_sub(keep);
+        // Start on a whole frame so the channels don't swap.
+        let from = from - from % channels.max(1) as usize;
+        mnemo_voice::to_whisper_input(&samples[from..], channels, rate)
     }
 
     fn error(&self) -> Option<String> {
@@ -200,8 +252,8 @@ pub enum Setup {
 /// Something that finished, for `main.rs` to act on and log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// What the learner said, ready for the composer.
-    Heard(String),
+    /// What the learner said, for the box they spoke into.
+    Heard(Target, String),
     /// Nothing usable came of the recording (silence, no microphone, a Whisper error).
     NotHeard(String),
     SetupDone(Model),
@@ -218,8 +270,10 @@ pub struct Voice {
     pub setup: Setup,
     /// The settings card is showing above the composer.
     pub open: bool,
-    /// Why the last recording gave nothing, shown above the composer until the next try.
+    /// Why the last recording gave nothing, shown by the box it was for until the next try.
     pub note: Option<String>,
+    /// The box the current or last recording is for.
+    pub target: Target,
     /// Whisper, with its model kept loaded between recordings.
     engine: Arc<Engine>,
     mock: Option<String>,
@@ -236,6 +290,7 @@ impl Voice {
             setup: Setup::Idle,
             open: false,
             note: None,
+            target: Target::Composer,
             engine: Arc::new(Engine::new()),
             mock: std::env::var("MNEMO_VOICE_MOCK")
                 .ok()
@@ -279,13 +334,14 @@ impl Voice {
         !matches!(self.state, State::Idle) || matches!(self.setup, Setup::Downloading { .. })
     }
 
-    /// The microphone button: start listening, or stop and write it down. Not set up yet,
-    /// it opens the settings card instead.
-    pub fn mic(&mut self) {
+    /// A microphone button: start listening for `target`, or stop and write it down. Not
+    /// set up yet, it opens the settings card instead.
+    pub fn mic(&mut self, target: Target) {
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => {
                 if self.ready() {
                     self.note = None;
+                    self.target = target;
                     self.state = State::Recording(Recording::start(self.mock.clone()));
                     self.warm();
                 } else {
@@ -357,6 +413,38 @@ impl Voice {
         State::Transcribing(rx)
     }
 
+    /// Every [`PARTIAL_EVERY`], writes down the last [`PARTIAL_WINDOW`] of speech in the
+    /// background, so the learner sees their words appear while speaking. Skipped while
+    /// the last one is still running, so a slow computer just updates less often.
+    fn write_down_so_far(&self, r: &mut Recording) {
+        if r.mock.is_some()
+            || r.last_partial.elapsed() < PARTIAL_EVERY
+            || r.partial_busy.load(Ordering::Relaxed)
+        {
+            return;
+        }
+        r.last_partial = Instant::now();
+        let audio = r.snapshot(PARTIAL_WINDOW);
+        if audio.len() < mnemo_voice::RATE as usize || mnemo_voice::peak(&audio) < 0.01 {
+            return;
+        }
+        r.partial_busy.store(true, Ordering::Relaxed);
+        let (busy, partial) = (r.partial_busy.clone(), r.partial.clone());
+        let (engine, language) = (self.engine.clone(), self.settings.language());
+        let model = self.settings.model.path(&self.models_dir);
+        let spawned = std::thread::Builder::new()
+            .name("voice-partial".into())
+            .spawn(move || {
+                if let Ok(text) = engine.transcribe(&model, &audio, language) {
+                    *lock(&partial) = text;
+                }
+                busy.store(false, Ordering::Relaxed);
+            });
+        if spawned.is_err() {
+            r.partial_busy.store(false, Ordering::Relaxed);
+        }
+    }
+
     pub fn pick_model(&mut self, model: Model) -> Result<(), String> {
         if matches!(self.setup, Setup::Downloading { .. }) {
             return Ok(());
@@ -417,18 +505,21 @@ impl Voice {
         let mut events = Vec::new();
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => {}
-            State::Recording(r) => {
+            State::Recording(mut r) => {
                 if let Some(e) = r.error() {
                     self.note = Some(e.clone());
                     events.push(Event::NotHeard(e));
                 } else if r.elapsed() >= MAX_RECORDING {
                     self.state = self.transcribe(r);
                 } else {
+                    self.write_down_so_far(&mut r);
                     self.state = State::Recording(r);
                 }
             }
             State::Transcribing(rx) => match rx.try_recv() {
-                Ok(Ok(text)) if !text.trim().is_empty() => events.push(Event::Heard(text)),
+                Ok(Ok(text)) if !text.trim().is_empty() => {
+                    events.push(Event::Heard(self.target, text))
+                }
                 Ok(Ok(_)) => {
                     let e = "I couldn't make out any words. Try again, a little closer to the \
                              microphone."
@@ -527,7 +618,7 @@ mod tests {
     fn the_mic_opens_setup_until_whisper_is_ready() {
         let mut v = voice("unready", Some("hello"));
         assert!(!v.ready() && !v.open);
-        v.mic();
+        v.mic(Target::Composer);
         assert!(v.open && v.recording().is_none() && !v.busy());
     }
 
@@ -537,19 +628,57 @@ mod tests {
         std::fs::create_dir_all(v.models_dir()).unwrap();
         std::fs::write(v.settings.model.path(v.models_dir()), b"model").unwrap();
         assert!(v.ready());
-        v.mic();
+        v.mic(Target::Composer);
         assert!(v.recording().is_some() && v.busy());
         assert!(v.poll().is_empty());
-        v.mic();
+        v.mic(Target::Composer);
         assert!(v.transcribing());
         // The button does nothing while Whisper works.
-        v.mic();
+        v.mic(Target::Composer);
         assert!(v.transcribing());
         assert_eq!(
             wait(&mut v),
-            vec![Event::Heard("How does a cam work?".into())]
+            vec![Event::Heard(
+                Target::Composer,
+                "How does a cam work?".into()
+            )]
         );
         assert!(!v.busy() && v.note.is_none());
+    }
+
+    #[test]
+    fn words_show_while_speaking_and_go_where_they_were_spoken() {
+        let mut v = voice("partial", Some("the valve opens once in two turns"));
+        std::fs::create_dir_all(v.models_dir()).unwrap();
+        std::fs::write(v.settings.model.path(v.models_dir()), b"model").unwrap();
+        v.mic(Target::Walk);
+        assert_eq!(v.target, Target::Walk);
+        assert_eq!(v.recording().unwrap().partial(), "");
+        std::thread::sleep(Duration::from_millis(1250));
+        assert_eq!(v.recording().unwrap().partial(), "the valve opens");
+        // Any microphone stops the recording; the words still go to the walk.
+        v.mic(Target::Composer);
+        assert_eq!(
+            wait(&mut v),
+            vec![Event::Heard(
+                Target::Walk,
+                "the valve opens once in two turns".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_snapshot_is_the_recent_sound_as_16k_mono() {
+        let r = Recording::start(Some("x".into()));
+        *lock(&r.shared.format) = Some((2, 48_000));
+        // Three seconds of stereo: the first two silent, the last loud.
+        let mut samples = vec![0.0f32; 48_000 * 2 * 2];
+        samples.extend(std::iter::repeat_n(0.5, 48_000 * 2));
+        *lock(&r.shared.samples) = samples;
+        let last = r.snapshot(Duration::from_secs(1));
+        assert_eq!(last.len(), 16_000);
+        assert!(last.iter().all(|s| (*s - 0.5).abs() < 1e-6));
+        assert_eq!(r.snapshot(Duration::from_secs(20)).len(), 48_000);
     }
 
     #[test]
@@ -557,7 +686,7 @@ mod tests {
         let mut v = voice("discard", Some("x"));
         std::fs::create_dir_all(v.models_dir()).unwrap();
         std::fs::write(v.settings.model.path(v.models_dir()), b"model").unwrap();
-        v.mic();
+        v.mic(Target::Composer);
         v.discard();
         assert!(!v.busy() && v.poll().is_empty());
     }
