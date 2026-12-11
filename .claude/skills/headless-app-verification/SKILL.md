@@ -128,6 +128,13 @@ lesson; **Start over** under "How you learn best" asks "Forget these?" (Forget a
 stop the app and add concepts to `Learner/concepts.json` in the same shape. Check
 "What the learner already knows" in the request log.
 
+Pick up where you left off: seed `Learner/concepts.json` with concepts whose `last` is
+more than 12 hours ago (shaky, fading at 30 days, learning) before starting. The empty
+chat shows the card under the review invite with **Strengthen**/**Refresh**/**Continue**
+on the right (about x 681–692, rows about 45 px apart from y 359). A click sends
+"Refresher · …", titled by that line; the mock answers with a recall question. A new chat
+shows the card without that idea.
+
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
 later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a
 card in the same shape), and start it again: the empty chat shows "N quick checks are due"

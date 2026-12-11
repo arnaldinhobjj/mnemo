@@ -376,6 +376,80 @@ and when one marked shaky or fading comes up, check it briefly):"
         }
         lines.join("\n")
     }
+
+    /// Up to `limit` concepts worth going back to now, with why: shaky ones first, then
+    /// fading ones, then ones left while still being learnt. Nothing seen in the last
+    /// [`REVISIT_AFTER`] seconds, so a gap lets recall do its work.
+    pub fn to_revisit(&self, now: u64, limit: usize) -> Vec<(&Concept, Revisit)> {
+        let mut out: Vec<(&Concept, Revisit)> = self
+            .concepts
+            .values()
+            .filter(|c| now.saturating_sub(c.last) >= REVISIT_AFTER)
+            .filter_map(|c| {
+                let why = match c.status() {
+                    Status::Shaky => Revisit::Shaky,
+                    Status::Learning => Revisit::Unfinished,
+                    _ if c.fading(now) => Revisit::Fading,
+                    _ => return None,
+                };
+                Some((c, why))
+            })
+            .collect();
+        out.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.last.cmp(&a.0.last)));
+        out.truncate(limit);
+        out
+    }
+}
+
+/// How long after a concept was last seen it can be offered again.
+pub const REVISIT_AFTER: u64 = 12 * 3600;
+
+/// How a refresher message starts, before the concept.
+pub const REFRESHER: &str = "Refresher · ";
+
+/// Why a concept is worth going back to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Revisit {
+    Shaky,
+    Fading,
+    Unfinished,
+}
+
+impl Revisit {
+    /// The button on the empty chat.
+    pub fn action(self) -> &'static str {
+        match self {
+            Revisit::Shaky => "Strengthen",
+            Revisit::Fading => "Refresh",
+            Revisit::Unfinished => "Continue",
+        }
+    }
+
+    /// The learner's words in the message.
+    fn reason(self) -> &'static str {
+        match self {
+            Revisit::Shaky => "I was shaky on it last time",
+            Revisit::Fading => "I haven't looked at it for a while",
+            Revisit::Unfinished => "We didn't finish it last time",
+        }
+    }
+}
+
+/// The learner's message for going back over a concept: the heading line, then why.
+pub fn refresher_message(c: &Concept, why: Revisit) -> String {
+    format!(
+        "{REFRESHER}{}\n\n{} ({}). Ask me first, before explaining.",
+        c.name,
+        why.reason(),
+        c.summary().to_lowercase()
+    )
+}
+
+/// The concept and the rest of the text, if `message` is a refresher.
+pub fn read_refresher(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix(REFRESHER)?;
+    let (concept, body) = rest.split_once('\n').unwrap_or((rest, ""));
+    Some((concept.trim(), body.trim()))
 }
 
 #[cfg(test)]
@@ -488,6 +562,43 @@ mod tests {
         assert!(text.contains("- Learning: Firing order"));
         assert_eq!(cs.counts()[&Status::Shaky], 1);
         assert_eq!(cs.by_recent()[0].name, "Cam lobes");
+    }
+
+    #[test]
+    fn offers_shaky_then_fading_then_unfinished() {
+        let mut cs = Concepts::default();
+        let now = 60 * DAY;
+        cs.record("Solid recent", None, Some(GOT_IT), now - DAY);
+        cs.record("Faded", None, Some(GOT_IT), now - 30 * DAY);
+        cs.record("Shaky old", None, Some(RIGHT), now - 5 * DAY);
+        cs.record("Shaky old", None, Some(WRONG), now - 5 * DAY);
+        cs.record("Shaky new", None, Some(BACK_PARTIAL), now - 2 * DAY);
+        cs.record("Shaky just now", None, Some(BACK_PARTIAL), now - 600);
+        cs.record("Unfinished", None, Some(CONFUSED), now - 3 * DAY);
+        let names: Vec<(&str, Revisit)> = cs
+            .to_revisit(now, 10)
+            .into_iter()
+            .map(|(c, w)| (c.name.as_str(), w))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Shaky new", Revisit::Shaky),
+                ("Shaky old", Revisit::Shaky),
+                ("Faded", Revisit::Fading),
+                ("Unfinished", Revisit::Unfinished),
+            ]
+        );
+        assert_eq!(cs.to_revisit(now, 2).len(), 2);
+        let (c, why) = cs.to_revisit(now, 1)[0];
+        let m = refresher_message(c, why);
+        assert_eq!(
+            m,
+            "Refresher · Shaky new\n\nI was shaky on it last time (explained back: getting \
+there). Ask me first, before explaining."
+        );
+        assert_eq!(read_refresher(&m).map(|r| r.0), Some("Shaky new"));
+        assert_eq!(read_refresher("Hello"), None);
     }
 
     #[test]

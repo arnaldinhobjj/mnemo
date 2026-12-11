@@ -196,6 +196,11 @@ The learner sees it in the sidebar's **You** tab next to which ways of explainin
 them, and Claude gets the recent concepts by status in each request, so lessons build on
 what is solid and check what is shaky or fading before relying on it.
 
+**Built (pick up where you left off):** the empty chat offers up to three ideas to go
+back to: shaky first, then fading, then unfinished, never one seen in the last 12 hours.
+A refresher starts with a recall question, not an explanation, because retrieving an idea
+strengthens it more than reading it again; Claude then fills only the gaps.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

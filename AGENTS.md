@@ -104,6 +104,9 @@ Functions in code meant to be reused:
   gets; `load`/`save` in `~/Mnemo/Learner/concepts.json`. In the app,
   `App::record_concept` records and logs status changes, and `sidebar::you` draws the
   **You** tab (concepts by status, approach tallies, **Start over**).
+  `Concepts::to_revisit(now, limit)` picks ideas to go back to (`Revisit`: shaky, fading,
+  unfinished), `refresher_message`/`read_refresher` build and read "Refresher · concept",
+  and `chat::pick_up` offers them on the empty chat.
 - `mnemo_core::checks::{Deck, Card, RETRY_AFTER, REVIEW_LIMIT}`: quick checks asked
   again later. `Deck::add(quiz, chat, concept, right, now)` keeps one answered in a lesson
   (same question = same card), `record`, `due(now, limit)`, `due_count`, `load`/`save` in

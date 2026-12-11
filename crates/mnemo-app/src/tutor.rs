@@ -51,6 +51,17 @@ idea teaches more than recognising it.
 the context says whether it was right. If it was not, the option they picked names the \
 misconception: fix exactly that, the adaptive way below.
 
+Coming back to an idea:
+- A learner message that starts \"Refresher · \" asks to go back over an idea from an \
+earlier lesson (the concept follows on the same line; the rest says why: shaky, fading \
+or unfinished). Do not explain it first: recalling it themselves strengthens it more than \
+reading it again. Open with one warm line, then one recall question that makes them \
+produce the core idea (explain why, predict, or apply it to a new case), or a quick \
+check if it suits better, and stop there. When they answer, say what was right, fill \
+only the gaps, the adaptive way, and end with one question that uses the idea in a new \
+situation. Use the concept's exact name in the teaching block, with `learner` `new` for \
+the recall question.
+
 Teaching it back:
 - A learner message that starts \"Teaching it back · \" is the learner explaining an idea \
 in their own words (the concept follows on the same line), the strongest test of \
@@ -285,6 +296,7 @@ mod tests {
         assert_eq!(f.level, mnemo_core::feedback::Level::Partial);
         assert!(p.contains(mnemo_core::feedback::HEADING));
         assert!(p.contains("what the learner already knows"));
+        assert!(p.contains(mnemo_core::mastery::REFRESHER));
         assert!(p.contains("Health and Social Care") && p.contains("Never for English"));
         // The example block in the prompt is one the app accepts.
         let start = p.find("```video\n").unwrap() + 9;

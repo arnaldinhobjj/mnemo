@@ -1907,6 +1907,12 @@ impl App {
     fn ask(&mut self, question: String) {
         self.teach_back = None;
         self.review = None;
+        // Going back over an idea counts as seeing it, so it leaves "Pick up where you left
+        // off" at once.
+        if let Some((concept, _)) = mnemo_core::mastery::read_refresher(&question) {
+            let concept = concept.to_string();
+            self.record_concept(&concept, None, None);
+        }
         // An answer to the latest reply's quick check: log it, and say plainly to Claude
         // whether it was right.
         let mut quiz_note = String::new();
