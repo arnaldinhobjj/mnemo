@@ -71,6 +71,10 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
   writing down (`banner`, inside the composer's `above` column) and the **Voice input**
   card above the composer (`card`, like the Connect Claude card; only one of the two is
   open). An app-wide setting gets a card there, opened from a link in the footer.
+- `cards.rs`: the memory cards panel (shown in place of the messages, like Past chats,
+  from the header's **Cards** toggle), a card's faces in a review, and the card under a
+  reply that made some. A panel with a form keeps its text in one `Form` struct on `App`
+  and one wrapped message enum (`Message::Card(FormMsg)`).
 - `slash.rs`: the composer's slash commands as a pure list (`slash::matches` over a
   `Ctx`); `chat::slash_menu` draws them inside the composer, above the text.
 - Anything that spends the learner's money (paid video clips today) shows its estimate in

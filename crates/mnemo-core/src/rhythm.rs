@@ -44,6 +44,15 @@ pub fn review_times(concepts: &Concepts, palace: &Palace) -> Vec<u64> {
     times
 }
 
+/// When each memory card was last reviewed: a card marked from memory is a review too.
+pub fn card_times(deck: &crate::checks::Deck) -> Vec<u64> {
+    deck.cards
+        .iter()
+        .filter(|c| c.check.is_flash() && c.recall.last > 0)
+        .map(|c| c.recall.last)
+        .collect()
+}
+
 /// The last [`DAYS`] days, oldest first (the last one is today): whether each had a
 /// review.
 pub fn week(times: &[u64], now: u64) -> [bool; DAYS] {

@@ -5,6 +5,7 @@ pub mod engine_sound;
 pub mod marking;
 pub mod notify;
 pub mod renderer;
+pub mod research;
 pub mod stroke;
 pub mod verify;
 pub mod video_jobs;

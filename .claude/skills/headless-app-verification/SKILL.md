@@ -45,14 +45,15 @@ mnemo_start --projects-dir /tmp/mnemo-check/Projects
 | `mnemo_chats` | Shows or hides the list of past chats (its search box takes focus, so `mnemo_type` searches). |
 | `mnemo_3d` | Opens or closes the 3D workspace (closed at start). |
 | `mnemo_palace` | Shows the memory palace (opens the workspace). |
+| `mnemo_cards` | Shows or hides the memory cards panel. |
 | `mnemo_shot file.png [WxH+X+Y]` | Screenshot, or a crop of it. |
 | `mnemo_frames prefix n interval [crop]` | n shots `interval` s apart plus `prefix_sheet.png`. |
 
 Useful places (1440 × 860). The app **starts in the chat layout**: the chat fills x 0–1110
-(composer around 555, 772; Chats 843, 22; Palace 929, 22; 3D 999, 22; new chat 1042, 22;
+(composer around 555, 772; Chats 759, 22; Cards 844, 22; Palace 929, 22; 3D 999, 22; new chat 1042, 22;
 suggestions from y 411) next to the Files/Activity sidebar from x 1110, opened on Activity. After **3D**
 (`mnemo_3d`), the **workspace layout**: the chat is a column x 0–430 (composer 200, 772;
-Chats 200, 22; Palace 286, 22; 3D 356, 22; new chat 399, 22); the 3D view is about x 443–1097, y 52–576;
+Chats 115, 22; Cards 200, 22; Palace 286, 22; 3D 356, 22; new chat 399, 22); the 3D view is about x 443–1097, y 52–576;
 "Open editor" and "Reset view" are under it; the engine panel is below them. The helper
 functions track the layout in `MNEMO_LAYOUT`; take a full screenshot first if unsure.
 In the chat layout's list of past chats the first row is at y ≈ 128, with its rename pencil
@@ -167,10 +168,22 @@ replies with a three-step worked solution whose step 2 has the gap (the text box
 495, 306). Type "300" and press Return: "You wrote “300”: right." Aged two days, the
 review shows the same numbered steps under "Complete the solution".
 
-Diagnose first: pick **Working** in the depth menu (about 250, 807, then 241, 726) and ask
-"How do gear ratios work?" in a new chat: the mock asks two questions instead of teaching
-(only when the request's context has "This message opens a lesson at"), and any answer
-gets a problem to try first. Overview depth sends no such note.
+Research first: with the mock connected, press **Research first** by the depth picker
+(about 372, 807; it turns yellow) or type `/res` and Return, then ask "Why does the
+camshaft turn at half speed?". The chat shows the question and a card with three lines
+(Researcher, Reviewer, Tutor): about 2.5 s in "Searching the web… · 2 pages found", about
+12 s in the reviewer is checking, about 17 s in "Revising from the reviewer's notes (1 of
+2)" with the notes under it (the mock's first draft cites a page no search returned), and
+after about 30 s the lesson streams under a **Research paper** card ("Passed review · 3
+sources · 1 revision"); **Read** (about 876, 62 once scrolled down, 878, 85 at the top)
+opens the paper in the card. Check the request log: researcher (8 searches), reviewer (one
+turn, 4 searches), researcher again (three turns), reviewer, then the tutor with "Research
+paper for this chat" in its context; and `Papers/papers.json` beside `Projects`, whose
+`chat` is set. Reopen the chat after a restart: the card is still there. A question with
+"perpetual" never passes (about 45 s): the card ends in red with **Try again** and **Teach
+without a paper** (about 383, 349), the paper card says "Did not pass review", and the
+tutor's request then has no paper. **Cancel** (about 872, 145 under a one-line question)
+returns to the empty chat and no further request is logged.
 
 Pick up where you left off: seed `Learner/concepts.json` with concepts whose `last` is
 more than 12 hours ago (shaky, landed, fading at 30 days, learning) before starting. The
@@ -247,6 +260,27 @@ first card, **Check** and **I don't know yet** under it; Enter submits. A seeded
 mix `{"blank": {prompt, answers, why}, …}` and `{"quiz": …}` cards (a card's `recall`
 needs `tries`, `remembered`, `last` and `last_ok`).
 
+Memory cards: the mock's lesson ends with a "3 memory cards for later" card (fronts
+only) and Activity shows "Made 3 memory cards"; `Learner/checks.json` gains three
+`"card"` entries due an hour later. **Cards** in the header (`mnemo_cards`; a due badge
+on Cards or Palace moves the buttons left of it by about 26 px) opens the panel, on its **Created by me** tab (260, 220; **Generated** at 396, 220, where
+rows offer **Keep as mine**; rows of your own cards offer **More like this**, which opens a
+new chat that the mock answers with three cards for the same pack; **Open cards** on a
+reply's card opens the Generated tab). The tabs move the form down by about 110 px from
+the places given here: Front at about
+(550, 194), Back (550, 236), the palace picker (640, 274; its menu lists "Cars house · …"
+once the palace has objects), the **Pack** field (500, 355) with the existing packs as chips beside it, **Add card**
+(250, 396); once a pack exists, pills under the form (**All**, each pack, **No pack**) show
+one pack, pre-fill the form's pack and offer **Review N in this pack** at the right of the
+list's heading (the mock's cards are in a "Cars" pack); a card's bin asks **Delete** /
+**Keep**. A card added by hand is due at once: the invite at the top reads "1 memory card
+is due" and the Cards button carries the count. To review the lesson's cards, stop the
+app and set their `recall.due` to 0. The review card shows the front with **Show answer**
+and **Hint** (about 477, 426 on a one-line front): the hint is a yellow note, "In your
+Cars house" with the object's picture, or the card's own words with a bulb. Enter turns
+the card; **I remembered it** / **Half** / **I missed it** follow (keys 1 to 3 once focus
+is off the composer). The idea's "From …" line must show only after the turn.
+
 Code and 3D style: "show me the code…" gets a Rust code block from the mock (it should be
 a white outlined card in ink colours); open a `.rs` file with `--project <folder>` for the
 file viewer. In 3D, a clicked part gets a yellow wash and a black outline, a hovered one an
@@ -285,6 +319,28 @@ composer in attempt mode (a banner with **I can't start**); type a try and press
 or press **I can't start**, and the mock answers with the worked steps. With the 3D
 workspace open the chips wrap onto two lines.
 
+Before a lesson (asking what the learner already knows): the depth picker is at the left
+of the composer's bottom row (about 255, 807; **Working** is then at about 241, 726). On a
+fresh projects folder at Working depth, `mnemo_ask "Teach me how valve timing works" 6`
+gets one line and the **Before we start** card with two questions (options about 40 px
+apart from y 295 and y 484, **I don't know yet** at about (266, 412) and (266, 601),
+**Start the lesson** at about (271, 644), greyed until both have an answer, **Skip** at
+about (376, 644)). A pick turns yellow and can be changed. **Start the lesson** sends
+"Before we start:" with a numbered line each; the card then marks every question like a
+quick check and says "1 of 2 known already" (scroll up, button 4, to see it). The mock
+pitches the lesson by the picks: "Twice" and "Bumps on a turning shaft" (both right) get
+the harder part (`start` `ahead`), one of them the gap only (`gaps`), anything else or
+**Skip** the full lesson from the basics (`basics`); the line under the lesson ends
+"· filling the gaps in what you know" and Activity has "Before the lesson: 1 of 2 known
+already" and "Lesson on “…”: filling the gaps in what you know". The request log holds
+"This message opens a new chat at Working depth (nothing is recorded for this learner
+yet)" with the first message and "The learner answered the questions asked before the
+lesson (1 of 2 right)" with the answers. Nothing from the card may reach
+`Learner/checks.json` or `concepts.json`. A second lesson in a new chat (the mock tags its
+lessons Engineering, now recorded) and any lesson at Overview depth start at once, with
+no card. The key is not kept between projects folders: connect again after each fresh
+start.
+
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour
 later). To review without waiting, stop the app, set a card's `recall.due` to 0 (or add a
 card in the same shape), and start it again: the empty chat shows "N quick checks are due"
@@ -299,7 +355,7 @@ aged copy) asks "A camshaft has turned 30 times…" under "A new question on an 
 got right last time." (right option: 60). Check the new `due`
 in `checks.json` (an hour after a miss that was not put right, a day after one that was,
 the next ladder step after a right first answer) and "Reviewed N quick checks" in Activity. With checks
-due, the Chats button carries a count badge (Chats is then about 805, 22 in the wide
+due, the Chats button carries a count badge (Chats is then about 721, 22 in the wide
 layout; hover it twice for "N quick checks due for review"), and Past chats opens with
 the **Review N** invite at about (862, 131); starting it from a chat with messages opens
 a new chat. Closing a review with × after answering some logs "Reviewed 1 of 3 quick
@@ -314,7 +370,7 @@ Move the pointer off the card first (`xdotool mousemove 1050 150`) or the option
 shows hovered in the screenshot.
 
 Slash commands: click the composer (555, 772) and `mnemo_type "/"`: the menu opens above
-the text (on an empty chat only `/review` and `/new` can run; the rest are greyed with
+the text (on an empty chat only `/review`, `/cards` and `/new` can run; the rest are greyed with
 why). After a lesson, `/s` lists steps, story and song; `mnemo_key Down` then
 `mnemo_key Return` sends "I don't get it yet. Can you explain it as a story?" (check the
 request log). `/tea` + Return enters teach-back mode, and typing must still land in the
@@ -410,7 +466,11 @@ slider's middle to seek (about 0:03 of 0:06), **Pause** must hold the time. `pgr
 ffmpeg` is 1 while playing headless (the sound process needs an audio device, which the
 container lacks) and 0 after closing the player or its tab. For a video file in Files, write
 `mnemo-project.json` (`{"name":…,"created":0}`) in a folder under the projects dir, put an
-MP4 in it and start with `--project <folder>`.
+MP4 in it and start with `--project <folder>`. Keys: call `_mnemo_env` first (it sets
+`DISPLAY`), `xdotool windowfocus --sync $(mnemo_window)`, then `xdotool key space` (the
+button turns to **Play**), `f` (the player fills the window on black, hint ends "Esc back
+to the chat"), `Right` (the time jumps 5 s), `Left`, `Escape`. Then click the message box and
+type: the text must appear there and the video must not move.
 
 Review reminders: put a fake `notify-send` first on `PATH` that appends its arguments to a
 log (`printf '%s|' "$@" >> log`), `export PATH=…` before `mnemo_start`, seed due objects
