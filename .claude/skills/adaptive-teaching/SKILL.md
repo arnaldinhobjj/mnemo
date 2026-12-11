@@ -90,7 +90,7 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 | `Concept::{shown, proofs, ready, status_words, next_step}`, `Seen::rested`, `Concepts::explained`, `Evidence::{passes, recalled}` | `mastery.rs` | **Proof of learning.** `shown` is when the idea was last in front of the learner (an explanation, or a marked answer); each piece of evidence keeps how long it had rested. `proofs()` counts passes after a rest since the last miss. `next_step` says in the learner's words what would move the idea up. |
 | `chat::{asks_only, own_words, recalled_for}`, `App::check_in_sight` | `chat.rs`, `main.rs` | Which answers come from memory. A reply to a refresher, a wrap-up or a mixed-practice request only asks; any other reply explains, and `learn_from_reply` then calls `Concepts::explained`. A check under an explaining reply is marked in sight before it is counted. An answer in the learner's own words to a refresher's question is recorded as `Evidence::Recall` from the reply's signal. |
 | `Concepts::to_revisit_but`, `Revisit`, `refresher_message`, `read_refresher` | `mastery.rs` | Ideas to go back to (shaky; unproven, that is landed and rested with no check waiting in the deck (`Deck::covers`), offered as **Lock in**; fading; unfinished; not seen for `REVISIT_AFTER` = 12 h) and the learner's "Refresher · concept" message; `chat::pick_up` shows up to three on the empty chat, and `App::ask` marks a refreshed idea as seen. The prompt's "Coming back to an idea" asks Claude to make them recall it before explaining. |
-| `HINTS`, `hint_step`, the hint chip in `another_way` | `chat.rs` | The hint ladder: **Hint**, **Another hint**, **Show me**, each an ordinary message; the step is the number of hint requests since the learner's last other message; hidden while a quick check is open and after "Show me". The prompt's "Hints" section says what each step may give away. |
+| `HINTS`, `hint_step`, the hint chip in `another_way`, `attempt_message`, `CANT_START`, `App::attempting` | `chat.rs`, `main.rs` | The hint ladder: **Hint**, **Another hint**, **Show me**, each an ordinary message (**Show me** first puts the composer in attempt mode: the learner's try is sent with the request for the steps, or **I can't start**); the step is the number of hint requests since the learner's last other message; hidden while a quick check is open and after "Show me". The prompt's "Hints" section says what each step may give away. |
 | `App::record_concept`, the You tab | `main.rs`, `sidebar.rs` | Records evidence from `learn_from_reply` (not for a teach-back reply, counted from its feedback), quiz answers, review picks and `record_feedback`; logs "“c” landed" or "“c” is now solid/shaky/mastered" when the status changes, with what would move it up next. The **You** tab lists concepts by status (a row reopens its lesson) and **How you learn best** (approach tallies with bars, **Start over** with a confirm). |
 | Mock replies | `scripts/mock_claude.py` (`chat_reply`, `TEACH`) | Lesson tagged `analogy`; "don't get it" / "another way" → a song tagged `confused`; "get it now" → a check tagged `understood`; "Teaching it back" → a `partial` feedback block and a picture fixing the mix-up, tagged `partly`; an answer typed after a "Refresher · " question → `understood` when it contains "300", else `partly`. |
 
@@ -358,6 +358,12 @@ a delayed test taken without help is the only proof of it.
 - The hint messages are matched exactly (`HINTS`), in the app and in the mock; change
   them together, and the prompt quotes them.
 - The worked answer ends with a similar question, so the learner still produces one.
+- **Show me** never sends straight away: it asks for the learner's try first (attempt
+  mode), and the worked answer follows in the same reply, against the try. Generating an
+  answer before seeing one helps only when the answer follows promptly, so never make the
+  try a separate round trip. Keep **I can't start** as an equal way out: a learner with no
+  idea where to begin should not be made to type something. "My try: " and
+  `CANT_START` are matched in `hint_step` and in the mock; change them together.
 
 ## Changing teach-back
 
