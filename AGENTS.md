@@ -248,6 +248,7 @@ Functions in code meant to be reused:
   reports `News` over a channel and returns the flag that cancels them; `video_jobs::{join, spawn_join, ffmpeg}` join clips into
   one MP4 with ffmpeg (stream copy, re-encode fallback) and find ffmpeg;
   `mnemo_core::video::video_path` is where the joined video goes.
+  `mnemo_app::video_player::{PlayerKey::from_press, skip_target}` map key presses to the player's shortcuts and clamp jumps;
   `mnemo_app::video_player::Player::{open, tick, frame, play, pause, position, duration}`
   plays an MP4 (RGBA frames of `FRAME_W` × `FRAME_H`, sound on the default device); the app
   wraps it in `Playing` and shows it with `chat::player_view`.

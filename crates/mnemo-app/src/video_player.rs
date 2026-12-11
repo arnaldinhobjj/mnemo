@@ -424,9 +424,74 @@ fn run_audio(
     Ok(())
 }
 
+/// The player's keyboard shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlayerKey {
+    /// Space: play or pause.
+    Toggle,
+    /// Left / Right arrows: back or forward [`SKIP_SECONDS`].
+    Back,
+    Forward,
+    /// F: full window on or off.
+    Full,
+    /// Escape: leave the full window.
+    Leave,
+}
+
+/// How far the arrow keys jump in a video.
+pub const SKIP_SECONDS: f64 = 5.0;
+
+impl PlayerKey {
+    /// The shortcut for a key press, if it is one (no Cmd, Ctrl or Alt held).
+    pub fn from_press(
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Option<Self> {
+        use iced::keyboard::{key::Named, Key};
+        if modifiers.command() || modifiers.control() || modifiers.alt() {
+            return None;
+        }
+        match key {
+            Key::Named(Named::Space) => Some(PlayerKey::Toggle),
+            Key::Named(Named::ArrowLeft) => Some(PlayerKey::Back),
+            Key::Named(Named::ArrowRight) => Some(PlayerKey::Forward),
+            Key::Named(Named::Escape) => Some(PlayerKey::Leave),
+            Key::Character(c) if c.eq_ignore_ascii_case("f") => Some(PlayerKey::Full),
+            _ => None,
+        }
+    }
+}
+
+/// Where a jump of `by` seconds from `at` lands in a video `end` seconds long: never
+/// before the start, and a little before the end so there's a frame to show.
+pub fn skip_target(at: f64, by: f64, end: f64) -> f64 {
+    (at + by).min(end - 0.1).max(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcuts_and_jumps() {
+        use iced::keyboard::{key::Named, Key, Modifiers};
+        let none = Modifiers::empty();
+        let key = |k| PlayerKey::from_press(&k, none);
+        assert_eq!(key(Key::Named(Named::Space)), Some(PlayerKey::Toggle));
+        assert_eq!(key(Key::Named(Named::ArrowLeft)), Some(PlayerKey::Back));
+        assert_eq!(key(Key::Named(Named::ArrowRight)), Some(PlayerKey::Forward));
+        assert_eq!(key(Key::Named(Named::Escape)), Some(PlayerKey::Leave));
+        assert_eq!(key(Key::Character("F".into())), Some(PlayerKey::Full));
+        assert_eq!(key(Key::Character("g".into())), None);
+        // Cmd+F stays the app's, not the player's.
+        assert_eq!(
+            PlayerKey::from_press(&Key::Character("f".into()), Modifiers::COMMAND),
+            None
+        );
+        assert_eq!(skip_target(3.0, -5.0, 24.0), 0.0);
+        assert_eq!(skip_target(10.0, 5.0, 24.0), 15.0);
+        assert!((skip_target(22.0, 5.0, 24.0) - 23.9).abs() < 1e-9);
+    }
     use crate::video_jobs::ffmpeg;
 
     #[test]
