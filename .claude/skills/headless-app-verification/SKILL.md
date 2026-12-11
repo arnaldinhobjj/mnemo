@@ -141,6 +141,11 @@ sure", the mock answers with a confident-error reply, and Activity shows "Quick 
 yet (was sure)". **Guessing** then the right option gives a "since you were guessing"
 reply and leaves the idea **Shaky** in the You tab ("1 of 1 check right (1 a guess)").
 
+Rule one out: the same row ends with **Rule one out** while more than two options are
+left. Pressing it strikes one wrong option ("Ruled out", with its why) and, with the mock's
+three options, hides the button. Picking the right one then sends "My answer: “50” · 1
+ruled out", and Activity shows "Quick check: right, after a hint".
+
 Hints: a reply without a quick check (a refresher's recall question is easiest) shows
 **Hint** between **I get it** and **Teach it back**. Each reply moves it to **Another
 hint**, then **Show me**, then hides it; the mock answers each step. With the 3D

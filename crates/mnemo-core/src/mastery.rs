@@ -37,6 +37,9 @@ pub enum Evidence {
         /// They said they were guessing: a right answer then shows little.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         guessed: bool,
+        /// A hint ruled options out first: a right answer then shows less.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        helped: bool,
     },
     /// Explaining it back in their own words.
     TeachBack { level: BackLevel },
@@ -90,7 +93,11 @@ impl Evidence {
                 TakenAs::Partly => 0,
                 TakenAs::Confused => -1,
             },
-            Evidence::Check { right, guessed } => match (right, guessed) {
+            Evidence::Check {
+                right,
+                guessed,
+                helped,
+            } => match (right, guessed || helped) {
                 (true, false) => 1,
                 (true, true) => 0,
                 (false, _) => -1,
@@ -228,25 +235,34 @@ impl Concept {
                 "{right} of {all} check{} right",
                 if all == 1 { "" } else { "s" }
             ));
-            let guesses = self
-                .seen
-                .iter()
-                .filter(|s| {
-                    matches!(
-                        s.evidence,
+            let count = |f: fn(bool, bool) -> bool| {
+                self.seen
+                    .iter()
+                    .filter(|s| match s.evidence {
                         Evidence::Check {
                             right: true,
-                            guessed: true
-                        }
-                    )
-                })
-                .count();
+                            guessed,
+                            helped,
+                        } => f(guessed, helped),
+                        _ => false,
+                    })
+                    .count()
+            };
+            let guesses = count(|g, _| g);
+            let hinted = count(|g, h| h && !g);
+            let mut notes = Vec::new();
             if guesses > 0 {
-                let last = parts.last_mut().expect("just pushed");
-                last.push_str(&format!(
-                    " ({guesses} {})",
+                notes.push(format!(
+                    "{guesses} {}",
                     if guesses == 1 { "a guess" } else { "guesses" }
                 ));
+            }
+            if hinted > 0 {
+                notes.push(format!("{hinted} with a hint"));
+            }
+            if !notes.is_empty() {
+                let last = parts.last_mut().expect("just pushed");
+                last.push_str(&format!(" ({})", notes.join(", ")));
             }
         }
         if let Some(level) = self.taught_back() {
@@ -492,14 +508,22 @@ mod tests {
     const RIGHT: Evidence = Evidence::Check {
         right: true,
         guessed: false,
+        helped: false,
     };
     const WRONG: Evidence = Evidence::Check {
         right: false,
         guessed: false,
+        helped: false,
     };
     const LUCKY: Evidence = Evidence::Check {
         right: true,
         guessed: true,
+        helped: false,
+    };
+    const HINTED: Evidence = Evidence::Check {
+        right: true,
+        guessed: false,
+        helped: true,
     };
     const CONFUSED: Evidence = Evidence::Taught {
         signal: TakenAs::Confused,
@@ -574,6 +598,15 @@ mod tests {
         assert_eq!(
             concept(&[LUCKY, WRONG]).summary(),
             "1 of 2 checks right (1 a guess)"
+        );
+        assert_eq!(
+            concept(&[LUCKY, HINTED, RIGHT]).summary(),
+            "3 of 3 checks right (1 a guess, 1 with a hint)"
+        );
+        assert_eq!(
+            concept(&[HINTED]).status(),
+            Status::Shaky,
+            "a hinted answer"
         );
         let c = concept(&[GOT_IT]);
         assert_eq!(c.summary(), "Got it first time");

@@ -212,6 +212,10 @@ wrong answer is the most useful mistake to correct (the hypercorrection effect: 
 errors that are corrected are remembered best), so Claude names that misconception
 directly; a right guess counts for nothing towards "solid" and is checked again soon.
 
+**Built (rule one out):** a stuck learner can strike a wrong option off an open quick
+check and read why it is wrong, then still choose. The hint teaches by elimination rather
+than giving the answer away, and a right answer after it counts for less, like a guess.
+
 ---
 
 ## 6. Memory palace (`mnemo-palace`)

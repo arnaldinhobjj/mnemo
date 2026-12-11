@@ -174,6 +174,8 @@ def chat_reply(body):
             return LUCKY + TEACH % ('steps', 'partly')
         if 'sure' in last and '“50”' not in last:
             return CONFIDENT + TEACH % ('contrast', 'confused')
+        if '“50”' in last and 'ruled out' in last:
+            return RIGHT + TEACH % ('analogy', 'partly')
         if '“50”' in last:
             return RIGHT + TEACH % ('analogy', 'understood')
         return MISCONCEPTION + TEACH % ('story', 'confused')

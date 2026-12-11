@@ -988,12 +988,34 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
                     .on_press(Message::QuizSure(s)),
             );
         }
+        sure = sure.push(Space::new().width(Length::Fill));
+        // A hint that rules a wrong option out, until two are left.
+        if q.rule_out(&app.quiz_ruled, 0).is_some() {
+            sure = sure.push(
+                button(
+                    row![
+                        icon(&ui::CLOSE, 12.0, MUTED),
+                        text("Rule one out").size(12).color(MUTED)
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([3, 10])
+                .style(ui::pill(false))
+                .on_press(Message::QuizRuleOut),
+            );
+        }
         col = col.push(sure);
     }
-    let pick = |k: usize| Message::ChatSuggest(q.answer_message_with(k, app.quiz_sure));
+    let pick = |k: usize| {
+        Message::ChatSuggest(q.answer_message_full(k, app.quiz_sure, app.quiz_ruled.len()))
+    };
+    // Ruled-out options stay struck off until the check is answered.
+    let ruled: &[usize] = if open { &app.quiz_ruled } else { &[] };
     col = col.push(quiz_options(
         q,
         chosen,
+        ruled,
         open.then_some(&pick as &dyn Fn(usize) -> Message),
     ));
     if chosen.is_none() && !open && !messages[msg].streaming {
@@ -1011,10 +1033,39 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
 fn quiz_options<'a>(
     q: &Quiz,
     chosen: Option<usize>,
+    ruled: &[usize],
     pick: Option<&dyn Fn(usize) -> Message>,
 ) -> Column<'a, Message> {
     let mut col = Column::new().spacing(8);
     for (k, option) in q.options.iter().enumerate() {
+        // Ruled out by a hint: faint, with why it is wrong, and no longer a button.
+        if ruled.contains(&k) {
+            let letter = (b'A' + k as u8) as char;
+            let mut body = column![row![
+                text(format!("{letter}")).size(14).color(FAINT),
+                text(option.text.clone())
+                    .size(14)
+                    .color(FAINT)
+                    .width(Length::Fill),
+                text("Ruled out").size(11).color(FAINT),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)]
+            .spacing(3);
+            if !option.why.is_empty() {
+                body = body.push(
+                    container(text(option.why.clone()).size(12).color(MUTED))
+                        .padding(Padding::default().left(24.0)),
+                );
+            }
+            col = col.push(
+                container(body)
+                    .width(Length::Fill)
+                    .padding([7, 10])
+                    .style(|_: &Theme| quiz_option(None)),
+            );
+            continue;
+        }
         let letter = (b'A' + k as u8) as char;
         let picked = chosen == Some(k);
         let right = q.is_right(k);
@@ -1223,6 +1274,7 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
         col = col.push(quiz_options(
             &r.quiz,
             r.picked,
+            &[],
             Some(&pick as &dyn Fn(usize) -> Message),
         ));
         if let Some(k) = r.picked {
