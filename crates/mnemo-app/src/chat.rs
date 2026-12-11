@@ -3250,14 +3250,21 @@ fn attempt_row(on_press: Message) -> Element<'static, Message> {
 pub fn player_view(p: &Playing) -> Element<'_, Message> {
     use mnemo_app::video_player::clock_text;
     let player = &p.player;
+    // Full window: the picture takes all the height the controls leave.
+    let tall = if p.full { Length::Fill } else { Length::Shrink };
     let picture: Element<'_, Message> = match &p.image {
         Some(handle) => iced::widget::image(handle.clone())
             .width(Length::Fill)
+            .height(tall)
             .content_fit(iced::ContentFit::Contain)
             .into(),
         None => container(text("Loading…").size(12).color(FAINT))
             .center_x(Length::Fill)
-            .center_y(Length::Fixed(160.0))
+            .center_y(if p.full {
+                Length::Fill
+            } else {
+                Length::Fixed(160.0)
+            })
             .style(|_: &Theme| container::Style {
                 background: Some(Background::Color(Color::BLACK)),
                 ..container::Style::default()
@@ -3291,6 +3298,27 @@ pub fn player_view(p: &Playing) -> Element<'_, Message> {
             .step(0.05_f32)
             .width(Length::Fill),
         tooltip(
+            button(icon(
+                if p.full { &ui::SHRINK } else { &ui::EXPAND },
+                14.0,
+                MUTED
+            ))
+            .padding(4)
+            .style(ui::icon_button)
+            .on_press(Message::PlayerFull(!p.full)),
+            container(
+                text(if p.full {
+                    "Back to the chat (Esc)"
+                } else {
+                    "Full window (F)"
+                })
+                .size(12)
+            )
+            .padding([4, 8]),
+            tooltip::Position::Top,
+        )
+        .style(ui::tooltip_box),
+        tooltip(
             button(icon(&ui::EXTERNAL, 14.0, MUTED))
                 .padding(4)
                 .style(ui::icon_button)
@@ -3306,16 +3334,41 @@ pub fn player_view(p: &Playing) -> Element<'_, Message> {
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    // On the black full-window backdrop, the controls sit on a light strip.
+    let controls: Element<'_, Message> = if p.full {
+        container(controls)
+            .padding([6, 10])
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(ui::BG)),
+                border: iced::border::rounded(8),
+                ..container::Style::default()
+            })
+            .into()
+    } else {
+        controls.into()
+    };
     column![
-        text(&p.label).size(12).color(MUTED),
-        container(picture).style(|_: &Theme| container::Style {
-            background: Some(Background::Color(Color::BLACK)),
-            border: iced::border::rounded(6),
-            ..container::Style::default()
-        }),
+        text(&p.label)
+            .size(12)
+            .color(if p.full { FAINT } else { MUTED }),
+        container(picture)
+            .height(tall)
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                border: iced::border::rounded(6),
+                ..container::Style::default()
+            }),
         controls,
+        text(if p.full {
+            "Space plays or pauses · ← → jump 5 s · Esc back to the chat"
+        } else {
+            "Space plays or pauses · ← → jump 5 s · F full window"
+        })
+        .size(11)
+        .color(FAINT),
     ]
     .spacing(6)
+    .height(tall)
     .into()
 }
 
