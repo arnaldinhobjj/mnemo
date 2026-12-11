@@ -193,6 +193,8 @@ Nice recall on the cycle. The one gap: the cam turns at half speed **because** e
 Try that one again: why can't the camshaft turn as fast as the crank?"""
 
 
+COMPLETE = '\n\n```complete\n{"task": "The crank turns 600 times. How often does each intake valve open?", "steps": ["One four-stroke cycle takes two crank turns.", "So 600 crank turns are ___ cycles.", "Each intake valve opens once in every cycle, so it opens as many times as there are cycles."], "answers": ["300", "three hundred"], "why": "600 ÷ 2 = 300: one cycle for every two crank turns."}\n```'
+
 DIAGNOSE = """Before I explain gear ratios, two quick questions so I start in the right place (\"not sure\" is a fine answer):
 
 1. Have you met gears meshing before, say on a bicycle?
@@ -236,6 +238,11 @@ def chat_reply(body):
         if last.split(' · ')[0] == 'my order: intake → compression → power → exhaust':
             return "Exactly right: in, squeeze, bang, out." + TEACH % ('steps', 'understood')
         return ("Close. Compression has to come before power: the spark only gives a big push when the mixture is squeezed tight first." + TEACH % ('steps', 'partly'))
+    if 'complete' in last and 'solution' in last:
+        return ("You've seen the worked example; now finish this one." + COMPLETE
+                + TEACH % ('steps', 'new'))
+    if last.startswith('filled in:') and '300' in last:
+        return "Right: **300**. One opening per cycle, and you carried it through." + TEACH % ('steps', 'understood')
     if last.startswith('filled in:'):
         if "don't know" in last:
             return "No problem: it's **half**. Think \"two crank turns, one cam turn\"." + TEACH % ('questions', 'partly')

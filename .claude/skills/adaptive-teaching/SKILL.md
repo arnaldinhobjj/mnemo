@@ -122,6 +122,16 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 - Thresholds (e.g. "after two misses, check the basics or offer a choice") live in both the
   prompt and `context`; change them together.
 
+## Lesson shape and faded examples
+
+- Small steps with a question each, and fading (worked example → **Complete the solution**
+  → whole problem), are asked for in the system prompt; the app does not enforce them.
+- A ```` ```complete ```` block is a `Blank` with `task`, `before` and `after` set
+  (`blank::parse_complete`, `Blank::is_complete`). Reuse the blank paths for it (grading,
+  hints, `record_blank`, the deck, reviews) and draw it through `chat::worked_steps`, so the
+  lesson card and the review card show the same numbered steps. A step shown after the gap
+  must not give its answer away.
+
 ## Diagnosing before teaching
 
 - A chat's first lesson message at Working depth or deeper gets `tutor::opening_note` in

@@ -38,7 +38,19 @@ pub struct Blank {
     pub answers: Vec<String>,
     /// Why the answer is what it is, shown once answered.
     pub why: String,
+    /// For a worked solution with one step left out (a ```` ```complete ```` block): the
+    /// problem, then the steps shown before and after the one with the gap (`prompt`).
+    /// Empty for a plain fill-in-the-blank, and left out of the stored deck then.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub task: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
 }
+
+/// Most steps a worked solution may show.
+pub const MAX_STEPS: usize = 8;
 
 /// How a typed answer did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +101,61 @@ pub fn parse_block(json: &str) -> Option<Blank> {
         prompt,
         answers,
         why: raw.why.trim().to_string(),
+        task: String::new(),
+        before: Vec::new(),
+        after: Vec::new(),
     })
+}
+
+/// Reads a ```` ```complete ```` block: a worked solution with one step left out, the
+/// middle stage between a full worked example and a whole problem.
+///
+/// ```json
+/// {"task": "The crank turns 600 times. How often does each intake valve open?",
+///  "steps": ["A four-stroke cycle takes 2 crank turns.",
+///            "So 600 crank turns are ___ cycles.",
+///            "Each intake valve opens once per cycle: 300 times."],
+///  "answers": ["300"], "why": "600 ÷ 2 = 300."}
+/// ```
+///
+/// None unless it has a task, two to [`MAX_STEPS`] steps and exactly one gap among them.
+pub fn parse_complete(json: &str) -> Option<Blank> {
+    #[derive(Deserialize)]
+    struct RawComplete {
+        task: String,
+        steps: Vec<String>,
+        #[serde(default)]
+        answers: Vec<String>,
+        #[serde(default)]
+        answer: Option<String>,
+        #[serde(default)]
+        why: String,
+    }
+    let raw: RawComplete = serde_json::from_str(json.trim()).ok()?;
+    let task = raw.task.trim().to_string();
+    let steps: Vec<String> = raw
+        .steps
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let gaps: Vec<usize> = (0..steps.len())
+        .filter(|&i| gap(&steps[i]).is_some())
+        .collect();
+    if task.is_empty() || !(2..=MAX_STEPS).contains(&steps.len()) || gaps.len() != 1 {
+        return None;
+    }
+    let at = gaps[0];
+    let one = serde_json::json!({
+        "prompt": steps[at],
+        "answers": raw.answer.into_iter().chain(raw.answers).collect::<Vec<_>>(),
+        "why": raw.why,
+    });
+    let mut b = parse_block(&one.to_string())?;
+    b.task = task;
+    b.before = steps[..at].to_vec();
+    b.after = steps[at + 1..].to_vec();
+    Some(b)
 }
 
 /// Where the gap is: the byte range of the first run of three or more underscores.
@@ -100,6 +166,11 @@ fn gap(prompt: &str) -> Option<std::ops::Range<usize>> {
 }
 
 impl Blank {
+    /// Whether it is a worked solution with a step to complete, not a single sentence.
+    pub fn is_complete(&self) -> bool {
+        !self.task.is_empty()
+    }
+
     /// The text before and after the gap.
     pub fn parts(&self) -> (&str, &str) {
         match gap(&self.prompt) {
@@ -266,6 +337,35 @@ fn distance(a: &str, b: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worked_solution_with_one_step_left_out() {
+        let json = r#"{"task": "The crank turns 600 times. How often does each intake valve open?",
+            "steps": ["A four-stroke cycle takes 2 crank turns.", " So 600 crank turns are ___ cycles. ",
+                      "Each intake valve opens once per cycle: 300 times."],
+            "answers": ["300", "three hundred"], "why": "600 ÷ 2 = 300."}"#;
+        let b = parse_complete(json).unwrap();
+        assert!(b.is_complete());
+        assert_eq!(b.prompt, "So 600 crank turns are ___ cycles.");
+        assert_eq!(b.before, ["A four-stroke cycle takes 2 crank turns."]);
+        assert_eq!(b.after.len(), 1);
+        assert_eq!(b.grade("300"), Grade::Right);
+        // Stored with its steps; a plain blank stores none of these keys.
+        let stored = serde_json::to_string(&b).unwrap();
+        assert_eq!(serde_json::from_str::<Blank>(&stored).unwrap(), b);
+        let plain = parse_block(r#"{"prompt": "A ___ b", "answers": ["x"]}"#).unwrap();
+        assert!(!plain.is_complete());
+        assert!(!serde_json::to_string(&plain).unwrap().contains("task"));
+        // No gap, two gaps, one step or no task: not a check.
+        assert!(parse_complete(&json.replace("___", "300")).is_none());
+        assert!(parse_complete(&json.replace("2 crank", "___ crank")).is_none());
+        assert!(parse_complete(r#"{"task": "T", "steps": ["a ___"], "answers": ["x"]}"#).is_none());
+        assert!(parse_complete(&json.replace(
+            "The crank turns 600 times. How often does each intake valve open?",
+            " "
+        ))
+        .is_none());
+    }
 
     fn cam() -> Blank {
         parse_block(

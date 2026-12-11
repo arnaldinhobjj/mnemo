@@ -174,6 +174,10 @@ misconception it shows, so the next reply fixes exactly that, the adaptive way. 
 "explain it back" questions alternate with them, since producing an idea teaches more than
 recognising it.
 
+**Built (lesson shape):** longer lessons come in small steps that each end with a "why"
+or "what next" question, and procedures fade from a worked example to **Complete the
+solution** (a ```` ```complete ```` block: the steps with one left out) to a whole problem.
+
 **Built (diagnose first):** a chat's first lesson message at Working depth or deeper
 tells Claude which subjects the learner has ideas in; on a new subject it asks what they
 already know before teaching, and sets the amount of guidance by the answer.
