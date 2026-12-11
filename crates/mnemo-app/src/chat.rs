@@ -2049,6 +2049,12 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                     .size(12)
                     .color(MUTED),
             );
+        } else if r.fresh && !r.answered() {
+            col = col.push(
+                text("A new question on an idea you got right last time.")
+                    .size(12)
+                    .color(MUTED),
+            );
         }
         if !card.concept.is_empty() {
             col = col.push(

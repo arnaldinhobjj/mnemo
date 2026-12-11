@@ -271,7 +271,9 @@ then **Ask Mnemo about it** (misses only) and **Open the lesson** (cards with a 
 row under the options. A missed check says "It comes back at the end of
 this review." and is asked again after the others as "Try again · 1 of 1" (no How sure
 row; **Finish** only on the last card of the queue; at most three asks per check); the
-finish card then adds "The one you missed came right on another try." Check the new `due`
+finish card then adds "The one you missed came right on another try." The mock's quiz has one other version: after a right pick in the lesson, the review (on an
+aged copy) asks "A camshaft has turned 30 times…" under "A new question on an idea you
+got right last time." (right option: 60). Check the new `due`
 in `checks.json` (an hour after a miss that was not put right, a day after one that was,
 the next ladder step after a right first answer) and "Reviewed N quick checks" in Activity. With checks
 due, the Chats button carries a count badge (Chats is then about 805, 22 in the wide

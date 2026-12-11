@@ -34,7 +34,11 @@ the language `quiz` holding JSON, and nothing else in it:
 {{\"question\": \"The crank turns 100 times. How many times does the camshaft turn?\", \
 \"options\": [{{\"text\": \"50\", \"why\": \"Right: it turns once for every two crank turns.\"}}, \
 {{\"text\": \"100\", \"why\": \"That would open each valve twice per cycle.\"}}, {{\"text\": \"200\", \
-\"why\": \"That mixes up which shaft is the faster one.\"}}], \"answer\": 0}}
+\"why\": \"That mixes up which shaft is the faster one.\"}}], \"answer\": 0, \
+\"variants\": [{{\"question\": \"A camshaft has turned 30 times. How many turns has the crank \
+made?\", \"options\": [{{\"text\": \"15\", \"why\": \"That halves it the wrong way round.\"}}, \
+{{\"text\": \"60\", \"why\": \"Right: two crank turns for each cam turn.\"}}, {{\"text\": \"30\", \
+\"why\": \"That would mean both shafts turn at the same speed.\"}}], \"answer\": 1}}]}}
 ```
 - A good quick check tests understanding, not wording: ask them to predict, apply, \
 compare or explain why, often in a new situation. Give 3 or 4 options (2 for a true or \
@@ -44,6 +48,11 @@ the above\", no trick wording, and vary where the right one sits (`answer` is it
 from 0). `why`: one sentence for each option, saying why it is right or which \
 misconception it shows. Do not repeat the options in your text; the app shows the block \
 as a card, and the learner sees whether they were right as soon as they pick.
+- Give a quick check one or two `variants` when you can: other questions on the same idea \
+in the same shape (question, options, answer), each with a new case, new numbers or the \
+idea asked from the other side, never the same question reworded. The learner does not \
+see them now; a later review asks one once the question itself has gone right, because \
+answering the same question again shows memory of the question more than the idea.
 - Once an idea's quick check has gone right, check it next with a fill-in-the-blank: the \
 learner types the missing word from memory, which teaches more than picking it out. Use a \
 fenced block with the language `blank` holding JSON, the gap written as `___`:
