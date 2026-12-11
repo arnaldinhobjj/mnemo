@@ -78,6 +78,8 @@ pub enum PalaceMsg {
     EditLesson(text_editor::Action),
     /// The house's style (an index into the catalogue's styles).
     EditStyle(usize),
+    /// Write the picture in words from the chosen pieces.
+    EditDescribe,
     EditSave,
     EditCancel,
 }
@@ -103,7 +105,9 @@ const NOTHING: &str = "nothing";
 pub enum Editing {
     Item {
         at: (usize, usize),
-        edit: ItemEdit,
+        edit: Box<ItemEdit>,
+        /// The object as it was when the form opened (to offer new words once it changes).
+        was: Object,
         lesson: text_editor::Content,
         error: Option<String>,
     },
@@ -331,6 +335,7 @@ wave: long wavelengths, low energy."
                 .into(),
             created: 0,
             chat: None,
+            first_title: String::new(),
             recall: Default::default(),
         },
     )
@@ -433,31 +438,6 @@ impl PalaceView {
         placed
     }
 
-    /// Finds an item by topic and title (as written in a reply).
-    pub fn find(&self, topic: &str, title: &str) -> Option<(usize, usize)> {
-        let norm = |s: &str| {
-            s.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        };
-        self.palace
-            .houses
-            .iter()
-            .enumerate()
-            .find_map(|(h, house)| {
-                (norm(&house.topic) == norm(topic) || topic.trim().is_empty())
-                    .then(|| {
-                        house
-                            .items
-                            .iter()
-                            .position(|i| norm(&i.title) == norm(title))
-                            .map(|i| (h, i))
-                    })
-                    .flatten()
-            })
-    }
-
     fn part_of(&self, house: usize, item: usize) -> Option<usize> {
         self.picks
             .iter()
@@ -508,7 +488,7 @@ impl PalaceView {
             Some(Editing::Item {
                 at, edit, lesson, ..
             }) => {
-                let mut e = edit.clone();
+                let mut e = (**edit).clone();
                 e.content = lesson.text();
                 self.palace.edit_item(*at, e).map(Some)
             }
@@ -836,7 +816,8 @@ impl PalaceView {
                     let it = h.items.get(item)?;
                     self.editing = Some(Editing::Item {
                         at: (house, item),
-                        edit: ItemEdit::of(it, &h.topic),
+                        edit: Box::new(ItemEdit::of(it, &h.topic)),
+                        was: it.object.clone(),
                         lesson: text_editor::Content::with_text(&it.content),
                         error: None,
                     });
@@ -881,6 +862,11 @@ impl PalaceView {
             PalaceMsg::EditStyle(s) => {
                 if let Some(Editing::House { style, .. }) = self.editing.as_mut() {
                     *style = s;
+                }
+            }
+            PalaceMsg::EditDescribe => {
+                if let Some(Editing::Item { edit, .. }) = self.editing.as_mut() {
+                    edit.image = edit.object.describe();
                 }
             }
             PalaceMsg::EditSave => self.save_edit(),
@@ -1495,6 +1481,7 @@ fn edit_form<'a>(e: &'a Editing, palace: &'a Palace) -> Element<'a, Message> {
     let (heading, body, error): (&str, Element<'a, Message>, &Option<String>) = match e {
         Editing::Item {
             edit,
+            was,
             lesson,
             error,
             ..
@@ -1509,7 +1496,7 @@ fn edit_form<'a>(e: &'a Editing, palace: &'a Palace) -> Element<'a, Message> {
                 .houses
                 .iter()
                 .all(|h| !h.topic.eq_ignore_ascii_case(edit.topic.trim()));
-            let body = column![
+            let mut body = column![
                 label("Title"),
                 line("What it stands for", &edit.title, Field::Title),
                 label("The picture, in words"),
@@ -1546,23 +1533,37 @@ fn edit_form<'a>(e: &'a Editing, palace: &'a Palace) -> Element<'a, Message> {
                     )
                     .into()
                 ),
-                label("House (topic)"),
-                line("Physics", &edit.topic, Field::Topic),
+            ]
+            .spacing(5);
+            // The pieces changed: offer to rewrite the words to match.
+            let words = edit.object.describe();
+            if edit.object != *was && edit.image != words {
+                body = body.push(
+                    button(text(format!("Describe it as “{words}”")).size(12))
+                        .padding([4, 10])
+                        .style(ui::chip)
+                        .on_press(msg(PalaceMsg::EditDescribe)),
+                );
+            }
+            let body = body.extend([
+                label("House (topic)").into(),
+                line("Physics", &edit.topic, Field::Topic).into(),
                 text(if moving && !edit.topic.trim().is_empty() {
                     "A new house will be built for this topic."
                 } else {
                     "Type another topic to move it to that house."
                 })
                 .size(11)
-                .color(FAINT),
-                label("Lesson (Markdown)"),
+                .color(FAINT)
+                .into(),
+                label("Lesson (Markdown)").into(),
                 text_editor(lesson)
                     .on_action(|a| msg(PalaceMsg::EditLesson(a)))
                     .size(13)
                     .height(Length::Fixed(150.0))
-                    .padding(8),
-            ]
-            .spacing(5);
+                    .padding(8)
+                    .into(),
+            ]);
             ("Edit object", body.into(), error)
         }
         Editing::House {
