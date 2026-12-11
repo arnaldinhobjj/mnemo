@@ -66,6 +66,11 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 - `chat.rs`: chat column, Markdown replies (`markdown::view` with `markdown_settings()`),
   animation, palace and video cards (a card's settings open inside it, like the video card's
   **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.
+- `voice_ui.rs`: the composer's microphone (`mic_button`, left of Send: a quiet icon that
+  becomes a red stop button while listening), the line above the text while listening or
+  writing down (`banner`, inside the composer's `above` column) and the **Voice input**
+  card above the composer (`card`, like the Connect Claude card; only one of the two is
+  open). An app-wide setting gets a card there, opened from a link in the footer.
 - `slash.rs`: the composer's slash commands as a pure list (`slash::matches` over a
   `Ctx`); `chat::slash_menu` draws them inside the composer, above the text.
 - Anything that spends the learner's money (paid video clips today) shows its estimate in

@@ -26,7 +26,7 @@ use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
-use crate::{slash, App, Message, PlayerPlace, Playing};
+use crate::{slash, voice_ui, App, Message, PlayerPlace, Playing, VoiceMsg};
 use mnemo_app::animations::{self, Animation, Segment};
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
@@ -949,12 +949,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         container(body).height(Length::Fill),
         reading(
             app,
-            container(column![connect_card(app), composer(app)].spacing(8)).padding(Padding {
-                top: 6.0,
-                right: 16.0,
-                bottom: 4.0,
-                left: 16.0
-            })
+            container(column![connect_card(app), voice_ui::card(app), composer(app)].spacing(8))
+                .padding(Padding {
+                    top: 6.0,
+                    right: 16.0,
+                    bottom: 4.0,
+                    left: 16.0
+                })
         ),
         container(footer(app))
             .width(Length::Fill)
@@ -972,12 +973,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 /// The line under the composer: which AI answers, with a link to connect or manage it.
 fn footer(app: &App) -> Element<'_, Message> {
-    let link = |label: &'static str| {
+    let link_to = |label: &'static str, to: Message| {
         button(text(label).size(11).color(ui::ACCENT_INK))
             .padding([0, 2])
             .style(ui::icon_button)
-            .on_press(Message::ToggleConnect)
+            .on_press(to)
     };
+    let link = |label: &'static str| link_to(label, Message::ToggleConnect);
     let note = |s: String| text(s).size(11).color(FAINT);
     let line = match (&app.api_key, app.model.claude()) {
         (_, None) => row![note(
@@ -995,7 +997,14 @@ fn footer(app: &App) -> Element<'_, Message> {
             link("Connect Claude"),
         ],
     };
-    line.spacing(4).align_y(Alignment::Center).into()
+    line.push(note("·".into()))
+        .push(link_to(
+            "Voice input",
+            Message::Voice(VoiceMsg::ToggleSettings),
+        ))
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// Above the composer when open: paste an Anthropic API key, or see and remove the one in
@@ -3748,6 +3757,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             .padding([5, 8])
             .style(ui::quiet_pick)
             .menu_style(ui::quiet_menu),
+        voice_ui::mic_button(app),
         action,
     ]
     .spacing(6)
@@ -3797,12 +3807,16 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    let voice = voice_ui::banner(app);
     let menu = slash_menu(app);
-    let gap = if app.teach_back.is_some() || app.attempting || menu.is_some() {
+    let gap = if app.teach_back.is_some() || app.attempting || menu.is_some() || voice.is_some() {
         10.0
     } else {
         0.0
     };
+    if let Some(voice) = voice {
+        above = above.push(voice);
+    }
     if let Some(menu) = menu {
         above = above.push(menu);
     }

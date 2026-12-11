@@ -230,6 +230,10 @@ icon_svg!(
     HOUSE,
     r#"<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>"#
 );
+icon_svg!(
+    MIC,
+    r#"<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>"#
+);
 icon_svg!(CLOSE, r#"<path d="M7 7l10 10M17 7L7 17"/>"#);
 icon_svg!(
     BELL,

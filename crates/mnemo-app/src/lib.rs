@@ -10,3 +10,4 @@ pub mod verify;
 pub mod video_jobs;
 pub mod video_player;
 pub mod viewer;
+pub mod voice;

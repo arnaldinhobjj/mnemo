@@ -20,6 +20,7 @@ tables before adding or changing a way Mnemo teaches).
 | `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`), the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser) and explainer video plans (`video.rs`: the subjects that get videos, the ```` ```video ```` storyboard parser, the art style and negative prompt, `video.json` settings, clip paths). |
 | `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video API (`video.rs`: Gemini Omni Flash through the Interactions API: start, poll, download, price per second) and the per-provider API key store (`keys.rs`, `Service`). |
 | `crates/mnemo-brain` | Stub for now. |
+| `crates/mnemo-voice` | Local speech-to-text: Whisper through `whisper-rs` (needs cmake and a C++ compiler), the model list and one-time download, audio conversion, `transcribe`. The microphone and background work are `mnemo_app::voice`; the composer's microphone and the **Voice input** card are `voice_ui.rs`. In checks use `MNEMO_WHISPER_URL` (a local server) and `MNEMO_VOICE_MOCK`, never a real model download. |
 
 ## Methods to follow (skills)
 

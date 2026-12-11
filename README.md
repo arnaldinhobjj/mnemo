@@ -11,6 +11,7 @@ Native macOS AI tutor in Rust. Full design: [PLAN.md](PLAN.md).
 | `mnemo-core` | Projects (folder per topic, file tree, path containment), saved chats, the activity log, the stored memory palace (with recall results and the spaced-repetition schedule), review reminders, video storyboards (subjects, style, settings) and adaptive teaching (approaches, the learner profile, quick checks and their reviews, teach-back feedback). |
 | `mnemo-llm` | Claude through Anthropic's Messages API (streamed over SSE), Gemini's video model (Omni Flash, through the Interactions API), and where each provider's API key is kept (macOS Keychain). |
 | `mnemo-brain` | Stub with the first real types only. |
+| `mnemo-voice` | Voice input on this computer: Whisper (whisper.cpp) speech-to-text, its one-time model download, audio conversion. |
 
 ## Run
 
