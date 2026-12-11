@@ -17,6 +17,7 @@ use mnemo_core::feedback::{self, Feedback};
 use mnemo_core::mastery;
 use mnemo_core::palace::{self, Lesson};
 use mnemo_core::quiz::{self, Quiz};
+use mnemo_core::recall::{self, Recall};
 use mnemo_core::teaching::{self, Approach, Note};
 use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
@@ -39,6 +40,8 @@ pub enum ReplyBlock {
     Quiz(Quiz),
     /// Feedback on the learner's own explanation (teaching it back).
     Feedback(Feedback),
+    /// How well each idea was recalled when wrapping up.
+    Recall(Recall),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -82,7 +85,16 @@ fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                         feedback::parse_block,
                         ReplyBlock::Feedback,
                         out,
-                        &plain_blocks,
+                        &|t, out| {
+                            fenced(
+                                t,
+                                RECALL_FENCE,
+                                recall::parse_block,
+                                ReplyBlock::Recall,
+                                out,
+                                &plain_blocks,
+                            )
+                        },
                     )
                 },
             )
@@ -122,6 +134,15 @@ const VIDEO_FENCE: &str = "```video";
 const TEACHING_FENCE: &str = "```teaching";
 const QUIZ_FENCE: &str = "```quiz";
 const FEEDBACK_FENCE: &str = "```feedback";
+const RECALL_FENCE: &str = "```recall";
+
+/// The grading of a wrap-up in a reply, if any.
+pub fn recall_of(reply: &str) -> Option<Recall> {
+    blocks(reply).into_iter().find_map(|b| match b {
+        ReplyBlock::Recall(r) => Some(r),
+        _ => None,
+    })
+}
 
 /// The last quiz in a reply, if any (the one a "My answer" message answers).
 pub fn quiz_of(reply: &str) -> Option<Quiz> {
@@ -1411,6 +1432,53 @@ fn feedback_card(f: &Feedback) -> Element<'_, Message> {
         .into()
 }
 
+/// A wrap-up's grading: one row per idea with its level and a short note.
+fn recall_card(r: &Recall) -> Element<'_, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![row![
+        icon(&ui::CHECK, 16.0, ui::ACCENT),
+        text("What you recalled")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+        text(format!("{} of {} solid", r.solid(), r.items.len()))
+            .size(12)
+            .color(MUTED),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(10);
+    for item in &r.items {
+        let colour = match item.level {
+            feedback::Level::Solid => ui::OK,
+            feedback::Level::Partial => ui::BUSY,
+            feedback::Level::NotYet => ui::BAD,
+        };
+        let mut body = column![row![
+            text(item.concept.clone())
+                .size(14)
+                .color(TEXT)
+                .width(Length::Fill),
+            text(item.level.label()).size(12).color(colour),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)]
+        .spacing(2);
+        if !item.note.is_empty() {
+            body = body.push(text(item.note.clone()).size(12).color(MUTED));
+        }
+        col = col.push(container(body).padding(Padding::default().left(4.0)));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// The small line saying how a reply teaches.
 fn teaching_line(note: &Note) -> Element<'static, Message> {
     row![
@@ -1491,12 +1559,42 @@ fn another_way(app: &App) -> Element<'_, Message> {
     ]
     .spacing(2)
     .align_y(Alignment::Center);
+    // Wrap up: recall every idea of the chat from memory, once it covered two or more;
+    // not while a check is open, nor while a wrap-up is under way or just graded.
+    let mut ideas: Vec<String> = Vec::new();
+    for n in &notes {
+        if !ideas.iter().any(|i| i.eq_ignore_ascii_case(&n.concept)) {
+            ideas.push(n.concept.clone());
+        }
+    }
+    let messages = &app.conversation.messages;
+    let wrapping = messages
+        .iter()
+        .rev()
+        .find(|m| m.speaker == Speaker::User)
+        .is_some_and(|m| recall::read(&m.text).is_some())
+        || messages
+            .last()
+            .is_some_and(|m| recall_of(&m.text).is_some());
+    let wrap = (ideas.len() >= 2 && !open_quiz && !wrapping).then(|| {
+        button(
+            row![icon(&ui::CHECK, 13.0, ui::ACCENT), text("Wrap up").size(13)]
+                .spacing(5)
+                .align_y(Alignment::Center),
+        )
+        .padding([5, 10])
+        .style(ui::chip)
+        .on_press(Message::ChatSuggest(recall::message(&ideas)))
+    });
     let mut chips = iced::widget::Row::new()
         .spacing(10)
         .align_y(Alignment::Center)
         .push(got_it);
     if let Some(hint) = hint {
         chips = chips.push(hint);
+    }
+    if let Some(wrap) = wrap {
+        chips = chips.push(wrap);
     }
     // Wraps in the narrow chat beside the 3D workspace.
     chips
@@ -1543,7 +1641,8 @@ fn messages(app: &App) -> Element<'_, Message> {
                     .or_else(|| {
                         mastery::read_refresher(&m.text)
                             .map(|(c, t)| (&ui::RETRY, "Refresher", c, t))
-                    });
+                    })
+                    .or_else(|| recall::read(&m.text).map(|(c, t)| (&ui::CHECK, "Wrap up", c, t)));
                 let body: Element<'_, Message> = match labelled {
                     Some((mark, label, concept, explanation)) => column![
                         row![
@@ -1616,6 +1715,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Teaching(note) => teaching_line(note),
                             ReplyBlock::Quiz(q) => quiz_card(app, i, q),
                             ReplyBlock::Feedback(f) => feedback_card(f),
+                            ReplyBlock::Recall(r) => recall_card(r),
                         });
                     }
                 }
@@ -2538,6 +2638,7 @@ mod tests {
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
                 ReplyBlock::Feedback(_) => "feedback",
+                ReplyBlock::Recall(_) => "recall",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -2570,6 +2671,7 @@ mod tests {
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
                 ReplyBlock::Feedback(_) => "feedback",
+                ReplyBlock::Recall(_) => "recall",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

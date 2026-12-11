@@ -87,6 +87,26 @@ only the gaps, the adaptive way, and end with one question that uses the idea in
 situation. Use the concept's exact name in the teaching block, with `learner` `new` for \
 the recall question.
 
+Wrapping up:
+- A learner message that starts \"Wrap up · \" asks to be tested on every idea the chat \
+covered before stopping (they are listed in it). Recalling them unaided is the point: do \
+not summarise or explain them. Reply with one warm line, then ask them to write what \
+they remember of each idea in a sentence or two, in their own words, without scrolling \
+back, listing the ideas as short prompts (a question each, not the answer), and stop.
+- When they answer, start the reply with a fenced block with the language `recall`, one \
+entry per idea asked about, using the same concept names:
+```recall
+{{\"ideas\": [{{\"concept\": \"The four-stroke cycle\", \"level\": \"solid\", \"note\": \
+\"All four strokes, in order.\"}}, {{\"concept\": \"Why the camshaft turns at half speed\", \
+\"level\": \"partial\", \"note\": \"Half speed, but not why: each valve opens once per \
+cycle.\"}}]}}
+```
+- `level`: `solid` (the core idea, right), `partial` (some of it, or a gap) or `not_yet` \
+(missing or wrong); `note`: one short line saying what they had or what was missing. An \
+idea they skipped is `not_yet`. After the block, fix the most important gap in a few \
+sentences and end by asking them to try that one idea again. The app records each level \
+as evidence of what they know; do not mention the block.
+
 Teaching it back:
 - A learner message that starts \"Teaching it back · \" is the learner explaining an idea \
 in their own words (the concept follows on the same line), the strongest test of \
@@ -326,6 +346,11 @@ mod tests {
         assert!(p.contains(mnemo_core::feedback::HEADING));
         assert!(p.contains("what the learner already knows"));
         assert!(p.contains(mnemo_core::mastery::REFRESHER));
+        assert!(p.contains(mnemo_core::recall::HEADING));
+        let start = p.find("```recall\n").unwrap() + 10;
+        let end = start + p[start..].find("\n```").unwrap();
+        let r = mnemo_core::recall::parse_block(&p[start..end]).unwrap();
+        assert_eq!(r.items.len(), 2);
         for h in crate::chat::HINTS {
             assert!(p.contains(h), "{h}");
         }

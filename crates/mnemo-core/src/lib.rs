@@ -9,6 +9,7 @@ pub mod mastery;
 pub mod palace;
 pub mod project;
 pub mod quiz;
+pub mod recall;
 pub mod reminders;
 pub mod store;
 pub mod teaching;

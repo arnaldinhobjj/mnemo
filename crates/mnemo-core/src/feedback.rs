@@ -66,6 +66,16 @@ fn clean_list(items: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// Reads a level as Claude writes it: "solid", "partial" (or "getting there"), "not_yet".
+pub fn parse_level(s: &str) -> Option<Level> {
+    match s.trim().to_lowercase().replace(['-', ' '], "_").as_str() {
+        "solid" => Some(Level::Solid),
+        "partial" | "getting_there" => Some(Level::Partial),
+        "not_yet" | "notyet" => Some(Level::NotYet),
+        _ => None,
+    }
+}
+
 /// Reads the JSON in a ```` ```feedback ```` block.
 pub fn parse_block(json: &str) -> Option<Feedback> {
     #[derive(Deserialize)]
@@ -81,18 +91,7 @@ pub fn parse_block(json: &str) -> Option<Feedback> {
         mixed_up: Vec<String>,
     }
     let raw: Raw = serde_json::from_str(json.trim()).ok()?;
-    let level = match raw
-        .level
-        .trim()
-        .to_lowercase()
-        .replace(['-', ' '], "_")
-        .as_str()
-    {
-        "solid" => Level::Solid,
-        "partial" | "getting_there" => Level::Partial,
-        "not_yet" | "notyet" => Level::NotYet,
-        _ => return None,
-    };
+    let level = parse_level(&raw.level)?;
     let f = Feedback {
         concept: raw.concept.trim().chars().take(80).collect(),
         level,

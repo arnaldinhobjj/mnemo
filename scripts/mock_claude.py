@@ -155,12 +155,30 @@ The right answer is **50**: one cycle is two crank turns, and each valve needs t
 
 Picture the two shafts side by side: which one has to turn twice for the other's once?"""
 
+WRAP_ASK = """Good idea: let's see what stuck. No scrolling back! In a sentence or two each, in your own words:
+
+1. **The four-stroke cycle:** what are the strokes, and in what order?
+2. **Why the camshaft turns at half speed:** how fast does it turn, and why?"""
+
+RECALLED = '```recall\n{"ideas": [{"concept": "The four-stroke cycle", "level": "solid", "note": "All four strokes, in the right order."}, {"concept": "Why the camshaft turns at half speed", "level": "partial", "note": "You had half speed, but not why: each valve opens once per cycle."}]}\n```' + """
+
+Nice recall on the cycle. The one gap: the cam turns at half speed **because** each valve must open once per cycle, and a cycle takes two crank turns.
+
+Try that one again: why can't the camshaft turn as fast as the crank?"""
+
+
 def chat_reply(body):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = body['messages'][-1]['content']
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
     last = last.lower()
+    if last.startswith('wrap up'):
+        return WRAP_ASK + TEACH % ('questions', 'new')
+    earlier = [m for m in body['messages'][:-1] if m.get('role') == 'user']
+    prev = earlier[-1]['content'] if earlier else ''
+    if isinstance(prev, str) and prev.lower().startswith('wrap up'):
+        return RECALLED + TEACH % ('steps', 'partly')
     if "don't get it" in last or 'another way' in last:
         return SONG + TEACH % ('song', 'confused')
     if last.startswith('give me a hint'):

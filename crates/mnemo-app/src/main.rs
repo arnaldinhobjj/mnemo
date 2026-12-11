@@ -2065,7 +2065,8 @@ right answer shows less than an unaided one: check it again later without help."
 
         // A teach-back or a refresher is named by its heading line.
         let headed = mnemo_core::feedback::read(&question).is_some()
-            || mnemo_core::mastery::read_refresher(&question).is_some();
+            || mnemo_core::mastery::read_refresher(&question).is_some()
+            || mnemo_core::recall::read(&question).is_some();
         let named = if headed {
             question.lines().next().unwrap_or_default()
         } else {
@@ -2313,6 +2314,7 @@ right answer shows less than an unaided one: check it again later without help."
             self.store_in_palace();
             self.learn_from_reply();
             self.record_feedback();
+            self.record_recall();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
@@ -2758,6 +2760,39 @@ right answer shows less than an unaided one: check it again later without help."
 
     /// Records in Activity how a teach-back went (the finished reply's feedback block), and
     /// counts it in what the learner knows.
+    /// Records how a wrap-up went (the finished reply's recall block): each idea's level
+    /// as evidence, and one Activity line.
+    fn record_recall(&mut self) {
+        let Some(r) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::recall_of(&m.text))
+        else {
+            return;
+        };
+        self.activity.record(
+            ActivityKind::Brain,
+            format!(
+                "Wrapped up: {} of {} recalled solidly",
+                r.solid(),
+                r.items.len()
+            ),
+            r.items
+                .iter()
+                .map(|i| format!("{}: {}", i.concept, i.level.label().to_lowercase()))
+                .collect(),
+        );
+        for item in &r.items {
+            self.record_concept(
+                &item.concept,
+                self.chat_id.clone(),
+                Some(mnemo_core::mastery::Evidence::recall(item.level)),
+            );
+        }
+    }
+
     fn record_feedback(&mut self) {
         let Some(reply) = self
             .conversation

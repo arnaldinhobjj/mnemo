@@ -31,7 +31,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
-| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), or the "I get it" / "Teach it back" / "Explain it another way" controls. |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), or the "I get it" / "Teach it back" / "Explain it another way" controls. |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -117,6 +117,9 @@ Functions in code meant to be reused:
   `quiz::ruled_out`: **Rule one out** on an open check (`App::quiz_ruled`,
   `Message::QuizRuleOut`); `quiz_options` draws ruled-out options faint with their why.
   A right answer after it is `Evidence::Check { helped: true }`, worth no evidence.
+- `mnemo_core::recall` (`HEADING`, `message`, `read`, `parse_block`, `Recall`) and
+  `chat::{recall_of, recall_card}`: **Wrap up** (a chip once a chat has two or more
+  concepts); `App::record_recall` records each idea as `Evidence::Recall` and logs it.
 - Prerequisites: the teaching block's `builds_on` (`teaching::Note::builds_on`) is kept
   by `Concepts::set_builds_on`; `foundations(name)`, `needed_by(name)` and
   `foundations_context(name)` (added to Claude's context for the chat's current concept)
