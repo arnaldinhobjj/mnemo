@@ -9,6 +9,7 @@ pub mod feedback;
 pub mod mastery;
 pub mod order;
 pub mod palace;
+pub mod paper;
 pub mod practice;
 pub mod project;
 pub mod quiz;

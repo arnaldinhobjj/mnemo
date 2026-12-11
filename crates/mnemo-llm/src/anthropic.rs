@@ -116,6 +116,9 @@ pub struct Request {
     pub turns: Vec<Turn>,
     pub effort: Effort,
     pub max_tokens: u32,
+    /// Lets Claude search the web, at most this many times in the request (`None`: no
+    /// search). Each page a search returns is reported as [`Event::Source`].
+    pub web_search: Option<u32>,
 }
 
 /// What the stream reports, in order.
@@ -127,6 +130,10 @@ pub enum Event {
     Text(String),
     /// A model declined and a fallback model carried on.
     FellBack { from: String, to: String },
+    /// Claude started a web search.
+    Searching,
+    /// A page a web search returned.
+    Source { title: String, url: String },
     /// The reply is complete. `stop_reason` is `end_turn`, `max_tokens`, `refusal`, ….
     Done { stop_reason: String },
     /// The request failed; the message is fit to show to the user.
@@ -153,6 +160,16 @@ pub fn body(req: &Request) -> Value {
     });
     if req.model.has_fallbacks() {
         body["fallbacks"] = json!("default");
+    }
+    if let Some(max_uses) = req.web_search {
+        // The basic search tool on purpose: its results arrive as blocks in the reply, so
+        // the app can see exactly which pages were returned. The newer versions filter
+        // results in a sandbox first, and the pages may then not be listed.
+        body["tools"] = json!([{
+            "type": "web_search_20250305",
+            "name": "web_search",
+            "max_uses": max_uses,
+        }]);
     }
     body
 }
@@ -307,6 +324,18 @@ impl Parser {
                     if let Some(t) = block["text"].as_str().filter(|t| !t.is_empty()) {
                         on_event(Event::Text(t.into()));
                     }
+                } else if block["type"] == "server_tool_use" && block["name"] == "web_search" {
+                    on_event(Event::Searching);
+                } else if block["type"] == "web_search_tool_result" {
+                    // A list of results; a failed search has an error object instead.
+                    for r in block["content"].as_array().into_iter().flatten() {
+                        if let Some(url) = r["url"].as_str().filter(|u| !u.is_empty()) {
+                            on_event(Event::Source {
+                                title: r["title"].as_str().unwrap_or_default().into(),
+                                url: url.into(),
+                            });
+                        }
+                    }
                 }
             }
             "content_block_delta" => {
@@ -397,6 +426,7 @@ mod tests {
             turns: vec![turn(Role::User, "What is a cam?")],
             effort: Effort::Low,
             max_tokens: 64000,
+            web_search: None,
         }
     }
 
@@ -464,6 +494,43 @@ data: {\"type\":\"message_stop\"}\n\n";
                 },
                 Event::Text("A cam ".into()),
                 Event::Text("pushes.".into()),
+                Event::Done {
+                    stop_reason: "end_turn".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn web_search_is_asked_for_and_its_pages_reported() {
+        assert!(body(&request(Model::Opus)).get("tools").is_none());
+        let mut req = request(Model::Opus);
+        req.web_search = Some(6);
+        let b = body(&req);
+        assert_eq!(b["tools"][0]["type"], "web_search_20250305");
+        assert_eq!(b["tools"][0]["name"], "web_search");
+        assert_eq!(b["tools"][0]["max_uses"], 6);
+
+        let sse = concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":",
+            "{\"type\":\"server_tool_use\",\"id\":\"s1\",\"name\":\"web_search\",\"input\":{}}}\n\n",
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":",
+            "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"s1\",\"content\":[",
+            "{\"type\":\"web_search_result\",\"title\":\"Camshaft\",\"url\":\"https://example.org/cam\"},",
+            "{\"type\":\"web_search_result\",\"title\":\"No address\",\"url\":\"\"}]}}\n\n",
+            "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":",
+            "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"s2\",\"content\":",
+            "{\"type\":\"web_search_tool_result_error\",\"error_code\":\"max_uses_exceeded\"}}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        assert_eq!(
+            collect(sse),
+            vec![
+                Event::Searching,
+                Event::Source {
+                    title: "Camshaft".into(),
+                    url: "https://example.org/cam".into()
+                },
                 Event::Done {
                     stop_reason: "end_turn".into()
                 },

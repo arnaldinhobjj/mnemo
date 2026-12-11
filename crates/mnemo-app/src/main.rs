@@ -34,6 +34,7 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::notify;
+use mnemo_app::research;
 use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
 use mnemo_app::video_player::{self, Player};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
@@ -287,6 +288,44 @@ pub enum Message {
     SetModel(ModelChoice),
     StreamTick,
     LinkClicked(markdown::Uri),
+    /// Research first: turn it on or off for the next new chat.
+    ResearchToggle,
+    /// Stop the research under way.
+    ResearchCancel,
+    /// Research the same question again after it failed or did not pass.
+    ResearchRetry,
+    /// Give up on the paper and teach the question without one.
+    ResearchSkip,
+    /// Show or hide the open chat's paper.
+    PaperToggle,
+}
+
+/// A research run for the open (still empty) chat: where it stands, for the card.
+pub struct Research {
+    pub question: String,
+    events: mpsc::Receiver<research::Progress>,
+    cancel: Arc<AtomicBool>,
+    /// The Activity step for this run.
+    activity: u64,
+    /// The draft being worked on (0 is the first).
+    pub round: u32,
+    /// The reviewer has the draft (otherwise the researcher is writing it).
+    pub reviewing: bool,
+    /// Pages the researcher's searches have returned so far.
+    pub pages: usize,
+    /// The paper's title, once a draft exists.
+    pub title: Option<String>,
+    /// Each review so far, in order, with what the citation check found and whether it
+    /// passed.
+    pub reviews: Vec<(
+        mnemo_core::paper::Review,
+        mnemo_core::paper::Citations,
+        bool,
+    )>,
+    /// Set when the run is over without a paper to teach from: why, in words to show.
+    pub ended: Option<String>,
+    /// The paper that did not pass, kept so it can still be read.
+    pub kept: Option<String>,
 }
 
 /// A reply streaming into the main chat.
@@ -481,6 +520,15 @@ pub struct App {
     key_draft: String,
     key_error: Option<String>,
     stream: Option<Stream>,
+    /// Research first: whether the next new chat starts with a researched, reviewed
+    /// paper; the run under way; every paper kept (`~/Mnemo/Papers`); the open chat's
+    /// paper, and whether it is shown.
+    pub research_first: bool,
+    pub research: Option<Research>,
+    pub papers: mnemo_core::paper::Papers,
+    pub paper: Option<String>,
+    pub paper_open: bool,
+    pub paper_blocks: Vec<chat::ReplyBlock>,
     /// Explainer videos: the chosen video AI, its key, and every clip's state by
     /// (storyboard id, scene). Jobs report back over `video_rx`.
     video_settings: VideoSettings,
@@ -824,6 +872,11 @@ fn learner_dir(projects_dir: &Path) -> PathBuf {
         .join("Learner")
 }
 
+/// Where research papers are kept: `Papers` beside `Projects`.
+fn papers_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir.parent().unwrap_or(projects_dir).join("Papers")
+}
+
 fn chats_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Chats")
 }
@@ -996,6 +1049,12 @@ impl App {
             key_draft: String::new(),
             key_error: None,
             stream: None,
+            research_first: false,
+            research: None,
+            papers: Default::default(),
+            paper: None,
+            paper_open: false,
+            paper_blocks: Vec::new(),
             video_settings: VideoSettings::default(),
             video_key: None,
             video_states: HashMap::new(),
@@ -1034,6 +1093,7 @@ impl App {
         app.learner = mnemo_core::teaching::Learner::load(&learner_dir(&app.projects_dir));
         app.checks = mnemo_core::checks::Deck::load(&learner_dir(&app.projects_dir));
         app.concepts = mnemo_core::mastery::Concepts::load(&learner_dir(&app.projects_dir));
+        app.papers = mnemo_core::paper::Papers::load(&papers_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
@@ -1077,7 +1137,7 @@ impl App {
             } else {
                 Subscription::none()
             };
-        let stream = if self.stream.is_some() {
+        let stream = if self.stream.is_some() || self.researching() {
             iced::time::every(Duration::from_millis(40)).map(|_| Message::StreamTick)
         } else {
             Subscription::none()
@@ -1204,13 +1264,13 @@ impl App {
     fn send_composer(&mut self) {
         self.slash_sel = 0;
         let question = self.composer.text().trim().to_string();
-        if !question.is_empty() && !self.conversation.is_streaming() {
+        if !question.is_empty() && !self.conversation.is_streaming() && !self.researching() {
             self.composer = text_editor::Content::new();
             let question = match self.teach_back.take() {
                 Some(concept) => mnemo_core::feedback::message(&concept, &question),
                 None => question,
             };
-            self.ask(question);
+            self.begin(question);
         }
     }
 
@@ -2110,8 +2170,8 @@ impl App {
                 self.open_chat(&id);
             }
             Message::ChatSuggest(question) => {
-                if !self.conversation.is_streaming() {
-                    self.ask(question);
+                if !self.conversation.is_streaming() && !self.researching() {
+                    self.begin(question);
                 }
             }
             Message::ChatStop => self.end_stream(true),
@@ -2213,6 +2273,8 @@ impl App {
             }
             Message::ChatNew => {
                 self.end_stream(true);
+                self.stop_research("Left for a new chat");
+                self.set_paper(None);
                 self.history_open = false;
                 self.confirm_delete = None;
                 self.chat_id = None;
@@ -2383,7 +2445,30 @@ impl App {
                 self.save_video_settings();
             }
             Message::VideoTick => self.collect_video_news(),
-            Message::StreamTick => self.stream_step(),
+            Message::StreamTick => {
+                self.stream_step();
+                self.research_step();
+            }
+            Message::ResearchToggle => self.research_first = !self.research_first,
+            Message::ResearchCancel => self.stop_research("Cancelled by the user"),
+            Message::ResearchRetry => {
+                if let Some(r) = self.research.take() {
+                    self.start_research(r.question);
+                }
+            }
+            Message::ResearchSkip => {
+                if let Some(r) = self.research.take() {
+                    self.paper = None;
+                    self.ask(r.question);
+                }
+            }
+            Message::PaperToggle => {
+                self.paper_open = !self.paper_open;
+                self.paper_blocks = match (self.paper_open, self.shown_paper()) {
+                    (true, Some(p)) => chat::blocks(&p.paper.markdown()),
+                    _ => Vec::new(),
+                };
+            }
             Message::LinkClicked(uri) => {
                 // Only web links; anything else in a reply is ignored.
                 if uri.starts_with("http://") || uri.starts_with("https://") {
@@ -2780,6 +2865,10 @@ check it again later without help.",
     /// Sends a question to the main chat and starts streaming the reply: from Claude when a
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
+        // A run that ended without a paper to teach from gives way to the conversation.
+        if self.research.as_ref().is_some_and(|r| r.ended.is_some()) {
+            self.research = None;
+        }
         self.teach_back = None;
         self.leave_review();
         self.quiz_sure = None;
@@ -2889,6 +2978,12 @@ check it again later without help.",
                             mnemo_core::teaching::context_with(&notes, &self.learner, &past)
                         },
                         self.concepts.context(mnemo_core::chat_store::now_secs()),
+                        // The reviewed paper this chat teaches from, when there is one.
+                        self.paper
+                            .as_deref()
+                            .and_then(|id| self.papers.get(id))
+                            .map(|p| p.context())
+                            .unwrap_or_default(),
                         chat::teaching_notes(&self.conversation.messages)
                             .last()
                             .map(|n| self.concepts.foundations_context(&n.concept))
@@ -2914,6 +3009,7 @@ check it again later without help.",
                 turns,
                 effort: tutor::effort(self.depth),
                 max_tokens: 64_000,
+                web_search: None,
             };
             let config = anthropic::Config::new(key);
             let cancel = Arc::new(AtomicBool::new(false));
@@ -2958,6 +3054,257 @@ check it again later without help.",
         });
         self.history_open = false;
         self.save_chat();
+        self.tie_paper();
+    }
+
+    /// Sends a learner message: to the research agent first when Research first is on and
+    /// this opens a chat (never for a refresher, a review or practice, which go back to
+    /// ideas already taught), otherwise straight to the tutor.
+    fn begin(&mut self, question: String) {
+        if self.research_first
+            && self.can_research().is_ok()
+            && !mnemo_core::chat::headed(&question)
+        {
+            self.start_research(question);
+        } else {
+            self.ask(question);
+        }
+    }
+
+    /// Whether a research run is still working.
+    pub fn researching(&self) -> bool {
+        self.research.as_ref().is_some_and(|r| r.ended.is_none())
+    }
+
+    /// Whether Research first can run for the next message: a new chat, with Claude
+    /// connected. Otherwise why not, in the learner's words.
+    pub fn can_research(&self) -> Result<(), &'static str> {
+        if self.model.claude().is_none() || self.api_key.is_none() {
+            Err("Connect Claude first")
+        } else if !self.conversation.is_empty() || self.research.is_some() {
+            Err("Only at the start of a chat")
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The paper the chat's card shows: the open chat's, or the one a run just kept.
+    pub fn shown_paper(&self) -> Option<&mnemo_core::paper::Stored> {
+        let kept = self.research.as_ref().and_then(|r| r.kept.as_deref());
+        kept.or(self.paper.as_deref())
+            .and_then(|id| self.papers.get(id))
+    }
+
+    fn set_paper(&mut self, id: Option<String>) {
+        self.paper = id;
+        self.paper_open = false;
+        self.paper_blocks.clear();
+    }
+
+    /// Once the chat has an id, its paper is tied to it, so reopening the chat finds it.
+    fn tie_paper(&mut self) {
+        let (Some(paper), Some(chat)) = (self.paper.clone(), self.chat_id.clone()) else {
+            return;
+        };
+        if self.papers.get(&paper).is_some_and(|p| p.chat.is_none()) {
+            self.papers.set_chat(&paper, &chat);
+            self.save_papers();
+        }
+    }
+
+    fn save_papers(&mut self) {
+        if let Err(e) = self.papers.save(&papers_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::File, "Save the research papers");
+            self.activity.fail(id, e.to_string());
+        }
+    }
+
+    /// Starts the research agent on `question`; the lesson follows when its paper passes
+    /// review.
+    fn start_research(&mut self, question: String) {
+        let (Some(model), Some((key, _))) = (self.model.claude(), &self.api_key) else {
+            self.ask(question);
+            return;
+        };
+        let mut title: String = question.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.chars().count() > 40 {
+            title = title.chars().take(40).collect::<String>() + "…";
+        }
+        let activity = self
+            .activity
+            .start(ActivityKind::Tool, format!("Research “{title}”"));
+        self.activity.note(
+            activity,
+            format!("Model: {} · Depth: {}", self.model, self.depth),
+        );
+        let cancel = Arc::new(AtomicBool::new(false));
+        let events = research::spawn(
+            anthropic::Config::new(key.clone()),
+            model,
+            question.clone(),
+            self.depth,
+            cancel.clone(),
+        );
+        self.set_paper(None);
+        self.history_open = false;
+        self.research = Some(Research {
+            question,
+            events,
+            cancel,
+            activity,
+            round: 0,
+            reviewing: false,
+            pages: 0,
+            title: None,
+            reviews: Vec::new(),
+            ended: None,
+            kept: None,
+        });
+    }
+
+    /// Stops the run under way, if any, and clears its card.
+    fn stop_research(&mut self, why: &str) {
+        if let Some(r) = self.research.take() {
+            r.cancel.store(true, Ordering::Relaxed);
+            if r.ended.is_none() {
+                self.activity.note(r.activity, why);
+                self.activity.finish(r.activity);
+            }
+        }
+        self.paper_open = false;
+        self.paper_blocks.clear();
+    }
+
+    /// Takes in what the research thread has reported since the last tick.
+    fn research_step(&mut self) {
+        use research::Progress;
+        let Some(r) = &mut self.research else {
+            return;
+        };
+        if r.ended.is_some() {
+            return;
+        }
+        let activity = r.activity;
+        let mut finished = None;
+        loop {
+            match r.events.try_recv() {
+                Ok(Progress::Researching { round }) => {
+                    r.round = round;
+                    r.reviewing = false;
+                    self.activity.note(
+                        activity,
+                        if round == 0 {
+                            "Researcher: searching and writing the paper".to_string()
+                        } else {
+                            format!("Researcher: revision {round}")
+                        },
+                    );
+                }
+                Ok(Progress::Found { pages }) => r.pages = pages,
+                Ok(Progress::Reviewing { title, .. }) => {
+                    r.reviewing = true;
+                    r.title = Some(title);
+                    self.activity.note(
+                        activity,
+                        format!("Reviewer: reading ({} pages found)", r.pages),
+                    );
+                }
+                Ok(Progress::Reviewed {
+                    review,
+                    citations,
+                    passed,
+                    ..
+                }) => {
+                    self.activity.note(
+                        activity,
+                        format!(
+                            "Reviewer: {} · {}",
+                            if passed { "passed" } else { "sent back" },
+                            research::marks(&review)
+                        ),
+                    );
+                    r.reviews.push((review, citations, passed));
+                }
+                Ok(Progress::Finished(outcome)) => {
+                    finished = Some(Ok(*outcome));
+                    break;
+                }
+                Ok(Progress::Failed(message)) => {
+                    finished = Some(Err(message));
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(Err("The research stopped unexpectedly.".into()));
+                    break;
+                }
+            }
+        }
+        match finished {
+            None => {}
+            Some(Err(message)) => {
+                self.activity.fail(activity, message.clone());
+                if let Some(r) = &mut self.research {
+                    r.ended = Some(message);
+                }
+            }
+            Some(Ok(outcome)) => {
+                let question = self
+                    .research
+                    .as_ref()
+                    .map(|r| r.question.clone())
+                    .unwrap_or_default();
+                let passed = outcome.passed;
+                let stored = mnemo_core::paper::Stored {
+                    id: String::new(),
+                    question: question.clone(),
+                    paper: outcome.paper,
+                    review: outcome.review,
+                    citations: outcome.citations,
+                    revisions: outcome.revisions,
+                    passed,
+                    at: chat_store::now_secs(),
+                    chat: None,
+                };
+                let line = stored.line();
+                let kept = match self.papers.add(&papers_dir(&self.projects_dir), stored) {
+                    Ok(file) => {
+                        self.activity
+                            .note(activity, format!("{line} · {}", file.display()));
+                        self.papers.papers.last().map(|p| p.id.clone())
+                    }
+                    Err(e) => {
+                        self.activity
+                            .note(activity, format!("Couldn't save the paper: {e}"));
+                        None
+                    }
+                };
+                if passed && kept.is_some() {
+                    // The paper goes to the tutor, and the lesson starts.
+                    self.activity.finish(activity);
+                    self.research = None;
+                    self.set_paper(kept);
+                    self.ask(question);
+                } else {
+                    let why = if passed {
+                        "The paper passed review but could not be saved.".to_string()
+                    } else {
+                        format!(
+                            "The paper did not pass review after {} revisions, so it was not \
+given to the tutor.",
+                            mnemo_core::paper::MAX_REVISIONS
+                        )
+                    };
+                    self.activity.fail(activity, why.clone());
+                    if let Some(r) = &mut self.research {
+                        r.ended = Some(why);
+                        r.kept = kept;
+                    }
+                }
+            }
+        }
     }
 
     /// Adds text to the reply in progress and re-renders it (an animation block only
@@ -3018,6 +3365,8 @@ check it again later without help.",
                         }
                         anthropic::Event::Done { stop_reason } => end = Some(Ok(stop_reason)),
                         anthropic::Event::Failed(m) => end = Some(Err(m)),
+                        // The tutor's own requests don't search.
+                        anthropic::Event::Searching | anthropic::Event::Source { .. } => {}
                     }
                 }
                 if !text.is_empty() {
@@ -3847,6 +4196,7 @@ check it again later without help.",
     /// Replaces the open chat with a saved one.
     fn open_chat(&mut self, id: &str) {
         self.end_stream(true);
+        self.stop_research("Left for another chat");
         self.teach_back = None;
         self.history_open = false;
         self.confirm_delete = None;
@@ -3869,6 +4219,8 @@ check it again later without help.",
                 self.conversation = saved.conversation;
                 self.chat_title = saved.title;
                 self.editing = None;
+                let paper = self.papers.for_chat(&saved.id).map(|p| p.id.clone());
+                self.set_paper(paper);
                 self.chat_id = Some(saved.id);
                 self.chat_created = saved.created;
                 self.anim_clocks.clear();

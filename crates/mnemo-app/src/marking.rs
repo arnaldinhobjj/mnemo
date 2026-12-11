@@ -78,6 +78,7 @@ pub fn request(title: &str, image: &str, lesson: &str, answer: &str) -> Request 
         }],
         effort: Effort::Low,
         max_tokens: 300,
+        web_search: None,
     }
 }
 
