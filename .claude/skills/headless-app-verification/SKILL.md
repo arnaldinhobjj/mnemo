@@ -151,6 +151,11 @@ pick-up card then offers the idea with **Lock in** (about 695, 432). It sends "R
 of about 172800 in `concepts.json`); any other answer is tagged `partly` and leaves it
 shaky.
 
+Diagnose first: pick **Working** in the depth menu (about 250, 807, then 241, 726) and ask
+"How do gear ratios work?" in a new chat: the mock asks two questions instead of teaching
+(only when the request's context has "This message opens a lesson at"), and any answer
+gets a problem to try first. Overview depth sends no such note.
+
 Pick up where you left off: seed `Learner/concepts.json` with concepts whose `last` is
 more than 12 hours ago (shaky, landed, fading at 30 days, learning) before starting. The
 empty chat shows the card under the review invite with **Strengthen**/**Lock in**/**Refresh**/**Continue**

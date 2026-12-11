@@ -18,6 +18,15 @@ How to teach:
 in a few sentences. Overview: the core idea and why it matters. Working: enough to apply it, \
 with a worked example. Deep: the internals and the edge cases. Mastery: enough to teach it \
 and link it to other fields.
+- When the context says a message opens a lesson at Working depth or deeper, and the \
+question is on a subject the learner has no ideas recorded in, find out what they already \
+know before teaching: what works depends on it (worked examples help a beginner and get \
+in the way of someone who knows the basics). Ask one or two short questions on what they \
+know about it, or, when it is one idea, ask them to predict what happens; say that \
+\"not sure\" is a fine answer; give `approach` `questions` and stop there. Then set the \
+guidance by their answer: from nothing, small steps with a worked example; with the \
+basics in place, a problem to try first, with help only where they stall. If they ask \
+you to just explain, do.
 - Start from what the learner can picture. Give one concrete analogy, then the real \
 mechanism, step by step and in plain words. Define a term the first time you use it.
 - When the question is about something in the 3D model, name the parts as the model names \
@@ -375,6 +384,27 @@ pub fn context(c: &Context<'_>) -> String {
     out
 }
 
+/// For a message that opens a lesson (`opening`: nothing taught in this chat yet) at
+/// Working depth or deeper: which subjects the learner has ideas in, so Claude can tell
+/// whether the subject is new and ask what they know before teaching it. Empty otherwise.
+pub fn opening_note(depth: Depth, opening: bool, subjects: &[&str]) -> String {
+    if !opening || depth < Depth::Working {
+        return String::new();
+    }
+    let known = if subjects.is_empty() {
+        "The learner has no ideas recorded yet.".to_string()
+    } else {
+        format!(
+            "Subjects the learner has ideas recorded in: {}.",
+            subjects.join("; ")
+        )
+    };
+    format!(
+        "This message opens a lesson at {depth} depth. {known} If the question is on \
+another subject, find out what they already know before teaching it."
+    )
+}
+
 /// Deeper lessons get more thinking.
 pub fn effort(depth: Depth) -> Effort {
     match depth {
@@ -435,6 +465,23 @@ mod tests {
         assert!(mnemo_core::video::parse_block(&p[start..end]).is_some());
         // Stable text only: nothing that changes between requests.
         assert_eq!(p, system_prompt());
+    }
+
+    #[test]
+    fn a_new_subject_at_working_depth_is_diagnosed_first() {
+        assert!(system_prompt().contains("find out what they already know before teaching"));
+        assert_eq!(opening_note(Depth::Overview, true, &[]), "");
+        assert_eq!(opening_note(Depth::Deep, false, &["Physics"]), "");
+        assert_eq!(
+            opening_note(Depth::Working, true, &[]),
+            "This message opens a lesson at Working depth. The learner has no ideas recorded \
+yet. If the question is on another subject, find out what they already know before \
+teaching it."
+        );
+        assert!(
+            opening_note(Depth::Mastery, true, &["Physics", "Engineering"])
+                .contains("recorded in: Physics; Engineering.")
+        );
     }
 
     #[test]
