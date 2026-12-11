@@ -246,7 +246,11 @@ strengthens it more than reading it again; Claude then fills only the gaps.
 **Built (hints):** a ladder for the question a reply ends with: a nudge, a narrower nudge,
 then the worked answer with a similar question to try. Hints never give the answer, so
 the learner still does the last step; struggling a little first makes it stick, and the
-ladder keeps that struggle from turning into giving up.
+ladder keeps that struggle from turning into giving up. **Show me** first asks for the
+learner's best try, however rough, and shows the steps against it straight after (with
+**I can't start** as the way out): making an attempt before seeing the answer helps when
+the answer follows promptly, and open access to answers left students 17% behind once it
+was taken away.
 
 **Built (confidence):** before picking an answer in a quick check the learner can say
 **Sure** or **Guessing**. Saying it makes them notice what they actually know. A confident

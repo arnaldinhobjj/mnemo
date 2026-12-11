@@ -276,8 +276,12 @@ def chat_reply(body):
         return HINT1 + TEACH % ('questions', 'partly')
     if last.startswith('another hint'):
         return HINT2 + TEACH % ('questions', 'partly')
-    if last.startswith('show me the answer'):
+    if last.startswith('show me the answer') or last.startswith("i can't start"):
         return WORKED + TEACH % ('steps', 'confused')
+    if last.startswith('my try:'):
+        return ("You saw that it has to do with the cycle, which is the right place to "
+                "start. Step 2 is where it slips: count cycles, not crank turns.\n\n"
+                + WORKED + TEACH % ('steps', 'partly'))
     if last.startswith('refresher'):
         return RECALL + TEACH % ('questions', 'new')
     if last.startswith('teaching it back') and 'crank drives the cam' in last:

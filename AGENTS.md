@@ -143,6 +143,9 @@ Functions in code meant to be reused:
   way that landed first, marked `AnotherWay::Worked`; missed ways last).
 - `chat::{HINTS, hint_step}`: the hint ladder under the latest reply (**Hint**, **Another
   hint**, **Show me**); the prompt's "Hints" section says what each step may give away.
+  **Show me** asks for a try first: `App::attempting` (`Message::AttemptFirst`) puts the
+  composer in attempt mode, `chat::attempt_message` sends the try with the request, and
+  `chat::CANT_START` is the way out; both end the ladder.
 - `quiz::{Sure, confidence}` and `Quiz::answer_message_with(k, sure)`: the quick check's
   optional **Sure** / **Guessing** pills (`App::quiz_sure`, `Message::QuizSure`). `ask()`
   adds the confidence to the quiz note (confident error / lucky guess) and records

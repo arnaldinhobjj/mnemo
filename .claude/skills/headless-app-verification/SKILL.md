@@ -280,7 +280,9 @@ ruled out", and Activity shows "Quick check: right, after a hint".
 
 Hints: a reply without a quick check (a refresher's recall question is easiest) shows
 **Hint** between **I get it** and **Teach it back**. Each reply moves it to **Another
-hint**, then **Show me**, then hides it; the mock answers each step. With the 3D
+hint**, then **Show me**, then hides it; the mock answers each step. **Show me** puts the
+composer in attempt mode (a banner with **I can't start**); type a try and press Return,
+or press **I can't start**, and the mock answers with the worked steps. With the 3D
 workspace open the chips wrap onto two lines.
 
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour

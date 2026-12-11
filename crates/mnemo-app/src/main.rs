@@ -167,6 +167,12 @@ pub enum Message {
     /// Explain this concept back in your own words (the composer's teach-back mode).
     TeachBack(String),
     TeachBackCancel,
+    /// "Show me": the learner's best try first (the composer's attempt mode), then the
+    /// worked answer against it.
+    AttemptFirst,
+    AttemptCancel,
+    /// No try: the worked answer straight away.
+    AttemptCantStart,
     /// How sure the learner is before picking an option in the open quick check (pressing
     /// the chosen one again clears it).
     QuizSure(mnemo_core::quiz::Sure),
@@ -500,6 +506,8 @@ pub struct App {
     pub learner: mnemo_core::teaching::Learner,
     /// The concept the learner is explaining back, while the composer is in teach-back mode.
     pub teach_back: Option<String>,
+    /// Whether the composer is waiting for the learner's try before the worked answer.
+    pub attempting: bool,
     /// How sure the learner said they are about the open quick check.
     pub quiz_sure: Option<mnemo_core::quiz::Sure>,
     /// Options of the open quick check that hints ruled out, in order.
@@ -1048,6 +1056,7 @@ impl App {
             verifying: Vec::new(),
             learner: Default::default(),
             teach_back: None,
+            attempting: false,
             quiz_sure: None,
             quiz_ruled: Vec::new(),
             blank_draft: String::new(),
@@ -1242,7 +1251,7 @@ impl App {
         Some(slash::matches(&slash::Ctx::of(self), &q))
     }
 
-    /// Sends what the composer holds (wrapped as a teach-back while in that mode).
+    /// Sends what the composer holds (wrapped as a teach-back or a try while in that mode).
     fn send_composer(&mut self) {
         self.slash_sel = 0;
         let question = self.composer.text().trim().to_string();
@@ -1250,6 +1259,7 @@ impl App {
             self.composer = text_editor::Content::new();
             let question = match self.teach_back.take() {
                 Some(concept) => mnemo_core::feedback::message(&concept, &question),
+                None if self.attempting => chat::attempt_message(&question),
                 None => question,
             };
             self.ask(question);
@@ -1662,7 +1672,7 @@ impl App {
             || matches!(message, Message::VideoKeyForget);
         let focus_composer = matches!(
             message,
-            Message::ChatNew | Message::OpenChat(_) | Message::TeachBack(_)
+            Message::ChatNew | Message::OpenChat(_) | Message::TeachBack(_) | Message::AttemptFirst
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
         if focus_search {
@@ -1986,6 +1996,7 @@ impl App {
                 self.composer = text_editor::Content::new();
                 self.slash_sel = 0;
                 self.teach_back = None;
+                self.attempting = false;
                 self.apply(*m);
             }
             Message::ChatSubmit => {
@@ -1996,8 +2007,21 @@ impl App {
                     self.send_composer();
                 }
             }
-            Message::TeachBack(concept) => self.teach_back = Some(concept),
+            Message::TeachBack(concept) => {
+                self.attempting = false;
+                self.teach_back = Some(concept);
+            }
             Message::TeachBackCancel => self.teach_back = None,
+            Message::AttemptFirst => {
+                self.teach_back = None;
+                self.attempting = true;
+            }
+            Message::AttemptCancel => self.attempting = false,
+            Message::AttemptCantStart => {
+                if !self.conversation.is_streaming() {
+                    self.ask(chat::CANT_START.into());
+                }
+            }
             Message::TeachOfferClose(concept) => self.teach_offer_closed.push(concept),
             Message::QuizSure(s) => {
                 self.quiz_sure = (self.quiz_sure != Some(s)).then_some(s);
@@ -2261,6 +2285,7 @@ impl App {
                 self.chat_title = None;
                 self.editing = None;
                 self.teach_back = None;
+                self.attempting = false;
                 self.conversation = Conversation::default();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
@@ -2829,6 +2854,7 @@ check it again later without help.",
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
         self.teach_back = None;
+        self.attempting = false;
         self.leave_review();
         self.quiz_sure = None;
         self.quiz_ruled.clear();
@@ -4030,6 +4056,7 @@ check it again later without help.",
     fn open_chat(&mut self, id: &str) {
         self.end_stream(true);
         self.teach_back = None;
+        self.attempting = false;
         self.history_open = false;
         self.confirm_delete = None;
         match chat_store::load(&self.chats_dir, id) {

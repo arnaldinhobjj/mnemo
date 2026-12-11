@@ -153,11 +153,14 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
                 label: [
                     "A hint for the last question",
                     "Another hint, still not the answer",
-                    "Show me the answer, step by step",
+                    "Your try, then the answer step by step",
                 ][step]
                     .into(),
                 run: if ctx.hint_step >= HINTS.len() {
                     Err("You've seen the answer")
+                } else if step + 1 == HINTS.len() {
+                    // "Show me" asks for a try first (the composer's attempt mode).
+                    send(HINTS[step].into(), true, true).map(|_| Message::AttemptFirst)
                 } else {
                     send(HINTS[step].into(), true, true)
                 },
