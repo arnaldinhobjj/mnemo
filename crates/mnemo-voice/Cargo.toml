@@ -1,0 +1,22 @@
+[package]
+name = "mnemo-voice"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["whisper"]
+# The Whisper engine itself (whisper.cpp, compiled in). Off, the crate still builds and
+# everything but `transcribe` works, for machines without a C++ toolchain.
+whisper = ["dep:whisper-rs"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs"] }
+sha1 = "0.10"
+whisper-rs = { version = "0.16", optional = true }
+
+# On a Mac, Whisper runs on the GPU through Metal.
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", optional = true, features = ["metal"] }

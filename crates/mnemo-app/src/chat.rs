@@ -27,7 +27,7 @@ use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
-use crate::{slash, App, Message, PlayerPlace, Playing};
+use crate::{slash, voice_ui, App, Message, PlayerPlace, Playing, VoiceMsg};
 use mnemo_app::animations::{self, Animation, Segment};
 use mnemo_app::research;
 
@@ -546,6 +546,8 @@ pub const RENAME: &str = "chat-rename";
 pub const EDIT: &str = "chat-edit";
 pub const KEY: &str = "chat-api-key";
 pub const VIDEO_KEY: &str = "chat-video-key";
+/// The text box of the open fill-in-the-blank check.
+pub const BLANK: &str = "chat-blank";
 
 /// The model the next reply is meant to use (shown in the composer's model picker).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1042,12 +1044,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         container(body).height(Length::Fill),
         reading(
             app,
-            container(column![connect_card(app), composer(app)].spacing(8)).padding(Padding {
-                top: 6.0,
-                right: 16.0,
-                bottom: 4.0,
-                left: 16.0
-            })
+            container(column![connect_card(app), voice_ui::card(app), composer(app)].spacing(8))
+                .padding(Padding {
+                    top: 6.0,
+                    right: 16.0,
+                    bottom: 4.0,
+                    left: 16.0
+                })
         ),
         container(footer(app))
             .width(Length::Fill)
@@ -1065,12 +1068,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 /// The line under the composer: which AI answers, with a link to connect or manage it.
 fn footer(app: &App) -> Element<'_, Message> {
-    let link = |label: &'static str| {
+    let link_to = |label: &'static str, to: Message| {
         button(text(label).size(11).color(ui::ACCENT_INK))
             .padding([0, 2])
             .style(ui::icon_button)
-            .on_press(Message::ToggleConnect)
+            .on_press(to)
     };
+    let link = |label: &'static str| link_to(label, Message::ToggleConnect);
     let note = |s: String| text(s).size(11).color(FAINT);
     let line = match (&app.api_key, app.model.claude()) {
         (_, None) => row![note(
@@ -1088,7 +1092,14 @@ fn footer(app: &App) -> Element<'_, Message> {
             link("Connect Claude"),
         ],
     };
-    line.spacing(4).align_y(Alignment::Center).into()
+    line.push(note("·".into()))
+        .push(link_to(
+            "Voice input",
+            Message::Voice(VoiceMsg::ToggleSettings),
+        ))
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// Above the composer when open: paste an Anthropic API key, or see and remove the one in
@@ -1760,6 +1771,7 @@ fn blank_input<'a>(
     let (before, after) = b.parts();
     let ready = !app.blank_draft.trim().is_empty();
     let input = iced::widget::text_input("type the missing word", &app.blank_draft)
+        .id(BLANK)
         .on_input(Message::BlankInput)
         .on_submit_maybe(ready.then_some(submit.clone()))
         .padding([5, 10])
@@ -1786,6 +1798,7 @@ fn blank_input<'a>(
     let gap = iced::widget::Row::new()
         .push(text(before.trim_end().to_string()).size(15).color(TEXT))
         .push(input)
+        .push(voice_ui::mic_button(app, mnemo_app::voice::Target::Blank))
         .push(text(after.trim_start().to_string()).size(15).color(TEXT))
         .spacing(8)
         .align_y(Alignment::Center)
@@ -4105,6 +4118,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             .padding([5, 8])
             .style(ui::quiet_pick)
             .menu_style(ui::quiet_menu),
+        voice_ui::mic_button(app, mnemo_app::voice::Target::Composer),
         action,
     ]
     .spacing(6)
@@ -4154,17 +4168,26 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    let voice = voice_ui::banner(app, mnemo_app::voice::Target::Composer);
     let queue = queue_list(app);
     let has_queue = queue.is_some();
     if let Some(queue) = queue {
         above = above.push(queue);
     }
     let menu = slash_menu(app);
-    let gap = if app.teach_back.is_some() || app.attempting || menu.is_some() || has_queue {
+    let gap = if app.teach_back.is_some()
+        || app.attempting
+        || menu.is_some()
+        || has_queue
+        || voice.is_some()
+    {
         10.0
     } else {
         0.0
     };
+    if let Some(voice) = voice {
+        above = above.push(voice);
+    }
     if let Some(menu) = menu {
         above = above.push(menu);
     }

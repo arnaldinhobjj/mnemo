@@ -26,6 +26,12 @@ read its two tables before adding or changing a way Mnemo teaches).
   the user's key.
   `mnemo-llm`: Claude (Messages API over SSE), Gemini's video model (Interactions API), and the
   per-provider API key store. `mnemo-brain`: stub.
+- `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
+  C++ compiler to build): the model list, the one-time model download, audio conversion and
+  `transcribe`. The microphone and the background work are `mnemo_app::voice`; the composer's
+  microphone and the **Voice input** card are `voice_ui.rs`. Never download a real model in
+  a check: point `MNEMO_WHISPER_URL` at a local server and set `MNEMO_VOICE_MOCK` (see the
+  `headless-app-verification` skill).
 - Explainer videos: `video_jobs.rs` (background clips) and the video card in `chat.rs`.
   Test them only against `scripts/mock_claude.py` (see the `headless-app-verification`
   skill); real clips cost the user money, and nothing paid may start before the learner agrees to

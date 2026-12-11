@@ -19,6 +19,7 @@ mod sidebar;
 mod slash;
 mod tutor;
 mod ui;
+mod voice_ui;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -39,6 +40,7 @@ use mnemo_app::research;
 use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
 use mnemo_app::video_player::{self, skip_target, Player, PlayerKey, SKIP_SECONDS};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
+use mnemo_app::voice::{self, Voice};
 use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation, Speaker};
 use mnemo_core::chat_store::{self, ChatSummary, SavedChat};
@@ -58,6 +60,26 @@ use mnemo_app::engine_sound::{self, EngineSound, SoundMode};
 use mnemo_core::project::{format_size, FileKind, FileNode, Project, ASSEMBLY_SUFFIX};
 
 use crate::ui::{icon, FAINT, MUTED, TEXT};
+
+/// What the microphone and the voice settings card can ask for.
+#[derive(Debug, Clone)]
+pub enum VoiceMsg {
+    /// A microphone button: start listening for that box, or stop and write it down.
+    Mic(voice::Target),
+    /// Throw the recording away.
+    Discard,
+    /// Show or hide the voice settings card.
+    ToggleSettings,
+    PickModel(mnemo_voice::Model),
+    PickLanguage(mnemo_voice::Language),
+    /// Download the chosen Whisper model.
+    SetUp,
+    CancelSetup,
+    /// Delete the downloaded model.
+    Remove,
+    /// See what the microphone, the download or Whisper has finished.
+    Tick,
+}
 
 /// Largest text file read into the viewer; bigger files are cut off with a note.
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
@@ -288,6 +310,8 @@ pub enum Message {
     VideoJoin(usize),
     /// Open or close the video AI settings in this message's video card.
     VideoConnect(usize),
+    /// Speaking instead of typing: the composer's microphone and the Whisper setup card.
+    Voice(VoiceMsg),
     VideoKeyInput(String),
     VideoKeySave,
     VideoKeyForget,
@@ -569,6 +593,10 @@ pub struct App {
     keys: KeyStore,
     api_key: Option<(String, keys::Source)>,
     connect_open: bool,
+    /// Voice input: the microphone, the Whisper model and its setup.
+    voice: Voice,
+    /// The input to put the cursor in after this update (what was said just landed there).
+    focus_after: Option<&'static str>,
     key_draft: String,
     key_error: Option<String>,
     stream: Option<Stream>,
@@ -692,6 +720,15 @@ fn settings_dir(projects_dir: &Path) -> PathBuf {
         .parent()
         .unwrap_or(projects_dir)
         .join("Settings")
+}
+
+/// Where the Whisper speech models are kept (`~/Mnemo/Models/whisper`).
+fn whisper_dir(projects_dir: &Path) -> PathBuf {
+    projects_dir
+        .parent()
+        .unwrap_or(projects_dir)
+        .join("Models")
+        .join("whisper")
 }
 
 /// Where the memory palace is kept (`~/Mnemo/Palace`).
@@ -1235,6 +1272,8 @@ impl App {
             keys: KeyStore::new(PathBuf::new()),
             api_key: None,
             connect_open: false,
+            voice: Voice::load(Path::new(""), Path::new("")),
+            focus_after: None,
             key_draft: String::new(),
             key_error: None,
             stream: None,
@@ -1291,6 +1330,10 @@ impl App {
         app.api_key = app.keys.get();
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
         app.video_key = app.video_keys().get();
+        app.voice = Voice::load(
+            &settings_dir(&app.projects_dir),
+            &whisper_dir(&app.projects_dir),
+        );
         app.chat_history = chat_store::list(&app.chats_dir);
         if let Some(dir) = args.project {
             match Project::open(&dir) {
@@ -1429,7 +1472,14 @@ impl App {
         } else {
             Subscription::none()
         };
+        // The microphone's clock and level, the model download and Whisper at work.
+        let voice = if self.voice.busy() {
+            iced::time::every(Duration::from_millis(150)).map(|_| Message::Voice(VoiceMsg::Tick))
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
+            voice,
             tick,
             stream,
             engine,
@@ -1443,6 +1493,124 @@ impl App {
             marking,
             answer_keys,
         ])
+    }
+
+    fn voice_message(&mut self, m: VoiceMsg) {
+        match m {
+            VoiceMsg::Mic(target) => {
+                self.voice.mic(target);
+                if self.voice.open {
+                    self.connect_open = false;
+                }
+            }
+            VoiceMsg::Discard => self.voice.discard(),
+            VoiceMsg::ToggleSettings => {
+                self.voice.open = !self.voice.open;
+                if self.voice.open {
+                    self.connect_open = false;
+                }
+            }
+            VoiceMsg::PickModel(model) => {
+                if let Err(e) = self.voice.pick_model(model) {
+                    let id = self
+                        .activity
+                        .start(ActivityKind::Voice, "Save voice settings");
+                    self.activity.fail(id, e);
+                }
+            }
+            VoiceMsg::PickLanguage(language) => {
+                if let Err(e) = self.voice.pick_language(language) {
+                    let id = self
+                        .activity
+                        .start(ActivityKind::Voice, "Save voice settings");
+                    self.activity.fail(id, e);
+                }
+            }
+            VoiceMsg::SetUp => self.voice.set_up(),
+            VoiceMsg::CancelSetup => self.voice.cancel_setup(),
+            VoiceMsg::Remove => {
+                let name = self.voice.settings.model.name();
+                let id = self.activity.start(
+                    ActivityKind::Voice,
+                    format!("Remove Whisper's {name} model"),
+                );
+                match self.voice.remove() {
+                    Ok(()) => self.activity.finish(id),
+                    Err(e) => self.activity.fail(id, e),
+                }
+            }
+            VoiceMsg::Tick => {
+                for event in self.voice.poll() {
+                    match event {
+                        voice::Event::Heard(target, said) => self.heard(target, &said),
+                        voice::Event::NotHeard(_) | voice::Event::SetupCancelled => {}
+                        voice::Event::SetupDone(model) => {
+                            self.activity.record(
+                                ActivityKind::Voice,
+                                format!("Set up Whisper for voice input ({} model)", model.name()),
+                                vec![],
+                            );
+                        }
+                        voice::Event::SetupFailed(e) => {
+                            let id = self
+                                .activity
+                                .start(ActivityKind::Voice, "Set up Whisper for voice input");
+                            self.activity.fail(id, e);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Puts what the learner said into the box they spoke into, after anything already
+    /// typed there, for them to check before sending. A walk or check that closed while
+    /// Whisper worked gets nothing.
+    fn heard(&mut self, target: voice::Target, said: &str) {
+        use text_editor::{Action, Edit, Motion};
+        let joined = |typed: &str| {
+            let typed = typed.trim_end_matches('\n');
+            if typed.is_empty() || typed.ends_with(char::is_whitespace) {
+                format!("{typed}{said}")
+            } else {
+                format!("{typed} {said}")
+            }
+        };
+        match target {
+            voice::Target::Composer => {
+                self.composer.perform(Action::Move(Motion::DocumentEnd));
+                let text = self.composer.text();
+                let typed = text.trim_end_matches('\n');
+                let added = joined(typed)[typed.len()..].to_string();
+                self.composer
+                    .perform(Action::Edit(Edit::Paste(Arc::new(added))));
+                self.focus_after = Some(chat::COMPOSER);
+            }
+            voice::Target::Walk => {
+                let Some(typed) = self.palace.walk_answer() else {
+                    return;
+                };
+                let answer = joined(typed);
+                self.palace.set_walk_answer(answer);
+                self.focus_after = Some(palace_view::WALK_INPUT);
+            }
+            voice::Target::Blank => {
+                // Only a single word or short phrase fits a gap.
+                self.blank_draft = joined(&self.blank_draft)
+                    .trim_end_matches(['.', '!', '?'])
+                    .to_string();
+                self.focus_after = Some(chat::BLANK);
+            }
+        }
+        let words = said.split_whitespace().count();
+        self.activity.record(
+            ActivityKind::Voice,
+            format!(
+                "Wrote down {words} spoken word{} with Whisper, on this computer",
+                if words == 1 { "" } else { "s" }
+            ),
+            vec![],
+        );
     }
 
     /// What the answer keys act on now, if anything: the review on the empty chat, or the
@@ -1949,6 +2117,9 @@ impl App {
                 | Message::QueueEdit(_)
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
+        if let Some(id) = self.focus_after.take() {
+            return iced::widget::operation::focus(id);
+        }
         if focus_search {
             iced::widget::operation::focus(chat::SEARCH)
         } else if focus_rename {
@@ -2656,7 +2827,9 @@ impl App {
             }
             Message::SetDepth(d) => self.depth = d,
             Message::SetModel(m) => self.model = m,
+            Message::Voice(m) => self.voice_message(m),
             Message::ToggleConnect => {
+                self.voice.open = false;
                 self.connect_open = !self.connect_open;
                 self.key_draft.clear();
                 self.key_error = None;

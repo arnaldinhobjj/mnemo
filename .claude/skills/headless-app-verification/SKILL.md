@@ -514,3 +514,32 @@ renders contact sheets without a window (see the `chat-teaching-animations` skil
   `DISPLAY=:99`) fails with "Can't open display".
 - Software rendering runs at a few frames per second, so animations advance slower than
   real time; judge timing from the frame sequence or the contact sheet.
+
+Voice input without a microphone or a model: a container has neither, so start the app
+with `MNEMO_VOICE_MOCK="some words"` (recording captures nothing and "Whisper" returns
+those words after 1.5 s) and `MNEMO_WHISPER_URL=http://127.0.0.1:<port>` pointing at any
+local server that answers `GET /ggml-base.bin` (send it slowly, a megabyte every quarter
+second, to see the progress bar; with the variable set the SHA-1 check is skipped). Never
+download a real model in a check. The microphone is left of Send (about 854, 807 in the
+chat layout); before setup it opens the **Voice input** card above the composer, as does
+**Voice input** in the footer (about 727, 844). **Set up Whisper** is at about (837, 689):
+check "Downloading the Base model · 12 of 40 MB" with its bar and **Cancel**, then
+"Whisper is ready · Base model", the file in `<projects-dir>/../Models/whisper` and
+"Set up Whisper for voice input (Base model)" under Voice in Activity. Then the
+microphone: "Listening · 0:03" with level dots and **Discard** above the text and a red
+stop button; pressing it shows "Writing down what you said, on this computer…", then the
+words in the composer (not sent) and "Wrote down N spoken words with Whisper" in Activity.
+Once ready, **You speak** sits under the model (its menu at about 360, 714, the card open
+from the footer link); pick Português (about 320, 310 in the open menu) and check
+`"language": "pt"` in `<projects-dir>/../Settings/voice.json`. A stand-in model file (any
+bytes named `ggml-base.bin` in `Models/whisper`) is enough for the ready card with the mock.
+Stop the server and press **Remove model** (about 849, 714 before the language row was
+added; take a crop first), then **Set up Whisper**, to see the error in red and **Try
+again**. Words while speaking: with the mock they appear one every 0.4 s in italics under
+"Listening". Palace walk: **Add an example** on the empty palace, **Walk & recall**, and the
+walk card's microphone sits right of the answer box (about 1058, 200); the words land in
+that box. Blank: in a chat, "fill in the blank please" (as a second message: a first one may
+get the research-paper lesson), scroll down; the microphone is right of the gap (about 586,
+596). Its Listening line shows above the composer and the chat scrolls up, so stop it with
+the composer's red button (854, 807), not the blank's. The real engine can be tried from the command line
+with `cargo run -p mnemo-voice --example transcribe -- <model> <wav>`.
