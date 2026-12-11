@@ -168,6 +168,12 @@ pub enum Message {
     /// Explain this concept back in your own words (the composer's teach-back mode).
     TeachBack(String),
     TeachBackCancel,
+    /// "Show me": the learner's best try first (the composer's attempt mode), then the
+    /// worked answer against it.
+    AttemptFirst,
+    AttemptCancel,
+    /// No try: the worked answer straight away.
+    AttemptCantStart,
     /// How sure the learner is before picking an option in the open quick check (pressing
     /// the chosen one again clears it).
     QuizSure(mnemo_core::quiz::Sure),
@@ -239,8 +245,11 @@ pub enum Message {
     PlayerSeek,
     PlayerClose,
     PlayerFrame(iced::time::Instant),
-    /// Check whether Claude has marked the walk's typed answer.
+    /// Check whether Claude has marked the walk's typed answer, or answered a new quick
+    /// check without its key (`verify`).
     MarkTick,
+    /// Take this deck card out of reviews: the learner says it has a mistake.
+    ReportCheck(usize),
     /// Join the finished scenes of the video in this message into one file (again).
     VideoJoin(usize),
     /// Open or close the video AI settings in this message's video card.
@@ -545,6 +554,8 @@ pub struct App {
     pub learner: mnemo_core::teaching::Learner,
     /// The concept the learner is explaining back, while the composer is in teach-back mode.
     pub teach_back: Option<String>,
+    /// Whether the composer is waiting for the learner's try before the worked answer.
+    pub attempting: bool,
     /// How sure the learner said they are about the open quick check.
     pub quiz_sure: Option<mnemo_core::quiz::Sure>,
     /// Options of the open quick check that hints ruled out, in order.
@@ -575,6 +586,15 @@ pub struct App {
     marking: Option<(
         palace_view::Stop,
         mpsc::Receiver<mnemo_app::marking::Marking>,
+    )>,
+    /// New quick checks Claude is answering without their key: the card's question, the
+    /// version asked (`None` for the question itself, else the index of a variant), what
+    /// was asked, and the answer to come.
+    verifying: Vec<(
+        String,
+        Option<usize>,
+        mnemo_core::checks::Check,
+        mpsc::Receiver<mnemo_app::verify::Verdict>,
     )>,
     /// For each storyboard being made: every scene's clip, the joined video's file and the
     /// title, fixed when it started (the learner may switch chats meanwhile).
@@ -670,6 +690,9 @@ pub struct Review {
     /// Checks missed at first and answered right on another try in this review.
     pub relearnt: usize,
 }
+
+/// Why a check the learner reported is out of reviews.
+const REPORTED: &str = "you reported a mistake in it";
 
 /// "s" unless there is exactly one.
 fn plural(n: usize) -> &'static str {
@@ -802,6 +825,32 @@ impl Review {
 
     fn next(&mut self, deck: &mnemo_core::checks::Deck, now: u64) {
         self.at += 1;
+        self.show(deck, now);
+    }
+
+    /// Stops asking deck card `card` in this review: later tries go, and when the check
+    /// shown is it and not answered yet, it goes too (from the count) and the next shows.
+    fn drop_card(&mut self, card: usize, deck: &mnemo_core::checks::Deck, now: u64) {
+        let keep_shown = self.answered();
+        let from = if keep_shown { self.at + 1 } else { self.at };
+        let mut k = from;
+        while k < self.queue.len() {
+            if self.queue[k] == card {
+                self.queue.remove(k);
+                if k < self.first {
+                    self.first -= 1;
+                }
+            } else {
+                k += 1;
+            }
+        }
+        if !keep_shown {
+            self.show(deck, now);
+        }
+    }
+
+    /// Shows the check at `at` afresh.
+    fn show(&mut self, deck: &mnemo_core::checks::Deck, now: u64) {
         self.picked = None;
         self.typed = None;
         self.ordered = None;
@@ -1063,8 +1112,10 @@ impl App {
             video_tx,
             video_rx,
             marking: None,
+            verifying: Vec::new(),
             learner: Default::default(),
             teach_back: None,
+            attempting: false,
             quiz_sure: None,
             quiz_ruled: Vec::new(),
             blank_draft: String::new(),
@@ -1196,7 +1247,7 @@ impl App {
         } else {
             Subscription::none()
         };
-        let marking = if self.marking.is_some() {
+        let marking = if self.marking.is_some() || !self.verifying.is_empty() {
             iced::time::every(Duration::from_millis(150)).map(|_| Message::MarkTick)
         } else {
             Subscription::none()
@@ -1260,7 +1311,7 @@ impl App {
         Some(slash::matches(&slash::Ctx::of(self), &q))
     }
 
-    /// Sends what the composer holds (wrapped as a teach-back while in that mode).
+    /// Sends what the composer holds (wrapped as a teach-back or a try while in that mode).
     fn send_composer(&mut self) {
         self.slash_sel = 0;
         let question = self.composer.text().trim().to_string();
@@ -1268,6 +1319,7 @@ impl App {
             self.composer = text_editor::Content::new();
             let question = match self.teach_back.take() {
                 Some(concept) => mnemo_core::feedback::message(&concept, &question),
+                None if self.attempting => chat::attempt_message(&question),
                 None => question,
             };
             self.begin(question);
@@ -1680,7 +1732,7 @@ impl App {
             || matches!(message, Message::VideoKeyForget);
         let focus_composer = matches!(
             message,
-            Message::ChatNew | Message::OpenChat(_) | Message::TeachBack(_)
+            Message::ChatNew | Message::OpenChat(_) | Message::TeachBack(_) | Message::AttemptFirst
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
         self.apply(message);
         if focus_search {
@@ -2004,6 +2056,7 @@ impl App {
                 self.composer = text_editor::Content::new();
                 self.slash_sel = 0;
                 self.teach_back = None;
+                self.attempting = false;
                 self.apply(*m);
             }
             Message::ChatSubmit => {
@@ -2014,8 +2067,21 @@ impl App {
                     self.send_composer();
                 }
             }
-            Message::TeachBack(concept) => self.teach_back = Some(concept),
+            Message::TeachBack(concept) => {
+                self.attempting = false;
+                self.teach_back = Some(concept);
+            }
             Message::TeachBackCancel => self.teach_back = None,
+            Message::AttemptFirst => {
+                self.teach_back = None;
+                self.attempting = true;
+            }
+            Message::AttemptCancel => self.attempting = false,
+            Message::AttemptCantStart => {
+                if !self.conversation.is_streaming() {
+                    self.ask(chat::CANT_START.into());
+                }
+            }
             Message::TeachOfferClose(concept) => self.teach_offer_closed.push(concept),
             Message::QuizSure(s) => {
                 self.quiz_sure = (self.quiz_sure != Some(s)).then_some(s);
@@ -2281,6 +2347,7 @@ impl App {
                 self.chat_title = None;
                 self.editing = None;
                 self.teach_back = None;
+                self.attempting = false;
                 self.conversation = Conversation::default();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
@@ -2374,7 +2441,9 @@ impl App {
                 }
             }
             Message::PlayerClose => self.player = None,
+            Message::ReportCheck(i) => self.report_check(i),
             Message::MarkTick => {
+                self.poll_verdicts();
                 if let Some((stop, rx)) = &self.marking {
                     match rx.try_recv() {
                         Ok(mark) => {
@@ -2658,6 +2727,7 @@ right answer shows less than an unaided one: check it again later without help."
             .unwrap_or_default();
         // Save first so the card can point back to this chat.
         self.save_chat();
+        let before = self.checks.cards.len();
         self.checks.add(
             mnemo_core::checks::Check::Choice(q),
             self.chat_id.clone(),
@@ -2666,6 +2736,7 @@ right answer shows less than an unaided one: check it again later without help."
             mnemo_core::chat_store::now_secs(),
         );
         self.save_checks();
+        self.verify_new(before);
         self.check_in_sight(&concept);
         self.record_concept(
             &concept,
@@ -2840,6 +2911,7 @@ check it again later without help.",
             .unwrap_or_default();
         // Keep it to ask again later; save first so it can point back to this chat.
         self.save_chat();
+        let before = self.checks.cards.len();
         self.checks.add(
             mnemo_core::checks::Check::Blank(b.clone()),
             self.chat_id.clone(),
@@ -2848,6 +2920,7 @@ check it again later without help.",
             mnemo_core::chat_store::now_secs(),
         );
         self.save_checks();
+        self.verify_new(before);
         self.check_in_sight(&concept);
         self.record_concept(
             &concept,
@@ -2870,6 +2943,7 @@ check it again later without help.",
             self.research = None;
         }
         self.teach_back = None;
+        self.attempting = false;
         self.leave_review();
         self.quiz_sure = None;
         self.quiz_ruled.clear();
@@ -3439,6 +3513,140 @@ given to the tutor.",
         {
             if let Some(i) = self.conversation.messages.len().checked_sub(1) {
                 self.make_video(i);
+            }
+        }
+    }
+
+    /// After a check was kept for reviews: when it is a new card (the deck grew past
+    /// `before`) and Claude is connected, asks Claude to answer it, and each of its other
+    /// versions, without the key (`verify`), so a wrong one can be taken out.
+    fn verify_new(&mut self, before: usize) {
+        use mnemo_core::checks::Check;
+        if self.checks.cards.len() <= before {
+            return;
+        }
+        let Some((key, _)) = &self.api_key else {
+            return;
+        };
+        let check = self.checks.cards[self.checks.cards.len() - 1].check.clone();
+        let mut asks: Vec<(Option<usize>, Check)> = vec![(None, check.clone())];
+        if let Check::Choice(q) = &check {
+            for (k, v) in q.variants.iter().enumerate() {
+                asks.push((Some(k), Check::Choice(v.clone())));
+            }
+        }
+        for (version, asked) in asks {
+            if let Some(req) = mnemo_app::verify::request(&asked) {
+                let rx = mnemo_app::verify::spawn(anthropic::Config::new(key.clone()), req);
+                self.verifying
+                    .push((check.question().to_string(), version, asked, rx));
+            }
+        }
+    }
+
+    /// Takes in Claude's answers to new checks. Where one differs from the key, the
+    /// check (or that other version of it) is taken out and Activity says why.
+    fn poll_verdicts(&mut self) {
+        use mnemo_app::verify::{self, Verdict};
+        use mnemo_core::checks::Check;
+        let mut done = Vec::new();
+        self.verifying
+            .retain(|(question, version, asked, rx)| match rx.try_recv() {
+                Ok(v) => {
+                    done.push((question.clone(), *version, asked.clone(), v));
+                    false
+                }
+                Err(mpsc::TryRecvError::Empty) => true,
+                Err(mpsc::TryRecvError::Disconnected) => false,
+            });
+        for (question, version, asked, verdict) in done {
+            let Verdict::Answered(answer) = verdict else {
+                continue;
+            };
+            if verify::agrees(&asked, &answer) != Some(false) {
+                continue;
+            }
+            let Some(i) = self.checks.find(&question) else {
+                continue;
+            };
+            let theirs = verify::shown_answer(&asked, &answer);
+            let key = match &asked {
+                Check::Choice(q) => q.options[q.answer].text.clone(),
+                Check::Blank(b) => b.answers[0].clone(),
+                Check::Order(_) => continue,
+            };
+            let lines = vec![
+                asked.question().to_string(),
+                format!("Its answer: “{key}”"),
+                format!("Claude, without the key: “{theirs}”"),
+            ];
+            match version {
+                None => {
+                    self.checks.flag(
+                        i,
+                        &format!("Claude, answering it without the key, said “{theirs}”"),
+                    );
+                    let mut lines = lines;
+                    lines.push("Taken out of reviews until it is checked.".to_string());
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        "A quick check may be wrong".to_string(),
+                        lines,
+                    );
+                }
+                Some(_) => {
+                    if let Check::Choice(q) = &mut self.checks.cards[i].check {
+                        q.variants
+                            .retain(|v| !v.question.eq_ignore_ascii_case(asked.question()));
+                    }
+                    let mut lines = lines;
+                    lines.push("Reviews won't ask this version.".to_string());
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        "Dropped a new version of a quick check".to_string(),
+                        lines,
+                    );
+                }
+            }
+            self.save_checks();
+        }
+    }
+
+    /// The learner reports a mistake in a check: it leaves reviews (its history is kept),
+    /// Activity notes it, and a review showing it moves past it.
+    fn report_check(&mut self, i: usize) {
+        let Some(question) = self
+            .checks
+            .cards
+            .get(i)
+            .map(|c| c.check.question().to_string())
+        else {
+            return;
+        };
+        self.checks.flag(i, REPORTED);
+        self.save_checks();
+        self.activity.record(
+            ActivityKind::Brain,
+            "Reported a mistake in a quick check".to_string(),
+            vec![question, "Taken out of reviews.".to_string()],
+        );
+        let now = mnemo_core::chat_store::now_secs();
+        if let Some(r) = &mut self.review {
+            if r.card() == Some(i) {
+                let answered = r.answered();
+                r.drop_card(i, &self.checks, now);
+                if !answered {
+                    self.quiz_sure = None;
+                    self.blank_draft.clear();
+                    self.check_hint = false;
+                    self.order_draft.clear();
+                    if r.first == 0 {
+                        self.review = None;
+                    } else if r.finished() {
+                        let (title, detail) = review_summary(r, r.first);
+                        self.activity.record(ActivityKind::Brain, title, detail);
+                    }
+                }
             }
         }
     }
@@ -4198,6 +4406,7 @@ given to the tutor.",
         self.end_stream(true);
         self.stop_research("Left for another chat");
         self.teach_back = None;
+        self.attempting = false;
         self.history_open = false;
         self.confirm_delete = None;
         match chat_store::load(&self.chats_dir, id) {
@@ -4863,5 +5072,27 @@ mod review_tests {
         // Left during the second tries, it still reads as a whole review.
         r.at = 2;
         assert_eq!(r.done(), 2);
+    }
+
+    /// A reported check leaves the review: shown and unanswered, it goes from the count
+    /// and the next one shows; answered, only its later tries go.
+    #[test]
+    fn a_reported_check_leaves_the_review() {
+        let deck = mnemo_core::checks::Deck::default();
+        let mut r = review(3, 0, 0, 0);
+        r.count(false, false);
+        assert_eq!(r.queue, [0, 1, 2, 0]);
+        r.at = 1;
+        r.drop_card(1, &deck, 0);
+        assert_eq!((r.queue.clone(), r.first, r.at), (vec![0, 2, 0], 2, 1));
+        r.picked = Some(0);
+        assert!(r.answered());
+        r.at = 0;
+        r.drop_card(0, &deck, 0);
+        assert_eq!(
+            (r.queue.clone(), r.first),
+            (vec![0, 2], 2),
+            "its retry goes"
+        );
     }
 }

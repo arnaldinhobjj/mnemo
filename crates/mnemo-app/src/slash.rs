@@ -42,6 +42,8 @@ pub struct Ctx {
     pub due: usize,
     /// Ideas ready for mixed practice.
     pub practice: Vec<String>,
+    /// Whether those ideas are easily confused ([`mnemo_core::practice::close`]).
+    pub practice_close: bool,
     /// A reply is still coming in.
     pub busy: bool,
     /// Research first is on.
@@ -68,6 +70,7 @@ impl Ctx {
         }
         let last = messages.last();
         let now = mnemo_core::chat_store::now_secs();
+        let practice = mnemo_core::practice::pick(&app.concepts, now);
         Ctx {
             tried: notes
                 .iter()
@@ -89,10 +92,8 @@ impl Ctx {
                 .is_some_and(|m| mnemo_core::recall::read(&m.text).is_some())
                 || last.is_some_and(|m| chat::recall_of(&m.text).is_some()),
             due: app.checks.due_count(now),
-            practice: mnemo_core::practice::pick(&app.concepts, now)
-                .iter()
-                .map(|c| c.name.clone())
-                .collect(),
+            practice: practice.iter().map(|c| c.name.clone()).collect(),
+            practice_close: mnemo_core::practice::close(&app.concepts, &practice),
             busy: app.conversation.is_streaming(),
             research_on: app.research_first,
             no_research: app.can_research().err(),
@@ -158,11 +159,14 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
                 label: [
                     "A hint for the last question",
                     "Another hint, still not the answer",
-                    "Show me the answer, step by step",
+                    "Your try, then the answer step by step",
                 ][step]
                     .into(),
                 run: if ctx.hint_step >= HINTS.len() {
                     Err("You've seen the answer")
+                } else if step + 1 == HINTS.len() {
+                    // "Show me" asks for a try first (the composer's attempt mode).
+                    send(HINTS[step].into(), true, true).map(|_| Message::AttemptFirst)
                 } else {
                     send(HINTS[step].into(), true, true)
                 },
@@ -263,7 +267,11 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
                     Err("No earlier ideas have rested long enough")
                 } else {
                     let names: Vec<&str> = ctx.practice.iter().map(String::as_str).collect();
-                    send(mnemo_core::practice::message(&names), false, false)
+                    send(
+                        mnemo_core::practice::message(&names, ctx.practice_close),
+                        false,
+                        false,
+                    )
                 },
             },
             &["mixed", "interleave", "mix"],

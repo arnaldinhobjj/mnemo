@@ -58,6 +58,11 @@ pub enum Check {
 }
 
 impl Card {
+    /// Whether reviews ask it: not taken out as possibly wrong.
+    pub fn asked_in_reviews(&self) -> bool {
+        self.flagged.is_none()
+    }
+
     /// What a review asks: once a multiple-choice question has been answered right, one
     /// of its other versions if it has any ([`Quiz::fresh`]), so the answer can't come
     /// from remembering the question. The flag says whether it is such a version.
@@ -97,6 +102,10 @@ pub struct Card {
     pub added: u64,
     #[serde(default)]
     pub recall: Recall,
+    /// Why it was taken out of reviews ("Reported by you", or Claude answered it
+    /// differently without the key); `None` while it is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +172,7 @@ impl Deck {
                     concept: concept.to_string(),
                     added: now,
                     recall: Recall::default(),
+                    flagged: None,
                 });
                 self.cards.len() - 1
             }
@@ -191,7 +201,7 @@ impl Deck {
     /// idea are spread apart (see `interleave`).
     pub fn due(&self, now: u64, limit: usize) -> Vec<usize> {
         let mut due: Vec<usize> = (0..self.cards.len())
-            .filter(|&i| self.cards[i].recall.is_due(now))
+            .filter(|&i| self.cards[i].asked_in_reviews() && self.cards[i].recall.is_due(now))
             .collect();
         due.sort_by_key(|&i| self.cards[i].recall.due);
         due.truncate(limit);
@@ -224,7 +234,11 @@ impl Deck {
     /// Whether a card checks `concept`: the idea will come back in a review by itself.
     pub fn covers(&self, concept: &str) -> bool {
         let key = idea_key(concept);
-        !key.is_empty() && self.cards.iter().any(|c| idea_key(&c.concept) == key)
+        !key.is_empty()
+            && self
+                .cards
+                .iter()
+                .any(|c| c.asked_in_reviews() && idea_key(&c.concept) == key)
     }
 
     /// Orders review cards (given most overdue first) so that two checks on the same idea
@@ -263,13 +277,32 @@ impl Deck {
     }
 
     pub fn due_count(&self, now: u64) -> usize {
-        self.cards.iter().filter(|c| c.recall.is_due(now)).count()
+        self.cards
+            .iter()
+            .filter(|c| c.asked_in_reviews() && c.recall.is_due(now))
+            .count()
+    }
+
+    /// The card asking `question` (as cards are matched: without case).
+    pub fn find(&self, question: &str) -> Option<usize> {
+        self.cards
+            .iter()
+            .position(|c| c.check.question().eq_ignore_ascii_case(question))
+    }
+
+    /// Takes a card out of reviews, saying why. Its history is kept.
+    pub fn flag(&mut self, i: usize, why: &str) {
+        if let Some(c) = self.cards.get_mut(i) {
+            c.flagged = Some(why.to_string());
+        }
     }
 
     /// Whether a card will come due after `now` (so a due count needs refreshing as time
     /// passes).
     pub fn due_later(&self, now: u64) -> bool {
-        self.cards.iter().any(|c| !c.recall.is_due(now))
+        self.cards
+            .iter()
+            .any(|c| c.asked_in_reviews() && !c.recall.is_due(now))
     }
 }
 
@@ -338,6 +371,23 @@ mod tests {
         let j = d.add(quiz("q?"), None, "Idea", Outcome::Right, 50);
         assert_eq!((i, d.cards.len()), (j, 1));
         assert!(matches!(&d.cards[i].check, Check::Choice(q) if q.variants.len() == 1));
+    }
+
+    #[test]
+    fn a_flagged_check_leaves_reviews() {
+        let mut d = Deck::default();
+        let i = d.add(quiz("Q?"), None, "Idea", Outcome::Missed, 10);
+        let now = 10 + RETRY_AFTER;
+        assert_eq!((d.due_count(now), d.due(now, 10).len()), (1, 1));
+        assert!(d.covers("idea"));
+        assert_eq!(d.find("q?"), Some(i));
+        d.flag(i, "Reported by you");
+        assert_eq!((d.due_count(now), d.due(now, 10).len()), (0, 0));
+        assert!(!d.covers("Idea") && !d.due_later(0));
+        // Kept, with its reason, through a save.
+        let json = serde_json::to_string(&d).unwrap();
+        assert!(json.contains("Reported by you"));
+        assert_eq!(serde_json::from_str::<Deck>(&json).unwrap(), d);
     }
 
     #[test]

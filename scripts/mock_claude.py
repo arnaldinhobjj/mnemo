@@ -325,6 +325,9 @@ def chat_reply(body):
         if last.split(' · ')[0] == 'my order: intake → compression → power → exhaust':
             return "Exactly right: in, squeeze, bang, out." + TEACH % ('steps', 'understood')
         return ("Close. Compression has to come before power: the spark only gives a big push when the mixture is squeezed tight first." + TEACH % ('steps', 'partly'))
+    if last.startswith('show me it moving'):
+        return ("Here is the cam and valve moving: watch the lobe as it comes round."
+                + "\n\n```animation\ncam-valve\n```\n" + TEACH % ('picture', 'new'))
     if 'complete' in last and 'solution' in last:
         return ("You've seen the worked example; now finish this one." + COMPLETE
                 + TEACH % ('steps', 'new'))
@@ -360,8 +363,12 @@ def chat_reply(body):
         return HINT1 + TEACH % ('questions', 'partly')
     if last.startswith('another hint'):
         return HINT2 + TEACH % ('questions', 'partly')
-    if last.startswith('show me the answer'):
+    if last.startswith('show me the answer') or last.startswith("i can't start"):
         return WORKED + TEACH % ('steps', 'confused')
+    if last.startswith('my try:'):
+        return ("You saw that it has to do with the cycle, which is the right place to "
+                "start. Step 2 is where it slips: count cycles, not crank turns.\n\n"
+                + WORKED + TEACH % ('steps', 'partly'))
     if last.startswith('refresher'):
         return RECALL + TEACH % ('questions', 'new')
     if last.startswith('teaching it back') and 'crank drives the cam' in last:
@@ -396,6 +403,23 @@ def chat_reply(body):
     return REPLY + QUIZ + TEACH % ('analogy', 'new')
 
 
+def verify_reply(body):
+    """A check answered without its key. MOCK_WRONG (words from a question) makes the
+    mock answer that one wrongly, to show a check being taken out."""
+    text = body['messages'][-1]['content']
+    if not isinstance(text, str):
+        text = ' '.join(x.get('text', '') for x in text)
+    wrong = os.environ.get('MOCK_WRONG', '')
+    if wrong and wrong.lower() in text.lower():
+        return 'ANSWER: A'
+    for line in text.splitlines():
+        if len(line) > 3 and line[1:3] == '. ' and line[3:].strip() in ('50', '60', 'Power'):
+            return 'ANSWER: ' + line[0]
+    if '600' in text:
+        return 'ANSWER: 300'
+    return 'ANSWER: half'
+
+
 def reply_for(body):
     """The chat reply, or a grade when the app asks Claude to mark a walk answer."""
     system = body.get('system', '')
@@ -403,6 +427,8 @@ def reply_for(body):
         system = ' '.join(b.get('text', '') for b in system)
     if system.startswith(('You are the research agent of Mnemo', "You are the reviewer of Mnemo's research papers")):
         return research_reply(body, system)
+    if 'You answer one quiz question from a tutoring app.' in system:
+        return verify_reply(body)
     if 'You mark one answer on a memory palace walk.' not in system:
         return chat_reply(body)
     text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)

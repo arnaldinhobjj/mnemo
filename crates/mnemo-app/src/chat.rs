@@ -314,6 +314,27 @@ pub const HINTS: [&str; 3] = [
     "Show me the answer, step by step.",
 ];
 
+/// How a learner's try before the worked answer starts ([`attempt_message`]).
+pub const ATTEMPT_PREFIX: &str = "My try: ";
+
+/// What **Show me** sends with the learner's try: the try, then the request for the worked
+/// answer against it. Trying first, however roughly, helps when the answer follows.
+pub fn attempt_message(attempt: &str) -> String {
+    format!(
+        "{ATTEMPT_PREFIX}{}\n\nShow me the answer, step by step, against my try.",
+        attempt.trim()
+    )
+}
+
+/// What **I can't start** sends instead of a try.
+pub const CANT_START: &str = "I can't start. Show me the answer, step by step.";
+
+/// Whether a learner message is a step of the hint ladder: a hint request, a try with the
+/// worked answer, or "I can't start".
+fn is_hint_step(text: &str) -> bool {
+    HINTS.contains(&text) || text == CANT_START || text.starts_with(ATTEMPT_PREFIX)
+}
+
 /// Whether a learner message answers a quick check (a pick, a filled blank or an order).
 fn check_answer(text: &str) -> bool {
     [
@@ -397,7 +418,7 @@ pub fn hint_step(messages: &[ChatMessage]) -> usize {
         .iter()
         .rev()
         .filter(|m| m.speaker == Speaker::User)
-        .take_while(|m| HINTS.contains(&m.text.as_str()))
+        .take_while(|m| is_hint_step(&m.text))
         .count()
 }
 
@@ -1366,6 +1387,9 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     } else if chosen.is_none() && !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
     }
+    if !open {
+        col = col.extend(report_line(app, &q.question));
+    }
     container(col)
         .padding(12)
         .width(Length::Fill)
@@ -1425,6 +1449,9 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
             }
             None => {}
         }
+    }
+    if !open {
+        col = col.extend(report_line(app, &b.prompt));
     }
     container(col)
         .padding(12)
@@ -1511,6 +1538,28 @@ fn blank_input<'a>(
         col = col.push(hint_line(b.hint()));
     }
     col.push(actions).into()
+}
+
+/// Under a check kept for reviews: **Report a mistake**, which takes it out of reviews
+/// (`Message::ReportCheck`), or, once it is out, why. Nothing for a check not in the deck.
+fn report_line<'a>(app: &'a App, question: &str) -> Option<Element<'a, Message>> {
+    let i = app.checks.find(question)?;
+    let line: Element<'a, Message> = match &app.checks.cards[i].flagged {
+        Some(why) => text(format!("Taken out of reviews: {why}."))
+            .size(12)
+            .color(MUTED)
+            .into(),
+        None => button(text("Report a mistake").size(12).color(MUTED))
+            .padding([3, 10])
+            .style(ui::pill(false))
+            .on_press(Message::ReportCheck(i))
+            .into(),
+    };
+    Some(
+        row![Space::new().width(Length::Fill), line]
+            .align_y(Alignment::Center)
+            .into(),
+    )
 }
 
 /// A blank's card title: a single sentence, or a worked solution to complete.
@@ -1611,6 +1660,9 @@ fn order_card<'a>(app: &'a App, msg: usize, o: &'a Order) -> Element<'a, Message
         col = col.push(order_outcome(o, given, hinted));
     } else if !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    if !open {
+        col = col.extend(report_line(app, &o.prompt));
     }
     container(col)
         .padding(12)
@@ -1998,24 +2050,29 @@ fn practice_invite(app: &App) -> Element<'_, Message> {
         return Space::new().height(0).into();
     }
     let names: Vec<&str> = ideas.iter().map(|c| c.name.as_str()).collect();
+    let close = mnemo_core::practice::close(&app.concepts, &ideas);
+    let what = if close {
+        "ideas that are easy to mix up"
+    } else {
+        "ideas from earlier lessons, mixed up"
+    };
     container(
         row![
             icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
             column![
                 text("Mixed practice").size(14).color(TEXT),
-                text(format!(
-                    "{} quick checks on ideas from earlier lessons, mixed up.",
-                    names.len()
-                ))
-                .size(12)
-                .color(MUTED),
+                text(format!("{} quick checks on {what}.", names.len()))
+                    .size(12)
+                    .color(MUTED),
             ]
             .spacing(2)
             .width(Length::Fill),
             button(text("Start").size(13))
                 .padding([5, 12])
                 .style(ui::chip)
-                .on_press(Message::ChatSuggest(mnemo_core::practice::message(&names))),
+                .on_press(Message::ChatSuggest(mnemo_core::practice::message(
+                    &names, close
+                ))),
         ]
         .spacing(10)
         .align_y(Alignment::Center),
@@ -2227,6 +2284,9 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 .push(Space::new().width(Length::Fill))
                 .push(text("Enter").size(11).color(FAINT));
             col = col.push(actions);
+        }
+        if let Some(i) = r.card() {
+            col = col.extend(report_line(app, app.checks.cards[i].check.question()));
         }
     }
     container(col)
@@ -2521,7 +2581,12 @@ fn another_way(app: &App) -> Element<'_, Message> {
         )
         .padding([5, 10])
         .style(ui::chip)
-        .on_press(Message::ChatSuggest(HINTS[step].into()))
+        // "Show me" asks for the learner's try first (the composer's attempt mode).
+        .on_press(if step + 1 == HINTS.len() {
+            Message::AttemptFirst
+        } else {
+            Message::ChatSuggest(HINTS[step].into())
+        })
     });
     let other = row![
         icon(&ui::RETRY, 13.0, MUTED),
@@ -2751,7 +2816,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Animation(a) => {
                                 let clock =
                                     app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
-                                animation_card(*a, clock, i, b)
+                                animation_card(*a, clock, i, b, attempt_after_watching(app, i))
                             }
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
@@ -3131,11 +3196,60 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         }
         col = col.push(row![note, make].spacing(8).align_y(Alignment::Center));
     }
+    if let Some(m) = attempt_after_watching(app, msg) {
+        col = col.push(attempt_row(m));
+    }
     container(col)
         .padding(12)
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
+}
+
+/// After an animation or a video: a quick check on the idea straight away, on the latest
+/// finished reply when it has no check of its own. Watching a demonstration makes an idea
+/// feel clear without making it more usable; an attempt shows which it is.
+fn attempt_after_watching(app: &App, msg: usize) -> Option<Message> {
+    let messages = &app.conversation.messages;
+    let m = messages.get(msg)?;
+    if msg + 1 != messages.len() || m.streaming || m.stopped || m.speaker != Speaker::Mnemo {
+        return None;
+    }
+    let has_check = blocks(&m.text).iter().any(|b| {
+        matches!(
+            b,
+            ReplyBlock::Quiz(_) | ReplyBlock::Blank(_) | ReplyBlock::Order(_)
+        )
+    });
+    if has_check {
+        return None;
+    }
+    let concept = teaching_note(&m.text)?.concept;
+    Some(Message::ChatSuggest(slash::check_request("quiz", &concept)))
+}
+
+/// The line under an animation or video that offers the attempt.
+fn attempt_row(on_press: Message) -> Element<'static, Message> {
+    row![
+        text("Seeing it is not the same as using it.")
+            .size(12)
+            .color(MUTED)
+            .width(Length::Fill),
+        button(
+            row![
+                icon(&ui::CHECK, 12.0, ui::ACCENT_INK),
+                text("Try a question on it").size(12)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center)
+        )
+        .padding([4, 10])
+        .style(ui::chip)
+        .on_press(on_press),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// The in-app video player: the picture, then play/pause, the time, a slider to seek,
@@ -3455,6 +3569,7 @@ fn animation_card(
     clock: AnimClock,
     msg: usize,
     block: usize,
+    attempt: Option<Message>,
 ) -> Element<'static, Message> {
     let control = |label: &'static str, m: Message| {
         button(text(label).size(12))
@@ -3483,6 +3598,7 @@ fn animation_card(
                 .height(Length::Fixed(210.0)),
             text(a.caption(clock.t)).size(13).color(MUTED),
         ]
+        .extend(attempt.map(attempt_row))
         .spacing(8),
     )
     .padding(12)
@@ -3586,11 +3702,12 @@ fn composer(app: &App) -> Element<'_, Message> {
         .id(COMPOSER)
         .placeholder(match &app.teach_back {
             Some(concept) => format!("Explain “{concept}” in your own words, as if to a friend…"),
+            None if app.attempting => "Your best try, however rough…".to_string(),
             None => "Ask Mnemo anything…".to_string(),
         })
         .on_action(Message::ChatAction)
         .key_binding({
-            let live = if app.composer.is_empty() && app.teach_back.is_none() {
+            let live = if app.composer.is_empty() && app.teach_back.is_none() && !app.attempting {
                 app.live_answer_keys()
             } else {
                 (0, false)
@@ -3665,8 +3782,31 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    if app.attempting {
+        above = above.push(
+            row![
+                icon(&ui::BULB, 13.0, ui::BUSY),
+                text("Your try first, then the steps against it")
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                button(text("I can't start").size(12))
+                    .padding([3, 10])
+                    .style(ui::chip)
+                    .on_press_maybe(
+                        (!app.conversation.is_streaming()).then_some(Message::AttemptCantStart)
+                    ),
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::AttemptCancel),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
     let menu = slash_menu(app);
-    let gap = if app.teach_back.is_some() || menu.is_some() {
+    let gap = if app.teach_back.is_some() || app.attempting || menu.is_some() {
         10.0
     } else {
         0.0
@@ -4088,6 +4228,22 @@ come back tomorrow; the other a little later each time."
         assert_eq!(hint_step(&c.messages), 2);
         c.push_user("Is it 300?");
         assert_eq!(hint_step(&c.messages), 0);
+        // "Show me" sends the learner's try with the request, or "I can't start": either
+        // ends the ladder.
+        c.push_user(HINTS[0]);
+        c.push_user(HINTS[1]);
+        let tried = attempt_message("  half of 100?  ");
+        assert_eq!(
+            tried,
+            "My try: half of 100?\n\nShow me the answer, step by step, against my try."
+        );
+        c.push_user(&tried);
+        assert_eq!(hint_step(&c.messages), HINTS.len());
+        c.push_user("Thanks");
+        c.push_user(HINTS[0]);
+        c.push_user(HINTS[1]);
+        c.push_user(CANT_START);
+        assert_eq!(hint_step(&c.messages), HINTS.len());
     }
 
     #[test]
@@ -4148,7 +4304,7 @@ come back tomorrow; the other a little later each time."
         ));
         // In a mixed practice each check only asks; a question of the learner's own
         // afterwards gets an explanation.
-        let practice = mnemo_core::practice::message(&["A", "B"]);
+        let practice = mnemo_core::practice::message(&["A", "B"], false);
         let m = chat(&[
             &practice,
             "First:",

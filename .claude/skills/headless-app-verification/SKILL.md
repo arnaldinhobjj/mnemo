@@ -133,7 +133,7 @@ becomes solid, and the row "Landed today · 1 of 1 check right"; a teach-back co
 "crank drives the cam" gets a `solid` feedback block (still landed: nothing on the day of
 the lesson makes an idea solid). Each concept row reopens its lesson (so click the small
 clock on the row, not the row, to open its history; the row moves up when the line under
-the tally goes); **Start over** under "How you learn best" asks "Forget these?" (Forget at
+the tally goes); **Start over** under "What has worked so far" asks "Forget these?" (Forget at
 about 1340, Keep to its right) and empties `Learner/learner.json`. To see every status at
 once, stop the app and add concepts to `Learner/concepts.json` in the same shape. Check
 "What the learner already knows" in the request log.
@@ -150,6 +150,17 @@ pick-up card then offers the idea with **Lock in** (about 695, 432). It sends "R
 "300" is tagged `understood` and logs "is now solid" (`"kind": "recall"` with a `rested`
 of about 172800 in `concepts.json`); any other answer is tagged `partly` and leaves it
 shaky.
+
+After watching: ask "Show me it moving: the cam and valve"; the mock replies with only an
+animation, whose card ends with **Try a question on it** (about 828, 491). It sends "Give
+me a quick check on “…”." (the mock answers that with its usual lesson).
+
+Checking the checks: start the mock with `MOCK_WRONG="crank turns 100"` in its
+environment and it answers that check wrongly when the app re-asks it without the key:
+after the lesson's right pick the card ends "Taken out of reviews: Claude, answering it
+without the key, said “100”." and Activity has "A quick check may be wrong". Without it
+the mock agrees and nothing is logged. **Report a mistake** sits at the card's bottom right
+(about 738, 542 on an unanswered review card with three options).
 
 Complete the solution: ask "Give me a solution to complete on valve openings"; the mock
 replies with a three-step worked solution whose step 2 has the gap (the text box at about
@@ -286,7 +297,9 @@ ruled out", and Activity shows "Quick check: right, after a hint".
 
 Hints: a reply without a quick check (a refresher's recall question is easiest) shows
 **Hint** between **I get it** and **Teach it back**. Each reply moves it to **Another
-hint**, then **Show me**, then hides it; the mock answers each step. With the 3D
+hint**, then **Show me**, then hides it; the mock answers each step. **Show me** puts the
+composer in attempt mode (a banner with **I can't start**); type a try and press Return,
+or press **I can't start**, and the mock answers with the worked steps. With the 3D
 workspace open the chips wrap onto two lines.
 
 Check reviews: answering a quick check writes `Learner/checks.json` (a miss is due an hour

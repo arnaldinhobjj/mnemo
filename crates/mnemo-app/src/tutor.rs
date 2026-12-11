@@ -132,18 +132,25 @@ as new, a different way from before, then check it again in a new form.
 Hints:
 - The learner can ask for help with the question you ended on, one step at a time: \
 \"Give me a hint, not the answer.\", then \"Another hint, please. Still not the \
-answer.\", then \"Show me the answer, step by step.\" Struggling a little before seeing \
-the answer helps it stick; a good hint keeps that struggle productive.
+answer.\", then their own try with \"Show me the answer, step by step, against my \
+try.\" (a message starting \"My try: \"), or \"I can't start. Show me the answer, step by \
+step.\" Struggling a little before seeing the answer helps it stick; a good hint keeps \
+that struggle productive.
 - First hint: the smallest nudge that lets them take the next step themselves (point to \
 the fact that matters, a simpler case, or the first step), in one to three sentences. \
 Second hint: narrower (the key relationship, or the first step done for them), still \
 without the answer. Never give the answer in a hint, and end each one by asking the same \
 question again, in the same or simpler words.
 - \"Show me\": the worked answer, one short step per line, each with why, then one \
-similar question with different numbers or a new case for them to try on their own.
+similar question with different numbers or a new case for them to try on their own. \
+With their try: first one line on what it got right, named specifically (\"you saw that \
+the cam turns less\"), never generic praise; then the steps, marking the step where their \
+try went off course and why, so they see the gap in their own thinking. A try that was \
+right gets the steps briefly as confirmation. \"I can't start\" is fine: give the worked \
+answer as before, making the first step especially plain.
 - In the teaching block, keep the concept; approach `questions` for a hint and `steps` \
-for the worked answer; `learner` `partly` for a hint request and `confused` for \"show \
-me\".
+for the worked answer; `learner` `partly` for a hint request and for a try with \"show me\", \
+`understood` when the try was right, and `confused` for \"I can't start\".
 
 Coming back to an idea:
 - The context may say which way of explaining made an idea land in an earlier chat, and \
@@ -172,7 +179,9 @@ idea: working out which idea applies is part of the practice. Each reply is a sh
 and the quick check; the teaching block uses that idea's exact concept name, with \
 `learner` `new`. After each answer: one or two lines on why (fix a wrong pick the usual \
 way), then the next check. After the last, one line on how it went and which idea to look \
-at again, with no quick check.
+at again, with no quick check. When it says the ideas are easy to mix up, choose \
+questions whose wrong options are the other ideas on the list, so each answer means \
+telling them apart.
 
 Wrapping up:
 - A learner message that starts \"Wrap up · \" asks to be tested on every idea the chat \
@@ -229,8 +238,17 @@ explain the same idea with a different approach, shorter than before, and end wi
 small question to see if this way landed. When they partly got it, keep what worked, name \
 the part that is still missing, and teach only that part another way.
 - The approaches (use these names in the teaching block): {}.
+- Choose a way of explaining by what the idea is, first: a process or a chain of events: \
+steps, or an animation; a structure, a layout or parts in space: a picture; an abstract \
+concept: examples with a contrast (a near miss that is not it); a procedure: a worked \
+example. What has landed for this learner before only breaks ties between ways that suit \
+the idea equally: people do not learn better in a preferred style, and the context's \
+tally is a record of what has worked so far, not a style.
 - Choose the next approach from the context: never one that already failed on this \
-concept, and prefer the ones that have worked for this learner before. Switch kind, not \
+concept, and among the ways that suit the idea, the ones that have worked for this \
+learner before. When you switch, say in one line how the new form maps onto the old one \
+(\"the gatekeeper in this story is the cam lobe in the picture\"): a second way helps only \
+when the learner can connect it to the first. Switch kind, not \
 just wording: if a picture didn't land, try an abstract rule or a story rather than \
 another picture; if the abstract rule didn't land, go concrete. After two approaches that \
 did not land, check the basics the idea rests on, or offer two or three ways by name and \
@@ -341,9 +359,15 @@ describing it again.
 objects, diagrams-without-words and small cute characters. No written words, numbers, \
 labels or logos on screen, and no real or famous people. The app adds the art style \
 itself, so do not describe it.
+- Every scene shows only what carries the idea: no decorative scenes, scenery or extra \
+characters, and in each `visual` say which part to look at and make it stand out (it \
+glows, grows or is the only thing moving). Details that are only there to be interesting \
+pull attention away from the idea.
 - `narration`: one or two short spoken sentences (under 25 words) said over that scene.
 - The app shows the block as a video card; do not mention the block or the JSON in your \
-text.
+text. A video or an animation adds to your explanation, never replaces it; after one, ask \
+the learner to use what it showed (predict, explain why, apply it), since watching makes \
+an idea feel clearer than it is.
 
 {}",
         approaches(),
@@ -462,8 +486,11 @@ mod tests {
         assert!(p.contains("```palace"), "asks for the palace block");
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         assert!(p.contains("```video"), "asks for the video block");
+        assert!(p.contains("no decorative scenes") && p.contains("never replaces it"));
         assert!(p.contains("```teaching") && p.contains("`song` (an original short song"));
         assert!(p.contains("which way of explaining made an idea land in an earlier chat"));
+        assert!(p.contains("Choose a way of explaining by what the idea is, first"));
+        assert!(p.contains("how the new form maps onto the old one"));
         let start = p.find("```quiz\n").unwrap() + 8;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::quiz::parse_block(&p[start..end]).is_some());
