@@ -53,6 +53,36 @@ impl Form {
     }
 }
 
+/// The cards panel's two tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    /// Cards the learner wrote, or kept from the generated ones.
+    #[default]
+    Mine,
+    /// Cards Mnemo made while teaching, or when asked for more like one of the learner's.
+    Generated,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 2] = [Tab::Mine, Tab::Generated];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Mine => "Created by me",
+            Tab::Generated => "Generated",
+        }
+    }
+
+    /// The deck's memory cards on this tab, newest first.
+    pub fn cards(self, app: &App) -> Vec<usize> {
+        app.checks
+            .flash_cards()
+            .into_iter()
+            .filter(|&i| app.checks.is_mine(i) == (self == Tab::Mine))
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum FormMsg {
     Front(String),
@@ -63,6 +93,8 @@ pub enum FormMsg {
     Save,
     Edit(usize),
     Cancel,
+    /// Keeps a generated card as the learner's own (it moves to their tab).
+    Keep(usize),
     Delete(usize),
     DeleteConfirm,
 }
@@ -102,8 +134,8 @@ pub fn panel(app: &App) -> Element<'_, Message> {
             .spacing(8)
             .align_y(Alignment::Center),
             text(
-                "A question on the front, the answer on the back. Write your own here; Mnemo \
-                 also makes them as it teaches. Each one comes back just before you would \
+                "A question on the front, the answer on the back. Your own, and the ones Mnemo \
+                 writes as it teaches. Each one comes back just before you would \
                  forget it."
             )
             .size(13)
@@ -112,54 +144,115 @@ pub fn panel(app: &App) -> Element<'_, Message> {
         .spacing(6),
     );
     col = col.push(crate::chat::review_invite(app, app.checks.due_count(now)));
-    col = col.push(form(app));
+    let tab = app.card_tab;
+    let mut tabs = row![].spacing(6).align_y(Alignment::Center);
+    for t in Tab::ALL {
+        tabs = tabs.push(
+            button(
+                row![
+                    text(t.label()).size(14).font(SEMIBOLD),
+                    text(t.cards(app).len().to_string()).size(13).color(MUTED),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 14])
+            .style(ui::toggle_chip(t == tab))
+            .on_press(Message::CardTab(t)),
+        );
+    }
+    col = col.push(tabs);
+    // The form writes the learner's own cards; on the generated tab it shows only while
+    // one of those is being edited.
+    if tab == Tab::Mine || app.card_form.editing.is_some() {
+        col = col.push(form(app));
+    } else {
+        col = col.push(
+            text(
+                "Mnemo writes these as it teaches. Keep one as your own to move it to \
+                 Created by me, or press More like this on one of your own cards and the \
+                 new ones arrive here, in the same pack.",
+            )
+            .size(13)
+            .color(MUTED),
+        );
+    }
+    let on_tab = tab.cards(app);
+    let in_pack = |pack: &str| -> Vec<usize> {
+        on_tab
+            .iter()
+            .copied()
+            .filter(|&i| mnemo_core::flash::same_pack(app.checks.pack_of(i), pack))
+            .collect()
+    };
+    // Packs are shared by the two tabs: the one picked stays picked across them.
     let packs = app.checks.packs();
-    let loose = app.checks.in_pack("").len();
     let shown = app.card_pack.as_deref();
     if !packs.is_empty() {
-        col = col.push(pack_pills(app, &packs, loose, shown));
+        let mut counts: Vec<(Option<String>, usize)> = vec![(None, on_tab.len())];
+        counts.extend(packs.iter().map(|p| (Some(p.clone()), in_pack(p).len())));
+        if !app.checks.in_pack("").is_empty() {
+            counts.push((Some(String::new()), in_pack("").len()));
+        }
+        col = col.push(pack_pills(counts, shown));
     }
     let all = match shown {
-        Some(pack) => app.checks.in_pack(pack),
-        None => app.checks.flash_cards(),
+        Some(pack) => in_pack(pack),
+        None => on_tab.clone(),
     };
+    let count = format!(
+        "{} card{}",
+        all.len(),
+        if all.len() == 1 { "" } else { "s" }
+    );
+    let mut head = row![text(match shown {
+        Some("") => format!("No pack · {count}"),
+        Some(pack) => format!("{pack} · {count}"),
+        None => count,
+    })
+    .size(13)
+    .font(SEMIBOLD)
+    .width(Length::Fill)]
+    .align_y(Alignment::Center);
+    // One pack at a time can be reviewed on its own, with its cards from both tabs.
+    if let Some(pack) = shown {
+        let due = app
+            .checks
+            .due_in_pack(pack, now, mnemo_core::checks::REVIEW_LIMIT)
+            .len();
+        if due > 0 {
+            head = head.push(
+                button(text(format!("Review {due} in this pack")).size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::ReviewPack(pack.to_string())),
+            );
+        }
+    }
+    if !all.is_empty() || shown.is_some() {
+        col = col.push(head);
+    }
     if all.is_empty() {
         col = col.push(
-            text("No cards yet. Add your first one above, or ask Mnemo to teach you something.")
-                .size(13)
-                .color(MUTED),
+            text(match (tab, shown) {
+                (Tab::Mine, None) => "No cards of your own yet. Add your first one above.",
+                (Tab::Mine, Some(_)) => {
+                    "None of your own cards are in this pack. Add one above, or look under \
+                     Generated."
+                }
+                (Tab::Generated, None) => {
+                    "Nothing generated yet. Ask Mnemo to teach you something and it will \
+                     write cards for the lesson."
+                }
+                (Tab::Generated, Some(_)) => {
+                    "No generated cards in this pack. Press More like this on one of your \
+                     own cards to have Mnemo write some."
+                }
+            })
+            .size(13)
+            .color(MUTED),
         );
     } else {
-        let count = format!(
-            "{} card{}",
-            all.len(),
-            if all.len() == 1 { "" } else { "s" }
-        );
-        let mut head = row![text(match shown {
-            Some("") => format!("No pack · {count}"),
-            Some(pack) => format!("{pack} · {count}"),
-            None => count,
-        })
-        .size(13)
-        .font(SEMIBOLD)
-        .width(Length::Fill)]
-        .align_y(Alignment::Center);
-        // One pack at a time can be reviewed on its own.
-        if let Some(pack) = shown {
-            let due = app
-                .checks
-                .due_in_pack(pack, now, mnemo_core::checks::REVIEW_LIMIT)
-                .len();
-            if due > 0 {
-                head = head.push(
-                    button(text(format!("Review {due} in this pack")).size(13))
-                        .padding([5, 12])
-                        .style(ui::chip)
-                        .on_press(Message::ReviewPack(pack.to_string())),
-                );
-            }
-        }
-        col = col.push(head);
         for i in all {
             col = col.push(card_row(app, i, &app.checks.cards[i], now));
         }
@@ -169,42 +262,36 @@ pub fn panel(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-/// The packs as pills: every card, each pack with its count, and the cards in none.
+/// The packs as pills: every card, each pack and the cards in none, each with how many
+/// of the tab's cards it holds.
 fn pack_pills<'a>(
-    app: &'a App,
-    packs: &[String],
-    loose: usize,
+    counts: Vec<(Option<String>, usize)>,
     shown: Option<&str>,
 ) -> Element<'a, Message> {
-    let pill = |label: String, pack: Option<String>, active: bool| {
-        button(text(label).size(13).wrapping(text::Wrapping::None))
+    let mut pills = row![text("Packs").size(13).color(MUTED)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for (pack, n) in counts {
+        let active = match (&pack, shown) {
+            (None, None) => true,
+            (Some(p), Some(s)) => mnemo_core::flash::same_pack(p, s),
+            _ => false,
+        };
+        let name = match pack.as_deref() {
+            None => "All",
+            Some("") => "No pack",
+            Some(p) => p,
+        };
+        pills = pills.push(
+            button(
+                text(format!("{name} {n}"))
+                    .size(13)
+                    .wrapping(text::Wrapping::None),
+            )
             .padding([5, 12])
             .style(ui::pill(active))
-            .on_press(Message::CardPack(pack))
-    };
-    let mut pills = row![
-        text("Packs").size(13).color(MUTED),
-        pill(
-            format!("All {}", app.checks.flash_cards().len()),
-            None,
-            shown.is_none()
-        ),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-    for p in packs {
-        pills = pills.push(pill(
-            format!("{p} {}", app.checks.in_pack(p).len()),
-            Some(p.clone()),
-            shown.is_some_and(|s| mnemo_core::flash::same_pack(s, p)),
-        ));
-    }
-    if loose > 0 {
-        pills = pills.push(pill(
-            format!("No pack {loose}"),
-            Some(String::new()),
-            shown == Some(""),
-        ));
+            .on_press(Message::CardPack(pack)),
+        );
     }
     pills.wrap().into()
 }
@@ -377,6 +464,23 @@ fn card_row<'a>(app: &'a App, i: usize, card: &'a Card, now: u64) -> Element<'a,
                     .on_press(msg(FormMsg::Cancel)),
             );
     } else {
+        // What links the tabs: a generated card can be kept as the learner's own, and
+        // one of their own can ask Mnemo for more like it (they arrive under Generated).
+        line = line.push(if app.checks.is_mine(i) {
+            button(
+                text("More like this")
+                    .size(12)
+                    .wrapping(text::Wrapping::None),
+            )
+            .padding([4, 10])
+            .style(ui::chip)
+            .on_press_maybe((!app.conversation.is_streaming()).then_some(Message::CardMore(i)))
+        } else {
+            button(text("Keep as mine").size(12).wrapping(text::Wrapping::None))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press(msg(FormMsg::Keep(i)))
+        });
         line = line
             .push(
                 button(icon(&ui::PENCIL, 15.0, FAINT))
@@ -523,7 +627,7 @@ pub fn reply_card<'a>(app: &'a App, set: &'a Set) -> Element<'a, Message> {
         button(text("Open cards").size(12))
             .padding([4, 10])
             .style(ui::chip)
-            .on_press(Message::ToggleCards),
+            .on_press(Message::CardTab(Tab::Generated)),
     ]
     .spacing(8)
     .align_y(Alignment::Center)]

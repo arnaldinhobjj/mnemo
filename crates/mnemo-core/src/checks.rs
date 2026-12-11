@@ -245,8 +245,13 @@ impl Deck {
             return false;
         }
         match self.cards.get_mut(i) {
-            Some(c) if c.check.is_flash() => {
-                c.check = Check::Flash(card);
+            Some(Card {
+                check: Check::Flash(old),
+                ..
+            }) => {
+                // Who made a card doesn't change when it is reworded.
+                let mine = old.mine;
+                *old = Flash { mine, ..card };
                 true
             }
             _ => false,
@@ -269,6 +274,33 @@ impl Deck {
             .collect();
         all.reverse();
         all
+    }
+
+    /// Whether memory card `i` is the learner's own: written by them or kept as theirs.
+    /// A card from before this was recorded is theirs when it came from no chat.
+    pub fn is_mine(&self, i: usize) -> bool {
+        match self.cards.get(i) {
+            Some(Card {
+                check: Check::Flash(f),
+                chat,
+                ..
+            }) => f.mine || chat.is_none(),
+            _ => false,
+        }
+    }
+
+    /// Keeps generated card `i` as the learner's own. `false` when it already was.
+    pub fn keep_as_mine(&mut self, i: usize) -> bool {
+        if self.is_mine(i) {
+            return false;
+        }
+        match self.cards.get_mut(i).map(|c| &mut c.check) {
+            Some(Check::Flash(f)) => {
+                f.mine = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The pack memory card `i` is kept in ("" for none, and for anything else).
@@ -692,6 +724,24 @@ mod tests {
         assert_eq!(p.due_in_pack("Biology", now, 10), [bio]);
         assert_eq!(p.due_in_pack("Cars", now, 10), [cars]);
         assert_eq!(p.due(now, 10).len(), 3);
+        // Who made a card: a generated one can be kept as the learner's, and stays theirs
+        // or generated when reworded.
+        let made = p
+            .add_card(
+                card("Made?").in_pack("Cars"),
+                Some("c".into()),
+                "",
+                now + DAY,
+                now,
+            )
+            .unwrap();
+        let own = p
+            .add_card(card("Own?").by_me(), Some("c".into()), "", now + DAY, now)
+            .unwrap();
+        assert!(!p.is_mine(made) && p.is_mine(own) && p.is_mine(loose));
+        assert!(p.edit_card(made, card("Made, reworded?").by_me()));
+        assert!(!p.is_mine(made), "rewording keeps who made it");
+        assert!(p.keep_as_mine(made) && p.is_mine(made) && !p.keep_as_mine(made));
         assert_eq!(due_words(2, 0), "2 quick checks");
         assert_eq!(due_words(0, 1), "1 memory card");
         assert_eq!(due_words(1, 3), "1 quick check and 3 memory cards");

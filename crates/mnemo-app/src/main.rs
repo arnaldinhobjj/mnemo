@@ -226,6 +226,11 @@ pub enum Message {
     CardPack(Option<String>),
     /// Reviews the due cards of one pack.
     ReviewPack(String),
+    /// Asks Mnemo for more cards like the learner's own card at this deck index, in a
+    /// new chat (so a lesson under way is left as it is).
+    CardMore(usize),
+    /// Shows one of the cards panel's tabs, opening the panel if it is closed.
+    CardTab(cards::Tab),
     ReviewPick(usize),
     /// "I don't know yet" on a multiple-choice check in a review.
     ReviewDontKnow,
@@ -480,6 +485,8 @@ pub struct App {
     pub card_form: cards::Form,
     /// The pack the cards panel shows (`None`: every card).
     pub card_pack: Option<String>,
+    /// The cards panel's tab: the learner's own cards, or the generated ones.
+    pub card_tab: cards::Tab,
     /// Chat waiting for a second press to be deleted.
     confirm_delete: Option<String>,
     /// The open chat's own title, if the user renamed it.
@@ -1085,6 +1092,7 @@ impl App {
             cards_open: false,
             card_form: Default::default(),
             card_pack: None,
+            card_tab: Default::default(),
             confirm_delete: None,
             chat_title: None,
             chat_search: String::new(),
@@ -2182,6 +2190,25 @@ impl App {
                     .checks
                     .due_in_pack(&pack, now, mnemo_core::checks::REVIEW_LIMIT);
                 self.start_review(queue, now);
+            }
+            Message::CardMore(i) => {
+                let request = match self.checks.cards.get(i).map(|c| &c.check) {
+                    Some(mnemo_core::checks::Check::Flash(f)) => mnemo_core::flash::more_like(f),
+                    _ => return,
+                };
+                if !self.conversation.is_streaming() {
+                    if !self.conversation.is_empty() {
+                        self.apply(Message::ChatNew);
+                    }
+                    self.ask(request);
+                }
+            }
+            Message::CardTab(tab) => {
+                if !self.cards_open {
+                    self.apply(Message::ToggleCards);
+                }
+                self.card_tab = tab;
+                self.card_form = Default::default();
             }
             Message::CardPack(pack) => {
                 self.card_pack = pack;
@@ -3901,6 +3928,23 @@ check it again later without help.",
                 self.card_form = Default::default();
                 return;
             }
+            FormMsg::Keep(i) => {
+                let front = self
+                    .checks
+                    .cards
+                    .get(i)
+                    .map(|c| c.check.question().to_string());
+                self.card_form = Default::default();
+                if self.checks.keep_as_mine(i) {
+                    self.save_checks();
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        "Kept a generated card as your own".to_string(),
+                        front.into_iter().collect(),
+                    );
+                }
+                return;
+            }
             FormMsg::Delete(i) => {
                 self.card_form = cards::Form {
                     deleting: Some(i),
@@ -3956,7 +4000,8 @@ check it again later without help.",
                     .into_iter()
                     .find(|p| mnemo_core::flash::same_pack(p, &pack))
                     .unwrap_or(pack);
-                let card = card.in_pack(&pack);
+                // Written here, so the learner's own (an edit keeps who made the card).
+                let card = card.in_pack(&pack).by_me();
                 let front = card.front.clone();
                 let now = chat_store::now_secs();
                 let (saved, title) = match form.editing {

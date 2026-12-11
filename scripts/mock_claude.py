@@ -19,7 +19,7 @@ Retry-After: 3) and each clip's first poll answer 503, to check retrying. A star
 reference still (input as a list of text and image items, task reference_to_video);
 MOCK_NO_REFERENCE=1 refuses those with a 400, to check the app falls back to words alone.
 """
-import base64, json, os, subprocess, sys, tempfile, time
+import base64, json, os, re, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GEMINI_KEY = 'test-gemini-key'
@@ -234,6 +234,14 @@ def chat_reply(body):
     last = body['messages'][-1]['content']
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
+    if last.startswith('Make me 3 more memory cards like this one'):
+        # More cards like one of the learner's own, for the pack it names.
+        pack = re.search(r'for my “(.+?)” pack', last)
+        cards = {"concept": "", "topic": "", "pack": pack.group(1) if pack else "",
+                 "cards": [{"front": "More like yours: question %d?" % n,
+                            "back": "Answer %d" % n, "hint": "Cue %d" % n} for n in (1, 2, 3)]}
+        return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
+                + "\n```")
     last = last.lower()
     if last.startswith('fill in') or 'blank' in last:
         return ("Let's see if you can recall it without options." + BLANK

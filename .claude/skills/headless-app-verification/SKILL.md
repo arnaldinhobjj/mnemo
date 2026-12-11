@@ -251,7 +251,11 @@ needs `tries`, `remembered`, `last` and `last_ok`).
 Memory cards: the mock's lesson ends with a "3 memory cards for later" card (fronts
 only) and Activity shows "Made 3 memory cards"; `Learner/checks.json` gains three
 `"card"` entries due an hour later. **Cards** in the header (`mnemo_cards`; a due badge
-on Cards or Palace moves the buttons left of it by about 26 px) opens the panel: Front at about
+on Cards or Palace moves the buttons left of it by about 26 px) opens the panel, on its **Created by me** tab (260, 220; **Generated** at 396, 220, where
+rows offer **Keep as mine**; rows of your own cards offer **More like this**, which opens a
+new chat that the mock answers with three cards for the same pack; **Open cards** on a
+reply's card opens the Generated tab). The tabs move the form down by about 110 px from
+the places given here: Front at about
 (550, 194), Back (550, 236), the palace picker (640, 274; its menu lists "Cars house · …"
 once the palace has objects), the **Pack** field (500, 355) with the existing packs as chips beside it, **Add card**
 (250, 396); once a pack exists, pills under the form (**All**, each pack, **No pack**) show

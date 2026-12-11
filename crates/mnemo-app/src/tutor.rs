@@ -344,6 +344,11 @@ learner keeps cards in packs, and these go in the pack with that name, so use th
 in the palace block; the card's Hint then shows the learner that object in their palace. \
 Otherwise leave it out and give a short `hint` in words: a cue that leads towards the \
 answer without containing it.
+- When the learner asks for more cards like one of their own (\"Make me 3 more memory \
+cards like this one\"), write that many new cards on neighbouring facts of the same \
+subject, in the same style and difficulty, never the same fact again. Add `\"pack\"` to \
+the block with the pack they name, so the new cards join it. One or two sentences \
+before the block are enough; no lesson and no quick check.
 - The app shows the block as a card listing the fronts; do not mention the block or the \
 JSON in your text, and do not list the cards' answers anywhere else.
 

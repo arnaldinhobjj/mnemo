@@ -328,8 +328,16 @@ a delayed test taken without help is the only proof of it.
   `flash::same_pack` and keep the first spelling. The full review still takes every due
   card; **Review N in this pack** takes one pack's. Claude's cards go in the pack named
   after the block's `topic`, so the prompt asks for the same topic each time.
+- The Cards panel has two tabs (`cards::Tab`): **Created by me** (`Deck::is_mine`: the
+  learner typed it, or kept it; a card with no chat counts too) and **Generated**
+  (Claude's). They share the packs, the picked pack and the one review. **Keep as mine**
+  on a generated card (`Deck::keep_as_mine`) moves it across with its schedule untouched;
+  **More like this** on the learner's own card (`Message::CardMore`, `flash::more_like`)
+  asks Claude, in a new chat, for three more in the same pack, which land in Generated.
+  Editing a card never changes its tab. The form shows on Created by me only.
 - The mock's lesson ends with three cards (two with palace objects, one with a hint in
-  words); the prompt's example block must parse (a test checks it).
+  words); it answers "Make me 3 more memory cards like this one" with three cards in
+  the pack named; the prompt's example block must parse (a test checks it).
 
 ## Changing mixed practice
 

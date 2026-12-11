@@ -42,6 +42,27 @@ pub struct Flash {
     /// The pack the learner keeps it in ("Biology", "Exam week"); empty for none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pack: String,
+    /// The learner wrote it, or kept a generated one as their own. Cards Claude made
+    /// have it unset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
+}
+
+/// How a request for more cards like one of the learner's own begins (the mock and the
+/// prompt match it).
+pub const MORE_LIKE: &str = "Make me 3 more memory cards like this one";
+
+/// The learner's message asking Claude for more cards like `card`, for the same pack.
+pub fn more_like(card: &Flash) -> String {
+    let pack = if card.pack.is_empty() {
+        String::new()
+    } else {
+        format!(" for my “{}” pack", card.pack)
+    };
+    format!(
+        "{MORE_LIKE}{pack}: “{}” (answer: “{}”).",
+        card.front, card.back
+    )
 }
 
 /// A pack's name as kept: on one line with single spaces.
@@ -73,7 +94,14 @@ impl Flash {
             hint: hint.trim().to_string(),
             place,
             pack: String::new(),
+            mine: false,
         })
+    }
+
+    /// The same card, marked as the learner's own.
+    pub fn by_me(mut self) -> Flash {
+        self.mine = true;
+        self
     }
 
     /// The same card, kept in `pack`.
@@ -237,6 +265,20 @@ mod tests {
         .unwrap();
         assert_eq!(named.cards[0].pack, "Engine basics");
         assert!(same_pack("engine basics", " Engine  Basics") && !same_pack("Cars", "Car"));
+        // Generated cards are not the learner's; asking for more names the card and pack.
+        assert!(!named.cards[0].mine);
+        let mine = Flash::new("Where?", "Leaves", "", None)
+            .unwrap()
+            .in_pack("Biology")
+            .by_me();
+        assert_eq!(
+            more_like(&mine),
+            "Make me 3 more memory cards like this one for my “Biology” pack: “Where?” \
+(answer: “Leaves”)."
+        );
+        assert!(serde_json::to_string(&mine)
+            .unwrap()
+            .contains("\"mine\":true"));
         assert!(parse_block("not json").is_none());
         assert!(parse_block(r#"{"cards": []}"#).is_none());
         let many: Vec<String> = (0..20)
