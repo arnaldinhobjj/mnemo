@@ -260,6 +260,8 @@ pub enum AnotherWay {
     /// Let Mnemo choose.
     Any,
     Way(Approach),
+    /// The way that made this idea land in an earlier chat.
+    Worked(Approach),
 }
 
 impl AnotherWay {
@@ -267,7 +269,7 @@ impl AnotherWay {
     pub fn request(self) -> String {
         match self {
             AnotherWay::Any => "I don't get it yet. Can you explain it another way?".into(),
-            AnotherWay::Way(a) => {
+            AnotherWay::Way(a) | AnotherWay::Worked(a) => {
                 format!("I don't get it yet. Can you explain it {}?", a.label())
             }
         }
@@ -279,6 +281,7 @@ impl std::fmt::Display for AnotherWay {
         match self {
             AnotherWay::Any => f.write_str("Your choice"),
             AnotherWay::Way(a) => write!(f, "{a}"),
+            AnotherWay::Worked(a) => write!(f, "{a} · worked before"),
         }
     }
 }
@@ -1890,16 +1893,33 @@ fn teaching_line(note: &Note) -> Element<'static, Message> {
     .into()
 }
 
-/// Under the latest reply: "I get it", or explain it another way (Mnemo's choice, or one
-/// of the approaches not yet tried on this concept, the ones that suit this learner first).
-fn another_way(app: &App) -> Element<'_, Message> {
-    let notes = teaching_notes(&app.conversation.messages);
+/// The "Explain it another way" choices: Mnemo's choice, then the approaches not yet tried
+/// on this concept in this chat; the one that made it land before first (marked), the ones
+/// that didn't last, the rest as they suit this learner.
+pub fn another_ways(app: &App, notes: &[Note]) -> Vec<AnotherWay> {
+    let past = notes
+        .last()
+        .map(|n| app.concepts.past(&n.concept))
+        .unwrap_or_default();
     let mut ways = vec![AnotherWay::Any];
     ways.extend(
-        teaching::untried(&notes, &app.learner)
+        teaching::untried_with(notes, &app.learner, &past)
             .into_iter()
-            .map(AnotherWay::Way),
+            .map(|a| {
+                if past.landed == Some(a) {
+                    AnotherWay::Worked(a)
+                } else {
+                    AnotherWay::Way(a)
+                }
+            }),
     );
+    ways
+}
+
+/// Under the latest reply: "I get it", or explain it another way (see [`another_ways`]).
+fn another_way(app: &App) -> Element<'_, Message> {
+    let notes = teaching_notes(&app.conversation.messages);
+    let ways = another_ways(app, &notes);
     let got_it = button(
         row![icon(&ui::CHECK, 13.0, ui::OK), text("I get it").size(13)]
             .spacing(5)
@@ -3086,6 +3106,13 @@ mod tests {
         assert_eq!(blocks(reply).len(), 3, "text, card, text");
         // Half-streamed: hidden, not raw JSON.
         assert!(blank_of(&reply[..30]).is_none());
+    }
+
+    #[test]
+    fn a_way_that_worked_before_is_asked_for_like_any_other() {
+        let w = AnotherWay::Worked(Approach::Song);
+        assert_eq!(w.request(), AnotherWay::Way(Approach::Song).request());
+        assert!(w.to_string().ends_with(" · worked before"), "{w}");
     }
 
     #[test]

@@ -2445,10 +2445,14 @@ right answer shows less than an unaided one: check it again later without help."
                     project: self.project.as_ref().map(|p| p.meta.name.as_str()),
                     teaching: [
                         quiz_note,
-                        mnemo_core::teaching::context(
-                            &chat::teaching_notes(&self.conversation.messages),
-                            &self.learner,
-                        ),
+                        {
+                            let notes = chat::teaching_notes(&self.conversation.messages);
+                            let past = notes
+                                .last()
+                                .map(|n| self.concepts.past(&n.concept))
+                                .unwrap_or_default();
+                            mnemo_core::teaching::context_with(&notes, &self.learner, &past)
+                        },
                         self.concepts.context(mnemo_core::chat_store::now_secs()),
                         chat::teaching_notes(&self.conversation.messages)
                             .last()

@@ -289,15 +289,42 @@ pub fn tries(notes: &[Note]) -> Vec<Try> {
         .collect()
 }
 
+/// What happened with the latest concept in earlier chats: the way that made it land, and
+/// the ways that didn't (from `mastery::Concept::{landed_way, missed_ways}`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Past {
+    pub landed: Option<Approach>,
+    pub missed: Vec<Approach>,
+}
+
 /// The approaches not yet tried on the latest concept, the ones that worked best for this
 /// learner first.
 pub fn untried(notes: &[Note], learner: &Learner) -> Vec<Approach> {
+    untried_with(notes, learner, &Past::default())
+}
+
+/// [`untried`], also using what happened with this concept before: the way that made it
+/// land comes first, and the ways that didn't come last.
+pub fn untried_with(notes: &[Note], learner: &Learner, past: &Past) -> Vec<Approach> {
     let tried: Vec<Approach> = tries(notes).iter().map(|t| t.approach).collect();
     let mut rest: Vec<Approach> = Approach::ALL
         .into_iter()
         .filter(|a| !tried.contains(a))
         .collect();
-    rest.sort_by(|a, b| learner.score(*b).total_cmp(&learner.score(*a)));
+    let rank = |a: &Approach| {
+        if past.landed == Some(*a) {
+            0
+        } else if past.missed.contains(a) {
+            2
+        } else {
+            1
+        }
+    };
+    rest.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then(learner.score(*b).total_cmp(&learner.score(*a)))
+    });
     rest
 }
 
@@ -374,6 +401,11 @@ pub fn outcome_words(o: Outcome) -> &'static str {
 /// The teaching part of the request's context: what was tried on the current concept in
 /// this chat and what works for this learner. Empty when there is nothing to say.
 pub fn context(notes: &[Note], learner: &Learner) -> String {
+    context_with(notes, learner, &Past::default())
+}
+
+/// [`context`], ranking the untried approaches with what happened to this concept before.
+pub fn context_with(notes: &[Note], learner: &Learner, past: &Past) -> String {
     let mut out = String::new();
     if let Some(last) = notes.last() {
         let tries = tries(notes);
@@ -397,7 +429,7 @@ order: {}.",
 the basics it rests on, or ask which way they would like."
             ));
         }
-        let next: Vec<&str> = untried(notes, learner)
+        let next: Vec<&str> = untried_with(notes, learner, past)
             .into_iter()
             .take(4)
             .map(Approach::key)
@@ -525,6 +557,16 @@ mod tests {
         let fresh = [note("D", Steps, New)];
         assert_eq!(untried(&fresh, &l)[0], Song);
         assert_eq!(*untried(&fresh, &l).last().unwrap(), Abstract);
+        // What happened with this concept before outranks the general tally: the way that
+        // landed first, the ones that didn't last.
+        let past = Past {
+            landed: Some(Abstract),
+            missed: vec![Song],
+        };
+        let ranked = untried_with(&fresh, &l, &past);
+        assert_eq!(ranked[0], Abstract);
+        assert_eq!(*ranked.last().unwrap(), Song);
+        assert!(context_with(&fresh, &l, &past).contains("most promising first: abstract,"));
 
         let c = context(&notes, &l);
         assert!(c.contains("\"C\""), "{c}");

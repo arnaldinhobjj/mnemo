@@ -590,6 +590,17 @@ impl Concepts {
         true
     }
 
+    /// The way that made `name` land and the ways that didn't, for ranking the untried
+    /// ones (empty when nothing is known).
+    pub fn past(&self, name: &str) -> crate::teaching::Past {
+        self.get(name)
+            .map(|c| crate::teaching::Past {
+                landed: c.landed_way(),
+                missed: c.missed_ways(),
+            })
+            .unwrap_or_default()
+    }
+
     /// What Claude is told about the ways tried on `name` in earlier chats: what made it
     /// land, and what didn't. Empty when nothing is known.
     pub fn ways_context(&self, name: &str) -> String {

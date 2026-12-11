@@ -111,7 +111,9 @@ Functions in code meant to be reused:
   `Concept::{ways, landed_way, missed_ways}`: which ways of explaining landed on each idea
   across chats. `App::learn_from_reply` records the previous try's outcome on its concept;
   `ask()` adds `ways_context` for the latest concept (or a refresher's) to the teaching
-  context; the You tab shows "Landed …".
+  context; the You tab shows "Landed …". `Concepts::past(name)` gives a `teaching::Past`
+  that `teaching::{untried_with, context_with}` and `chat::another_ways` rank by (the
+  way that landed first, marked `AnotherWay::Worked`; missed ways last).
 - `chat::{HINTS, hint_step}`: the hint ladder under the latest reply (**Hint**, **Another
   hint**, **Show me**); the prompt's "Hints" section says what each step may give away.
 - `quiz::{Sure, confidence}` and `Quiz::answer_message_with(k, sure)`: the quick check's
