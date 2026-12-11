@@ -2134,6 +2134,10 @@ right answer shows less than an unaided one: check it again later without help."
                             &self.learner,
                         ),
                         self.concepts.context(mnemo_core::chat_store::now_secs()),
+                        chat::teaching_notes(&self.conversation.messages)
+                            .last()
+                            .map(|n| self.concepts.foundations_context(&n.concept))
+                            .unwrap_or_default(),
                     ]
                     .iter()
                     .filter(|s| !s.is_empty())
@@ -2818,6 +2822,15 @@ right answer shows less than an unaided one: check it again later without help."
                 mnemo_core::mastery::Evidence::taught(last.learner)
             },
         );
+        if !last.builds_on.is_empty() {
+            self.concepts.set_builds_on(&last.concept, &last.builds_on);
+            if let Err(e) = self.concepts.save(&learner_dir(&self.projects_dir)) {
+                let id = self
+                    .activity
+                    .start(ActivityKind::Brain, "Save what you know");
+                self.activity.fail(id, e.to_string());
+            }
+        }
         if self.learner.learn(&notes) {
             if let Err(e) = self.learner.save(&learner_dir(&self.projects_dir)) {
                 let id = self

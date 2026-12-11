@@ -184,7 +184,12 @@ pub struct Note {
     pub approach: Approach,
     /// How the learner's message (the one this reply answers) read.
     pub learner: Signal,
+    /// Ideas this one rests on (prerequisites), by the names Claude uses for them.
+    pub builds_on: Vec<String>,
 }
+
+/// Most prerequisites kept for one idea.
+pub const MAX_BUILDS_ON: usize = 4;
 
 /// Reads the JSON in a ```` ```teaching ```` block.
 pub fn parse_block(json: &str) -> Option<Note> {
@@ -194,6 +199,8 @@ pub fn parse_block(json: &str) -> Option<Note> {
         approach: String,
         #[serde(default)]
         learner: Option<String>,
+        #[serde(default)]
+        builds_on: Vec<String>,
     }
     let raw: Raw = serde_json::from_str(json.trim()).ok()?;
     let concept = raw.concept.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -201,9 +208,29 @@ pub fn parse_block(json: &str) -> Option<Note> {
         return None;
     }
     Some(Note {
-        concept: concept.chars().take(80).collect(),
         approach: Approach::from_key(&raw.approach)?,
         learner: Signal::from_key(raw.learner.as_deref().unwrap_or("new")).unwrap_or(Signal::New),
+        builds_on: {
+            let mut names: Vec<String> = Vec::new();
+            for b in &raw.builds_on {
+                let b: String = b
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(80)
+                    .collect();
+                if !b.is_empty()
+                    && !same(&b, &concept)
+                    && !names.iter().any(|n| same(n, &b))
+                    && names.len() < MAX_BUILDS_ON
+                {
+                    names.push(b);
+                }
+            }
+            names
+        },
+        concept: concept.chars().take(80).collect(),
     })
 }
 
@@ -412,7 +439,23 @@ mod tests {
             concept: concept.into(),
             approach: a,
             learner: l,
+            builds_on: Vec::new(),
         }
+    }
+
+    #[test]
+    fn reads_what_an_idea_builds_on() {
+        let n = parse_block(
+            r#"{"concept": "Cam timing", "approach": "steps", "builds_on": ["The four-stroke  cycle", "cam timing", "", "the four-stroke cycle", "Crank", "Valves", "Lobes", "Springs"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            n.builds_on,
+            ["The four-stroke cycle", "Crank", "Valves", "Lobes"],
+            "itself, blanks and repeats dropped; at most four"
+        );
+        let n = parse_block(r#"{"concept": "X", "approach": "steps"}"#).unwrap();
+        assert!(n.builds_on.is_empty());
     }
 
     #[test]

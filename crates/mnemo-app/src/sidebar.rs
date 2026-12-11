@@ -428,12 +428,29 @@ learning to mastered as you answer quick checks and explain it back.",
             if c.fading(now) {
                 summary.push_str(" · due a refresher");
             }
-            let body = column![
+            let mut body = column![
                 text(c.name.clone()).size(14).color(TEXT),
                 text(summary).size(12).color(MUTED),
             ]
             .spacing(1)
             .width(Length::Fill);
+            // What it builds on, with the weak ones marked.
+            let found = app.concepts.foundations(&c.name);
+            if !found.is_empty() {
+                let list: Vec<String> = found
+                    .iter()
+                    .map(|(n, s)| match s {
+                        Some(Status::Solid | Status::Mastered) => n.clone(),
+                        Some(s) => format!("{n} ({})", s.label().to_lowercase()),
+                        None => format!("{n} (not yet)"),
+                    })
+                    .collect();
+                body = body.push(
+                    text(format!("Builds on {}", list.join(", ")))
+                        .size(12)
+                        .color(FAINT),
+                );
+            }
             // Rows with a lesson to reopen get a chevron.
             let mut line = row![body].spacing(6).align_y(Alignment::Center);
             if c.chat.is_some() {

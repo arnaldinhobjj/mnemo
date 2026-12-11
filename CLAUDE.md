@@ -46,8 +46,8 @@ Current skills:
   how confusion is spotted and the next approach chosen, the learner profile, the
   one-click quick checks and their spaced reviews, teaching it back (`feedback` blocks),
   what the learner knows (the You tab), hints, Rule one out, Sure / Guessing confidence
-  and calibration, and the "I get it" / "Teach it back" / "Explain it another way"
-  controls.
+  and calibration, prerequisites (`builds_on`), and the "I get it" / "Teach it back" /
+  "Explain it another way" controls.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
   any screen, panel, card or button.
 - `headless-app-verification`: running and screenshotting the app headless before saying a
