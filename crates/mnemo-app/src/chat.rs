@@ -28,6 +28,7 @@ use mnemo_core::Depth;
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
 use crate::{slash, App, Message, PlayerPlace, Playing};
 use mnemo_app::animations::{self, Animation, Segment};
+use mnemo_app::research;
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
 /// put in the memory palace.
@@ -937,6 +938,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     let body: Element<'_, Message> = if app.history_open {
         history(app)
+    } else if app.conversation.is_empty() && app.research.is_some() {
+        research_screen(app)
     } else if app.conversation.is_empty() {
         reading(app, empty_state(app))
     } else {
@@ -2717,6 +2720,10 @@ fn messages(app: &App) -> Element<'_, Message> {
         bottom: 16.0,
         left: 16.0,
     });
+    // The reviewed paper this chat is taught from sits above the conversation.
+    if let Some(card) = paper_card(app) {
+        col = col.push(card);
+    }
     for (i, m) in app.conversation.messages.iter().enumerate() {
         match m.speaker {
             Speaker::User => {
@@ -3795,6 +3802,7 @@ fn composer(app: &App) -> Element<'_, Message> {
             .padding([5, 8])
             .style(ui::quiet_pick)
             .menu_style(ui::quiet_menu),
+        research_toggle(app),
         Space::new().width(Length::Fill),
         pick_list(&ModelChoice::ALL[..], Some(app.model), Message::SetModel)
             .text_size(13)
@@ -3879,6 +3887,294 @@ fn composer(app: &App) -> Element<'_, Message> {
         })
         .style(ui::composer_box)
         .into()
+}
+
+/// **Research first**, by the depth picker while a chat is still empty: with it on, the
+/// first question goes to the research agent and its reviewer before the tutor. Always
+/// an element, so the pickers beside it keep their place.
+fn research_toggle(app: &App) -> Element<'_, Message> {
+    if !app.conversation.is_empty() || app.research.is_some() {
+        return Space::new().width(0).into();
+    }
+    let on = app.research_first;
+    let can = app.can_research();
+    let pill = button(
+        row![
+            icon(&ui::SEARCH, 13.0, if on { ui::ON_ACCENT } else { MUTED }),
+            text("Research first")
+                .size(12)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 10])
+    .style(ui::pill(on))
+    // It can always be turned off.
+    .on_press_maybe((on || can.is_ok()).then_some(Message::ResearchToggle));
+    tooltip(
+        pill,
+        container(
+            text(match can {
+                Err(why) if !on => why.to_string(),
+                _ => "A research agent searches the web and writes a paper with its sources. \
+A separate reviewer checks it, and the lesson is taught from it only if it passes. Runs \
+on your Claude key: web searches and several long requests."
+                    .to_string(),
+            })
+            .size(12),
+        )
+        .padding([4, 8])
+        .max_width(330)
+        .style(ui::tooltip_box),
+        tooltip::Position::Top,
+    )
+    .gap(4)
+    .into()
+}
+
+/// The chat while the research runs (or after it ended without a paper to teach from):
+/// the learner's question and the card.
+fn research_screen(app: &App) -> Element<'_, Message> {
+    let Some(r) = &app.research else {
+        return Space::new().height(0).into();
+    };
+    let bubble = row![
+        Space::new().width(Length::Fill),
+        container(text(r.question.clone()).size(15))
+            .padding([10, 14])
+            .max_width(WIDTH * 0.78)
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(ui::USER_BUBBLE)),
+                border: Border {
+                    radius: 14.0.into(),
+                    ..Border::default()
+                },
+                text_color: Some(TEXT),
+                ..container::Style::default()
+            }),
+    ]
+    .width(Length::Fill);
+    let mut col = column![bubble, research_card(r)]
+        .spacing(20)
+        .padding(Padding {
+            top: 16.0,
+            right: 18.0,
+            bottom: 16.0,
+            left: 16.0,
+        });
+    if let Some(card) = paper_card(app) {
+        col = col.push(card);
+    }
+    scrollable(reading(app, col)).height(Length::Fill).into()
+}
+
+/// Where a research run stands: the researcher, the reviewer, then the tutor.
+fn research_card(r: &crate::Research) -> Element<'_, Message> {
+    use mnemo_core::paper::MAX_REVISIONS;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let running = r.ended.is_none();
+    let mut head = row![
+        icon(&ui::SEARCH, 16.0, ui::ACCENT_INK),
+        text("Research first")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if running {
+        head = head.push(
+            button(text("Cancel").size(12))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::ResearchCancel),
+        );
+    }
+    // One line per role: a dot for its state, its name, and what it is doing.
+    let step = |state: Color, name: &'static str, what: String| {
+        row![
+            container(Space::new().width(8).height(8)).style(move |_: &Theme| container::Style {
+                background: Some(Background::Color(state)),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            }),
+            text(name).size(13).font(semibold).width(96),
+            text(what).size(13).color(MUTED).width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+    };
+    let pages = match r.pages {
+        0 => String::new(),
+        1 => " · 1 page found".to_string(),
+        n => format!(" · {n} pages found"),
+    };
+    let researcher = if running && !r.reviewing {
+        (
+            ui::BUSY,
+            if r.round == 0 {
+                format!("Searching the web and writing the paper…{pages}")
+            } else {
+                format!(
+                    "Revising from the reviewer's notes ({} of {MAX_REVISIONS})…{pages}",
+                    r.round
+                )
+            },
+        )
+    } else {
+        match &r.title {
+            Some(title) => (ui::OK, format!("Wrote “{title}”{pages}")),
+            None => (ui::BAD, "Did not finish a paper".to_string()),
+        }
+    };
+    let passed = r.reviews.last().is_some_and(|(_, _, passed)| *passed);
+    let reviewer = if running && r.reviewing {
+        (
+            ui::BUSY,
+            "Checking accuracy, sources and clarity…".to_string(),
+        )
+    } else {
+        match r.reviews.last() {
+            Some((review, _, true)) => (ui::OK, format!("Passed · {}", research::marks(review))),
+            Some((review, _, false)) => (
+                if running { ui::FAINT } else { ui::BAD },
+                format!("Sent it back · {}", research::marks(review)),
+            ),
+            None => (ui::FAINT, "Waits for the paper".to_string()),
+        }
+    };
+    let tutor = if passed {
+        (ui::OK, "Teaching from the paper".to_string())
+    } else if running {
+        (
+            ui::FAINT,
+            "Waits for a paper that passes review".to_string(),
+        )
+    } else {
+        (ui::FAINT, "Was not given the paper".to_string())
+    };
+    let mut col = column![
+        head,
+        step(researcher.0, "Researcher", researcher.1),
+        step(reviewer.0, "Reviewer", reviewer.1),
+        step(tutor.0, "Tutor", tutor.1),
+    ]
+    .spacing(8);
+    // What the reviewer last asked for: while the researcher revises, and when it ends.
+    if let Some((review, citations, false)) = r.reviews.last() {
+        let mut notes: Vec<String> = citations.problems();
+        notes.extend(review.issues.iter().map(|i| {
+            if i.place.trim().is_empty() {
+                i.problem.clone()
+            } else {
+                format!("{}: {}", i.place.trim(), i.problem)
+            }
+        }));
+        if !notes.is_empty() {
+            let mut list = column![text("The reviewer's notes").size(12).font(semibold)].spacing(3);
+            for n in notes.iter().take(4) {
+                list = list.push(text(format!("• {n}")).size(12).color(MUTED));
+            }
+            if notes.len() > 4 {
+                list = list.push(
+                    text(format!("and {} more", notes.len() - 4))
+                        .size(12)
+                        .color(FAINT),
+                );
+            }
+            col = col.push(list);
+        }
+    }
+    if let Some(why) = &r.ended {
+        col = col.push(text(why.clone()).size(13).color(ui::BAD));
+        let actions = row![
+            button(text("Try again").size(13).color(ui::ON_ACCENT))
+                .padding([6, 12])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::ResearchRetry),
+            button(text("Teach without a paper").size(13))
+                .padding([6, 12])
+                .style(ui::chip)
+                .on_press(Message::ResearchSkip),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        col = col.push(actions);
+    } else {
+        col = col.push(
+            text("Runs on your Claude key: web searches and several long requests.")
+                .size(12)
+                .color(FAINT),
+        );
+    }
+    container(col)
+        .padding([12, 14])
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// The chat's research paper: its title, how the review went, and **Read**, which opens
+/// the whole paper inside the card. `None` when the chat has no paper.
+fn paper_card(app: &App) -> Option<Element<'_, Message>> {
+    let p = app.shown_paper()?;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![
+        row![
+            icon(&ui::DOC, 16.0, ui::ACCENT_INK),
+            text(format!("Research paper · {}", p.paper.title))
+                .size(13)
+                .font(semibold)
+                .width(Length::Fill),
+            button(text(if app.paper_open { "Hide" } else { "Read" }).size(12))
+                .padding([3, 10])
+                .style(ui::toggle_chip(app.paper_open))
+                .on_press(Message::PaperToggle),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(format!("{} · {}", p.line(), research::marks(&p.review)))
+            .size(12)
+            .color(if p.passed { MUTED } else { ui::BAD }),
+        text(if p.passed {
+            "The lesson is taught from this paper. Numbers in square brackets point to its \
+references."
+        } else {
+            "Not used for teaching. You can still read it, with care."
+        })
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(6);
+    if app.paper_open {
+        col = col.push(ui::line(Length::Fill, Length::Fixed(1.0), BORDER));
+        for block in &app.paper_blocks {
+            if let ReplyBlock::Markdown(content) = block {
+                col = col.push(markdown::view_with(
+                    content.items(),
+                    markdown_settings(),
+                    &PaperCode,
+                ));
+            }
+        }
+    }
+    Some(
+        container(col)
+            .padding([12, 14])
+            .width(Length::Fill)
+            .style(ui::editor_panel)
+            .into(),
+    )
 }
 
 #[cfg(test)]

@@ -167,6 +167,23 @@ replies with a three-step worked solution whose step 2 has the gap (the text box
 495, 306). Type "300" and press Return: "You wrote “300”: right." Aged two days, the
 review shows the same numbered steps under "Complete the solution".
 
+Research first: with the mock connected, press **Research first** by the depth picker
+(about 372, 807; it turns yellow) or type `/res` and Return, then ask "Why does the
+camshaft turn at half speed?". The chat shows the question and a card with three lines
+(Researcher, Reviewer, Tutor): about 2.5 s in "Searching the web… · 2 pages found", about
+12 s in the reviewer is checking, about 17 s in "Revising from the reviewer's notes (1 of
+2)" with the notes under it (the mock's first draft cites a page no search returned), and
+after about 30 s the lesson streams under a **Research paper** card ("Passed review · 3
+sources · 1 revision"); **Read** (about 876, 62 once scrolled down, 878, 85 at the top)
+opens the paper in the card. Check the request log: researcher (8 searches), reviewer (one
+turn, 4 searches), researcher again (three turns), reviewer, then the tutor with "Research
+paper for this chat" in its context; and `Papers/papers.json` beside `Projects`, whose
+`chat` is set. Reopen the chat after a restart: the card is still there. A question with
+"perpetual" never passes (about 45 s): the card ends in red with **Try again** and **Teach
+without a paper** (about 383, 349), the paper card says "Did not pass review", and the
+tutor's request then has no paper. **Cancel** (about 872, 145 under a one-line question)
+returns to the empty chat and no further request is logged.
+
 Diagnose first: pick **Working** in the depth menu (about 250, 807, then 241, 726) and ask
 "How do gear ratios work?" in a new chat: the mock asks two questions instead of teaching
 (only when the request's context has "This message opens a lesson at"), and any answer

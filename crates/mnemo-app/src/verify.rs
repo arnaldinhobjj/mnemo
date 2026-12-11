@@ -76,6 +76,7 @@ pub fn request(check: &Check) -> Option<Request> {
         }],
         effort: Effort::Low,
         max_tokens: 200,
+        web_search: None,
     })
 }
 

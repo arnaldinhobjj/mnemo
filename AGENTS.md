@@ -16,7 +16,7 @@ tables before adding or changing a way Mnemo teaches).
 | Crate | Contents |
 |---|---|
 | `crates/mnemo-3d` | Assembly spec (`spec.rs`), mesh builders, scene and posing, picking, camera, glTF import, templates (the demo engine; the memory palace's houses and objects in `templates/palace.rs`), reusable parts library (`library.rs`). |
-| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `marking` (Claude marks a typed walk answer: `request`, `parse`, `spawn` → `Marking`), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
+| `crates/mnemo-app` | iced 0.14 app and wgpu renderer. Library modules (usable from examples and tests): `animations`, `stroke`, `engine_sound`, `notify` (system notifications), `video_jobs` (background clip jobs), `marking` (Claude marks a typed walk answer: `request`, `parse`, `spawn` → `Marking`), `research` (Research first: the research agent, its reviewer and the background run), `video_player` (in-app playback through ffmpeg and cpal), `renderer`, `viewer`. App modules: `main.rs`, `chat.rs`, `editor.rs`, `engine_run.rs`, `engine_captions.rs`, `palace_view.rs` (the memory palace view), `sidebar.rs`, `ui.rs`, `tutor.rs` (Claude's system prompt). |
 | `crates/mnemo-core` | Projects, conversations, the activity log, review reminders (`reminders.rs`), the stored memory palace (`palace.rs`: houses per topic, items with their lessons, the ```` ```palace ```` block parser) and explainer video plans (`video.rs`: the subjects that get videos, the ```` ```video ```` storyboard parser, the art style and negative prompt, `video.json` settings, clip paths). |
 | `crates/mnemo-llm` | Claude via the Messages API (`anthropic.rs`: request body, SSE parsing, streaming on a worker thread), the video API (`video.rs`: Gemini Omni Flash through the Interactions API: start, poll, download, price per second) and the per-provider API key store (`keys.rs`, `Service`). |
 | `crates/mnemo-brain` | Stub for now. |
@@ -217,6 +217,18 @@ Functions in code meant to be reused:
   conversation, `ReplyBlock::Teaching` shows the "Explained …" line, `chat::AnotherWay`
   is the picker under the latest reply (it sends `ChatSuggest`), `App::learn_from_reply`
   updates the profile when a reply ends, and `chat::keep_quote_lines` keeps lyrics' lines.
+- Research first: `mnemo_core::paper::{Paper, Source, Citations, Review, Verdict, Stored,
+  Papers}` (read the researcher's and reviewer's replies, check citations against the pages
+  the search returned, decide a pass, store papers in `~/Mnemo/Papers`) and
+  `mnemo_app::research::{researcher_prompt, reviewer_prompt, research_request,
+  revise_request, review_request, spawn, Progress, Outcome}` (the two roles' requests and the
+  background run). `anthropic::Request::web_search` turns Claude's web search on and
+  `Event::{Searching, Source}` report it. In the app: `App::{begin, start_research,
+  research_step, stop_research, can_research, shown_paper}`, `Message::{ResearchToggle,
+  ResearchCancel, ResearchRetry, ResearchSkip, PaperToggle}`, and `chat::{research_toggle,
+  research_card, paper_card}`. Only a paper whose review passes is put in the tutor's
+  context. Test it only against `scripts/mock_claude.py`: real runs search the web and cost
+  the user money.
 - `mnemo_app::marking::{request, parse, spawn, Mark, Marking}`: Claude marks a typed walk
   answer (one Haiku request; `parse` reads the `GRADE:` and `WHY:` lines). The app sends it
   on reveal (`App::mark_answer`, from `PalaceView::answer_to_mark`), polls the channel on

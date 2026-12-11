@@ -46,6 +46,10 @@ pub struct Ctx {
     pub practice_close: bool,
     /// A reply is still coming in.
     pub busy: bool,
+    /// Research first is on.
+    pub research_on: bool,
+    /// Why Research first can't be switched now (`None`: it can).
+    pub no_research: Option<&'static str>,
 }
 
 impl Ctx {
@@ -91,6 +95,8 @@ impl Ctx {
             practice: practice.iter().map(|c| c.name.clone()).collect(),
             practice_close: mnemo_core::practice::close(&app.concepts, &practice),
             busy: app.conversation.is_streaming(),
+            research_on: app.research_first,
+            no_research: app.can_research().err(),
         }
     }
 }
@@ -272,6 +278,21 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "research".into(),
+                label: if ctx.research_on {
+                    "Research first: on. Turn it off".into()
+                } else {
+                    "Research first: a reviewed paper, then the lesson".into()
+                },
+                run: match ctx.no_research {
+                    Some(why) => Err(why),
+                    None => Ok(Message::ResearchToggle),
+                },
+            },
+            &["paper", "sources", "cite"],
+        ),
+        (
+            Entry {
                 name: "new".into(),
                 label: "Start a new chat".into(),
                 run: Ok(Message::ChatNew),
@@ -374,7 +395,7 @@ mod tests {
         let n = runnable(&all);
         assert_eq!(
             names(&all[..n]),
-            ["hint", "another", "teach", "quiz", "blank", "order", "new"]
+            ["hint", "another", "teach", "quiz", "blank", "order", "research", "new"]
         );
         assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);
         assert_eq!(
@@ -413,6 +434,23 @@ mod tests {
         let empty = Ctx::default();
         let hint = &matches(&empty, "hint")[0];
         assert_eq!(hint.run.as_ref().err(), Some(&"After a lesson"));
+        let research = &matches(&empty, "research")[0];
+        assert!(matches!(research.run, Ok(Message::ResearchToggle)));
+        assert_eq!(
+            research.label,
+            "Research first: a reviewed paper, then the lesson"
+        );
+        let mid_chat = Ctx {
+            research_on: true,
+            no_research: Some("Only at the start of a chat"),
+            ..lesson()
+        };
+        let research = &matches(&mid_chat, "paper")[0];
+        assert_eq!(research.label, "Research first: on. Turn it off");
+        assert_eq!(
+            research.run.as_ref().err(),
+            Some(&"Only at the start of a chat")
+        );
         let new = &matches(&empty, "new")[0];
         assert!(matches!(new.run, Ok(Message::ChatNew)));
 

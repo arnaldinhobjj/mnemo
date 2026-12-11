@@ -18,6 +18,14 @@ becomes "cancelled"). MOCK_VIDEO_FLAKY=N makes the first N clip starts answer 42
 Retry-After: 3) and each clip's first poll answer 503, to check retrying. A start may send a
 reference still (input as a list of text and image items, task reference_to_video);
 MOCK_NO_REFERENCE=1 refuses those with a 400, to check the app falls back to words alone.
+
+Research first: a request whose system prompt starts as the research agent's gets two web
+searches (server_tool_use and web_search_tool_result blocks, three pages) and then a paper.
+The first draft cites a fourth page the searches never returned, so the app's own check
+fails it and the reviewer (told so in
+<automatic_check>) sends it back; the rewrite is clean and passes. A question with
+"perpetual" never gets a clean rewrite, to check a paper that does not pass. The tutor's
+reply cites the paper ([1], [2]) when its context holds "Research paper for this chat".
 """
 import base64, json, os, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -208,6 +216,83 @@ A 12-tooth gear drives a 36-tooth gear, which drives a 9-tooth gear. If the firs
 GEAR_TEACH = '\n\n```teaching\n{"concept": "Gear ratios", "approach": "questions", "learner": "%s", "subject": "Engineering"}\n```'
 
 
+PAGES = [
+    ("Four-stroke engine - an engineering reference", "https://example.org/four-stroke"),
+    ("Camshaft: function and drive", "https://example.org/camshaft"),
+    ("Valve timing in four-stroke engines (course notes)", "https://example.edu/valve-timing"),
+]
+
+PAPER = """# Why the camshaft turns at half crankshaft speed
+
+## Abstract
+
+In every four-stroke engine the camshaft turns once for every two turns of the crankshaft. This review explains where that 2:1 ratio comes from, how it is enforced by the timing drive, and what goes wrong when it is lost.
+
+## Background
+
+A four-stroke engine completes one working cycle in four piston strokes: intake, compression, power and exhaust [1]. Each stroke is one trip of the piston along the cylinder, and two strokes make one full turn of the crankshaft, so a whole cycle takes two crankshaft turns, or 720 degrees [1].
+
+The camshaft is a shaft with one egg-shaped lobe for each valve. As the shaft turns, a lobe pushes its valve open and a spring closes it again once the lobe has passed [2].
+
+## Findings
+
+Each valve must open exactly once in a cycle: the intake valve during the intake stroke and the exhaust valve during the exhaust stroke [3]. Because one cycle takes two crankshaft turns, a shaft that opens each valve once per cycle has to turn once in that time, which is half the crankshaft's speed [2][3].
+
+The ratio is fixed mechanically by the timing drive. The camshaft sprocket has twice as many teeth as the crankshaft sprocket, and a chain, a toothed belt or gears join them, so the two shafts cannot drift apart [2].%s
+
+## What is uncertain or debated
+
+Nothing about the 2:1 ratio is in doubt for four-stroke engines. A common misconception is that the camshaft turns at crankshaft speed; that would open every valve twice in a cycle, including once during compression [3]. Two-stroke engines are different and most have no camshaft at all [1].
+
+## Key ideas for teaching
+
+1. The four-stroke cycle takes two crankshaft turns (builds on: what a stroke is).
+2. Each valve opens once per cycle (builds on idea 1).
+3. So the camshaft turns once per two crank turns (builds on ideas 1 and 2).
+4. The timing drive's 2:1 tooth count enforces it (builds on idea 3).
+
+```sources
+%s
+```"""
+
+# The first draft rests one paragraph on a source no search returned.
+PAPER_FLAWS = """
+
+If the chain or belt slips by even one tooth the valves open at the wrong moment, and in many engines a valve can then be struck by a rising piston, which bends the valve and can wreck the engine within a single turn of the crankshaft, so the drive is replaced on a schedule [4]."""
+PAPER_FIXED = """
+
+If the chain or belt slips, the valves open at the wrong moment and, in many engines, a valve can be struck by a rising piston, so the drive is replaced on a schedule [2]."""
+
+
+def sources(extra):
+    out = [{"n": i + 1, "title": t, "url": u} for i, (t, u) in enumerate(PAGES)]
+    if extra:
+        out.append({"n": 4, "title": "Timing belt failures", "url": "https://made-up.example.com/belts"})
+    return json.dumps(out)
+
+
+REVIEW_BACK = '```review\n{"accuracy": 4, "sources": 3, "clarity": 4, "verdict": "revise", "issues": [{"place": "Findings, last paragraph", "problem": "The claim about a slipped belt rests on a page the search never returned.", "fix": "Support it from a page the search returned, or cut it."}], "summary": "Accurate and well ordered, but one source cannot be traced."}\n```'
+REVIEW_PASS = '```review\n{"accuracy": 5, "sources": 4, "clarity": 5, "verdict": "pass", "issues": [], "summary": "Every claim is tied to a page the search returned, and the order suits teaching."}\n```'
+
+PAPER_LESSON = """Your paper is ready, so let's learn from it.
+
+One **cycle** of a four-stroke engine is four strokes (intake, compression, power, exhaust), and that takes **two full turns** of the crankshaft, 720 degrees [1].
+
+Each valve only needs to open **once** in that cycle [3]. So the **camshaft**, whose lobes push the valves open, turns once while the crank turns twice: half speed. A sprocket with twice as many teeth makes sure of it [2]."""
+
+
+def research_reply(body, system):
+    """The research agent's paper, or the reviewer's marks."""
+    text = ' '.join(c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c)
+                    for c in (m['content'] for m in body['messages']))
+    if system.startswith("You are the reviewer of Mnemo's research papers"):
+        check = text.split('<automatic_check>')[-1]
+        return REVIEW_PASS if 'Every cited source is a page the search returned' in check else REVIEW_BACK
+    revised = 'A reviewer read your paper and did not pass it.' in text
+    clean = revised and 'perpetual' not in text.lower()
+    return PAPER % (PAPER_FIXED if clean else PAPER_FLAWS, sources(not clean))
+
+
 def context_of(body):
     system = body.get('system', '')
     if isinstance(system, list):
@@ -227,6 +312,8 @@ def chat_reply(body):
     if not isinstance(last, str):
         last = ' '.join(x.get('text', '') for x in last)
     last = last.lower()
+    if 'Research paper for this chat' in context_of(body) and len(body['messages']) == 1:
+        return PAPER_LESSON + QUIZ + TEACH % ('steps', 'new')
     if last.startswith('fill in') or 'blank' in last:
         return ("Let's see if you can recall it without options." + BLANK
                 + TEACH % ('questions', 'new'))
@@ -338,6 +425,8 @@ def reply_for(body):
     system = body.get('system', '')
     if isinstance(system, list):
         system = ' '.join(b.get('text', '') for b in system)
+    if system.startswith(('You are the research agent of Mnemo', "You are the reviewer of Mnemo's research papers")):
+        return research_reply(body, system)
     if 'You answer one quiz question from a tutoring app.' in system:
         return verify_reply(body)
     if 'You mark one answer on a memory palace walk.' not in system:
@@ -462,6 +551,13 @@ class H(BaseHTTPRequestHandler):
         ev({"type":"message_start","message":{"id":"msg_1","model":body["model"]}})
         ev({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}})
         time.sleep(0.8)
+        if body.get('tools'):
+            # Web searches: the research agent finds pages; the reviewer spot-checks one.
+            researcher = 'research agent' in str(body.get('system', ''))[:200]
+            for n, pages in enumerate([PAGES[:2], PAGES[2:]] if researcher else [PAGES[:1]]):
+                ev({"type":"content_block_start","index":10+2*n,"content_block":{"type":"server_tool_use","id":f"srv{n}","name":"web_search","input":{}}})
+                time.sleep(1.2)
+                ev({"type":"content_block_start","index":11+2*n,"content_block":{"type":"web_search_tool_result","tool_use_id":f"srv{n}","content":[{"type":"web_search_result","title":t,"url":u,"encrypted_content":"x","page_age":None} for t, u in pages]}})
         ev({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}})
         words = reply_for(body).split(' ')
         for i in range(0, len(words), 3):
