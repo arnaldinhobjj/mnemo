@@ -69,6 +69,14 @@ Walk it back from the door: what does each stop mean?
 
 Quick check: why does the camshaft turn at half the crank's speed?
 
+```cards
+{"concept": "Why the camshaft turns at half speed", "topic": "Cars", "cards": [
+ {"front": "How fast does a camshaft turn compared with the crankshaft?", "back": "At half the crankshaft's speed.", "palace": "Half speed"},
+ {"front": "What closes an engine valve once the cam lobe has passed?", "back": "The valve spring.", "palace": "Valve spring"},
+ {"front": "What is the egg-shaped bump on a camshaft called?", "back": "A lobe.", "hint": "It shares its name with part of your ear."}
+]}
+```
+
 ```video
 {"subject": "Design and Technology", "title": "How a camshaft opens valves", "cast": "A bright orange camshaft with one egg-shaped lobe and a small silver valve; deep navy background with teal accents", "scenes": [
  {"visual": "A long rod with egg-shaped bumps spins slowly in a dark blue space; a small round valve character bobs down each time a bump passes under it", "narration": "A camshaft is a spinning rod with bumps called lobes, and each lobe pushes a valve open."},

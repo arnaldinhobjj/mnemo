@@ -6,6 +6,7 @@ pub mod chat;
 pub mod chat_store;
 pub mod checks;
 pub mod feedback;
+pub mod flash;
 pub mod mastery;
 pub mod order;
 pub mod palace;

@@ -38,8 +38,9 @@ pub struct Ctx {
     pub ideas: Vec<String>,
     /// A wrap-up is under way or was just graded.
     pub wrapping: bool,
-    /// Quick checks due for review.
+    /// Quick checks and memory cards due for review, and how many of them are cards.
     pub due: usize,
+    pub due_cards: usize,
     /// Ideas ready for mixed practice.
     pub practice: Vec<String>,
     /// Whether those ideas are easily confused ([`mnemo_core::practice::close`]).
@@ -88,6 +89,7 @@ impl Ctx {
                 .is_some_and(|m| mnemo_core::recall::read(&m.text).is_some())
                 || last.is_some_and(|m| chat::recall_of(&m.text).is_some()),
             due: app.checks.due_count(now),
+            due_cards: app.checks.due_kinds(now).1,
             practice: practice.iter().map(|c| c.name.clone()).collect(),
             practice_close: mnemo_core::practice::close(&app.concepts, &practice),
             busy: app.conversation.is_streaming(),
@@ -235,9 +237,14 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
             Entry {
                 name: "review".into(),
                 label: match ctx.due {
-                    0 => "Review your due quick checks".to_string(),
-                    1 => "Review the 1 quick check due".to_string(),
-                    n => format!("Review the {n} quick checks due"),
+                    0 => "Review your due quick checks and memory cards".to_string(),
+                    n => format!(
+                        "Review the {} due",
+                        mnemo_core::checks::due_words(
+                            n.saturating_sub(ctx.due_cards),
+                            ctx.due_cards
+                        )
+                    ),
                 },
                 run: if ctx.due == 0 {
                     Err("Nothing due now")
@@ -248,6 +255,14 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
                 },
             },
             &["due", "spaced", "revise"],
+        ),
+        (
+            Entry {
+                name: "cards".into(),
+                label: "Open your memory cards, or write a new one".into(),
+                run: Ok(Message::ToggleCards),
+            },
+            &["flashcards", "anki", "deck"],
         ),
         (
             Entry {
@@ -374,7 +389,7 @@ mod tests {
         let n = runnable(&all);
         assert_eq!(
             names(&all[..n]),
-            ["hint", "another", "teach", "quiz", "blank", "order", "new"]
+            ["hint", "another", "teach", "quiz", "blank", "order", "cards", "new"]
         );
         assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);
         assert_eq!(
@@ -446,6 +461,21 @@ mod tests {
         };
         let review = &matches(&due, "review")[0];
         assert_eq!(review.label, "Review the 2 quick checks due");
+        let mixed = Ctx {
+            due: 3,
+            due_cards: 2,
+            ..Ctx::default()
+        };
+        assert_eq!(
+            matches(&mixed, "review")[0].label,
+            "Review the 1 quick check and 2 memory cards due"
+        );
+        // The cards panel opens from anywhere, by its name or by what people call it.
+        assert!(matches!(
+            matches(&Ctx::default(), "cards")[0].run,
+            Ok(Message::ToggleCards)
+        ));
+        assert_eq!(matches(&Ctx::default(), "anki")[0].name, "cards");
         assert!(matches!(review.run, Ok(Message::ReviewStart)));
     }
 }

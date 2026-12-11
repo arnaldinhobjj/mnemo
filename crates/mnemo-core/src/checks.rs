@@ -4,6 +4,10 @@
 //! an hour later, long enough that answering is remembering, not repeating. Reviews need
 //! no AI: each card keeps its options, the right one and why, or, for a fill-in-the-blank
 //! check, its sentence, accepted answers and why (graded by [`Blank::grade`]).
+//!
+//! Memory cards ([`crate::flash`]) live in the same deck: the learner's own and the ones
+//! Claude makes while teaching. They wait there unanswered until their first review, and
+//! the learner marks their own answer.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::blank::Blank;
+use crate::flash::Flash;
 use crate::order::Order;
 use crate::palace::{Grade, Recall};
 use crate::quiz::Quiz;
@@ -45,8 +50,8 @@ impl Outcome {
     }
 }
 
-/// What a card asks. Stored as a `"quiz"`, `"blank"` or `"order"` key on the card, so decks
-/// saved before the newer kinds existed load unchanged.
+/// What a card asks. Stored as a `"quiz"`, `"blank"`, `"order"` or `"card"` key on the card,
+/// so decks saved before the newer kinds existed load unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Check {
     #[serde(rename = "quiz")]
@@ -55,6 +60,9 @@ pub enum Check {
     Blank(Blank),
     #[serde(rename = "order")]
     Order(Order),
+    /// A memory card: front and back, marked by the learner.
+    #[serde(rename = "card")]
+    Flash(Flash),
 }
 
 impl Card {
@@ -84,7 +92,28 @@ impl Check {
             Check::Choice(q) => &q.question,
             Check::Blank(b) => &b.prompt,
             Check::Order(o) => &o.prompt,
+            Check::Flash(f) => &f.front,
         }
+    }
+
+    pub fn is_flash(&self) -> bool {
+        matches!(self, Check::Flash(_))
+    }
+}
+
+/// What is due, in words: "2 quick checks", "1 memory card", or "2 quick checks and 1
+/// memory card". Empty when nothing is.
+pub fn due_words(checks: usize, cards: usize) -> String {
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match (checks, cards) {
+        (0, 0) => String::new(),
+        (n, 0) => count(n, "quick check"),
+        (0, n) => count(n, "memory card"),
+        (a, b) => format!(
+            "{} and {}",
+            count(a, "quick check"),
+            count(b, "memory card")
+        ),
     }
 }
 
@@ -179,6 +208,77 @@ impl Deck {
         };
         self.record(i, outcome, now);
         i
+    }
+
+    /// Keeps a memory card that has not been answered yet, first due at `due`. Returns its
+    /// index, or `None` when a card with the same front is already kept (it is left as it
+    /// is, history and all).
+    pub fn add_card(
+        &mut self,
+        card: Flash,
+        chat: Option<String>,
+        concept: &str,
+        due: u64,
+        now: u64,
+    ) -> Option<usize> {
+        if self.find(&card.front).is_some() {
+            return None;
+        }
+        self.cards.push(Card {
+            check: Check::Flash(card),
+            chat,
+            concept: concept.to_string(),
+            added: now,
+            recall: Recall {
+                due,
+                ..Recall::default()
+            },
+            flagged: None,
+        });
+        Some(self.cards.len() - 1)
+    }
+
+    /// Rewrites memory card `i`, keeping its review history. Refused (`false`) when `i`
+    /// is not a memory card or another card already has that front.
+    pub fn edit_card(&mut self, i: usize, card: Flash) -> bool {
+        if self.find(&card.front).is_some_and(|k| k != i) {
+            return false;
+        }
+        match self.cards.get_mut(i) {
+            Some(c) if c.check.is_flash() => {
+                c.check = Check::Flash(card);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Removes memory card `i` for good.
+    pub fn remove_card(&mut self, i: usize) -> bool {
+        let found = self.cards.get(i).is_some_and(|c| c.check.is_flash());
+        if found {
+            self.cards.remove(i);
+        }
+        found
+    }
+
+    /// The memory cards, as deck indices, newest first.
+    pub fn flash_cards(&self) -> Vec<usize> {
+        let mut all: Vec<usize> = (0..self.cards.len())
+            .filter(|&i| self.cards[i].check.is_flash())
+            .collect();
+        all.reverse();
+        all
+    }
+
+    /// How many quick checks and how many memory cards are due.
+    pub fn due_kinds(&self, now: u64) -> (usize, usize) {
+        let due = self
+            .cards
+            .iter()
+            .filter(|c| c.asked_in_reviews() && c.recall.is_due(now));
+        let cards = due.clone().filter(|c| c.check.is_flash()).count();
+        (due.count() - cards, cards)
     }
 
     /// Records an answer: right moves it up the ladder, right with help brings it back after
@@ -491,6 +591,50 @@ mod tests {
         assert!(json.contains("\"order\":{"));
         assert!(json.contains("\"blank\":{") && json.contains("\"quiz\":{"));
         assert_eq!(serde_json::from_str::<Deck>(&json).unwrap(), d);
+    }
+
+    #[test]
+    fn memory_cards_share_the_deck() {
+        let now = 1_000_000;
+        let card = |front: &str| Flash::new(front, "Back", "", None).unwrap();
+        let mut d = Deck::default();
+        d.add(quiz("A?"), None, "Idea", Outcome::Missed, now);
+        // The learner's own card is due at once; one made in a lesson waits an hour.
+        let mine = d.add_card(card("Mine?"), None, "", now, now).unwrap();
+        let made = d
+            .add_card(
+                card("Made?"),
+                Some("chat1".into()),
+                "Idea",
+                now + RETRY_AFTER,
+                now,
+            )
+            .unwrap();
+        assert_eq!(d.add_card(card("mine?"), None, "", now, now), None);
+        assert_eq!(d.due(now, 10), [mine]);
+        assert_eq!(d.due_kinds(now), (0, 1));
+        assert_eq!(d.due_kinds(now + RETRY_AFTER), (1, 2));
+        assert_eq!(d.flash_cards(), [made, mine]);
+        // Marked like a palace object: remembered moves up, half stays, missed comes back.
+        d.record(mine, Outcome::Right, now);
+        assert_eq!(d.cards[mine].recall.due, now + DAY);
+        d.record(mine, Outcome::Helped, now + DAY);
+        assert_eq!(d.cards[mine].recall.due, now + 2 * DAY);
+        d.record(mine, Outcome::Missed, now + 2 * DAY);
+        assert_eq!(d.cards[mine].recall.due, now + 2 * DAY + RETRY_AFTER);
+        // Editing keeps the history; a front another card has is refused, as is a check.
+        assert!(d.edit_card(mine, card("Mine, reworded?")));
+        assert_eq!(d.cards[mine].recall.tries, 3);
+        assert!(!d.edit_card(mine, card("made?")) && !d.edit_card(0, card("X?")));
+        let json = serde_json::to_string(&d).unwrap();
+        assert!(json.contains("\"card\":{"));
+        assert_eq!(serde_json::from_str::<Deck>(&json).unwrap(), d);
+        assert!(!d.remove_card(0), "a quick check is not removed this way");
+        assert!(d.remove_card(mine));
+        assert_eq!(d.flash_cards(), [1]);
+        assert_eq!(due_words(2, 0), "2 quick checks");
+        assert_eq!(due_words(0, 1), "1 memory card");
+        assert_eq!(due_words(1, 3), "1 quick check and 3 memory cards");
     }
 
     #[test]

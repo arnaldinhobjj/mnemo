@@ -64,7 +64,7 @@ pub fn request(check: &Check) -> Option<Request> {
             }
             t
         }
-        Check::Order(_) => return None,
+        Check::Order(_) | Check::Flash(_) => return None,
     };
     Some(Request {
         model: Model::Haiku,
@@ -122,7 +122,7 @@ pub fn agrees(check: &Check, answer: &str) -> Option<bool> {
             by_letter.or(by_text).map(|i| q.is_right(i))
         }
         Check::Blank(b) => Some(b.grade(answer).counts()),
-        Check::Order(_) => None,
+        Check::Order(_) | Check::Flash(_) => None,
     }
 }
 

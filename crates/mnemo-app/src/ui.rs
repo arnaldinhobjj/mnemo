@@ -230,6 +230,10 @@ icon_svg!(
     HOUSE,
     r#"<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>"#
 );
+icon_svg!(
+    CARDS,
+    r#"<rect x="7.5" y="8.5" width="13" height="10" rx="2"/><path d="M4 14.5V7.5a2 2 0 0 1 2-2h10.5"/>"#
+);
 icon_svg!(CLOSE, r#"<path d="M7 7l10 10M17 7L7 17"/>"#);
 icon_svg!(
     BELL,
@@ -372,6 +376,19 @@ pub fn sidebar_panel(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(SIDEBAR_BG)),
         text_color: Some(TEXT),
+        ..container::Style::default()
+    }
+}
+
+/// A memory card's hint: a pale yellow note with an ink outline.
+pub fn hint_panel(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(USER_BUBBLE)),
+        border: Border {
+            color: LINE,
+            width: 1.5,
+            radius: 10.0.into(),
+        },
         ..container::Style::default()
     }
 }
