@@ -5,6 +5,12 @@ Working list of everything still to build or check. Sections follow the mileston
 
 ## Now (open items from the current work)
 
+- [x] Local AI: connect a model running on this computer through any OpenAI-compatible server (Ollama, LM Studio, llama.cpp's server) from the **AI team** card (`mnemo_llm::local`, `Settings/ai.json`). It answers the chat like Claude does; no web search, so Research first stays with Claude.
+- [x] AI team: an orchestrator hands each message to the best-fitting specialist (Tutor, Quiz maker, Card maker, Coach), checks the reply and sends it back with what to fix, at most twice (`mnemo_core::team`, `mnemo_app::team`). Off by default; each seat can use a different AI.
+- [?] Local AI and AI team: only checked against `scripts/mock_claude.py`. Try a real Ollama and LM Studio (model list, streaming, a reasoning model's `<think>` text left out, a slow first reply while the model loads) and the team on a real Claude key (how often the orchestrator sends a good draft back, and what a message then costs).
+- [ ] AI team: let the orchestrator start Research first by itself for questions that need sources (today the learner turns it on); show an estimate of the extra cost per message on Claude; walk-answer marking and check verifying still always use Claude.
+- [ ] Local AI: a key box for servers that need one (today only the `MNEMO_LOCAL_API_KEY` environment variable), and remembering the chat's chosen model between launches.
+
 - [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
 - [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.
 - [x] Restyle after Garcy Studio (an Awwwards Site of the Day picked at random): paper off-white, black outlines with hard shadows, pill buttons that turn yellow on hover, acid-yellow accent as a fill only (`ON_ACCENT` / `ACCENT_INK` for text), bundled Inter Display ExtraBold for headings.

@@ -24,8 +24,14 @@ read its two tables before adding or changing a way Mnemo teaches).
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
   `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on
   the user's key.
-  `mnemo-llm`: Claude (Messages API over SSE), Gemini's video model (Interactions API), and the
-  per-provider API key store. `mnemo-brain`: stub.
+  `mnemo-llm`: Claude (Messages API over SSE), a local AI (`local.rs`: any OpenAI-compatible
+  server such as Ollama or LM Studio; `Backend` is either one), Gemini's video model
+  (Interactions API), and the per-provider API key store. `mnemo-brain`: stub.
+  The AI team: `mnemo_core::team` (the specialists, reading the orchestrator's `route` and
+  `check` answers, the note kept on a reply, `ai.json`), `mnemo_app::team` (the
+  orchestrator's prompt, each specialist's brief, the background run) and `ai_ui.rs` (the
+  **AI team** card). A reply goes back at most `MAX_REDOS` times: never add a path that
+  checks or rewrites outside that loop. Test it only against the mock.
 - `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
   C++ compiler to build): the model list, the one-time model download, audio conversion and
   `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through

@@ -9,6 +9,7 @@
 //!
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
+mod ai_ui;
 mod cards;
 mod chat;
 mod editor;
@@ -38,6 +39,7 @@ use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::notify;
 use mnemo_app::research;
 use mnemo_app::talk::{self, Talk};
+use mnemo_app::team;
 use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
 use mnemo_app::video_player::{self, skip_target, Player, PlayerKey, SKIP_SECONDS};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
@@ -61,6 +63,25 @@ use mnemo_app::engine_sound::{self, EngineSound, SoundMode};
 use mnemo_core::project::{format_size, FileKind, FileNode, Project, ASSEMBLY_SUFFIX};
 
 use crate::ui::{icon, FAINT, MUTED, TEXT};
+
+/// The AI team card: the local AI and who sits in which seat.
+#[derive(Debug, Clone)]
+pub enum AiMsg {
+    /// Open or close the card.
+    Toggle,
+    /// The local server's address, as typed.
+    Url(String),
+    /// Ask the server at that address which models it has.
+    FindModels,
+    /// Use this model of the local server.
+    PickModel(String),
+    /// Stop using the local AI.
+    ForgetLocal,
+    /// Send messages through the orchestrator, or straight to the chat's AI.
+    Team(bool),
+    /// Which AI a seat uses.
+    Seat(mnemo_core::team::Role, mnemo_core::team::Ai),
+}
 
 /// What the microphone and the voice settings card can ask for.
 #[derive(Debug, Clone)]
@@ -363,6 +384,7 @@ pub enum Message {
     OpenPalaceItem(String, String),
     SetDepth(Depth),
     SetModel(ModelChoice),
+    Ai(AiMsg),
     StreamTick,
     LinkClicked(markdown::Uri),
     /// Research first: turn it on or off for the next new chat.
@@ -405,6 +427,18 @@ pub struct Research {
     pub kept: Option<String>,
 }
 
+/// What the AI team is doing on the reply in progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeamStage {
+    /// The orchestrator is choosing a specialist.
+    Routing,
+    Writing(mnemo_core::team::Specialist),
+    /// The orchestrator is checking the draft.
+    Checking(mnemo_core::team::Specialist),
+    /// The draft came back and is being written again (which rewrite this is).
+    Rewriting(mnemo_core::team::Specialist, u32),
+}
+
 /// A reply streaming into the main chat.
 struct Stream {
     source: StreamSource,
@@ -415,10 +449,12 @@ struct Stream {
 enum StreamSource {
     /// The built-in reply shown while no AI is connected, word by word.
     Placeholder { chunks: Vec<String>, next: usize },
-    /// Claude, answering on a worker thread. Setting `cancel` stops it.
-    Claude {
-        events: mpsc::Receiver<anthropic::Event>,
+    /// An AI (Claude or the local one), alone or as a team, answering on a worker thread.
+    /// Setting `cancel` stops it. `name` is what to call it in a sentence.
+    Ai {
+        events: mpsc::Receiver<team::Event>,
         cancel: Arc<AtomicBool>,
+        name: &'static str,
     },
 }
 
@@ -613,6 +649,17 @@ pub struct App {
     focus_after: Option<&'static str>,
     key_draft: String,
     key_error: Option<String>,
+    /// The local AI and the AI team (`ai.json`), and whether their card is open.
+    pub ai: mnemo_core::team::Settings,
+    pub ai_open: bool,
+    /// The local server's address as typed in the card.
+    pub local_url: String,
+    /// The models the local server listed (or why it could not), and the request for them
+    /// while it is under way.
+    pub local_models: Option<Result<Vec<String>, String>>,
+    local_finding: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
+    /// What the team is doing on the reply in progress, for the line above it.
+    pub team_stage: Option<TeamStage>,
     stream: Option<Stream>,
     /// Research first: whether the next new chat starts with a researched, reviewed
     /// paper; the run under way; every paper kept (`~/Mnemo/Papers`); the open chat's
@@ -1108,6 +1155,15 @@ fn learner_dir(projects_dir: &Path) -> PathBuf {
         .join("Learner")
 }
 
+/// "Claude" stays, "the local AI" becomes "The local AI", to start a sentence.
+fn capitalised(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 /// Where research papers are kept: `Papers` beside `Projects`.
 fn papers_dir(projects_dir: &Path) -> PathBuf {
     projects_dir.parent().unwrap_or(projects_dir).join("Papers")
@@ -1292,6 +1348,12 @@ impl App {
             focus_after: None,
             key_draft: String::new(),
             key_error: None,
+            ai: mnemo_core::team::Settings::default(),
+            ai_open: false,
+            local_url: String::new(),
+            local_models: None,
+            local_finding: None,
+            team_stage: None,
             stream: None,
             research_first: false,
             research: None,
@@ -1344,6 +1406,12 @@ impl App {
         app.papers = mnemo_core::paper::Papers::load(&papers_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
+        app.ai = mnemo_core::team::Settings::load(&settings_dir(&app.projects_dir));
+        app.local_url = app.ai.local_url.clone();
+        // With a local AI connected and no Claude key, the local AI is the one to use.
+        if app.api_key.is_none() && app.ai.local_ready() {
+            app.model = ModelChoice::Local;
+        }
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
         app.video_key = app.video_keys().get();
         app.voice = Voice::load(
@@ -1389,7 +1457,8 @@ impl App {
             } else {
                 Subscription::none()
             };
-        let stream = if self.stream.is_some() || self.researching() {
+        let stream = if self.stream.is_some() || self.researching() || self.local_finding.is_some()
+        {
             iced::time::every(Duration::from_millis(40)).map(|_| Message::StreamTick)
         } else {
             Subscription::none()
@@ -1521,6 +1590,7 @@ impl App {
                 self.voice.mic(target);
                 if self.voice.open {
                     self.connect_open = false;
+                    self.ai_open = false;
                 }
             }
             VoiceMsg::Discard => self.voice.discard(),
@@ -1528,6 +1598,7 @@ impl App {
                 self.voice.open = !self.voice.open;
                 if self.voice.open {
                     self.connect_open = false;
+                    self.ai_open = false;
                 }
             }
             VoiceMsg::PickModel(model) => {
@@ -1647,6 +1718,7 @@ impl App {
         if !self.voice.ready() || !self.voice.speech_ready() {
             self.voice.open = true;
             self.connect_open = false;
+            self.ai_open = false;
             return;
         }
         self.voice.discard();
@@ -3065,8 +3137,10 @@ impl App {
             Message::SetDepth(d) => self.depth = d,
             Message::SetModel(m) => self.model = m,
             Message::Voice(m) => self.voice_message(m),
+            Message::Ai(m) => self.ai_message(m),
             Message::ToggleConnect => {
                 self.voice.open = false;
+                self.ai_open = false;
                 self.connect_open = !self.connect_open;
                 self.key_draft.clear();
                 self.key_error = None;
@@ -3244,6 +3318,7 @@ impl App {
             Message::StreamTick => {
                 self.stream_step();
                 self.research_step();
+                self.local_step();
                 self.follow_reply();
             }
             Message::ResearchToggle => self.research_first = !self.research_first,
@@ -3798,11 +3873,7 @@ check it again later without help.",
             ),
         );
 
-        let claude = match (self.model.claude(), &self.api_key) {
-            (Some(model), Some((key, _))) => Some((model, key.clone())),
-            _ => None,
-        };
-        let source = if let Some((model, key)) = claude {
+        let source = if let Some(seat) = self.seat(mnemo_core::team::Ai::Chat) {
             // Everything said so far, then the new question.
             let mut turns: Vec<anthropic::Turn> = self
                 .conversation
@@ -3824,7 +3895,7 @@ check it again later without help.",
                 text: question.clone(),
             });
             let request = anthropic::Request {
-                model,
+                model: seat.model,
                 system: tutor::system_prompt(),
                 context: tutor::context(&tutor::Context {
                     depth: self.depth,
@@ -3882,19 +3953,33 @@ check it again later without help.",
                 max_tokens: 64_000,
                 web_search: None,
             };
-            let config = anthropic::Config::new(key);
             let cancel = Arc::new(AtomicBool::new(false));
-            let (tx, rx) = mpsc::channel();
-            let stop = cancel.clone();
-            std::thread::spawn(move || {
-                anthropic::stream(&config, &request, &stop, |event| {
-                    let _ = tx.send(event);
-                });
-            });
-            StreamSource::Claude { events: rx, cancel }
+            let name = seat.backend.name();
+            // A spoken conversation reads the reply aloud as it is written, so a draft
+            // that may be replaced would be heard twice: it goes straight to the chat's AI.
+            let events = if self.ai.team && self.talk.is_none() {
+                let seats = self.seats(&seat);
+                self.activity.note(
+                    id,
+                    format!(
+                        "AI team: orchestrator on {}; at most {} rewrites",
+                        seats.orchestrator.label,
+                        mnemo_core::team::MAX_REDOS
+                    ),
+                );
+                self.team_stage = Some(TeamStage::Routing);
+                team::spawn(seats, request, cancel.clone())
+            } else {
+                team::direct(seat, request, cancel.clone())
+            };
+            StreamSource::Ai {
+                events,
+                cancel,
+                name,
+            }
         } else {
             let reason = if self.model.claude().is_none() {
-                "Local models aren't connected yet: placeholder reply"
+                "No local AI is connected: placeholder reply"
             } else {
                 "No API key: placeholder reply"
             };
@@ -3951,7 +4036,9 @@ check it again later without help.",
     /// Whether Research first can run for the next message: a new chat, with Claude
     /// connected. Otherwise why not, in the learner's words.
     pub fn can_research(&self) -> Result<(), &'static str> {
-        if self.model.claude().is_none() || self.api_key.is_none() {
+        if self.model.claude().is_none() {
+            Err("Needs a Claude model: a local AI can't search the web")
+        } else if self.api_key.is_none() {
             Err("Connect Claude first")
         } else if !self.conversation.is_empty() || self.research.is_some() {
             Err("Only at the start of a chat")
@@ -4211,7 +4298,8 @@ given to the tutor.",
                     self.end_stream(false);
                 }
             }
-            StreamSource::Claude { events, .. } => {
+            StreamSource::Ai { events, name, .. } => {
+                let name = *name;
                 let mut batch = Vec::new();
                 let mut gone = false;
                 loop {
@@ -4227,6 +4315,18 @@ given to the tutor.",
                 let mut text = String::new();
                 let mut end: Option<Result<String, String>> = None;
                 for e in batch {
+                    let e = match e {
+                        team::Event::Reply(e) => e,
+                        other => {
+                            // What was written so far belongs to the draft before this
+                            // step.
+                            if !text.is_empty() {
+                                self.append_reply(&std::mem::take(&mut text));
+                            }
+                            self.team_event(activity, other);
+                            continue;
+                        }
+                    };
                     match e {
                         anthropic::Event::Started { model } => {
                             self.activity.note(activity, format!("Answered by {model}"));
@@ -4252,9 +4352,10 @@ given to the tutor.",
                     None => {}
                     Some(Ok(reason)) => {
                         match reason.as_str() {
-                            "refusal" => self.append_reply(
-                                "\n\n*Claude declined to answer this one. Try asking it another way.*",
-                            ),
+                            "refusal" => self.append_reply(&format!(
+                                "\n\n*{} declined to answer this one. Try asking it another way.*",
+                                capitalised(name)
+                            )),
                             "max_tokens" => {
                                 self.append_reply("\n\n*The answer hit the length limit.*")
                             }
@@ -4274,6 +4375,7 @@ given to the tutor.",
                             chat::FAILED
                         ));
                         if let Some(s) = self.stream.take() {
+                            self.team_stage = None;
                             self.conversation.end_reply(false);
                             self.activity.fail(s.activity, message);
                             self.save_chat();
@@ -4284,14 +4386,237 @@ given to the tutor.",
         }
     }
 
+    /// Takes in a step of the AI team's work on the reply in progress: the line above the
+    /// reply, the note kept with it, and Activity.
+    fn team_event(&mut self, activity: u64, event: team::Event) {
+        use mnemo_core::team::MAX_REDOS;
+        match event {
+            team::Event::Reply(_) => {}
+            team::Event::Routing => self.team_stage = Some(TeamStage::Routing),
+            team::Event::Routed(route) => {
+                self.team_stage = Some(TeamStage::Writing(route.to));
+                self.activity.note(
+                    activity,
+                    if route.why.is_empty() {
+                        format!("Orchestrator: sent to the {}", route.to.name())
+                    } else {
+                        format!(
+                            "Orchestrator: sent to the {} ({})",
+                            route.to.name(),
+                            route.why
+                        )
+                    },
+                );
+                if let Some(note) = self.conversation.team_note() {
+                    note.by = route.to;
+                    note.why = route.why;
+                }
+            }
+            team::Event::Checking { .. } => {
+                let by = self
+                    .conversation
+                    .team_note()
+                    .map(|n| n.by)
+                    .unwrap_or_default();
+                self.team_stage = Some(TeamStage::Checking(by));
+            }
+            team::Event::Checked { check, .. } => {
+                if check.ok {
+                    self.activity
+                        .note(activity, "Orchestrator: checked the reply, nothing to fix");
+                } else {
+                    self.activity.note(
+                        activity,
+                        format!("Orchestrator: sent it back. {}", check.issues.join(" ")),
+                    );
+                }
+                if let Some(note) = self.conversation.team_note() {
+                    note.passed = check.ok;
+                    if !check.ok {
+                        note.issues = check.issues;
+                    }
+                }
+            }
+            team::Event::Redo { round, to } => {
+                self.team_stage = Some(TeamStage::Rewriting(to, round));
+                self.activity.note(
+                    activity,
+                    format!("{}: writing it again ({round} of {MAX_REDOS})", to.name()),
+                );
+                if let Some(note) = self.conversation.team_note() {
+                    note.by = to;
+                    note.redos = round;
+                    note.passed = false;
+                }
+                // The new draft takes the old one's place.
+                self.conversation.restart_reply();
+                if let Some(blocks) = self.chat_blocks.last_mut() {
+                    blocks.clear();
+                }
+            }
+            team::Event::Unchecked(why) => {
+                self.activity.note(
+                    activity,
+                    format!("Orchestrator: couldn't check the reply. {why}"),
+                );
+                if let Some(note) = self.conversation.team_note() {
+                    note.unchecked = Some(why);
+                }
+            }
+        }
+    }
+
+    /// The AI in a seat, when it is connected: Claude needs a key, the local AI a chosen
+    /// model. "Same as the chat" follows the composer's model picker.
+    pub fn seat(&self, ai: mnemo_core::team::Ai) -> Option<team::Seat> {
+        use mnemo_core::team::Ai;
+        let claude = |model: anthropic::Model, label: String| {
+            self.api_key.as_ref().map(|(key, _)| team::Seat {
+                backend: mnemo_llm::Backend::Claude(anthropic::Config::new(key.clone())),
+                model,
+                label,
+            })
+        };
+        let choice = match ai {
+            Ai::Chat => self.model,
+            Ai::Opus => ModelChoice::ClaudeOpus,
+            Ai::Sonnet => ModelChoice::ClaudeSonnet,
+            Ai::Haiku => ModelChoice::ClaudeHaiku,
+            Ai::Local => ModelChoice::Local,
+        };
+        match choice.claude() {
+            Some(model) => claude(model, choice.to_string()),
+            None => self.ai.local_ready().then(|| team::Seat {
+                backend: mnemo_llm::Backend::Local(mnemo_llm::local::Config::new(
+                    self.ai.local_url.clone(),
+                    self.ai.local_model.clone(),
+                )),
+                // Not used by a local AI.
+                model: anthropic::Model::Haiku,
+                label: format!("Local AI ({})", self.ai.local_model),
+            }),
+        }
+    }
+
+    /// Who sits where for the next reply. A seat whose AI is not connected is taken by the
+    /// chat's AI (`chat`), so the team always has every seat filled.
+    fn seats(&self, chat: &team::Seat) -> team::Seats {
+        use mnemo_core::team::{Role, Specialist};
+        let of = |role: Role| self.seat(self.ai.ai(role)).unwrap_or_else(|| chat.clone());
+        team::Seats {
+            orchestrator: of(Role::Orchestrator),
+            tutor: of(Role::Specialist(Specialist::Tutor)),
+            examiner: of(Role::Specialist(Specialist::Examiner)),
+            cards: of(Role::Specialist(Specialist::Cards)),
+            coach: of(Role::Specialist(Specialist::Coach)),
+        }
+    }
+
+    fn save_ai(&mut self) {
+        if let Err(e) = self.ai.save(&settings_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::File, "Save the AI settings");
+            self.activity.fail(id, e.to_string());
+        }
+    }
+
+    fn ai_message(&mut self, m: AiMsg) {
+        match m {
+            AiMsg::Toggle => {
+                self.ai_open = !self.ai_open;
+                if self.ai_open {
+                    self.connect_open = false;
+                    self.voice.open = false;
+                }
+            }
+            AiMsg::Url(url) => {
+                self.local_url = url;
+                self.local_models = None;
+            }
+            AiMsg::FindModels => {
+                let url = mnemo_llm::local::clean_url(&self.local_url);
+                self.local_url = url.clone();
+                self.local_models = None;
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(mnemo_llm::local::models(&url));
+                });
+                self.local_finding = Some(rx);
+            }
+            AiMsg::PickModel(model) => {
+                self.ai.local_url = mnemo_llm::local::clean_url(&self.local_url);
+                self.ai.local_model = model;
+                self.save_ai();
+                self.activity.record(
+                    ActivityKind::Tool,
+                    format!("Connect the local AI “{}”", self.ai.local_model),
+                    vec![format!("Server: {}", self.ai.local_url)],
+                );
+                // A learner with no Claude key connected a local AI to use it.
+                if self.api_key.is_none() {
+                    self.model = ModelChoice::Local;
+                }
+            }
+            AiMsg::ForgetLocal => {
+                self.ai.local_model.clear();
+                self.local_models = None;
+                self.save_ai();
+                self.activity
+                    .record(ActivityKind::Tool, "Disconnect the local AI", vec![]);
+            }
+            AiMsg::Team(on) => {
+                self.ai.team = on;
+                self.save_ai();
+                self.activity.record(
+                    ActivityKind::Tool,
+                    if on {
+                        "Turn the AI team on"
+                    } else {
+                        "Turn the AI team off"
+                    },
+                    vec![],
+                );
+            }
+            AiMsg::Seat(role, ai) => {
+                self.ai.set_ai(role, ai);
+                self.save_ai();
+            }
+        }
+    }
+
+    /// Takes in the local server's list of models once it has answered.
+    fn local_step(&mut self) {
+        let Some(rx) = &self.local_finding else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(result) => {
+                self.local_models = Some(result);
+                self.local_finding = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.local_models = Some(Err("The search for models stopped unexpectedly.".into()));
+                self.local_finding = None;
+            }
+        }
+    }
+
+    /// Whether the local server is being asked for its models.
+    pub fn finding_local_models(&self) -> bool {
+        self.local_finding.is_some()
+    }
+
     /// Ends the reply in progress, finished or stopped by the user.
     fn end_stream(&mut self, stopped: bool) {
         let Some(stream) = self.stream.take() else {
             return;
         };
-        if let StreamSource::Claude { cancel, .. } = &stream.source {
+        if let StreamSource::Ai { cancel, .. } = &stream.source {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.team_stage = None;
         self.conversation.end_reply(stopped);
         if stopped {
             self.activity.note(stream.activity, "Stopped by the user");

@@ -45,5 +45,5 @@ Start with [AGENTS.md](AGENTS.md): the written methods in `.claude/skills/` (3D 
 
 ## Not built yet
 
-See [TODO.md](TODO.md). In short: more LLM providers (Claude is connected; OpenAI and local models are next), the Brain, palace editing, first-person walks and review reminders, voice, video, Blender bridge, hand tracking.
+See [TODO.md](TODO.md). In short: more LLM providers (Claude and local models through Ollama or LM Studio are connected; OpenAI is next), the Brain, palace editing, first-person walks and review reminders, voice, video, Blender bridge, hand tracking.
 Not yet run on macOS/Metal; everything so far was verified on Linux with software Vulkan.

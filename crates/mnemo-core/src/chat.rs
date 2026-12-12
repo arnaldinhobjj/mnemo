@@ -23,6 +23,10 @@ pub struct ChatMessage {
     /// True if the user stopped the reply before it finished.
     #[serde(default)]
     pub stopped: bool,
+    /// How the AI team made this reply (who wrote it, what the orchestrator's check found);
+    /// `None` for a reply made without the team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<crate::team::Note>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -77,6 +81,7 @@ impl Conversation {
             text: text.into(),
             streaming: false,
             stopped: false,
+            team: None,
         });
     }
 
@@ -87,6 +92,7 @@ impl Conversation {
             text: String::new(),
             streaming: true,
             stopped: false,
+            team: None,
         });
     }
 
@@ -112,6 +118,19 @@ impl Conversation {
 
     pub fn is_streaming(&self) -> bool {
         self.messages.last().is_some_and(|m| m.streaming)
+    }
+
+    /// Empties the reply in progress, for a new draft to stream in its place.
+    pub fn restart_reply(&mut self) {
+        if let Some(m) = self.streaming_reply() {
+            m.text.clear();
+        }
+    }
+
+    /// The team's note on the reply in progress, to fill in as the team works.
+    pub fn team_note(&mut self) -> Option<&mut crate::team::Note> {
+        self.streaming_reply()
+            .map(|m| m.team.get_or_insert_with(Default::default))
     }
 
     fn streaming_reply(&mut self) -> Option<&mut ChatMessage> {

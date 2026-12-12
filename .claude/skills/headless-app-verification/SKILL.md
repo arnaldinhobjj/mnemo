@@ -71,7 +71,7 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8765; unset ANTHROPIC_API_KEY
 mnemo_start --projects-dir /tmp/mnemo-check/Projects
 ```
 
-Click **Connect Claude** in the footer under the composer (chat layout: about 676, 844),
+Click **Connect Claude** in the footer under the composer (chat layout: about 608, 844),
 type `sk-ant-test-key-1234`, press Return, then `mnemo_ask`. Any other key gets a 401, which
 checks the error path. Read the log to check the headers and body the app sent. Once
 connected the footer takes two lines in the workspace layout and the composer moves up to
@@ -485,6 +485,35 @@ Camera glides between stops: click the grade button with no wait (`mnemo_click x
 the old stop, the middle ones a step back, the last ones the new object. Then take a full
 shot of each stop a few seconds after grading to check nothing hides the outlined object.
 
+Local AI and the AI team: the mock also speaks the OpenAI chat API without a key. **AI
+team** in the footer (about 688, 844 before anything is connected; the footer's text
+changes with what is connected, so crop it first) opens the card above the composer. Its
+address box is at about (420, 711), **Find models** at (854, 711); with nothing listening
+on the default address a red line appears and the card grows, moving the box up about
+38 px. Click the box, `xdotool key ctrl+a`, type `127.0.0.1:8765/v1`, Return: "2 models
+found" with a list that opens upward (llama3.2 at about 795, 660). Picking one shows
+"Local AI connected · llama3.2", writes `Settings/ai.json`, and with no Claude key sets
+the model list to **Local AI**; the next question is a `POST /v1/chat/completions` in the
+request log (model `llama3.2`, a `system` message first, no `x-api-key`) and Activity
+says "Answered by llama3.2". **Team: off** (about 245, 627 once a local AI is connected)
+turns the team on: five seat rows appear, each with a list of AIs, and the footer link
+reads "AI team: on". Close the card and ask "Does higher octane petrol give more power?":
+the line above the reply goes "Orchestrator: choosing who answers…", "Orchestrator →
+Tutor: writing…" (the first draft, which says petrol "holds more energy", streams in),
+"Orchestrator sent it back → Tutor: writing it again (1 of 2)…" (the draft is cleared),
+and the finished reply ends with "Orchestrator → Tutor · sent back once, then passed"
+(hover it for why). The log holds five requests: route, draft, check, the rewrite (its
+last message starts "The orchestrator checked the draft reply above") and a second
+check. A question with "stubborn" is sent back every time: three drafts, two checks, then
+"sent back 2 times, the limit: this is the last version", about 15 s in all (take
+`mnemo_frames` from about 4 s in to see the stages). "Give me a quick check on camshafts"
+goes to the Quiz maker. For a mixed team, stop the app, write `Settings/anthropic.key`
+(`sk-ant-test-key-1234`) and set `"orchestrator": "haiku", "examiner": "local"` in
+`ai.json`: the log then shows the route and the check on `/v1/messages` with
+`claude-haiku-5-5` and the draft on `/v1/chat/completions`. **Disconnect** leaves a seat
+set to Local AI marked "Not connected: the chat's AI steps in". With the 3D workspace
+open the card's seat rows drop their descriptions and still fit.
+
 ## Workflow
 
 1. Make the change and build (`mnemo_start` builds).
@@ -522,7 +551,8 @@ local server that answers `GET /ggml-base.bin` (send it slowly, a megabyte every
 second, to see the progress bar; with the variable set the SHA-1 check is skipped). Never
 download a real model in a check. The microphone is left of Send (about 854, 807 in the
 chat layout); before setup it opens the **Voice input** card above the composer, as does
-**Voice input** in the footer (about 727, 844). **Set up Whisper** is at about (837, 689):
+**Voice input** in the footer (about 757, 844; the footer's links move with its text, so
+take a crop of it first). **Set up Whisper** is at about (837, 689):
 check "Downloading the Base model · 12 of 40 MB" with its bar and **Cancel**, then
 "Whisper is ready · Base model", the file in `<projects-dir>/../Models/whisper` and
 "Set up Whisper for voice input (Base model)" under Voice in Activity. Then the

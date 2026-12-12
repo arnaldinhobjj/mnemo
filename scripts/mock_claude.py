@@ -31,6 +31,18 @@ fails it and the reviewer (told so in
 <automatic_check>) sends it back; the rewrite is clean and passes. A question with
 "perpetual" never gets a clean rewrite, to check a paper that does not pass. The tutor's
 reply cites the paper ([1], [2]) when its context holds "Research paper for this chat".
+
+AI team: a request whose system prompt starts as the orchestrator's is a `route` task
+(quick check, test me or quiz go to the examiner; cards to the card maker; an answer, a
+try, a teach-back or a hint to the coach; the rest to the tutor) or a `check` task, which
+passes every draft except two: a draft saying petrol "holds more energy" (the first
+answer to a question with "octane") is sent back to the tutor once and the rewrite passes;
+any draft answering a question with "stubborn" is sent back every time, to check that the
+app stops at its limit.
+
+Local AI: the same server speaks the OpenAI chat API without a key, for the app's local
+AI (address http://127.0.0.1:<port>/v1): GET /v1/models lists llama3.2 and qwen3:8b, and
+POST /v1/chat/completions streams the same replies as the Claude side.
 """
 import base64, json, os, re, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -337,9 +349,16 @@ def context_of(body):
 
 def chat_reply(body, system=''):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
-    last = body['messages'][-1]['content']
-    if not isinstance(last, str):
-        last = ' '.join(x.get('text', '') for x in last)
+    last = said(body['messages'][-1]['content'])
+    if last.startswith(REDO_START):
+        # A draft the orchestrator sent back: the rewrite answers the learner's own message.
+        asked = [said(m['content']) for m in body['messages'][:-1] if m.get('role') == 'user']
+        if asked and 'octane' in asked[-1].lower():
+            return OCTANE_RIGHT + TEACH % ('contrast', 'new')
+        body = dict(body, messages=body['messages'][:-2])
+        last = asked[-1] if asked else ''
+    if 'octane' in last.lower():
+        return OCTANE_WRONG + TEACH % ('analogy', 'new')
     if last.startswith('Make me 3 more memory cards like this one'):
         # More cards like one of the learner's own, for the pack it names.
         pack = re.search(r'for my “(.+?)” pack', last)
@@ -456,6 +475,47 @@ def chat_reply(body, system=''):
     return REPLY + QUIZ + TEACH % ('analogy', 'new')
 
 
+OCTANE_WRONG = """A higher **octane** number means the petrol holds more energy, so any engine makes more power with it.
+
+Think of it as a stronger coffee: the same cup, more kick."""
+
+OCTANE_RIGHT = """A higher **octane** number means the petrol resists **knock**: it can be squeezed harder before it goes off on its own.
+
+It does not hold more energy. Only an engine built to squeeze harder (high compression, or a turbo) gains from it; in an ordinary engine it changes nothing.
+
+Why might a sports car's handbook ask for 98 octane while a small city car is happy with 95?"""
+
+REDO_START = 'The orchestrator checked the draft reply above'
+
+
+def said(content):
+    return content if isinstance(content, str) else ' '.join(x.get('text', '') for x in content)
+
+
+def team_reply(body):
+    """The orchestrator: who answers a message (route), and whether a draft stands (check)."""
+    ask = said(body['messages'][-1]['content'])
+    message = ask.split('<learner_message>')[-1].split('</learner_message>')[0].strip().lower()
+    if ask.startswith('<task>route</task>'):
+        if any(w in message for w in ('quick check', 'test me', 'quiz')):
+            to, why = 'examiner', 'They asked to be tested.'
+        elif 'cards' in message:
+            to, why = 'cards', 'They asked for memory cards.'
+        elif message.startswith(('my answer', 'filled in', 'my order', 'my try', 'teaching it back')) or 'hint' in message:
+            to, why = 'coach', 'This is their own work to respond to.'
+        else:
+            to, why = 'tutor', 'A question about how something works.'
+        return '```route\n' + json.dumps({"to": to, "why": why}) + '\n```'
+    draft = ask.split('<draft', 1)[-1]
+    if 'stubborn' in message:
+        return '```check\n{"verdict": "redo", "issues": ["Still not right: the example does not fit the question. Use a different example."]}\n```'
+    if 'holds more energy' in draft:
+        return ('```check\n{"verdict": "redo", "to": "tutor", "issues": ["It says higher octane petrol holds '
+                'more energy. Octane measures resistance to knock, not energy: correct that, and say which '
+                'engines gain from it."]}\n```')
+    return '```check\n{"verdict": "ok"}\n```'
+
+
 def verify_reply(body):
     """A check answered without its key. MOCK_WRONG (words from a question) makes the
     mock answer that one wrongly, to show a check being taken out."""
@@ -480,6 +540,8 @@ def reply_for(body):
         system = ' '.join(b.get('text', '') for b in system)
     if system.startswith(('You are the research agent of Mnemo', "You are the reviewer of Mnemo's research papers")):
         return research_reply(body, system)
+    if system.startswith('You are the orchestrator of Mnemo'):
+        return team_reply(body)
     if 'You answer one quiz question from a tutoring app.' in system:
         return verify_reply(body)
     if 'You mark one answer on a memory palace walk.' not in system:
@@ -514,6 +576,11 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.log()
+        if self.path == '/v1/models':
+            # The local AI's list of models (OpenAI shape).
+            self.json(200, {"object": "list", "data": [{"id": "qwen3:8b", "object": "model"},
+                                                       {"id": "llama3.2", "object": "model"}]})
+            return
         if not self.video_key_ok():
             return
         path = self.path.split('?')[0]
@@ -592,6 +659,28 @@ class H(BaseHTTPRequestHandler):
             job_id = f"int{len(JOBS) + 1}"
             JOBS[job_id] = {"polls": 0, "blocked": 'BLOCKME' in prompt, "prompt": prompt}
             self.json(200, {"id": job_id, "model": body['model'], "status": "queued"})
+            return
+        if self.path == '/v1/chat/completions':
+            # The local AI: the OpenAI chat API, no key. The same replies as Claude's side.
+            if body.get('model') not in ('llama3.2', 'qwen3:8b'):
+                self.json(404, {"error": {"message": f"model '{body.get('model')}' not found"}})
+                return
+            turns = body['messages']
+            system = turns[0]['content'] if turns and turns[0].get('role') == 'system' else ''
+            words = reply_for({"system": system, "messages": [m for m in turns if m.get('role') != 'system']}).split(' ')
+            self.send_response(200)
+            self.send_header('content-type', 'text/event-stream'); self.end_headers()
+            def chunk(delta, finish=None):
+                d = {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": body['model'],
+                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+                self.wfile.write(f"data: {json.dumps(d)}\n\n".encode()); self.wfile.flush()
+            chunk({"role": "assistant", "content": ""})
+            time.sleep(0.8)
+            for i in range(0, len(words), 3):
+                chunk({"content": ' '.join(words[i:i+3]) + (' ' if i+3 < len(words) else '')})
+                time.sleep(0.05)
+            chunk({}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
             return
         if self.headers.get('x-api-key') != 'sk-ant-test-key-1234':
             self.send_response(401); self.send_header('content-type','application/json'); self.end_headers()
