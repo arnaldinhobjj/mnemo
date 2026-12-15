@@ -6,13 +6,15 @@ use iced::font::Weight;
 use iced::widget::{button, container, pick_list, row, text, text_input, tooltip, Column, Space};
 use iced::{Alignment, Element, Font, Length};
 use mnemo_core::team::{Ai, Note, Role, MAX_REDOS};
-use mnemo_llm::local;
+use mnemo_llm::{keys, local};
 
 use crate::ui::{self, icon, FAINT, MUTED};
 use crate::{AiMsg, App, Message, TeamStage};
 
 /// The address box's widget id.
 pub const URL: &str = "ai-local-url";
+/// The key box's widget id.
+pub const KEY: &str = "ai-local-key";
 
 fn msg(m: AiMsg) -> Message {
     Message::Ai(m)
@@ -145,10 +147,18 @@ fn local_part(app: &App, narrow: bool) -> Element<'_, Message> {
         part = part.push(
             row![
                 ui::swatch(ui::OK, Length::Fixed(8.0), 8.0, 4.0.into()),
-                text(format!("Local AI connected · {}", app.ai.local_model))
-                    .size(13)
-                    .font(SEMIBOLD)
-                    .width(Length::Fill),
+                text(format!(
+                    "Local AI connected · {}{}",
+                    app.ai.local_model,
+                    match &app.local_key_saved {
+                        Some((_, keys::Source::Saved)) => " · with its key",
+                        Some((_, keys::Source::Environment)) => " · key from MNEMO_LOCAL_API_KEY",
+                        None => "",
+                    }
+                ))
+                .size(13)
+                .font(SEMIBOLD)
+                .width(Length::Fill),
                 button(text("Disconnect").size(12))
                     .padding([5, 10])
                     .style(ui::chip)
@@ -219,6 +229,7 @@ fn local_part(app: &App, narrow: bool) -> Element<'_, Message> {
                 .align_y(Alignment::Center),
         )
     };
+    part = part.push(key_row(app));
     match &app.local_models {
         Some(Ok(models)) => {
             part = part.push(
@@ -271,6 +282,33 @@ pub fn stage_line<'a>(stage: TeamStage) -> Element<'a, Message> {
         text(words).size(12).color(MUTED),
     ]
     .spacing(5)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The box for a server that asks for a key. Ollama and LM Studio don't, so it says it is
+/// optional; the key is saved (Keychain on macOS) once a model is picked with it.
+fn key_row(app: &App) -> Element<'_, Message> {
+    let placeholder = match &app.local_key_saved {
+        Some((k, keys::Source::Saved)) => format!("Saved key {}", keys::masked(k)),
+        Some((_, keys::Source::Environment)) => "Using the key in MNEMO_LOCAL_API_KEY".into(),
+        None => "Only if your server asks for one".into(),
+    };
+    row![
+        text("Key")
+            .size(13)
+            .color(MUTED)
+            .wrapping(text::Wrapping::None),
+        text_input(&placeholder, &app.local_key)
+            .id(KEY)
+            .secure(true)
+            .on_input(|k| msg(AiMsg::Key(k)))
+            .on_submit(msg(AiMsg::FindModels))
+            .padding([6, 10])
+            .size(13)
+            .style(ui::filter_input),
+    ]
+    .spacing(8)
     .align_y(Alignment::Center)
     .into()
 }

@@ -571,6 +571,36 @@ impl ModelChoice {
         }
     }
 
+    /// How the choice is kept in `ai.json` (`chat_model`).
+    pub fn id(self) -> &'static str {
+        match self {
+            ModelChoice::ClaudeOpus => "opus",
+            ModelChoice::ClaudeSonnet => "sonnet",
+            ModelChoice::ClaudeHaiku => "haiku",
+            ModelChoice::Local => "local",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ModelChoice> {
+        Self::ALL.into_iter().find(|m| m.id() == id.trim())
+    }
+
+    /// The model to start with: the one kept from last time while it can still answer (the
+    /// local AI needs a chosen model), else the local AI when it is connected and Claude is
+    /// not, else the default.
+    pub fn at_launch(kept: &str, claude: bool, local: bool) -> ModelChoice {
+        match Self::from_id(kept) {
+            Some(ModelChoice::Local) if !local => {}
+            Some(m) => return m,
+            None => {}
+        }
+        if !claude && local {
+            ModelChoice::Local
+        } else {
+            ModelChoice::default()
+        }
+    }
+
     pub const ALL: [ModelChoice; 4] = [
         ModelChoice::ClaudeOpus,
         ModelChoice::ClaudeSonnet,
@@ -5167,5 +5197,20 @@ come back tomorrow; the other a little later each time."
             "Claude is busy right now. Trying again in 4 s (try 2 of 4)…"
         );
         assert!(retry_line("the local AI", std::time::Duration::ZERO, 3, 4).contains("in 1 s"));
+    }
+
+    #[test]
+    fn the_chosen_model_comes_back_at_launch_when_it_can_answer() {
+        use ModelChoice::*;
+        for m in ModelChoice::ALL {
+            assert_eq!(ModelChoice::from_id(m.id()), Some(m));
+        }
+        assert_eq!(ModelChoice::at_launch("sonnet", true, false), ClaudeSonnet);
+        assert_eq!(ModelChoice::at_launch("local", true, true), Local);
+        // The local AI was disconnected since: back to Claude.
+        assert_eq!(ModelChoice::at_launch("local", true, false), ClaudeOpus);
+        // Nothing kept: the local AI when it is the only one connected.
+        assert_eq!(ModelChoice::at_launch("", false, true), Local);
+        assert_eq!(ModelChoice::at_launch("nonsense", true, true), ClaudeOpus);
     }
 }

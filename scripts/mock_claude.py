@@ -46,7 +46,8 @@ for short waits).
 
 Local AI: the same server speaks the OpenAI chat API without a key, for the app's local
 AI (address http://127.0.0.1:<port>/v1): GET /v1/models lists llama3.2 and qwen3:8b, and
-POST /v1/chat/completions streams the same replies as the Claude side.
+POST /v1/chat/completions streams the same replies as the Claude side. MOCK_LOCAL_KEY=k
+makes both answer 401 unless sent `Authorization: Bearer k`, to check the Key box.
 """
 import base64, json, os, re, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -579,10 +580,20 @@ class H(BaseHTTPRequestHandler):
         self.json(400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}})
         return False
 
+    def local_key_ok(self):
+        """MOCK_LOCAL_KEY=k: the local AI side wants `Authorization: Bearer k`."""
+        want = os.environ.get('MOCK_LOCAL_KEY')
+        if want and self.headers.get('authorization') != f'Bearer {want}':
+            self.json(401, {"error": {"message": "Invalid API key"}})
+            return False
+        return True
+
     def do_GET(self):
         self.log()
         if self.path == '/v1/models':
             # The local AI's list of models (OpenAI shape).
+            if not self.local_key_ok():
+                return
             self.json(200, {"object": "list", "data": [{"id": "qwen3:8b", "object": "model"},
                                                        {"id": "llama3.2", "object": "model"}]})
             return
@@ -666,7 +677,9 @@ class H(BaseHTTPRequestHandler):
             self.json(200, {"id": job_id, "model": body['model'], "status": "queued"})
             return
         if self.path == '/v1/chat/completions':
-            # The local AI: the OpenAI chat API, no key. The same replies as Claude's side.
+            # The local AI: the OpenAI chat API. The same replies as Claude's side.
+            if not self.local_key_ok():
+                return
             if body.get('model') not in ('llama3.2', 'qwen3:8b'):
                 self.json(404, {"error": {"message": f"model '{body.get('model')}' not found"}})
                 return
