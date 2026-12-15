@@ -20,16 +20,31 @@ use crate::anthropic::{messages, Event, Request};
 pub const DEFAULT_BASE_URL: &str = "http://localhost:11434/v1";
 /// LM Studio's address.
 pub const LM_STUDIO_BASE_URL: &str = "http://localhost:1234/v1";
-/// A key for servers that ask for one (Ollama and LM Studio do not).
+/// A key for servers that ask for one (Ollama and LM Studio do not), when none is saved
+/// from the app (`keys::Service::Local`).
 pub const KEY_VAR: &str = "MNEMO_LOCAL_API_KEY";
 
 /// Where the local server is and which of its models to use.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Config {
     /// The server's OpenAI-compatible address, ending in `/v1` for most servers.
     pub base_url: String,
     /// The model's name as the server lists it (`llama3.2`, `qwen3:8b`, …).
     pub model: String,
+    /// The key sent as `Authorization: Bearer …`, for servers that ask for one. `None`
+    /// falls back to [`KEY_VAR`].
+    pub api_key: Option<String>,
+}
+
+impl std::fmt::Debug for Config {
+    // Never print the key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field("api_key", &self.api_key.as_ref().map(|_| "…"))
+            .finish()
+    }
 }
 
 impl Config {
@@ -37,7 +52,17 @@ impl Config {
         Config {
             base_url: clean_url(&base_url.into()),
             model: model.into().trim().to_string(),
+            api_key: None,
         }
+    }
+
+    /// The same, sending `key` (blank means none).
+    pub fn with_key(mut self, key: Option<&str>) -> Self {
+        self.api_key = key
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(str::to_string);
+        self
     }
 
     fn url(&self, path: &str) -> String {
@@ -94,10 +119,20 @@ fn agent(read_secs: u64) -> ureq::Agent {
         .build()
 }
 
-fn with_key(call: ureq::Request) -> ureq::Request {
-    match std::env::var(KEY_VAR) {
-        Ok(k) if !k.trim().is_empty() => call.set("authorization", &format!("Bearer {}", k.trim())),
-        _ => call,
+/// The key to send: the config's, else [`KEY_VAR`], else none.
+fn key(config: &Config) -> Option<String> {
+    config.api_key.clone().or_else(|| {
+        std::env::var(KEY_VAR)
+            .ok()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+    })
+}
+
+fn with_key(call: ureq::Request, config: &Config) -> ureq::Request {
+    match key(config) {
+        Some(k) => call.set("authorization", &format!("Bearer {k}")),
+        None => call,
     }
 }
 
@@ -120,6 +155,7 @@ pub fn stream(
         agent(600)
             .post(&config.url("chat/completions"))
             .set("content-type", "application/json"),
+        config,
     );
     let response = match call.send_string(&body(config, req).to_string()) {
         Ok(r) => r,
@@ -136,10 +172,11 @@ pub fn stream(
     read_events(response.into_reader(), &config.model, cancel, &mut on_event);
 }
 
-/// The names of the models the server offers (`GET <base>/models`), sorted.
-pub fn models(base_url: &str) -> Result<Vec<String>, String> {
-    let config = Config::new(base_url, "");
-    let response = match with_key(agent(15).get(&config.url("models"))).call() {
+/// The names of the models the server offers (`GET <base>/models`), sorted. `key` is sent
+/// to servers that ask for one.
+pub fn models(base_url: &str, key: Option<&str>) -> Result<Vec<String>, String> {
+    let config = Config::new(base_url, "").with_key(key);
+    let response = match with_key(agent(15).get(&config.url("models")), &config).call() {
         Ok(r) => r,
         Err(ureq::Error::Status(code, r)) => {
             let text = r.into_string().unwrap_or_default();
@@ -210,7 +247,11 @@ pub fn http_error(config: &Config, code: u16, body: &str) -> String {
             "The local AI doesn't have the model “{}”. Pick another in AI team.",
             config.model
         ),
-        401 | 403 => format!("The local AI refused the request. If it needs a key, set {KEY_VAR}."),
+        401 | 403 if key(config).is_some() => {
+            "The local AI refused the key. Check it in AI team.".to_string()
+        }
+        401 | 403 => "The local AI asked for a key. Type it in AI team's Key box, then look again."
+            .to_string(),
         _ => format!("The local AI returned an error (HTTP {code})."),
     };
     if detail.is_empty() {
@@ -597,14 +638,14 @@ data: [DONE]\n\n";
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{list}",
             list.len()
         ));
-        assert_eq!(models(&address).unwrap(), ["a", "b"]);
+        assert_eq!(models(&address, None).unwrap(), ["a", "b"]);
         assert!(server.join().unwrap().starts_with("GET /v1/models "));
 
         // Nothing listening: the message says what to start.
         let free = TcpListener::bind("127.0.0.1:0").unwrap();
         let dead = format!("http://{}/v1", free.local_addr().unwrap());
         drop(free);
-        let e = models(&dead).unwrap_err();
+        let e = models(&dead, None).unwrap_err();
         assert!(e.contains("Start Ollama or LM Studio"), "{e}");
         let mut got = Vec::new();
         stream(
@@ -614,5 +655,46 @@ data: [DONE]\n\n";
             |e| got.push(e),
         );
         assert!(matches!(&got[0], Event::Failed(m) if m.starts_with("No local model")));
+    }
+
+    #[test]
+    fn a_key_is_sent_as_a_bearer_token_and_never_printed() {
+        let list = "{\"data\":[{\"id\":\"m\"}]}";
+        let (address, server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{list}",
+            list.len()
+        ));
+        assert_eq!(models(&address, Some(" sk-local-1 ")).unwrap(), ["m"]);
+        let head = server.join().unwrap().to_ascii_lowercase();
+        assert!(
+            head.contains("authorization: bearer sk-local-1\r\n"),
+            "{head}"
+        );
+
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n";
+        let (address, server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{sse}"
+        ));
+        let config = Config::new(address, "m").with_key(Some("sk-local-2"));
+        assert!(!format!("{config:?}").contains("sk-local"));
+        stream(&config, &request(300), &AtomicBool::new(false), |_| {});
+        assert!(server
+            .join()
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("authorization: bearer sk-local-2\r\n"));
+
+        // A blank key is no key.
+        assert_eq!(Config::new("", "m").with_key(Some("  ")).api_key, None);
+    }
+
+    #[test]
+    fn a_refusal_says_whether_to_type_a_key_or_check_it() {
+        let asked = http_error(&Config::new("", "m"), 401, "");
+        let refused = http_error(&Config::new("", "m").with_key(Some("k")), 401, "");
+        if std::env::var(KEY_VAR).is_err() {
+            assert!(asked.contains("Key box"), "{asked}");
+        }
+        assert!(refused.contains("refused the key"), "{refused}");
     }
 }
