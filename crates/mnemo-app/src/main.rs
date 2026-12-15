@@ -73,6 +73,8 @@ pub enum AiMsg {
     Url(String),
     /// Ask the server at that address which models it has.
     FindModels,
+    /// The local server's key, as typed (only for servers that ask for one).
+    Key(String),
     /// Use this model of the local server.
     PickModel(String),
     /// Stop using the local AI.
@@ -657,6 +659,10 @@ pub struct App {
     /// The models the local server listed (or why it could not), and the request for them
     /// while it is under way.
     pub local_models: Option<Result<Vec<String>, String>>,
+    /// The local server's key as typed in the card, until a model is picked and it is saved.
+    pub local_key: String,
+    /// The local server's key in use: saved from the card, or `MNEMO_LOCAL_API_KEY`.
+    pub local_key_saved: Option<(String, keys::Source)>,
     local_finding: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
     /// What the team is doing on the reply in progress, for the line above it.
     pub team_stage: Option<TeamStage>,
@@ -1352,6 +1358,8 @@ impl App {
             ai_open: false,
             local_url: String::new(),
             local_models: None,
+            local_key: String::new(),
+            local_key_saved: None,
             local_finding: None,
             team_stage: None,
             stream: None,
@@ -1408,10 +1416,14 @@ impl App {
         app.api_key = app.keys.get();
         app.ai = mnemo_core::team::Settings::load(&settings_dir(&app.projects_dir));
         app.local_url = app.ai.local_url.clone();
-        // With a local AI connected and no Claude key, the local AI is the one to use.
-        if app.api_key.is_none() && app.ai.local_ready() {
-            app.model = ModelChoice::Local;
-        }
+        app.local_key_saved = app.local_keys().get();
+        // The model picked last time, while it can still answer; else the local AI when it
+        // is the only one connected.
+        app.model = ModelChoice::at_launch(
+            &app.ai.chat_model,
+            app.api_key.is_some(),
+            app.ai.local_ready(),
+        );
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
         app.video_key = app.video_keys().get();
         app.voice = Voice::load(
@@ -3135,7 +3147,7 @@ impl App {
                 self.composer = text_editor::Content::new();
             }
             Message::SetDepth(d) => self.depth = d,
-            Message::SetModel(m) => self.model = m,
+            Message::SetModel(m) => self.set_model(m),
             Message::Voice(m) => self.voice_message(m),
             Message::Ai(m) => self.ai_message(m),
             Message::ToggleConnect => {
@@ -4487,10 +4499,13 @@ given to the tutor.",
         match choice.claude() {
             Some(model) => claude(model, choice.to_string()),
             None => self.ai.local_ready().then(|| team::Seat {
-                backend: mnemo_llm::Backend::Local(mnemo_llm::local::Config::new(
-                    self.ai.local_url.clone(),
-                    self.ai.local_model.clone(),
-                )),
+                backend: mnemo_llm::Backend::Local(
+                    mnemo_llm::local::Config::new(
+                        self.ai.local_url.clone(),
+                        self.ai.local_model.clone(),
+                    )
+                    .with_key(self.local_key_saved.as_ref().map(|(k, _)| k.as_str())),
+                ),
                 // Not used by a local AI.
                 model: anthropic::Model::Haiku,
                 label: format!("Local AI ({})", self.ai.local_model),
@@ -4509,6 +4524,26 @@ given to the tutor.",
             examiner: of(Role::Specialist(Specialist::Examiner)),
             cards: of(Role::Specialist(Specialist::Cards)),
             coach: of(Role::Specialist(Specialist::Coach)),
+        }
+    }
+
+    /// Where the local server's key is kept.
+    fn local_keys(&self) -> KeyStore {
+        KeyStore::for_service(settings_dir(&self.projects_dir), keys::Service::Local)
+    }
+
+    /// The key to try with the local server: the one being typed, else the one in use.
+    fn local_key_to_try(&self) -> Option<String> {
+        keys::clean(&self.local_key)
+            .or_else(|| self.local_key_saved.as_ref().map(|(k, _)| k.clone()))
+    }
+
+    /// The composer's model list: use this AI, and start with it next time too.
+    fn set_model(&mut self, m: ModelChoice) {
+        self.model = m;
+        if self.ai.chat_model != m.id() {
+            self.ai.chat_model = m.id().to_string();
+            self.save_ai();
         }
     }
 
@@ -4538,16 +4573,31 @@ given to the tutor.",
                 let url = mnemo_llm::local::clean_url(&self.local_url);
                 self.local_url = url.clone();
                 self.local_models = None;
+                let key = self.local_key_to_try();
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(mnemo_llm::local::models(&url));
+                    let _ = tx.send(mnemo_llm::local::models(&url, key.as_deref()));
                 });
                 self.local_finding = Some(rx);
             }
+            AiMsg::Key(key) => self.local_key = key,
             AiMsg::PickModel(model) => {
                 self.ai.local_url = mnemo_llm::local::clean_url(&self.local_url);
                 self.ai.local_model = model;
                 self.save_ai();
+                // The key typed to list the models is the one this server takes: keep it.
+                if let Some(key) = keys::clean(&self.local_key) {
+                    match self.local_keys().save(&key) {
+                        Ok(()) => self.local_key_saved = Some((key, keys::Source::Saved)),
+                        Err(e) => {
+                            let id = self
+                                .activity
+                                .start(ActivityKind::File, "Save the local AI's key");
+                            self.activity.fail(id, e);
+                        }
+                    }
+                    self.local_key.clear();
+                }
                 self.activity.record(
                     ActivityKind::Tool,
                     format!("Connect the local AI “{}”", self.ai.local_model),
@@ -4555,12 +4605,26 @@ given to the tutor.",
                 );
                 // A learner with no Claude key connected a local AI to use it.
                 if self.api_key.is_none() {
-                    self.model = ModelChoice::Local;
+                    self.set_model(ModelChoice::Local);
                 }
             }
             AiMsg::ForgetLocal => {
                 self.ai.local_model.clear();
                 self.local_models = None;
+                self.local_key.clear();
+                // A key from the environment stays: Mnemo didn't save it.
+                if matches!(self.local_key_saved, Some((_, keys::Source::Saved))) {
+                    if let Err(e) = self.local_keys().forget() {
+                        let id = self
+                            .activity
+                            .start(ActivityKind::File, "Forget the local AI's key");
+                        self.activity.fail(id, e);
+                    }
+                    self.local_key_saved = self.local_keys().get();
+                }
+                if self.model == ModelChoice::Local {
+                    self.set_model(ModelChoice::default());
+                }
                 self.save_ai();
                 self.activity
                     .record(ActivityKind::Tool, "Disconnect the local AI", vec![]);

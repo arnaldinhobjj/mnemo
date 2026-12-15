@@ -1,5 +1,5 @@
 //! Where API keys live: one per service (Anthropic for Claude, Google's Gemini API for
-//! explainer videos).
+//! explainer videos, and the local AI's server when it asks for one).
 //!
 //! Looked up in this order: the service's environment variable (`ANTHROPIC_API_KEY`,
 //! `GEMINI_API_KEY` or `GOOGLE_API_KEY`), then the key saved from the
@@ -22,6 +22,8 @@ pub enum Service {
     Anthropic,
     /// Google's Gemini API (video).
     Gemini,
+    /// The local AI's server, for the few that ask for a key (Ollama and LM Studio don't).
+    Local,
 }
 
 impl Service {
@@ -30,6 +32,7 @@ impl Service {
         match self {
             Service::Anthropic => "anthropic",
             Service::Gemini => "gemini",
+            Service::Local => "local",
         }
     }
 
@@ -38,6 +41,7 @@ impl Service {
         match self {
             Service::Anthropic => &["ANTHROPIC_API_KEY"],
             Service::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            Service::Local => &[crate::local::KEY_VAR],
         }
     }
 }

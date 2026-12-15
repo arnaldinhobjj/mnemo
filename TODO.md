@@ -9,7 +9,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] AI team: an orchestrator hands each message to the best-fitting specialist (Tutor, Quiz maker, Card maker, Coach), checks the reply and sends it back with what to fix, at most twice (`mnemo_core::team`, `mnemo_app::team`). Off by default; each seat can use a different AI.
 - [?] Local AI and AI team: only checked against `scripts/mock_claude.py`. Try a real Ollama and LM Studio (model list, streaming, a reasoning model's `<think>` text left out, a slow first reply while the model loads) and the team on a real Claude key (how often the orchestrator sends a good draft back, and what a message then costs).
 - [ ] AI team: let the orchestrator start Research first by itself for questions that need sources (today the learner turns it on); show an estimate of the extra cost per message on Claude; walk-answer marking and check verifying still always use Claude.
-- [ ] Local AI: a key box for servers that need one (today only the `MNEMO_LOCAL_API_KEY` environment variable), and remembering the chat's chosen model between launches.
+- [x] Local AI: a **Key** box in the AI team card for servers that ask for one (sent as `Authorization: Bearer`; saved like the other keys, Keychain on macOS, once a model is picked with it; Disconnect forgets it; `MNEMO_LOCAL_API_KEY` still works). A 401 says whether to type a key or check it (`keys::Service::Local`, `local::Config::with_key`; mock: `MOCK_LOCAL_KEY=k`).
+- [x] The composer's model list is remembered between launches (`chat_model` in `ai.json`), unless it was the local AI and that has since been disconnected (`ModelChoice::at_launch`).
+- [ ] Local AI: on a real Mac, check the key lands in the Keychain (account `local`).
 
 - [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
 - [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.

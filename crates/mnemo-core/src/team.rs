@@ -305,6 +305,10 @@ pub struct Settings {
     /// The local model to use; empty until the learner picks one.
     #[serde(default)]
     pub local_model: String,
+    /// The AI last picked in the composer's model list, to start with it next time:
+    /// `opus`, `sonnet`, `haiku` or `local`; empty until the learner picks one.
+    #[serde(default)]
+    pub chat_model: String,
     /// Whether messages go through the orchestrator.
     #[serde(default)]
     pub team: bool,
@@ -469,6 +473,27 @@ not 3:1.\", \"\", \"b\", \"c\", \"d\", \"e\"]}\n```",
         assert!(Settings::load(&dir).team);
         std::fs::write(Settings::path(&dir), "not json").unwrap();
         assert_eq!(Settings::load(&dir), Settings::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_chat_model_is_kept_and_older_files_still_load() {
+        let dir = std::env::temp_dir().join(format!("mnemo-ai-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Settings {
+            chat_model: "local".into(),
+            local_model: "llama3.2".into(),
+            ..Settings::default()
+        };
+        s.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir).chat_model, "local");
+        std::fs::write(
+            Settings::path(&dir),
+            r#"{"local_model":"qwen3:8b","team":true}"#,
+        )
+        .unwrap();
+        let old = Settings::load(&dir);
+        assert!(old.chat_model.is_empty() && old.team && old.local_ready());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
