@@ -3155,6 +3155,9 @@ fn messages(app: &App) -> Element<'_, Message> {
                     if let Some(stage) = app.team_stage.filter(|_| last) {
                         reply = reply.push(ai_ui::stage_line(stage));
                     }
+                    if let Some(wait) = app.reply_wait.as_ref().filter(|_| last) {
+                        reply = reply.push(text(wait.as_str()).size(12).color(ui::MUTED));
+                    }
                     reply = reply.push(text("●").size(12).color(ui::ACCENT_INK));
                 } else if m.stopped {
                     reply = reply.push(text("Stopped").size(12).color(FAINT));
@@ -4698,6 +4701,16 @@ references."
     )
 }
 
+/// The line above a reply that is waiting to ask a busy AI again: who, how long, and which
+/// try comes next.
+pub fn retry_line(name: &str, wait: std::time::Duration, attempt: u32, tries: u32) -> String {
+    let secs = wait.as_secs_f32().ceil().max(1.0) as u32;
+    format!(
+        "{} is busy right now. Trying again in {secs} s (try {attempt} of {tries})…",
+        crate::capitalised(name)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5144,5 +5157,15 @@ come back tomorrow; the other a little later each time."
         assert!(reply.contains("Claude Opus 5.5"));
         assert!(reply.contains("**valve cover** selected"));
         assert!(reply.contains("once you create a project"));
+    }
+
+    #[test]
+    fn retry_line_names_who_how_long_and_which_try() {
+        let line = retry_line("Claude", std::time::Duration::from_millis(3200), 2, 4);
+        assert_eq!(
+            line,
+            "Claude is busy right now. Trying again in 4 s (try 2 of 4)…"
+        );
+        assert!(retry_line("the local AI", std::time::Duration::ZERO, 3, 4).contains("in 1 s"));
     }
 }
