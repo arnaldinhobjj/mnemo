@@ -71,6 +71,10 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8765; unset ANTHROPIC_API_KEY
 mnemo_start --projects-dir /tmp/mnemo-check/Projects
 ```
 
+To check the busy path, start the mock with `MOCK_CLAUDE_BUSY=2` (the first two requests
+answer 529 overloaded) and the app with `MNEMO_CLAUDE_RETRY_MS=3000` so the "Trying again"
+line stays long enough to screenshot.
+
 Click **Connect Claude** in the footer under the composer (chat layout: about 608, 844),
 type `sk-ant-test-key-1234`, press Return, then `mnemo_ask`. Any other key gets a 401, which
 checks the error path. Read the log to check the headers and body the app sent. Once

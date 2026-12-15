@@ -40,6 +40,10 @@ answer to a question with "octane") is sent back to the tutor once and the rewri
 any draft answering a question with "stubborn" is sent back every time, to check that the
 app stops at its limit.
 
+Busy Claude: MOCK_CLAUDE_BUSY=N makes the first N Messages API requests answer 529
+overloaded_error, to check that the app waits and tries again (set MNEMO_CLAUDE_RETRY_MS
+for short waits).
+
 Local AI: the same server speaks the OpenAI chat API without a key, for the app's local
 AI (address http://127.0.0.1:<port>/v1): GET /v1/models lists llama3.2 and qwen3:8b, and
 POST /v1/chat/completions streams the same replies as the Claude side. MOCK_LOCAL_KEY=k
@@ -52,6 +56,7 @@ GEMINI_KEY = 'test-gemini-key'
 POLLS = int(os.environ.get('MOCK_VIDEO_POLLS', '3'))
 FLAKY = {'starts': int(os.environ.get('MOCK_VIDEO_FLAKY', '0'))}
 FLAKY_POLLS = FLAKY['starts'] > 0
+BUSY = {'left': int(os.environ.get('MOCK_CLAUDE_BUSY', '0'))}
 JOBS = {}  # id -> {"polls": n, "blocked": bool}
 
 def make_clip():
@@ -698,6 +703,14 @@ class H(BaseHTTPRequestHandler):
         if self.headers.get('x-api-key') != 'sk-ant-test-key-1234':
             self.send_response(401); self.send_header('content-type','application/json'); self.end_headers()
             self.wfile.write(b'{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}')
+            return
+        if BUSY['left'] > 0:
+            # MOCK_CLAUDE_BUSY=N: the first N message requests find Claude overloaded.
+            BUSY['left'] -= 1
+            data = b'{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'
+            self.send_response(529); self.send_header('content-type', 'application/json')
+            self.send_header('content-length', str(len(data))); self.end_headers()
+            self.wfile.write(data)
             return
         self.send_response(200)
         self.send_header('content-type', 'text/event-stream'); self.end_headers()

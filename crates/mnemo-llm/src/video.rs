@@ -255,7 +255,7 @@ pub struct Patience<'a> {
 }
 
 /// Spreads waits by ±20% so many clips don't all retry at the same moment.
-fn jitter(d: Duration) -> Duration {
+pub(crate) fn jitter(d: Duration) -> Duration {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |t| t.subsec_nanos());
@@ -263,7 +263,7 @@ fn jitter(d: Duration) -> Duration {
 }
 
 /// Sleeps for `d`; false if `stop` was set first.
-fn nap(d: Duration, stop: &AtomicBool) -> bool {
+pub(crate) fn nap(d: Duration, stop: &AtomicBool) -> bool {
     let end = Instant::now() + d;
     while !stop.load(Ordering::Relaxed) {
         let left = end.saturating_duration_since(Instant::now());

@@ -666,6 +666,9 @@ pub struct App {
     local_finding: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
     /// What the team is doing on the reply in progress, for the line above it.
     pub team_stage: Option<TeamStage>,
+    /// Claude was busy and the reply in progress is waiting to ask again: the line shown
+    /// above it.
+    pub reply_wait: Option<String>,
     stream: Option<Stream>,
     /// Research first: whether the next new chat starts with a researched, reviewed
     /// paper; the run under way; every paper kept (`~/Mnemo/Papers`); the open chat's
@@ -1362,6 +1365,7 @@ impl App {
             local_key_saved: None,
             local_finding: None,
             team_stage: None,
+            reply_wait: None,
             stream: None,
             research_first: false,
             research: None,
@@ -4343,7 +4347,26 @@ given to the tutor.",
                         anthropic::Event::Started { model } => {
                             self.activity.note(activity, format!("Answered by {model}"));
                         }
-                        anthropic::Event::Text(t) => text.push_str(&t),
+                        anthropic::Event::Retrying {
+                            wait,
+                            attempt,
+                            tries,
+                            reason,
+                        } => {
+                            let line = chat::retry_line(name, wait, attempt, tries);
+                            self.activity.note(
+                                activity,
+                                format!(
+                                    "{reason} Try {attempt} of {tries} in {} s",
+                                    wait.as_secs_f32().ceil()
+                                ),
+                            );
+                            self.reply_wait = Some(line);
+                        }
+                        anthropic::Event::Text(t) => {
+                            self.reply_wait = None;
+                            text.push_str(&t);
+                        }
                         anthropic::Event::FellBack { from, to } => {
                             self.activity
                                 .note(activity, format!("{from} declined; {to} answered instead"));
@@ -4388,6 +4411,7 @@ given to the tutor.",
                         ));
                         if let Some(s) = self.stream.take() {
                             self.team_stage = None;
+                            self.reply_wait = None;
                             self.conversation.end_reply(false);
                             self.activity.fail(s.activity, message);
                             self.save_chat();
@@ -4681,6 +4705,7 @@ given to the tutor.",
             cancel.store(true, Ordering::Relaxed);
         }
         self.team_stage = None;
+        self.reply_wait = None;
         self.conversation.end_reply(stopped);
         if stopped {
             self.activity.note(stream.activity, "Stopped by the user");
