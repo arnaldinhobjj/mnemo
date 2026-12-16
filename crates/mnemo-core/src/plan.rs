@@ -36,6 +36,9 @@ pub struct Step {
     /// It was marked done by passing a ready check ([`ReadyCheck`]), not by hand.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ready: bool,
+    /// It was skipped by the course placement ([`Placement`]): known already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub placed: bool,
 }
 
 /// Quick checks in a ready-to-move-on check.
@@ -111,6 +114,119 @@ sentences of feedback on it, then the next check.",
             self.asked + 1,
             READY_QUESTIONS
         )
+    }
+}
+
+/// Most quick checks in a course placement.
+pub const PLACEMENT_MAX: usize = 8;
+
+/// Misses in a row that end a course placement.
+pub const PLACEMENT_MISSES: u32 = 2;
+
+/// A course placement (to-do item 5): before a new plan starts, one quick check per lesson,
+/// in order and without help, to find where the learner should start. Prior knowledge
+/// decides which teaching works, so lessons the learner already knows are skipped rather
+/// than taught again. A right answer without help skips its lesson; two misses in a row
+/// end it, since later lessons build on the missed ones. The answers are not evidence for
+/// what the learner knows and are not kept for reviews: nothing was taught yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// The plan lessons to ask about, in order: (index in the plan, title).
+    pub lessons: Vec<(usize, String)>,
+    /// How many have been asked.
+    pub asked: usize,
+    pub misses: u32,
+    /// The plan lessons answered right without help.
+    pub known: Vec<usize>,
+}
+
+impl Placement {
+    /// A placement over the lessons of `plan` not done yet (at most [`PLACEMENT_MAX`]).
+    pub fn new(plan: &Plan) -> Option<Placement> {
+        let lessons: Vec<(usize, String)> = plan
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.done.is_none())
+            .take(PLACEMENT_MAX)
+            .map(|(i, s)| (i, s.title.clone()))
+            .collect();
+        (!lessons.is_empty()).then_some(Placement {
+            lessons,
+            asked: 0,
+            misses: 0,
+            known: Vec::new(),
+        })
+    }
+
+    pub fn over(&self) -> bool {
+        self.asked >= self.lessons.len() || self.misses >= PLACEMENT_MISSES
+    }
+
+    /// The lesson being asked about now.
+    pub fn current(&self) -> Option<&(usize, String)> {
+        (!self.over())
+            .then(|| self.lessons.get(self.asked))
+            .flatten()
+    }
+
+    /// Counts the answer to the current lesson's check; `true` once the placement is over.
+    pub fn record(&mut self, right_unaided: bool) -> Option<bool> {
+        let (step, _) = self.current()?.clone();
+        self.asked += 1;
+        if right_unaided {
+            self.known.push(step);
+            self.misses = 0;
+        } else {
+            self.misses += 1;
+        }
+        Some(self.over())
+    }
+
+    /// The first lesson to teach once it is over: the first asked about and not known,
+    /// or the first after those asked.
+    pub fn start(&self, plan: &Plan) -> Option<usize> {
+        plan.steps
+            .iter()
+            .enumerate()
+            .position(|(i, s)| s.done.is_none() && !self.known.contains(&i))
+    }
+
+    /// The tutor's instructions while it runs.
+    pub fn context(&self, goal: &str) -> String {
+        match self.current() {
+            Some((_, title)) => format!(
+                "This chat is a placement for the study plan \"{goal}\": it finds which \
+lessons the learner already knows, so the plan can skip them. Question {} of at most {}, on \
+the lesson \"{title}\". Ask exactly one quick check (a quiz block) that someone who had \
+finished that lesson could answer, on that lesson only. Teach nothing and give no hint or \
+worked example before it. After an answer, say in one sentence whether it was right and \
+what the right answer is, without explaining further: the lesson itself will teach it. \
+Then the next question.",
+                self.asked + 1,
+                self.lessons.len()
+            ),
+            None => format!(
+                "The placement for the study plan \"{goal}\" is over: {} of {} lessons known \
+already ({}). Say so warmly in one or two sentences, name the lesson the plan now starts \
+with, and offer to start it; teach nothing yet and ask no more checks.",
+                self.known.len(),
+                self.asked,
+                if self.known.is_empty() {
+                    "the plan starts at the beginning".to_string()
+                } else {
+                    format!(
+                        "skipped: {}",
+                        self.lessons
+                            .iter()
+                            .filter(|(i, _)| self.known.contains(i))
+                            .map(|(_, t)| t.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            ),
+        }
     }
 }
 
@@ -261,6 +377,7 @@ pub fn lay_out(titles: &[String], now: u64, deadline: u64) -> Vec<Step> {
             day: today + (i as u64 * learn / n) * DAY,
             done: None,
             ready: false,
+            placed: false,
         })
         .collect()
 }
@@ -338,6 +455,45 @@ impl Plan {
             s.done = Some(now);
             s.ready = true;
         }
+    }
+
+    /// Whether a course placement may still run: nothing done yet.
+    pub fn can_place(&self) -> bool {
+        self.done() == 0 && !self.steps.is_empty()
+    }
+
+    /// Skips the lessons a placement found known (marked done and placed), then spreads the
+    /// lessons left from today over the days before the reviews.
+    pub fn place(&mut self, known: &[usize], now: u64) {
+        for &i in known {
+            if let Some(s) = self.steps.get_mut(i) {
+                s.done = Some(now);
+                s.placed = true;
+            }
+        }
+        let left: Vec<String> = self
+            .steps
+            .iter()
+            .filter(|s| s.done.is_none())
+            .map(|s| s.title.clone())
+            .collect();
+        let mut days = lay_out(&left, now, self.deadline)
+            .into_iter()
+            .map(|s| s.day);
+        for s in self.steps.iter_mut().filter(|s| s.done.is_none()) {
+            if let Some(d) = days.next() {
+                s.day = d;
+            }
+        }
+    }
+
+    /// What to send to start a placement.
+    pub fn placement_request(&self) -> String {
+        format!(
+            "Placement for my study plan (“{}”): I may know some of it already. Ask me one \
+quick check per lesson, in order, without teaching, so the plan can skip what I know.",
+            self.goal
+        )
     }
 
     /// What to send to start lesson `i`'s ready check.
@@ -418,6 +574,45 @@ mod tests {
             .contains("Ready check for my study plan"));
         plan.toggle(1, 6);
         assert!(!plan.steps[1].ready && plan.steps[1].done.is_none());
+    }
+
+    #[test]
+    fn a_placement_skips_known_lessons_and_stops_after_two_misses() {
+        let titles: Vec<String> = ["Strokes", "Valves", "Timing", "Firing order", "Balance"]
+            .iter()
+            .map(|t| t.to_string())
+            .collect();
+        let now = parse_date("2027-01-01").unwrap();
+        let mut plan = Plan::new(
+            "Engines",
+            "2027-01-11",
+            parse_date("2027-01-11").unwrap(),
+            &titles,
+            now,
+        );
+        assert!(plan.can_place());
+        let mut p = Placement::new(&plan).unwrap();
+        assert!(p.context("Engines").contains("\"Strokes\""));
+        assert_eq!(p.record(true), Some(false));
+        assert_eq!(p.record(false), Some(false));
+        assert!(p.context("Engines").contains("\"Timing\""));
+        assert_eq!(
+            p.record(true),
+            Some(false),
+            "a right answer resets the misses"
+        );
+        assert_eq!(p.record(false), Some(false));
+        assert_eq!(p.record(false), Some(true), "two misses in a row end it");
+        assert_eq!(p.record(true), None);
+        assert_eq!(p.known, vec![0, 2]);
+        assert!(p.context("Engines").contains("skipped: Strokes, Timing"));
+        assert_eq!(p.start(&plan), Some(1));
+        plan.place(&p.known, now + DAY);
+        assert!(plan.steps[0].placed && plan.steps[2].done.is_some());
+        assert!(!plan.can_place());
+        assert_eq!(plan.next(), Some(1));
+        assert_eq!(plan.steps[1].day, now + DAY, "the rest starts today");
+        assert!(plan.steps[4].day > plan.steps[3].day);
     }
 
     #[test]

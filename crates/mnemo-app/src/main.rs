@@ -507,6 +507,8 @@ pub enum Message {
     FirstSkip,
     /// Starts the ready-to-move-on check for plan lesson `.0`.
     PlanReady(usize),
+    /// Starts the course placement for the plan.
+    PlanPlace,
     /// Drops the plan.
     PlanDrop,
     /// Rate reply `.0`: helpful (`true`) or not; the same rating again takes it back.
@@ -855,6 +857,8 @@ pub struct App {
     pub first_run: Option<FirstRunForm>,
     /// The ready-to-move-on check running in this chat, if any.
     ready_check: Option<mnemo_core::plan::ReadyCheck>,
+    /// The course placement running in this chat, if any.
+    placement: Option<mnemo_core::plan::Placement>,
     /// Text size and motion (You tab, Display).
     display: mnemo_core::display::Display,
     /// The Mac's own Reduce motion setting, read at start.
@@ -1762,6 +1766,7 @@ impl App {
             spending: Default::default(),
             plan: None,
             ready_check: None,
+            placement: None,
             first_run: None,
             display: Default::default(),
             mac_reduces_motion: mac_reduces_motion(),
@@ -4132,6 +4137,7 @@ impl App {
             Message::ChatNew => {
                 self.map_open = false;
                 self.ready_check = None;
+                self.placement = None;
                 self.end_stream(true);
                 self.stop_research("Left for a new chat");
                 self.set_paper(None);
@@ -4457,6 +4463,20 @@ impl App {
                 self.ready_check = Some(mnemo_core::plan::ReadyCheck::new(i, &title));
                 self.apply(Message::ChatSuggest(ask));
             }
+            Message::PlanPlace => {
+                let Some((ask, placement)) =
+                    self.plan.as_ref().filter(|p| p.can_place()).and_then(|p| {
+                        Some((p.placement_request(), mnemo_core::plan::Placement::new(p)?))
+                    })
+                else {
+                    return;
+                };
+                if !self.conversation.messages.is_empty() {
+                    self.apply(Message::ChatNew);
+                }
+                self.placement = Some(placement);
+                self.apply(Message::ChatSuggest(ask));
+            }
             Message::PlanDrop => {
                 if let Err(e) = mnemo_core::plan::Plan::remove(&learner_dir(&self.projects_dir)) {
                     self.plan_form.error = Some(format!("Couldn't drop the plan: {e}"));
@@ -4663,6 +4683,15 @@ is \"{answer}\"). That is honest, not a mistake: teach the idea briefly as new, 
 way from before, then check it again in a new form.",
                 q.question
             );
+            if self.placement.is_some() {
+                // Placement answers aren't evidence and aren't kept: nothing was taught.
+                self.record_placement(false);
+                return format!(
+                    "The learner said they don't know the answer to the placement check \"{}\" \
+yet (it is \"{answer}\"). That is honest: the lesson will teach it.",
+                    q.question
+                );
+            }
             self.keep_quiz(q, false, false, None);
             self.record_ready(false);
             return note;
@@ -4726,11 +4755,59 @@ right answer shows less than an unaided one: check it again later without help."
             format!("Quick check: {how}"),
             vec![q.question.clone(), format!("Picked: {}", q.options[k].text)],
         );
-        self.keep_quiz(q, right, ruled > 0, sure);
-        // A ready check counts only unaided answers: no hint, not a guess.
+        // A ready check and a placement count only unaided answers: no hint, not a guess.
         let unaided = right && ruled == 0 && sure != Some(Sure::Guessing);
+        if self.placement.is_some() {
+            // Placement answers aren't evidence and aren't kept: nothing was taught.
+            self.record_placement(unaided);
+            return format!(
+                "The learner just answered the placement check \"{}\": {}. The right answer \
+is \"{}\".",
+                q.question,
+                if unaided {
+                    "right, without help"
+                } else {
+                    "not right, or not without help"
+                },
+                q.options[q.answer].text
+            );
+        }
+        self.keep_quiz(q, right, ruled > 0, sure);
         self.record_ready(unaided);
         quiz_note
+    }
+
+    /// Counts an answer of the placement running in this chat; once it is over, skips the
+    /// lessons found known and spreads the rest from today.
+    fn record_placement(&mut self, unaided: bool) {
+        let Some(p) = &mut self.placement else {
+            return;
+        };
+        if p.record(unaided) != Some(true) {
+            return;
+        }
+        let (known, asked) = (p.known.clone(), p.asked);
+        let now = chat_store::now_secs();
+        let mut start = None;
+        if let Some(plan) = &mut self.plan {
+            plan.place(&known, now);
+            start = plan
+                .next()
+                .and_then(|i| plan.steps.get(i))
+                .map(|s| s.title.clone());
+        }
+        self.save_plan();
+        self.activity.record(
+            ActivityKind::Brain,
+            format!(
+                "Placement: {} of {asked} lessons known already",
+                known.len()
+            ),
+            vec![match start {
+                Some(t) => format!("The plan starts with {t}"),
+                None => "Every lesson is known already: reviews keep it fresh".to_string(),
+            }],
+        );
     }
 
     /// Counts an answer of the ready check running in this chat, and ticks its plan lesson
@@ -5176,6 +5253,12 @@ check it again later without help.",
                         self.ready_check
                             .as_ref()
                             .map(|r| r.context())
+                            .unwrap_or_default(),
+                        // A course placement: one check per plan lesson, in order.
+                        self.placement
+                            .as_ref()
+                            .zip(self.plan.as_ref())
+                            .map(|(p, plan)| p.context(&plan.goal))
                             .unwrap_or_default(),
                         // The tone picked for this project (You tab, Mnemo's character).
                         self.project
@@ -7856,6 +7939,7 @@ pick that file; the cards go into the deck “{pack}”.",
     /// Replaces the open chat with a saved one.
     fn open_chat(&mut self, id: &str) {
         self.ready_check = None;
+        self.placement = None;
         self.end_stream(true);
         self.stop_research("Left for another chat");
         self.outbox.clear();

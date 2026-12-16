@@ -437,6 +437,21 @@ def chat_reply(body, system=''):
         if n == '3':
             return "That's 3 of 3 without help: you're ready to move on to the next lesson."
         return f"That's {n} of 3 without help. Not yet: go over why the cam turns at half speed, then try the check again later."
+    # A course placement: one check per plan lesson, in order, then where to start.
+    if 'placement for the study plan' in ctx and 'is over' in ctx:
+        known = re.search(r'is over: (\d+) of (\d+)', ctx)
+        n = known.group(1) if known else '?'
+        return (f"That's {n} lessons you know already, so the plan skips them. It now starts "
+                "with the first lesson you missed: shall we start it?")
+    if 'placement for the study plan' in ctx:
+        lesson = re.search(r'on the lesson "(.+?)"', ctx)
+        title = lesson.group(1) if lesson else 'this lesson'
+        if last.startswith('placement for my study plan'):
+            lead = "Let's see what you know already. First check, on " + title + "."
+        else:
+            lead = ('Right.' if '“50”' in last else 'Not quite: it turns at half speed.') + \
+                ' Next, on ' + title + '.'
+        return lead + QUIZ
     if 'ready-to-move-on check for the study-plan lesson' in ctx:
         if last.startswith('ready check for my study plan'):
             lead = 'Here is your first check.'

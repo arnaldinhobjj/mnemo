@@ -1194,6 +1194,24 @@ the last days for reviews, and brings reviews back just before the day."
         text(plan.standing(now)).size(13).color(MUTED),
     ]
     .spacing(8);
+    if plan.can_place() {
+        // Before the first lesson: skip what the learner knows already.
+        let free = !app.conversation.is_streaming();
+        col = col.push(
+            row![
+                text("Know some of it already?")
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                button(text("Find where to start").size(12))
+                    .padding([3, 10])
+                    .style(ui::chip)
+                    .on_press_maybe(free.then_some(Message::PlanPlace)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
     let next = plan.next();
     let today = mnemo_core::plan::day_of(now);
     for (i, s) in plan.steps.iter().enumerate() {
@@ -1214,6 +1232,7 @@ the last days for reviews, and brings reviews back just before the day."
                 .size(13)
                 .color(if done { MUTED } else { TEXT }),
             text(match (s.ready, s.day == today) {
+                _ if s.placed => "Known already".to_string(),
                 (true, _) => "Ready check passed".to_string(),
                 (false, true) => "Today".to_string(),
                 (false, false) => day_label(s.day),
@@ -1221,7 +1240,7 @@ the last days for reviews, and brings reviews back just before the day."
             .size(11)
             .color(if late {
                 BAD
-            } else if s.ready {
+            } else if s.ready || s.placed {
                 OK
             } else {
                 FAINT
