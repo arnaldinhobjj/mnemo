@@ -19,7 +19,7 @@ read its two tables before adding or changing a way Mnemo teaches).
   and `checks.rs`: quick checks and their reviews; `flash.rs`: memory cards, kept in the
   same review deck (the Cards panel and the card's faces are `mnemo-app`'s `cards.rs`);
   `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
-  `mastery.rs`: what the learner knows).
+  `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats).
   `paper.rs`: research papers (Research first: a research agent writes a cited paper, a
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
   `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on

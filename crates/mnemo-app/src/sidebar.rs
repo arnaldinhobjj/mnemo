@@ -370,6 +370,8 @@ fn you(app: &App) -> Element<'_, Message> {
     let content = column![
         section("Coming back", rhythm_section(app)),
         separator(),
+        section("Reviews", stats_section(app)),
+        separator(),
         section("What you know", known_section(app)),
         separator(),
         section("How well you judge", judge_section(app)),
@@ -748,6 +750,140 @@ is what makes ideas last.",
     ]
     .spacing(6)
     .padding(iced::Padding {
+        right: 6.0,
+        ..iced::Padding::ZERO
+    })
+    .into()
+}
+
+/// Review stats: how much of what comes back is remembered, the cards in reviews, a
+/// 30-day forecast of reviews due, and a four-week calendar of days with a review.
+fn stats_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::{rhythm, stats};
+    let now = mnemo_core::chat_store::now_secs();
+    let s = stats::deck(&app.checks, now);
+    if s.cards == 0 && s.hard == 0 {
+        return text(
+            "Quick checks and memory cards you answer come back in reviews. How much you \
+remember, and what is coming up, shows here.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into();
+    }
+    let figure = |value: String, label: String| -> Element<'_, Message> {
+        column![
+            text(value).size(20).font(SEMIBOLD).color(TEXT),
+            text(label).size(12).color(MUTED),
+        ]
+        .spacing(2)
+        .width(Length::Fill)
+        .into()
+    };
+    let figures = row![
+        figure(
+            s.remembered_percent()
+                .map_or("–".to_string(), |p| format!("{p}%")),
+            "remembered".to_string(),
+        ),
+        figure(
+            s.cards.to_string(),
+            format!("in reviews, {} settled", s.settled),
+        ),
+        figure(s.next_week().to_string(), "due this week".to_string()),
+    ]
+    .spacing(8);
+    // The forecast: a bar per day, as high as its share of the busiest day.
+    let peak = s.peak().max(1) as f32;
+    let bar = |n: usize| -> Element<'_, Message> {
+        let h = if n == 0 {
+            1.0
+        } else {
+            4.0 + 32.0 * n as f32 / peak
+        };
+        container(
+            container(Space::new().width(Length::Fill).height(h))
+                .width(Length::Fill)
+                .style(move |_: &Theme| container::Style {
+                    background: Some(Background::Color(if n == 0 { BORDER } else { MUTED })),
+                    border: border::rounded(1),
+                    ..container::Style::default()
+                }),
+        )
+        .height(36)
+        .width(Length::Fill)
+        .align_y(iced::alignment::Vertical::Bottom)
+        .into()
+    };
+    let forecast = column![
+        text(format!(
+            "Coming up: {} in the next {} days, {} on the busiest",
+            s.forecast.iter().sum::<usize>(),
+            stats::FORECAST_DAYS,
+            s.peak()
+        ))
+        .size(12)
+        .color(MUTED),
+        row(s.forecast.iter().map(|&n| bar(n))).spacing(2),
+        row![
+            text("Today").size(11).color(FAINT).width(Length::Fill),
+            text(format!("In {} days", stats::FORECAST_DAYS - 1))
+                .size(11)
+                .color(FAINT),
+        ],
+    ]
+    .spacing(4);
+    // The calendar: four weeks of days with a review, a row a week, oldest first.
+    let mut times = rhythm::review_times(&app.concepts, &app.palace.palace);
+    times.extend(rhythm::card_times(&app.checks));
+    let days = stats::days(&times, now, stats::CALENDAR_DAYS);
+    let studied = days.iter().filter(|d| **d).count();
+    let cell = |done: bool| -> Element<'_, Message> {
+        container(Space::new().width(Length::Fill).height(10))
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: done.then_some(Background::Color(OK)),
+                border: Border {
+                    color: if done { OK } else { BORDER },
+                    width: 1.0,
+                    radius: 2.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    };
+    let calendar = column![
+        text(format!(
+            "Days with a review: {studied} of the last {}",
+            stats::CALENDAR_DAYS
+        ))
+        .size(12)
+        .color(MUTED),
+        Column::with_children(
+            days.chunks(7)
+                .map(|w| row(w.iter().map(|&d| cell(d))).spacing(3).into()),
+        )
+        .spacing(3),
+    ]
+    .spacing(4);
+    let mut col = column![
+        figures,
+        forecast,
+        calendar,
+        text(s.note()).size(13).color(MUTED)
+    ]
+    .spacing(12);
+    if s.hard > 0 {
+        col = col.push(
+            text(match s.hard {
+                1 => "1 hard card is out of reviews until it's taught another way.".to_string(),
+                n => format!("{n} hard cards are out of reviews until they're taught another way."),
+            })
+            .size(12)
+            .color(MUTED),
+        );
+    }
+    col.padding(iced::Padding {
         right: 6.0,
         ..iced::Padding::ZERO
     })

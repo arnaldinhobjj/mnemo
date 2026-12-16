@@ -125,7 +125,7 @@ evidence, most use, least new machinery.
 - [ ] **27. Keep related cards apart** (Anki sibling burying): two cards about the same idea are not shown on the same day.
 - [ ] **28. Even out the load** (Anki load balancing): spread due reviews so no day has a pile; a daily cap with a catch-up mode after time away.
 - [ ] **29. Keyboard reviews** (Anki): Space shows the answer, 1-4 marks it, with a shortcut sheet.
-- [ ] **30. ★ Review stats** (Anki statistics): how much is being remembered, a forecast of reviews for the next 30 days, and a calendar of days studied, in the You tab.
+- [x] **30. ★ Review stats** (Anki statistics): how much is being remembered, a forecast of reviews for the next 30 days, and a calendar of days studied, in the You tab. Built 2026-12-16 as the You tab's **Reviews** section (`mnemo_core::stats`).
 - [ ] **31. Quick match game** (Quizlet Match): a short timed round pairing terms with meanings from due cards, as a low-stakes warm-up. Evidence: keep it low-stakes; retrieval still counts.
 - [ ] **32. Mixed question types per idea** (Quizlet Learn): the same idea comes back as multiple choice, then fill-in, then free recall as it gets stronger.
 
