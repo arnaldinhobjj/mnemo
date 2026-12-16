@@ -299,6 +299,14 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "map".into(),
+                label: "A mind map of what you've learnt".into(),
+                run: Ok(Message::ToggleMap),
+            },
+            &["mind-map", "ideas", "overview"],
+        ),
+        (
+            Entry {
                 name: "report".into(),
                 label: "A report of what you've learnt, saved in notes".into(),
                 run: Ok(Message::ProgressReport),
@@ -478,7 +486,7 @@ mod tests {
             names(&all[..n]),
             [
                 "hint", "another", "teach", "quiz", "blank", "order", "problem", "guide",
-                "handout", "graph", "report", "cards", "research", "new"
+                "handout", "graph", "map", "report", "cards", "research", "new"
             ]
         );
         assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);

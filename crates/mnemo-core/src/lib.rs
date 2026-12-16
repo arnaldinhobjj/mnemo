@@ -14,6 +14,7 @@ pub mod feedback;
 pub mod flash;
 pub mod focus;
 pub mod fsrs;
+pub mod idea_map;
 pub mod ideas;
 pub mod mastery;
 pub mod matching;

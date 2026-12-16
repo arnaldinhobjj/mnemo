@@ -17,6 +17,7 @@ mod engine_captions;
 mod engine_run;
 mod graph;
 mod handout;
+mod mind_map;
 mod palace_view;
 mod shortcuts;
 mod sidebar;
@@ -355,6 +356,14 @@ pub enum Message {
     GraphOpen,
     /// Opens an idea's page (made fresh): everything Mnemo holds on it, linked.
     IdeaPage(String),
+    /// Shows or hides the mind map.
+    ToggleMap,
+    /// The map's subject (`None`: every idea).
+    MapSubject(Option<String>),
+    /// An idea clicked on the map (`None`: empty space).
+    MapPick(Option<String>),
+    /// Asks the tutor about an idea from the map.
+    MapAsk(String),
     /// Saves a report of what the learner studied and knows in the project's notes.
     ProgressReport,
     /// Reviews the due cards of one pack.
@@ -763,6 +772,11 @@ pub struct App {
     anim_clocks: HashMap<(usize, usize), chat::AnimClock>,
     /// Each graph's sliders and typed function, by (message, block).
     pub plots: HashMap<(usize, usize), graph::State>,
+    /// The mind map is shown in place of the chat, for one subject or all.
+    pub map_open: bool,
+    pub map_subject: Option<String>,
+    /// The idea clicked on the map.
+    pub map_pick: Option<String>,
     /// The latest try at each phrase to say aloud, by (message, block).
     pub says: HashMap<(usize, usize), mnemo_core::pronounce::Attempt>,
     /// Predict-first animations the learner chose to watch without predicting.
@@ -1702,6 +1716,9 @@ impl App {
             anim_clocks: HashMap::new(),
             plots: HashMap::new(),
             says: HashMap::new(),
+            map_open: false,
+            map_subject: None,
+            map_pick: None,
             revealed: Default::default(),
             anim_last: None,
             composer: text_editor::Content::new(),
@@ -3191,6 +3208,26 @@ impl App {
             }
             Message::GraphOpen => self.graph_open(),
             Message::IdeaPage(name) => self.idea_page(&name),
+            Message::ToggleMap => {
+                self.map_open = !self.map_open;
+                self.map_pick = None;
+                if self.map_open {
+                    self.history_open = false;
+                    self.cards_open = false;
+                    self.chat_open = true;
+                }
+            }
+            Message::MapSubject(s) => {
+                self.map_subject = s;
+                self.map_pick = None;
+            }
+            Message::MapPick(name) => self.map_pick = name,
+            Message::MapAsk(name) => {
+                self.map_open = false;
+                self.map_pick = None;
+                self.apply(Message::ChatNew);
+                self.apply(Message::ChatSuggest(format!("Tell me about “{name}”.")));
+            }
             Message::ShortcutsToggle => {
                 if self.search_all.is_some() {
                     // Esc closes the search first.
@@ -3866,6 +3903,7 @@ impl App {
                 }
             }
             Message::ToggleCards => {
+                self.map_open = false;
                 self.cards_open = !self.cards_open;
                 self.history_open = false;
                 self.card_form = Default::default();
@@ -3995,6 +4033,7 @@ impl App {
             Message::QueueSendNext => self.send_next_queued(),
             Message::ToggleHistory => {
                 self.cards_open = false;
+                self.map_open = false;
                 self.history_open = !self.history_open;
                 self.confirm_delete = None;
                 self.renaming = None;
@@ -4091,6 +4130,7 @@ impl App {
                 }
             }
             Message::ChatNew => {
+                self.map_open = false;
                 self.ready_check = None;
                 self.end_stream(true);
                 self.stop_research("Left for a new chat");

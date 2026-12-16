@@ -452,6 +452,19 @@ or more later.",
             .color(FAINT),
         );
     }
+    head = head.push(
+        button(
+            text(if app.map_open {
+                "Close the mind map"
+            } else {
+                "See them as a mind map"
+            })
+            .size(12),
+        )
+        .padding([4, 10])
+        .style(ui::chip)
+        .on_press(Message::ToggleMap),
+    );
     let mut col = column![head].spacing(14);
     // Ideas from two or more subjects: one foldable block per subject.
     let groups = app.concepts.by_subject();

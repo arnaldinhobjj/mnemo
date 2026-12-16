@@ -117,7 +117,12 @@ evidence, most use, least new machinery.
 
 - [x] **15. ★ Teach from my sources** (NotebookLM): add PDFs, web pages, slides or notes to a project; Mnemo teaches and makes checks from them, citing the page each claim comes from (Research first already has the citation format). Built 2026-12-16 (`mnemo_core::sources`): PDFs (text layer, by page, through `pdf-extract`), Markdown, text, CSV and saved HTML pages in the project's `sources/` go with each question while the composer's **Sources N** pill is on; the tutor teaches from them and cites `[file, p. N]` or `[file, § N]` (other files are cut into numbered sections). Dropping a file on the window copies it into `sources/`. At most 140,000 characters are sent; files past that are named as left out. Not yet: slides (export them as PDF), scanned PDFs, fetching a web page from its address, and caching what is sent (prompt caching would cut the cost of long sources).
 - [x] **16. Study guide** (NotebookLM): one click turns a lesson or source into a glossary, key ideas and short-answer questions, saved to the project's `notes/`. Built 2026-12-16 for lessons: `/guide` or the lesson summary's **Study guide** button asks for it (`slash::STUDY_GUIDE`, a tutor prompt rule fixes its four sections) and the reply is saved as `notes/study-guide-<chat title>.md`. Sources come with item 15.
-- [ ] **17. Mind map** (NotebookLM): a zoomable map of a topic's ideas; click a branch to ask about it, coloured by what the learner knows. Overlaps "What you know: a map view of the `builds_on` links".
+- [x] **17. Mind map** (NotebookLM): a zoomable map of a topic's ideas; click a branch to ask about it, coloured by what the learner knows. Overlaps "What you know: a map view of the `builds_on` links".
+  Built 2026-12-16: `/map` or the You tab's **See them as a mind map** opens the map of the ideas the learner has met,
+  per subject (chips at the top), laid out in columns by their `builds_on` links (`mnemo_core::idea_map`, drawn by
+  `mnemo-app`'s `mind_map.rs`). Boxes are coloured by status, dashed when an idea was named as a foundation but never
+  taught; the wheel zooms, dragging pans, and clicking an idea shows **Ask about it** (a new chat) and **Its page**.
+  Not yet: lines that skip a column are drawn behind the boxes in between, and at most 60 ideas are shown.
 - [ ] **18. Spoken recap** (NotebookLM Audio Overviews): a short two-voice recap of a lesson made with the local Supertonic voices, so it costs nothing and plays offline; the learner can say what to focus on.
 - [x] **19. Lesson handout** (NotebookLM, Khanmigo): export a lesson with its pictures, checks and cards as PDF or Markdown.
   Built 2026-12-16: `/handout` (or the lesson summary's **Handout** button) saves the chat as Markdown in

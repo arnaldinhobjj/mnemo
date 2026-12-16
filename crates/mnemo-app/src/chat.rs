@@ -1163,6 +1163,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         "Past chats".to_string()
     } else if app.cards_open {
         "Memory cards".to_string()
+    } else if app.map_open {
+        "Mind map".to_string()
     } else {
         app.chat_title
             .clone()
@@ -1196,6 +1198,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         history(app)
     } else if app.cards_open {
         crate::cards::panel(app)
+    } else if app.map_open {
+        crate::mind_map::panel(app)
     } else if app.conversation.is_empty() && app.research.is_some() {
         research_screen(app)
     } else if app.conversation.is_empty() {
