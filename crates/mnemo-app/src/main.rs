@@ -327,6 +327,8 @@ pub enum Message {
     CardPack(Option<String>),
     /// Saves a pack as one file to send to someone.
     SharePack(String),
+    /// Saves a pack as Anki's text notes, for Anki's File → Import.
+    AnkiExport(String),
     /// Saves the open chat as a lesson handout in the project's notes.
     Handout,
     /// Saves a report of what the learner studied and knows in the project's notes.
@@ -1371,6 +1373,28 @@ it have to go in that order?",
             )),
             _ => None,
         }
+    }
+}
+
+/// An Anki text export dropped on the window: a `.tsv`, or a `.txt` or `.csv` that starts
+/// with Anki's `#separator` header (other text files are sources).
+fn is_anki_file(path: &std::path::Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "tsv" => true,
+        "txt" | "csv" => {
+            use std::io::Read;
+            let mut head = [0u8; 64];
+            let n = std::fs::File::open(path)
+                .and_then(|mut f| f.read(&mut head))
+                .unwrap_or(0);
+            mnemo_core::anki::looks_like(&String::from_utf8_lossy(&head[..n]))
+        }
+        _ => false,
     }
 }
 
@@ -2938,6 +2962,7 @@ impl App {
             {
                 self.open_pack(&p)
             }
+            Message::FileDropped(p) if is_anki_file(&p) => self.open_pack(&p),
             Message::FileDropped(p) => self.add_source(&p),
             Message::ShortcutsToggle => {
                 if self.search_all.is_some() {
@@ -3507,6 +3532,7 @@ impl App {
                 self.card_form = Default::default();
             }
             Message::SharePack(pack) => self.share_pack(&pack),
+            Message::AnkiExport(pack) => self.share_pack_as(&pack, true),
             Message::Handout => {
                 let title = self.conversation.title();
                 let text = handout::lesson(&title, &self.conversation.messages);
@@ -5834,6 +5860,11 @@ given to the tutor.",
     /// Saves pack `pack`'s memory cards as one file in `Shared` (beside `Projects`), to
     /// send to someone, and shows it in the Finder.
     fn share_pack(&mut self, pack: &str) {
+        self.share_pack_as(pack, false)
+    }
+
+    /// Saves a pack to `~/Mnemo/Shared`: as a `.mnemopack`, or for Anki (`anki`).
+    fn share_pack_as(&mut self, pack: &str, anki: bool) {
         use mnemo_core::checks::Check;
         let cards: Vec<&mnemo_core::flash::Flash> = self
             .checks
@@ -5852,20 +5883,40 @@ given to the tutor.",
             .parent()
             .unwrap_or(&self.projects_dir)
             .join("Shared");
-        let path = dir.join(mnemo_core::share::file_name(pack));
-        let text = mnemo_core::share::export(pack, &cards);
+        let (path, text) = if anki {
+            (
+                dir.join(mnemo_core::anki::file_name(pack)),
+                mnemo_core::anki::export(pack, &cards),
+            )
+        } else {
+            (
+                dir.join(mnemo_core::share::file_name(pack)),
+                mnemo_core::share::export(pack, &cards),
+            )
+        };
         let n = cards.len();
         match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text)) {
             Ok(()) => {
-                self.share_note = Some(format!(
-                    "Saved {n} card{} as {}. Send that file; whoever opens it in Mnemo \
+                let s = if n == 1 { "" } else { "s" };
+                self.share_note = Some(if anki {
+                    format!(
+                        "Saved {n} card{s} for Anki as {}. In Anki, choose File → Import and \
+pick that file; the cards go into the deck “{pack}”.",
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "Saved {n} card{s} as {}. Send that file; whoever opens it in Mnemo \
 (drop it on the window) gets the pack, without your review history.",
-                    if n == 1 { "" } else { "s" },
-                    path.display()
-                ));
+                        path.display()
+                    )
+                });
                 self.activity.record(
                     ActivityKind::File,
-                    format!("Shared the pack {pack}"),
+                    format!(
+                        "{} the pack {pack}",
+                        if anki { "Saved for Anki" } else { "Shared" }
+                    ),
                     vec![path.display().to_string()],
                 );
                 if cfg!(target_os = "macos") {
@@ -5882,9 +5933,19 @@ given to the tutor.",
     /// Opens a shared pack dropped on the window: its cards join the learner's own, in a
     /// pack of its name (a card with the same front already kept is left as it is).
     fn open_pack(&mut self, path: &std::path::Path) {
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let read = std::fs::read_to_string(path)
             .map_err(|e| e.to_string())
-            .and_then(|t| mnemo_core::share::import(&t).map_err(str::to_string));
+            .and_then(|t| {
+                if is_anki_file(path) {
+                    mnemo_core::anki::import(&t, &stem).map_err(str::to_string)
+                } else {
+                    mnemo_core::share::import(&t).map_err(str::to_string)
+                }
+            });
         self.chat_open = true;
         self.history_open = false;
         self.cards_open = true;

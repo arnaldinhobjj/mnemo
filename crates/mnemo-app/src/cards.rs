@@ -236,6 +236,12 @@ pub fn panel(app: &App) -> Element<'_, Message> {
                 .style(ui::chip)
                 .on_press(Message::SharePack(pack.to_string())),
         );
+        head = head.push(
+            button(text("For Anki").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::AnkiExport(pack.to_string())),
+        );
     }
     if !all.is_empty() || shown.is_some() {
         col = col.push(head.spacing(6));

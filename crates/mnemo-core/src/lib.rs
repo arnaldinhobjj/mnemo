@@ -1,6 +1,7 @@
 //! Orchestrator crate: sessions, lesson engine, event bus. (Stub for Milestone 0.)
 
 pub mod activity;
+pub mod anki;
 pub mod blank;
 pub mod character;
 pub mod chat;
