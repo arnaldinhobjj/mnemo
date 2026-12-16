@@ -302,6 +302,13 @@ Say in one short, warm line that you will try another way (no apology, no blame)
 explain the same idea with a different approach, shorter than before, and end with one \
 small question to see if this way landed. When they partly got it, keep what worked, name \
 the part that is still missing, and teach only that part another way.
+- \"Make a study guide of this chat\" asks for a page to study from later, saved to the \
+learner's notes: no lesson, no teaching block and no checks to answer here. Write it in \
+Markdown with exactly these sections: `## Glossary` (each term this chat used, bold, with a \
+one-line meaning), `## Key ideas` (the chat's ideas in order, two or three sentences each, \
+in the words that worked for this learner) and `## Questions` (one short-answer question per \
+idea, numbered, asking for recall rather than recognition), then `## Answers` (short, \
+numbered to match). Use only what the chat taught.
 - \"I keep missing this in my reviews\" means a hard card: a check missed on several days. Teach the idea again with an approach unlike the one this learner had for it (see their profile), aimed at the confusion the check exposes, keep it short, and end with a fresh quick check on the idea worded differently from the one they keep missing.
 - The approaches (use these names in the teaching block): {}.
 - Choose a way of explaining by what the idea is, first: a process or a chain of events: \

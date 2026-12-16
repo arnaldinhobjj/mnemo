@@ -409,6 +409,18 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    if last.startswith('make a study guide of this chat'):
+        return ("## Glossary\n\n- **Crankshaft**: turns the pistons' up-and-down into turning.\n"
+                "- **Camshaft**: a shaft with lobes that push the valves open.\n"
+                "- **Four-stroke cycle**: intake, compression, power, exhaust.\n\n"
+                "## Key ideas\n\n1. **The four-stroke cycle**: each cylinder breathes in, "
+                "squeezes, burns and breathes out, over two turns of the crank.\n"
+                "2. **Why the camshaft turns at half speed**: each valve opens once per cycle, "
+                "and a cycle takes two crank turns.\n\n"
+                "## Questions\n\n1. Name the four strokes in order.\n"
+                "2. Why does the camshaft turn once for every two turns of the crank?\n\n"
+                "## Answers\n\n1. Intake, compression, power, exhaust.\n"
+                "2. Each valve opens once per cycle, and a cycle takes two crank turns.")
     if last.startswith('this looks wrong to me'):
         return ("Good catch to question it. Checking step by step: the crank turns twice per "
                 "cycle and each valve opens once, so the camshaft turns once per cycle, at half "

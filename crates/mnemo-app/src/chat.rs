@@ -3274,7 +3274,14 @@ make memory cards and it comes back just before you'd forget it."
             .on_press(Message::ChatNew)
             .into()
     };
-    col = col.push(action);
+    let guide = button(text("Study guide").size(13))
+        .padding([6, 12])
+        .style(ui::chip)
+        .on_press_maybe(
+            (!app.conversation.is_streaming())
+                .then(|| Message::ChatSuggest(slash::STUDY_GUIDE.to_string())),
+        );
+    col = col.push(row![action, guide].spacing(8));
     container(col)
         .padding(12)
         .width(Length::Fill)

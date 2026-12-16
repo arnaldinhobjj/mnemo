@@ -978,6 +978,23 @@ a different way from before, then give me a fresh quick check on it.",
 }
 
 /// This month, as `YYYY-MM` (UTC), the key for spending.
+/// A file name from a title: lower case, words joined by "-", at most 60 characters.
+fn file_slug(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out: String = out.trim_matches('-').chars().take(60).collect();
+    match out.trim_matches('-') {
+        "" => "chat".to_string(),
+        s => s.to_string(),
+    }
+}
+
 fn this_month() -> String {
     mnemo_core::video::month_of(std::time::SystemTime::now())
 }
@@ -5098,6 +5115,7 @@ given to the tutor.",
             self.record_feedback();
             self.record_recall();
             self.record_steps();
+            self.keep_study_guide();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
@@ -5266,6 +5284,56 @@ given to the tutor.",
                 "Added to notes/highlights.md.".to_string()
             }
             Err(e) => format!("Couldn't add it to notes: {e}"),
+        }
+    }
+
+    /// After a study guide reply ([`slash::STUDY_GUIDE`]): saves it to the project's
+    /// `notes/` as `study-guide-<chat title>.md` (replacing an older guide of the same chat)
+    /// and says where under the reply.
+    fn keep_study_guide(&mut self) {
+        let asked = self
+            .conversation
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.speaker == Speaker::User)
+            .is_some_and(|m| slash::is_study_guide_request(&m.text));
+        let Some(reply) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| asked && m.speaker == Speaker::Mnemo)
+            .map(|m| m.text.clone())
+        else {
+            return;
+        };
+        if reply.trim().is_empty() || reply.contains(chat::FAILED) {
+            return;
+        }
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else {
+            return;
+        };
+        let title = self.conversation.title();
+        let name = format!("study-guide-{}.md", file_slug(&title));
+        let body = format!("# Study guide: {title}\n\n{}\n", reply.trim());
+        let result = std::fs::create_dir_all(root.join("notes"))
+            .and_then(|()| std::fs::write(root.join("notes").join(&name), body));
+        let line = match result {
+            Ok(()) => {
+                self.activity.record(
+                    ActivityKind::File,
+                    "Saved a study guide".to_string(),
+                    vec![title.clone(), format!("notes/{name}")],
+                );
+                format!("\n\n*Saved to notes/{name}.*")
+            }
+            Err(e) => format!("\n\n*Couldn't save it to notes: {e}*"),
+        };
+        if let Some(m) = self.conversation.messages.last_mut() {
+            m.text.push_str(&line);
+            if let Some(blocks) = self.chat_blocks.last_mut() {
+                *blocks = chat::blocks(&m.text);
+            }
         }
     }
 

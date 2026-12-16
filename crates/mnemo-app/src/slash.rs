@@ -137,6 +137,16 @@ pub fn is_check_request(text: &str) -> bool {
     })
 }
 
+/// What the learner asks for to get a study guide of the chat: a glossary, the key ideas
+/// and short-answer questions. The reply is saved to the project's `notes/`.
+pub const STUDY_GUIDE: &str =
+    "Make a study guide of this chat: a glossary, the key ideas and short-answer questions.";
+
+/// Whether a learner message asks for a study guide ([`STUDY_GUIDE`]).
+pub fn is_study_guide_request(text: &str) -> bool {
+    text.trim() == STUDY_GUIDE
+}
+
 /// Every command, in menu order: the everyday ones, then one per way of explaining.
 fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
     const WAIT: &str = "Wait for the reply to finish";
@@ -248,6 +258,18 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
                 },
             },
             &["recall", "summary", "sum-up"],
+        ),
+        (
+            Entry {
+                name: "guide".into(),
+                label: "A study guide of this chat, saved to notes".into(),
+                run: if ctx.ideas.is_empty() {
+                    Err(LESSON)
+                } else {
+                    send(STUDY_GUIDE.into(), false, true)
+                },
+            },
+            &["study-guide", "glossary", "notes"],
         ),
         (
             Entry {
@@ -421,7 +443,7 @@ mod tests {
         assert_eq!(
             names(&all[..n]),
             [
-                "hint", "another", "teach", "quiz", "blank", "order", "problem", "cards",
+                "hint", "another", "teach", "quiz", "blank", "order", "problem", "guide", "cards",
                 "research", "new"
             ]
         );

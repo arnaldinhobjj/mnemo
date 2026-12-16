@@ -108,7 +108,7 @@ evidence, most use, least new machinery.
 ### Learning from your own material
 
 - [ ] **15. ★ Teach from my sources** (NotebookLM): add PDFs, web pages, slides or notes to a project; Mnemo teaches and makes checks from them, citing the page each claim comes from (Research first already has the citation format).
-- [ ] **16. Study guide** (NotebookLM): one click turns a lesson or source into a glossary, key ideas and short-answer questions, saved to the project's `notes/`.
+- [x] **16. Study guide** (NotebookLM): one click turns a lesson or source into a glossary, key ideas and short-answer questions, saved to the project's `notes/`. Built 2026-12-16 for lessons: `/guide` or the lesson summary's **Study guide** button asks for it (`slash::STUDY_GUIDE`, a tutor prompt rule fixes its four sections) and the reply is saved as `notes/study-guide-<chat title>.md`. Sources come with item 15.
 - [ ] **17. Mind map** (NotebookLM): a zoomable map of a topic's ideas; click a branch to ask about it, coloured by what the learner knows. Overlaps "What you know: a map view of the `builds_on` links".
 - [ ] **18. Spoken recap** (NotebookLM Audio Overviews): a short two-voice recap of a lesson made with the local Supertonic voices, so it costs nothing and plays offline; the learner can say what to focus on.
 - [ ] **19. Lesson handout** (NotebookLM, Khanmigo): export a lesson with its pictures, checks and cards as PDF or Markdown.
