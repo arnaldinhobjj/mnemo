@@ -1359,7 +1359,7 @@ fn history(app: &App) -> Element<'_, Message> {
     // leads here). Hidden while searching, to keep the results together.
     if app.chat_search.trim().is_empty() {
         let due = app.checks.due_count(now);
-        if due > 0 {
+        if due > 0 || !app.checks.hard().is_empty() {
             list = list.push(container(review_invite(app, due)).padding(Padding {
                 top: 0.0,
                 right: 0.0,
@@ -1930,11 +1930,46 @@ fn blank_input<'a>(
     col.push(actions).into()
 }
 
+/// The line about a hard card: missed on too many days, taken out of reviews.
+fn hard_note<'a>(line: &str) -> Element<'a, Message> {
+    row![
+        icon(&ui::BULB, 14.0, ui::ACCENT_INK),
+        text(line.to_string())
+            .size(13)
+            .color(TEXT)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// **Teach it another way** for hard card `i` (`Message::Rescue`); greyed while a reply
+/// streams.
+fn rescue_button<'a>(app: &App, i: usize) -> Element<'a, Message> {
+    let idle = !app.conversation.is_streaming();
+    button(text("Teach it another way").size(13))
+        .padding([6, 12])
+        .style(ui::chip)
+        .on_press_maybe(idle.then_some(Message::Rescue(i)))
+        .into()
+}
+
 /// Under a check kept for reviews: **Report a mistake**, which takes it out of reviews
 /// (`Message::ReportCheck`), or, once it is out, why. Nothing for a check not in the deck.
 fn report_line<'a>(app: &'a App, question: &str) -> Option<Element<'a, Message>> {
     let i = app.checks.find(question)?;
     let line: Element<'a, Message> = match &app.checks.cards[i].flagged {
+        Some(why) if app.checks.cards[i].is_hard() => row![
+            text(format!("Taken out of reviews: {why}."))
+                .size(12)
+                .color(MUTED)
+                .width(Length::Fill),
+            rescue_button(app, i),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
         Some(why) => text(format!("Taken out of reviews: {why}."))
             .size(12)
             .color(MUTED)
@@ -2325,11 +2360,54 @@ fn quiz_options<'a>(
     col
 }
 
-/// On the empty chat when quick checks are due: how many, and a button to review them.
+/// On the empty chat when quick checks are due: how many, and a button to review them;
+/// under it, when there are hard cards, the offer to teach one another way.
 pub fn review_invite(app: &App, due: usize) -> Element<'_, Message> {
-    if due == 0 {
-        return Space::new().height(0).into();
+    let hard = app.checks.hard();
+    let mut col = Column::new().spacing(8);
+    if due > 0 {
+        col = col.push(due_invite(app, due));
     }
+    if let Some(&i) = hard.first() {
+        let c = &app.checks.cards[i];
+        let what = if c.concept.trim().is_empty() {
+            format!("“{}”", c.check.question())
+        } else {
+            format!("“{}”", c.concept.trim())
+        };
+        let more = match hard.len() {
+            1 => String::new(),
+            n => format!(" ({} more after it)", n - 1),
+        };
+        col = col.push(
+            container(
+                row![
+                    column![
+                        text(format!("A hard card: {what}")).size(14).color(TEXT),
+                        text(format!(
+                            "Missed on 4 different days, so it's out of reviews until it's \
+taught another way{more}."
+                        ))
+                        .size(12)
+                        .color(MUTED),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    rescue_button(app, i),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(ui::editor_panel),
+        );
+    }
+    col.into()
+}
+
+/// How many quick checks are due, and a button to review them.
+fn due_invite(app: &App, due: usize) -> Element<'_, Message> {
     let n = due.min(mnemo_core::checks::REVIEW_LIMIT);
     // The review mixes its ideas (`Deck::due`); say so when there is more than one.
     let ideas = app.checks.due_ideas(
@@ -2543,6 +2621,23 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 .size(13)
                 .color(MUTED),
         );
+        if let Some(&i) = r.hard.first() {
+            let what = match r.hard.len() {
+                1 => "One card is".to_string(),
+                n => format!("{n} cards are"),
+            };
+            col = col.push(
+                row![
+                    hard_note(&format!(
+                        "{what} out of reviews as hard: missed on 4 different days. Have it \
+taught another way rather than asked again unchanged."
+                    )),
+                    rescue_button(app, i),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
         col = col.push(
             row![
                 button(text("Done").size(14).color(ui::ON_ACCENT))
@@ -2642,7 +2737,13 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             }
         }
         if r.answered() {
-            if !r.was_right() {
+            let hard = r.card().filter(|i| r.hard.contains(i));
+            if hard.is_some() {
+                col = col.push(hard_note(
+                    "You've missed this on 4 different days, so it leaves reviews: seeing it \
+again unchanged won't help. Have it taught another way instead.",
+                ));
+            } else if !r.was_right() {
                 col = col.push(
                     text(if r.comes_back() {
                         "It comes back at the end of this review."
@@ -2664,7 +2765,9 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             .on_press(Message::ReviewNext)]
             .spacing(8)
             .align_y(Alignment::Center);
-            if r.ask_about().is_some() {
+            if let Some(i) = hard {
+                actions = actions.push(rescue_button(app, i));
+            } else if r.ask_about().is_some() {
                 // Quick checks, blanks and orders get **Explain my answer**, right or wrong;
                 // a memory card the learner couldn't remember gets help remembering it.
                 let label = if r.check.is_flash() {
@@ -2692,8 +2795,12 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 .push(text("Enter").size(11).color(FAINT));
             col = col.push(actions);
         }
-        // A memory card is the learner's to edit or delete in the cards panel.
-        if let Some(i) = r.card().filter(|_| !r.check.is_flash()) {
+        // A memory card is the learner's to edit or delete in the cards panel; a hard card
+        // has its note above.
+        if let Some(i) = r
+            .card()
+            .filter(|i| !r.check.is_flash() && !r.hard.contains(i))
+        {
             col = col.extend(report_line(app, app.checks.cards[i].check.question()));
         }
     }

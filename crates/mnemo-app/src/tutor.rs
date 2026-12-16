@@ -302,6 +302,7 @@ Say in one short, warm line that you will try another way (no apology, no blame)
 explain the same idea with a different approach, shorter than before, and end with one \
 small question to see if this way landed. When they partly got it, keep what worked, name \
 the part that is still missing, and teach only that part another way.
+- \"I keep missing this in my reviews\" means a hard card: a check missed on several days. Teach the idea again with an approach unlike the one this learner had for it (see their profile), aimed at the confusion the check exposes, keep it short, and end with a fresh quick check on the idea worded differently from the one they keep missing.
 - The approaches (use these names in the teaching block): {}.
 - Choose a way of explaining by what the idea is, first: a process or a chain of events: \
 steps, or an animation; a structure, a layout or parts in space: a picture; an abstract \

@@ -71,6 +71,11 @@ impl Card {
         self.flagged.is_none()
     }
 
+    /// Out of reviews because it was missed again and again ([`HARD_AFTER`]).
+    pub fn is_hard(&self) -> bool {
+        self.flagged.as_deref() == Some(HARD)
+    }
+
     /// What a review asks: once a multiple-choice question has been answered right, one
     /// of its other versions if it has any ([`Quiz::fresh`]), so the answer can't come
     /// from remembering the question. The flag says whether it is such a version.
@@ -98,6 +103,21 @@ impl Check {
 
     pub fn is_flash(&self) -> bool {
         matches!(self, Check::Flash(_))
+    }
+
+    /// The right answer in words: the right option, the blank's word, the steps in order,
+    /// or the card's back.
+    pub fn answer(&self) -> String {
+        match self {
+            Check::Choice(q) => q
+                .options
+                .get(q.answer)
+                .map(|o| o.text.clone())
+                .unwrap_or_default(),
+            Check::Blank(b) => b.answers.first().cloned().unwrap_or_default(),
+            Check::Order(o) => o.steps.join(" → "),
+            Check::Flash(f) => f.back.clone(),
+        }
     }
 }
 
@@ -135,7 +155,36 @@ pub struct Card {
     /// differently without the key); `None` while it is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flagged: Option<String>,
+    /// Days it was missed on (a miss counts once in [`LAPSE_GAP`], so the tries again
+    /// inside one review don't add up): at [`HARD_AFTER`] it is a hard card.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lapses: u32,
+    /// When the last counted miss was (seconds since the epoch).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub lapsed: u64,
 }
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero_u64(n: &u64) -> bool {
+    *n == 0
+}
+
+/// Days a card can be missed on before it leaves reviews as a hard card, to be taught
+/// another way rather than shown again unchanged (Anki's "leech", which waits for 8).
+pub const HARD_AFTER: u32 = 4;
+
+/// Misses closer together than this count once towards [`HARD_AFTER`] (seconds).
+pub const LAPSE_GAP: u64 = 12 * 60 * 60;
+
+/// Why a hard card is out of reviews.
+pub const HARD: &str = "you missed it on 4 different days, so it needs teaching another way";
+
+/// After a hard card is re-taught, how long before it comes back in reviews (seconds): the
+/// fresh check from the new lesson comes first.
+pub const RESCUED_AFTER: u64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deck {
@@ -202,6 +251,8 @@ impl Deck {
                     added: now,
                     recall: Recall::default(),
                     flagged: None,
+                    lapses: 0,
+                    lapsed: 0,
                 });
                 self.cards.len() - 1
             }
@@ -234,6 +285,8 @@ impl Deck {
                 ..Recall::default()
             },
             flagged: None,
+            lapses: 0,
+            lapsed: 0,
         });
         Some(self.cards.len() - 1)
     }
@@ -356,10 +409,12 @@ impl Deck {
     }
 
     /// Records an answer: right moves it up the ladder, right with help brings it back after
-    /// the same wait without moving up, a miss brings it back in [`RETRY_AFTER`].
-    pub fn record(&mut self, i: usize, outcome: Outcome, now: u64) {
+    /// the same wait without moving up, a miss brings it back in [`RETRY_AFTER`]. A miss on
+    /// the [`HARD_AFTER`]th different day takes the card out of reviews as a hard card;
+    /// returns true when that happens.
+    pub fn record(&mut self, i: usize, outcome: Outcome, now: u64) -> bool {
         let Some(c) = self.cards.get_mut(i) else {
-            return;
+            return false;
         };
         match outcome {
             Outcome::Right => c.recall.record(Grade::Remembered, now),
@@ -367,8 +422,39 @@ impl Deck {
             Outcome::Missed => {
                 c.recall.record(Grade::Missed, now);
                 c.recall.due = now + RETRY_AFTER;
+                if c.lapses == 0 || now >= c.lapsed + LAPSE_GAP {
+                    c.lapses += 1;
+                    c.lapsed = now;
+                }
+                if c.lapses >= HARD_AFTER && c.flagged.is_none() {
+                    c.flagged = Some(HARD.to_string());
+                    return true;
+                }
             }
         }
+        false
+    }
+
+    /// The hard cards: out of reviews until they are taught another way.
+    pub fn hard(&self) -> Vec<usize> {
+        (0..self.cards.len())
+            .filter(|&i| self.cards[i].is_hard())
+            .collect()
+    }
+
+    /// A hard card is being taught another way: it goes back in reviews with its misses
+    /// forgotten, from the bottom of the ladder, due in [`RESCUED_AFTER`] so the new
+    /// lesson's own check comes first. False if it is not a hard card.
+    pub fn rescue(&mut self, i: usize, now: u64) -> bool {
+        let Some(c) = self.cards.get_mut(i).filter(|c| c.is_hard()) else {
+            return false;
+        };
+        c.flagged = None;
+        c.lapses = 0;
+        c.lapsed = 0;
+        c.recall.streak = 0;
+        c.recall.due = now + RESCUED_AFTER;
+        true
     }
 
     /// The cards for a review: the `limit` most overdue, mixed so that checks on the same
@@ -545,6 +631,39 @@ mod tests {
         let j = d.add(quiz("q?"), None, "Idea", Outcome::Right, 50);
         assert_eq!((i, d.cards.len()), (j, 1));
         assert!(matches!(&d.cards[i].check, Check::Choice(q) if q.variants.len() == 1));
+    }
+
+    #[test]
+    fn a_card_missed_on_four_days_becomes_hard_and_can_be_rescued() {
+        let mut d = Deck::default();
+        let i = d.add(quiz("Q?"), None, "Idea", Outcome::Right, 0);
+        // Missed three times in one review: one day of misses.
+        for k in 0..3 {
+            assert!(!d.record(i, Outcome::Missed, DAY + k * 60));
+        }
+        assert_eq!(d.cards[i].lapses, 1);
+        assert!(!d.record(i, Outcome::Missed, 2 * DAY));
+        assert!(!d.record(i, Outcome::Right, 2 * DAY + 60));
+        assert!(!d.record(i, Outcome::Missed, 3 * DAY));
+        assert!(d.hard().is_empty());
+        // The fourth day takes it out of reviews, once.
+        assert!(d.record(i, Outcome::Missed, 4 * DAY));
+        assert!(!d.record(i, Outcome::Missed, 5 * DAY));
+        assert_eq!(d.hard(), vec![i]);
+        assert!(d.due(9 * DAY, 10).is_empty());
+        assert_eq!(d.cards[i].check.answer(), "Yes");
+        // Re-taught: back in reviews a day later, its misses forgotten.
+        assert!(d.rescue(i, 6 * DAY));
+        assert!(!d.rescue(i, 6 * DAY));
+        assert!(d.hard().is_empty());
+        assert_eq!(d.cards[i].lapses, 0);
+        assert!(d.due(6 * DAY + 60, 10).is_empty());
+        assert_eq!(d.due(7 * DAY, 10), vec![i]);
+        // A reported check is not a hard card and can't be rescued.
+        let j = d.add(quiz("R?"), None, "Idea", Outcome::Right, 0);
+        d.flag(j, "you reported a mistake in it");
+        assert!(!d.cards[j].is_hard());
+        assert!(!d.rescue(j, 6 * DAY));
     }
 
     #[test]

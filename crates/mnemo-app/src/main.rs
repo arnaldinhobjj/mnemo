@@ -304,6 +304,8 @@ pub enum Message {
     ReviewEnd,
     /// Ask Mnemo about the check just missed in a review.
     ReviewAsk,
+    /// Teach a hard card's idea another way (deck index): it goes back in reviews.
+    Rescue(usize),
     /// Open the lesson a reviewed check came from.
     ReviewOpenLesson(String),
     /// A key for the open quick check or review: pick an option, move on, close.
@@ -918,10 +920,32 @@ pub struct Review {
     pub helped: usize,
     /// Checks missed at first and answered right on another try in this review.
     pub relearnt: usize,
+    /// Deck cards this review made hard (missed on [`mnemo_core::checks::HARD_AFTER`]
+    /// days): out of reviews, offered to be taught another way.
+    pub hard: Vec<usize>,
 }
 
 /// Why a check the learner reported is out of reviews.
 const REPORTED: &str = "you reported a mistake in it";
+
+/// What the learner asks Mnemo for a hard card: the idea again, another way than before,
+/// then a fresh check on it. None for a card that is not hard.
+fn rescue_message(card: &mnemo_core::checks::Card) -> Option<String> {
+    if !card.is_hard() {
+        return None;
+    }
+    let idea = if card.concept.trim().is_empty() {
+        "it".to_string()
+    } else {
+        format!("“{}”", card.concept.trim())
+    };
+    Some(format!(
+        "I keep missing this in my reviews: “{}” (the answer is “{}”). Teach {idea} again, \
+a different way from before, then give me a fresh quick check on it.",
+        card.check.question(),
+        card.check.answer()
+    ))
+}
 
 /// "s" unless there is exactly one.
 fn plural(n: usize) -> &'static str {
@@ -987,6 +1011,7 @@ impl Review {
             right: 0,
             helped: 0,
             relearnt: 0,
+            hard: Vec::new(),
         })
     }
 
@@ -3088,6 +3113,7 @@ impl App {
                     }
                 }
             }
+            Message::Rescue(i) => self.rescue(i),
             Message::AnswerKey(k) => self.answer_key(k),
             Message::ReviewOpenLesson(id) => {
                 self.leave_review();
@@ -3504,11 +3530,27 @@ impl App {
             return;
         };
         let flash = r.check.is_flash();
-        self.checks.record(
-            card,
-            mnemo_core::checks::Outcome::of(right, hinted),
-            mnemo_core::chat_store::now_secs(),
-        );
+        let now = mnemo_core::chat_store::now_secs();
+        if self
+            .checks
+            .record(card, mnemo_core::checks::Outcome::of(right, hinted), now)
+        {
+            // Missed on too many days: no more tries in this review, and it waits to be
+            // taught another way.
+            r.hard.push(card);
+            r.drop_card(card, &self.checks, now);
+            self.activity.record(
+                ActivityKind::Brain,
+                format!("“{}” is a hard card", r.check.question()),
+                vec![
+                    format!(
+                        "Missed on {} different days.",
+                        mnemo_core::checks::HARD_AFTER
+                    ),
+                    "Out of reviews until it's taught another way.".to_string(),
+                ],
+            );
+        }
         self.save_checks();
         // A memory card is marked by the learner, so it moves on the ladder but is not
         // evidence for its idea: only an answer the app or Claude marks is.
@@ -4955,6 +4997,31 @@ given to the tutor.",
             }
             self.save_checks();
         }
+    }
+
+    /// Teaches a hard card's idea another way: the card goes back in reviews (from the
+    /// bottom of the ladder, a day later), and Mnemo is asked for a different explanation
+    /// and a fresh check, in the chat open now.
+    fn rescue(&mut self, i: usize) {
+        if self.conversation.is_streaming() {
+            return;
+        }
+        let Some(ask) = self.checks.cards.get(i).and_then(rescue_message) else {
+            return;
+        };
+        let concept = self.checks.cards[i].concept.clone();
+        if !self.checks.rescue(i, mnemo_core::chat_store::now_secs()) {
+            return;
+        }
+        self.save_checks();
+        self.leave_review();
+        self.quiz_sure = None;
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Teaching “{concept}” another way"),
+            vec!["A hard card: back in reviews tomorrow.".to_string()],
+        );
+        self.ask(ask);
     }
 
     /// The learner reports a mistake in a check: it leaves reviews (its history is kept),
@@ -6623,7 +6690,34 @@ mod review_tests {
             right,
             helped,
             relearnt: 0,
+            hard: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_hard_card_asks_for_another_way_with_its_answer() {
+        use mnemo_core::checks::{Deck, Outcome};
+        use mnemo_core::palace::DAY;
+        let blank = mnemo_core::blank::parse_block(
+            r#"{"prompt": "The cam turns at ___ speed.", "answers": ["half"]}"#,
+        )
+        .unwrap();
+        let mut d = Deck::default();
+        let i = d.add(
+            mnemo_core::checks::Check::Blank(blank),
+            None,
+            "Cam speed",
+            Outcome::Right,
+            0,
+        );
+        assert_eq!(rescue_message(&d.cards[i]), None);
+        for day in 1..=4 {
+            d.record(i, Outcome::Missed, day * DAY);
+        }
+        let ask = rescue_message(&d.cards[i]).unwrap();
+        assert!(ask.starts_with("I keep missing this in my reviews: “The cam turns at ___ speed.”"));
+        assert!(ask.contains("(the answer is “half”)"));
+        assert!(ask.contains("Teach “Cam speed” again, a different way"));
     }
 
     /// Finished, or left after the last answer, reads as a whole review; left earlier, it

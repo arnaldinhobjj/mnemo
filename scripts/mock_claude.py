@@ -409,6 +409,9 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    if last.startswith('i keep missing this in my reviews'):
+        return ("Let's come at it from a different side this time, with a story instead of "
+                "the rule." + QUIZ + TEACH % ('story', 'new'))
     if last.startswith('let me predict'):
         return ("Before you watch, a guess: as the cam's lobe comes round to the follower, "
                 "what happens to the valve, and when does it close again?"
