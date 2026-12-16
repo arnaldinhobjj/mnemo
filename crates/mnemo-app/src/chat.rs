@@ -3113,6 +3113,137 @@ fn recall_card(r: &Recall) -> Element<'_, Message> {
         .into()
 }
 
+/// Under the last wrap-up of a chat: the lesson in one card. The ideas it taught, each
+/// with where it stands now, how many of its checks and cards are in reviews, when the
+/// first comes back, and one button: **Review now** when some are due, or a new lesson.
+fn lesson_summary<'a>(app: &'a App, recalled: &Recall) -> Element<'a, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let now = mnemo_core::chat_store::now_secs();
+    // The ideas the chat taught and the ones its wrap-up graded, in order, once each.
+    let mut ideas: Vec<String> = Vec::new();
+    let taught = teaching_notes(&app.conversation.messages)
+        .into_iter()
+        .map(|n| n.concept);
+    for idea in taught.chain(recalled.items.iter().map(|i| i.concept.clone())) {
+        if !idea.trim().is_empty() && !ideas.iter().any(|i| i.eq_ignore_ascii_case(&idea)) {
+            ideas.push(idea);
+        }
+    }
+    let mut col = column![row![
+        icon(&ui::BULB, 16.0, ui::ACCENT_INK),
+        text("Lesson summary")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+        text(format!(
+            "{} idea{}",
+            ideas.len(),
+            if ideas.len() == 1 { "" } else { "s" }
+        ))
+        .size(12)
+        .color(MUTED),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(8);
+    for idea in &ideas {
+        let (words, colour) = match app.concepts.get(idea) {
+            Some(c) => (c.status_words(now), status_colour(c.status())),
+            None => ("Learning".to_string(), FAINT),
+        };
+        col = col.push(
+            row![
+                text(idea.clone()).size(14).color(TEXT).width(Length::Fill),
+                text(words).size(12).color(colour),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    // What comes back from this lesson: its checks and cards, by chat or by idea.
+    let chat = app.chat_id.as_deref();
+    let mine: Vec<&mnemo_core::checks::Card> = app
+        .checks
+        .cards
+        .iter()
+        .filter(|c| c.asked_in_reviews())
+        .filter(|c| {
+            (chat.is_some() && c.chat.as_deref() == chat)
+                || ideas.iter().any(|i| i.eq_ignore_ascii_case(&c.concept))
+        })
+        .collect();
+    let next = mine.iter().map(|c| c.recall.due).min();
+    let due_all = app.checks.due_count(now);
+    col = col.push(
+        text(match next {
+            None => "Nothing from this lesson is in reviews yet: answer a quick check or \
+make memory cards and it comes back just before you'd forget it."
+                .to_string(),
+            Some(due) => format!(
+                "{} {} on these ideas {} in reviews. {}",
+                mine.len(),
+                if mine.len() == 1 {
+                    "check or card"
+                } else {
+                    "checks and cards"
+                },
+                if mine.len() == 1 { "is" } else { "are" },
+                if due <= now {
+                    "Some are due now.".to_string()
+                } else {
+                    format!(
+                        "The first comes back {}.",
+                        mnemo_core::stats::due_words(due, now)
+                    )
+                }
+            ),
+        })
+        .size(13)
+        .color(MUTED),
+    );
+    let action: Element<'_, Message> = if due_all > 0 {
+        button(
+            text(format!(
+                "Review now · {}",
+                due_all.min(mnemo_core::checks::REVIEW_LIMIT)
+            ))
+            .size(13)
+            .color(ui::ON_ACCENT),
+        )
+        .padding([6, 14])
+        .style(ui::round(ui::ACCENT, true))
+        .on_press(Message::ReviewStart)
+        .into()
+    } else {
+        button(text("Start a new lesson").size(13))
+            .padding([6, 12])
+            .style(ui::chip)
+            .on_press(Message::ChatNew)
+            .into()
+    };
+    col = col.push(action);
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// The colour of an idea's status, as the You tab shows it.
+fn status_colour(s: mnemo_core::mastery::Status) -> Color {
+    use mnemo_core::mastery::Status;
+    match s {
+        Status::Mastered => ui::ACCENT_INK,
+        Status::Solid => ui::OK,
+        Status::Landed => ui::LANDED,
+        Status::Shaky => ui::BUSY,
+        Status::Learning => FAINT,
+    }
+}
+
 /// Whether this chat is a mixed practice (it starts with the practice request).
 fn practising(app: &App) -> bool {
     app.conversation
@@ -3540,6 +3671,12 @@ fn messages(app: &App) -> Element<'_, Message> {
                 if !m.streaming {
                     if let Some(note) = &m.team {
                         reply = reply.push(ai_ui::note_line(note));
+                    }
+                }
+                // After a wrap-up's grading, the lesson in one card.
+                if last && !m.streaming {
+                    if let Some(r) = recall_of(&m.text) {
+                        reply = reply.push(lesson_summary(app, &r));
                     }
                 }
                 if last && !m.streaming && !m.stopped && teaching_note(&m.text).is_some() {

@@ -122,6 +122,17 @@ pub fn days(times: &[u64], now: u64, n: usize) -> Vec<bool> {
     days
 }
 
+/// When a review comes due, in words: "now", "within a day", "in 3 days".
+pub fn due_words(due: u64, now: u64) -> String {
+    if due <= now {
+        return "now".to_string();
+    }
+    match (due - now).div_ceil(DAY) {
+        1 => "within a day".to_string(),
+        n => format!("in {n} days"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +191,14 @@ mod tests {
         let s = deck(&d, now + 5 * DAY);
         assert_eq!((s.cards, s.hard), (2, 1));
         assert_eq!(deck(&Deck::default(), now).remembered_percent(), None);
+    }
+
+    #[test]
+    fn due_words_read_like_speech() {
+        assert_eq!(due_words(5, 10), "now");
+        assert_eq!(due_words(10 + 60, 10), "within a day");
+        assert_eq!(due_words(10 + 3 * DAY, 10), "in 3 days");
+        assert_eq!(due_words(10 + 2 * DAY + 1, 10), "in 3 days");
     }
 
     #[test]
