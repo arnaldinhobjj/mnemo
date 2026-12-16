@@ -2090,7 +2090,12 @@ fn blank_input<'a>(
 ) -> Element<'a, Message> {
     let (before, after) = b.parts();
     let ready = !app.blank_draft.trim().is_empty();
-    let input = iced::widget::text_input("type the missing word", &app.blank_draft)
+    let placeholder = if b.prompt.ends_with(mnemo_core::checks::TYPED_GAP) {
+        "type the answer"
+    } else {
+        "type the missing word"
+    };
+    let input = iced::widget::text_input(placeholder, &app.blank_draft)
         .id(BLANK)
         .on_input(Message::BlankInput)
         .on_submit_maybe(ready.then_some(submit.clone()))
@@ -2196,6 +2201,8 @@ fn report_line<'a>(app: &'a App, question: &str) -> Option<Element<'a, Message>>
 fn blank_title(b: &Blank) -> &'static str {
     if b.is_complete() {
         "Complete the solution"
+    } else if b.prompt.ends_with(mnemo_core::checks::TYPED_GAP) {
+        "Type the answer"
     } else {
         "Fill in the blank"
     }
@@ -2868,11 +2875,19 @@ taught another way rather than asked again unchanged."
                     .color(MUTED),
             );
         } else if r.fresh && !r.answered() {
-            col = col.push(
-                text("A new question on an idea you got right last time.")
-                    .size(12)
-                    .color(MUTED),
-            );
+            // A multiple-choice check asks for more as its idea gets stronger.
+            let line = match (&card.check, &r.check) {
+                (Check::Choice(_), Check::Blank(_)) => {
+                    "You've got this one right twice in a row: no options this time, type the \
+answer."
+                }
+                (Check::Choice(_), Check::Flash(_)) => {
+                    "You know this one well: from memory this time. Say the answer to \
+yourself, then turn the card."
+                }
+                _ => "A new question on an idea you got right last time.",
+            };
+            col = col.push(text(line).size(12).color(MUTED));
         }
         // A memory card's idea often names its answer: shown once the card is turned.
         if !card.concept.is_empty() && (!r.check.is_flash() || r.turned) {

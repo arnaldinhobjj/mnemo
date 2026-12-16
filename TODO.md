@@ -146,7 +146,12 @@ evidence, most use, least new machinery.
   Built 2026-12-16: **Quick match** in the Cards panel (for the shown pack, or every pack): up to 6 fronts and
   shuffled backs, due cards first and no two cloze siblings, with a clock, misses outlined in red and Play again.
   A round only logs its time; matching is recognition, so the cards' review dates don't move.
-- [ ] **32. Mixed question types per idea** (Quizlet Learn): the same idea comes back as multiple choice, then fill-in, then free recall as it gets stronger.
+- [x] **32. Mixed question types per idea** (Quizlet Learn): the same idea comes back as multiple choice, then fill-in, then free recall as it gets stronger.
+  Built 2026-12-16 in `Card::asked`: a multiple-choice check right twice in a row comes back with its answer typed
+  (`typed_form`, when the right option is three words or fewer), and right four times in a row as free recall
+  (`recall_form`: the question alone, the answer and why on the back, marked by the learner). A miss resets the
+  streak, so the options come back. Typed answers count as evidence like picks; free recall, like memory cards, moves
+  the card but is not evidence for the idea.
 
 ### Habits and motivation
 

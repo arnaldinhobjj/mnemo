@@ -64,6 +64,61 @@ impl Outcome {
     }
 }
 
+/// Right answers in a row after which a multiple-choice check is asked with the answer
+/// typed (when it is short enough to type), and after which it is asked as free recall:
+/// the question alone, the answer turned over and marked by the learner.
+pub const TYPE_FROM: u32 = 2;
+pub const RECALL_FROM: u32 = 4;
+/// Longest right option that is asked typed (in words, and in characters).
+const TYPED_WORDS: usize = 3;
+const TYPED_CHARS: usize = 24;
+
+/// How the end of a question asked with its answer typed reads (`Blank::prompt`).
+pub const TYPED_GAP: &str = "Answer: ___";
+
+/// A multiple-choice question asked with its answer typed, if the right option is short.
+pub fn typed_form(q: &Quiz) -> Option<Blank> {
+    let right = q.options.get(q.answer)?;
+    let answer = right.text.trim().trim_end_matches('.').to_string();
+    if answer.is_empty()
+        || answer.split_whitespace().count() > TYPED_WORDS
+        || answer.chars().count() > TYPED_CHARS
+    {
+        return None;
+    }
+    Some(Blank {
+        prompt: format!("{} {TYPED_GAP}", q.question.trim()),
+        answers: vec![answer],
+        why: right.why.clone(),
+        task: String::new(),
+        before: Vec::new(),
+        after: Vec::new(),
+    })
+}
+
+/// A multiple-choice question asked as free recall: the question on the front, the right
+/// answer and why on the back.
+pub fn recall_form(q: &Quiz) -> Option<Flash> {
+    let right = q.options.get(q.answer)?;
+    // The option's note is written for someone who just picked it ("Right: …").
+    let why = right.why.trim();
+    let why = ["Right:", "Right.", "Right,", "Yes:", "Yes."]
+        .iter()
+        .find_map(|p| why.strip_prefix(p))
+        .unwrap_or(why)
+        .trim();
+    let back = if why.is_empty() {
+        right.text.clone()
+    } else {
+        let mut why = why.to_string();
+        if let Some(first) = why.get(..1) {
+            why = first.to_uppercase() + &why[1..];
+        }
+        format!("{}\n\n{why}", right.text)
+    };
+    Flash::new(&q.question, &back, "", None)
+}
+
 /// What a card asks. Stored as a `"quiz"`, `"blank"`, `"order"` or `"card"` key on the card,
 /// so decks saved before the newer kinds existed load unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,10 +150,26 @@ impl Card {
     /// from remembering the question. The flag says whether it is such a version.
     pub fn asked(&self) -> (Check, bool) {
         match &self.check {
-            Check::Choice(q) => match q.fresh(self.recall.remembered) {
-                Some(v) => (Check::Choice(v.clone()), true),
-                None => (self.check.clone(), false),
-            },
+            Check::Choice(q) => {
+                let (q, fresh) = match q.fresh(self.recall.remembered) {
+                    Some(v) => (v, true),
+                    None => (q, false),
+                };
+                // As the idea gets stronger the same question asks for more: the answer
+                // typed instead of picked, then recalled with nothing to pick from.
+                let streak = self.recall.streak;
+                if streak >= RECALL_FROM {
+                    if let Some(f) = recall_form(q) {
+                        return (Check::Flash(f), true);
+                    }
+                }
+                if streak >= TYPE_FROM {
+                    if let Some(b) = typed_form(q) {
+                        return (Check::Blank(b), true);
+                    }
+                }
+                (Check::Choice(q.clone()), fresh)
+            }
             _ => (self.check.clone(), false),
         }
     }
@@ -736,7 +807,9 @@ mod tests {
         d.record(i, Outcome::Helped, 30);
         assert!(d.cards[i].asked().1);
         d.record(i, Outcome::Right, 40);
-        assert_eq!(d.cards[i].asked(), (Check::Choice(with.clone()), false));
+        // Two right in a row: the question itself again, now with its answer typed.
+        let (asked, _) = d.cards[i].asked();
+        assert_eq!(asked.question(), "Q? Answer: ___");
         // The same question asked again in a lesson without versions keeps the ones it had.
         let j = d.add(quiz("q?"), None, "Idea", Outcome::Right, 50);
         assert_eq!((i, d.cards.len()), (j, 1));
@@ -825,6 +898,47 @@ mod tests {
         assert_eq!(d.cards[a].recall.tries, 3);
         assert_eq!(d.cards[a].chat.as_deref(), Some("chat1"));
         assert_eq!(d.cards[a].concept, "Idea A");
+    }
+
+    #[test]
+    fn a_stronger_idea_is_asked_typed_then_from_memory() {
+        let mut d = Deck::default();
+        d.add(
+            quiz("Does the cam turn at half speed?"),
+            None,
+            "Cams",
+            Outcome::Right,
+            0,
+        );
+        let card = &mut d.cards[0];
+        assert!(matches!(card.asked(), (Check::Choice(_), false)));
+        card.recall.streak = TYPE_FROM;
+        let (Check::Blank(b), true) = card.asked() else {
+            panic!("typed at {TYPE_FROM} in a row")
+        };
+        assert_eq!(b.prompt, "Does the cam turn at half speed? Answer: ___");
+        assert!(b.grade("yes").counts());
+        card.recall.streak = RECALL_FROM;
+        let (Check::Flash(f), true) = card.asked() else {
+            panic!("free recall at {RECALL_FROM} in a row")
+        };
+        assert_eq!(f.front, "Does the cam turn at half speed?");
+        assert_eq!(f.back, "Yes", "a bare \"Right.\" note is left off");
+        let Check::Choice(mut q) = quiz("Speed?") else {
+            unreachable!()
+        };
+        q.options[0].why = "Right: it turns once every two crank turns.".into();
+        assert_eq!(
+            recall_form(&q).unwrap().back,
+            "Yes\n\nIt turns once every two crank turns."
+        );
+        // A long answer is never typed: it stays a choice until free recall.
+        let Check::Choice(mut q) = quiz("Why?") else {
+            unreachable!()
+        };
+        q.options[0].text = "Because each valve opens once per cycle".into();
+        assert!(typed_form(&q).is_none());
+        assert!(recall_form(&q).is_some());
     }
 
     #[test]
