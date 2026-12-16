@@ -405,6 +405,14 @@ def chat_reply(body, system=''):
         return (f"I can see your photo ({size} characters of {content[0]['source']['media_type']}). "
                 "It reads: *Solve 2x + 6 = 14.* Before I say anything more, what would you do "
                 "first to get x on its own?")
+    if 'parabola' in last.lower():
+        plot = {"title": "Moving a parabola up and down",
+                "functions": [{"y": "x^2 + c", "label": "y = x² + c"}, {"y": "x^2", "label": "y = x²"}],
+                "x": [-4, 4], "points": [{"x": 0, "y": "c", "label": "vertex"}],
+                "sliders": [{"name": "c", "min": -3, "max": 3, "value": 1}]}
+        return ("Adding a number to x² lifts the whole curve by that much: every point moves "
+                "up by **c**. Before you drag the slider, predict: where will the vertex be "
+                "when c = -2?\n\n```plot\n" + json.dumps(plot) + "\n```")
     if 'octane' in last.lower():
         return OCTANE_WRONG + TEACH % ('analogy', 'new')
     if last.startswith('Make me 3 more memory cards like this one'):

@@ -64,6 +64,8 @@ pub enum ReplyBlock {
     Marking(Marking),
     /// The lessons of a study plan, in order.
     Plan(Vec<String>),
+    /// A graph: curves, points and sliders (also the learner's own graphing calculator).
+    Plot(mnemo_core::plot::Plot),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -211,7 +213,16 @@ fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                         mnemo_core::plan::parse_block,
                         ReplyBlock::Plan,
                         out,
-                        &plain_blocks,
+                        &|t, out| {
+                            fenced(
+                                t,
+                                PLOT_FENCE,
+                                mnemo_core::plot::parse_block,
+                                ReplyBlock::Plot,
+                                out,
+                                &plain_blocks,
+                            )
+                        },
                     )
                 },
             )
@@ -243,6 +254,34 @@ const CARDS_FENCE: &str = "```cards";
 const PROBLEM_FENCE: &str = "```problem";
 const STEPCHECK_FENCE: &str = "```stepcheck";
 const PLAN_FENCE: &str = "```plan";
+pub const PLOT_FENCE: &str = "```plot";
+
+/// `reply` with the JSON of its `n`th readable `plot` block (from 0) replaced by `json`.
+pub fn replace_plot(reply: &str, n: usize, json: &str) -> Option<String> {
+    let mut from = 0;
+    let mut seen = 0;
+    loop {
+        let start = from + animations::find_fence(&reply[from..], PLOT_FENCE)?;
+        let body = start + PLOT_FENCE.len();
+        let close = body + reply.get(body..)?.find("\n```")?;
+        if mnemo_core::plot::parse_block(&reply[body..close]).is_some() {
+            if seen == n {
+                return Some(format!("{}\n{json}{}", &reply[..body], &reply[close..]));
+            }
+            seen += 1;
+        }
+        from = close + 4;
+    }
+}
+
+/// What `/graph` puts in the chat: a graph with nothing on it yet.
+pub fn graph_reply() -> String {
+    format!(
+        "Here's a graph to try functions on. Type one below it, such as `y = x^2 - 3`, and \
+point at the graph to read off values.\n\n{PLOT_FENCE}\n{}\n```",
+        r#"{"title": "Your graph", "functions": [], "x": [-10, 10]}"#
+    )
+}
 
 /// The lessons of the study plan in a reply, if any.
 pub fn plan_of(reply: &str) -> Option<Vec<String>> {
@@ -4141,6 +4180,9 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Problem(p) => problem_card(app, i, p),
                             ReplyBlock::Marking(m) => marking_card(app, i, m),
                             ReplyBlock::Plan(steps) => plan_card(app, steps),
+                            ReplyBlock::Plot(p) => {
+                                crate::graph::card(p, app.plots.get(&(i, b)), i, b)
+                            }
                         });
                     }
                 }
@@ -5998,6 +6040,30 @@ fn dollars(amount: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_graph_is_written_back_into_its_message() {
+        let reply = graph_reply();
+        let blocks = blocks(&reply);
+        let Some(ReplyBlock::Plot(mut p)) = blocks
+            .into_iter()
+            .find(|b| matches!(b, ReplyBlock::Plot(_)))
+        else {
+            panic!("no graph in {reply}");
+        };
+        assert!(p.curves.is_empty());
+        p.curves
+            .push(mnemo_core::plot::Curve::new("y = 2x", String::new(), &[]).unwrap());
+        let text = format!("Before\n\n```plot\nnot json\n```\n\n{reply}");
+        let changed = replace_plot(&text, 0, &p.to_json()).unwrap();
+        assert!(
+            changed.contains("```plot\nnot json\n```"),
+            "an unreadable block is skipped"
+        );
+        assert!(changed.contains(r#""functions":["2x"]"#), "{changed}");
+        assert!(changed.ends_with("\n```"));
+        assert!(replace_plot(&changed, 1, "{}").is_none());
+    }
+
     use super::*;
 
     #[test]
@@ -6443,6 +6509,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Problem(_) => "problem",
                 ReplyBlock::Marking(_) => "marking",
                 ReplyBlock::Plan(_) => "plan",
+                ReplyBlock::Plot(_) => "plot",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -6484,6 +6551,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Problem(_) => "problem",
                 ReplyBlock::Marking(_) => "marking",
                 ReplyBlock::Plan(_) => "plan",
+                ReplyBlock::Plot(_) => "plot",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

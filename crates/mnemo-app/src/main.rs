@@ -15,6 +15,7 @@ mod chat;
 mod editor;
 mod engine_captions;
 mod engine_run;
+mod graph;
 mod handout;
 mod palace_view;
 mod shortcuts;
@@ -340,6 +341,16 @@ pub enum Message {
     Handout,
     /// Takes the attached photo off the next message.
     PhotoClear,
+    /// A graph's slider moved: (message, block, slider, value).
+    PlotSlide(usize, usize, usize, f64),
+    /// The function typed under a graph.
+    PlotDraft(usize, usize, String),
+    /// Draws the typed function on the graph.
+    PlotAdd(usize, usize),
+    /// Takes a curve off a graph.
+    PlotRemove(usize, usize, usize),
+    /// `/graph`: a graph to try functions on.
+    GraphOpen,
     /// Saves a report of what the learner studied and knows in the project's notes.
     ProgressReport,
     /// Reviews the due cards of one pack.
@@ -746,6 +757,8 @@ pub struct App {
     chat_blocks: Vec<Vec<chat::ReplyBlock>>,
     /// Playback of each animation in the chat, by (message, block).
     anim_clocks: HashMap<(usize, usize), chat::AnimClock>,
+    /// Each graph's sliders and typed function, by (message, block).
+    pub plots: HashMap<(usize, usize), graph::State>,
     /// Predict-first animations the learner chose to watch without predicting.
     pub revealed: std::collections::HashSet<(usize, usize)>,
     anim_last: Option<iced::time::Instant>,
@@ -929,6 +942,9 @@ fn parse_args() -> Args {
     }
     args
 }
+
+/// What `/graph` shows the learner as having asked.
+const GRAPH_ASK: &str = "Show me a graph I can try functions on.";
 
 /// What a photo sent without words asks.
 const PHOTO_ONLY: &str = "Can you help me with the problem in this photo?";
@@ -1678,6 +1694,7 @@ impl App {
             conversation: Conversation::default(),
             chat_blocks: Vec::new(),
             anim_clocks: HashMap::new(),
+            plots: HashMap::new(),
             revealed: Default::default(),
             anim_last: None,
             composer: text_editor::Content::new(),
@@ -3035,7 +3052,15 @@ impl App {
                 | Message::AttemptFirst
                 | Message::QueueEdit(_)
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
+        // Plotting a function keeps the cursor in the graph's box, for the next one.
+        let focus_plot = match message {
+            Message::PlotAdd(m, b) => Some(graph::input_id(m, b)),
+            _ => None,
+        };
         self.apply(message);
+        if let Some(id) = focus_plot {
+            return iced::widget::operation::focus(id);
+        }
         if let Some(id) = self.focus_after.take() {
             return iced::widget::operation::focus(id);
         }
@@ -3111,6 +3136,34 @@ impl App {
             Message::WindowFocus(f) => self.focused = f,
             Message::FileDropped(p) => self.file_dropped(p),
             Message::PhotoClear => self.photo = None,
+            Message::PlotSlide(m, b, k, v) => {
+                let Some(plot) = self.plot_at(m, b) else {
+                    return;
+                };
+                let start: Vec<f64> = plot.sliders.iter().map(|s| s.value).collect();
+                let state = self.plots.entry((m, b)).or_default();
+                if state.values.len() < start.len() {
+                    state.values = start;
+                }
+                if let Some(slot) = state.values.get_mut(k) {
+                    *slot = v;
+                }
+            }
+            Message::PlotDraft(m, b, s) => {
+                let state = self.plots.entry((m, b)).or_default();
+                state.draft = s;
+                state.error = None;
+            }
+            Message::PlotAdd(m, b) => self.plot_add(m, b),
+            Message::PlotRemove(m, b, k) => {
+                if let Some(mut plot) = self.plot_at(m, b) {
+                    if k < plot.curves.len() {
+                        plot.curves.remove(k);
+                        self.plot_save(m, b, &plot);
+                    }
+                }
+            }
+            Message::GraphOpen => self.graph_open(),
             Message::ShortcutsToggle => {
                 if self.search_all.is_some() {
                     // Esc closes the search first.
@@ -4014,6 +4067,7 @@ impl App {
                 self.outbox.clear();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
+                self.plots.clear();
                 self.revealed.clear();
                 self.selecting = None;
                 self.video_connect = None;
@@ -6265,6 +6319,79 @@ pick that file; the cards go into the deck “{pack}”.",
     }
 
     /// Keeps a file dropped on the window as a source of the open project.
+    /// The graph in block `b` of message `m`, if that block is one.
+    fn plot_at(&self, m: usize, b: usize) -> Option<mnemo_core::plot::Plot> {
+        match self.chat_blocks.get(m)?.get(b)? {
+            chat::ReplyBlock::Plot(p) => Some(p.clone()),
+            _ => None,
+        }
+    }
+
+    /// Draws the function typed under a graph on it, or says why it can't.
+    fn plot_add(&mut self, m: usize, b: usize) {
+        let Some(mut plot) = self.plot_at(m, b) else {
+            return;
+        };
+        let draft = self
+            .plots
+            .get(&(m, b))
+            .map(|s| s.draft.trim().to_string())
+            .unwrap_or_default();
+        if draft.is_empty() || plot.curves.len() >= mnemo_core::plot::MAX_CURVES {
+            return;
+        }
+        match mnemo_core::plot::Curve::new(&draft, String::new(), &plot.names()) {
+            Ok(curve) => {
+                self.activity.record(
+                    ActivityKind::Thinking,
+                    format!("Plotted y = {}", curve.text),
+                    vec![plot.describe()],
+                );
+                plot.curves.push(curve);
+                self.plot_save(m, b, &plot);
+                let state = self.plots.entry((m, b)).or_default();
+                state.draft.clear();
+                state.error = None;
+            }
+            Err(e) => self.plots.entry((m, b)).or_default().error = Some(e),
+        }
+    }
+
+    /// Writes a changed graph back into its message, so the chat keeps it and the tutor
+    /// sees what is on it.
+    fn plot_save(&mut self, m: usize, b: usize, plot: &mnemo_core::plot::Plot) {
+        let n = self.chat_blocks[m][..b]
+            .iter()
+            .filter(|x| matches!(x, chat::ReplyBlock::Plot(_)))
+            .count();
+        let Some(msg) = self.conversation.messages.get_mut(m) else {
+            return;
+        };
+        if let Some(text) = chat::replace_plot(&msg.text, n, &plot.to_json()) {
+            msg.text = text;
+            self.chat_blocks[m] = chat::blocks(&self.conversation.messages[m].text);
+            self.save_chat();
+        }
+    }
+
+    /// `/graph`: a blank graph in the chat, made here without asking the tutor.
+    fn graph_open(&mut self) {
+        if self.busy() {
+            return;
+        }
+        self.composer = text_editor::Content::new();
+        self.conversation.push_user(GRAPH_ASK);
+        self.chat_blocks.push(Vec::new());
+        let reply = chat::graph_reply();
+        self.conversation.start_reply();
+        self.conversation.append(&reply);
+        self.conversation.end_reply(false);
+        self.chat_blocks.push(chat::blocks(&reply));
+        self.history_open = false;
+        self.cards_open = false;
+        self.save_chat();
+    }
+
     /// A file dropped on the window: a card pack or Anki notes open as cards, a picture
     /// goes with the next message, anything else becomes one of the project's sources.
     fn file_dropped(&mut self, p: PathBuf) {
@@ -7635,6 +7762,7 @@ pick that file; the cards go into the deck “{pack}”.",
                 self.chat_id = Some(saved.id);
                 self.chat_created = saved.created;
                 self.anim_clocks.clear();
+                self.plots.clear();
                 self.revealed.clear();
                 self.selecting = None;
                 self.video_connect = None;
@@ -7700,6 +7828,7 @@ pick that file; the cards go into the deck “{pack}”.",
         self.conversation.truncate(i);
         self.chat_blocks.truncate(i);
         self.anim_clocks.retain(|(m, _), _| *m < i);
+        self.plots.retain(|(m, _), _| *m < i);
         self.revealed.retain(|(m, _)| *m < i);
         self.hovered_message = None;
         self.ask(text);
@@ -7726,6 +7855,8 @@ pick that file; the cards go into the deck “{pack}”.",
                     self.conversation = Conversation::default();
                     self.chat_blocks.clear();
                     self.anim_clocks.clear();
+                    self.plots.clear();
+                    self.plots.clear();
                     self.revealed.clear();
                     self.selecting = None;
                     self.video_connect = None;

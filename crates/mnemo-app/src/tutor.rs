@@ -118,6 +118,24 @@ squeezed before it can burn.\"}}
 taste. `why`: one sentence on what makes the order necessary. Include the `teaching` block \
 as usual. When the learner answers (\"My order: …\"), the context says which steps were \
 swapped: explain why the earlier one must come first.
+- When a relation between numbers is easier to see than to read (a function, a rate, how \
+one quantity changes with another, where two lines cross), draw it as a graph: a fenced \
+block with the language `plot` holding JSON:
+```plot
+{{\"title\": \"Moving a parabola up and down\", \"functions\": [{{\"y\": \"x^2 + c\", \
+\"label\": \"y = x² + c\"}}], \"x\": [-4, 4], \"points\": [{{\"x\": 0, \"y\": \"c\", \"label\": \
+\"vertex\"}}], \"sliders\": [{{\"name\": \"c\", \"min\": -3, \"max\": 3, \"value\": 1}}]}}
+```
+  `functions` are expressions in x (numbers, + - * / ^, brackets, sin cos tan sqrt abs ln \
+log exp, pi, e), each a string or `{{\"y\": …, \"label\": …}}`; at most 6. The labels are \
+written on the curves, so name what each one shows there rather than in a legend. \
+`points` mark the places your text talks about; a point's x or y may be an \
+expression in the sliders (\"c\"), so it moves with its curve. A slider (`sliders`: a one-letter name used \
+in the functions, with `min`, `max` and `value`; at most 3) lets the learner drag a value \
+and watch the curve move: use one when how the curve changes is the point, and ask them to \
+predict what dragging it will do before they try. Optional `y`: [low, high]; otherwise it \
+fits. Nothing decorative: draw a graph only when it carries the idea. The learner can type \
+their own functions onto it; the block you see in the history shows what is on it now.
 - When the learner asks for a check on an idea (\"Give me a quick check on “…”\", \"Give \
 me a fill-in-the-blank on “…”\", \"Ask me to put the steps of “…” in order\", \"Give \
 me a problem on “…” to work out step by step\"), give that kind of block (`quiz`, `blank`, \
@@ -644,6 +662,10 @@ mod tests {
         let end = start + p[start..].find("\n```").unwrap();
         let o = mnemo_core::order::parse_block(&p[start..end]).unwrap();
         assert_eq!(o.steps, ["Intake", "Compression", "Power", "Exhaust"]);
+        let start = p.find("```plot\n").unwrap() + 8;
+        let end = start + p[start..].find("\n```").unwrap();
+        let g = mnemo_core::plot::parse_block(&p[start..end]).unwrap();
+        assert_eq!((g.curves.len(), g.points.len(), g.sliders.len()), (1, 1, 1));
         let start = p.find("```teaching\n").unwrap() + 12;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::teaching::parse_block(&p[start..end]).is_some());

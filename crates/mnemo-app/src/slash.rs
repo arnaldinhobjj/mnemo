@@ -287,6 +287,18 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "graph".into(),
+                label: "A graph to try functions on".into(),
+                run: if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::GraphOpen)
+                },
+            },
+            &["plot", "function", "calculator", "desmos"],
+        ),
+        (
+            Entry {
                 name: "report".into(),
                 label: "A report of what you've learnt, saved in notes".into(),
                 run: Ok(Message::ProgressReport),
@@ -466,7 +478,7 @@ mod tests {
             names(&all[..n]),
             [
                 "hint", "another", "teach", "quiz", "blank", "order", "problem", "guide",
-                "handout", "report", "cards", "research", "new"
+                "handout", "graph", "report", "cards", "research", "new"
             ]
         );
         assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);
