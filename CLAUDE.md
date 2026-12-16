@@ -13,7 +13,7 @@ read its two tables before adding or changing a way Mnemo teaches).
 - `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / You / Part),
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
   (`palace_view.rs`), the chat's teaching animations (`animations.rs`) and the keyboard
-  shortcuts and their sheet (`shortcuts.rs`).
+  shortcuts, their sheet and the ⌘K search panel (`shortcuts.rs`).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
   review reminders, explainer video storyboards (`video.rs`) and adaptive teaching
   (`teaching.rs`: approaches, the reply's `teaching` block, the learner profile; `quiz.rs`
@@ -22,7 +22,7 @@ read its two tables before adding or changing a way Mnemo teaches).
   `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
   `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats;
   `spend.rs`: the monthly limit for Claude; `plan.rs`: the study plan with a goal date; `sources.rs`: teaching from the project's
-  `sources/` files, with citations; `focus.rs`: focus sessions; `daily.rs`: today's learning note).
+  `sources/` files, with citations; `focus.rs`: focus sessions; `daily.rs`: today's learning note; `search.rs`: search everything).
   `paper.rs`: research papers (Research first: a research agent writes a cited paper, a
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
   `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on

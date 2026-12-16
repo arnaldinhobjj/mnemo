@@ -1,13 +1,15 @@
 //! The keyboard shortcuts: the app-wide ones (⌘/ shows them all, ⌘⇧P runs a command by
-//! name, ⌘N starts a chat) and the sheet that lists every shortcut, grouped by where it
-//! works. Cmd is Ctrl off the Mac.
+//! name, ⌘N starts a chat, ⌘K searches everything) and the sheet that lists every
+//! shortcut, grouped by where it works, and the search panel. Cmd is Ctrl off the Mac.
 
 use iced::keyboard::{self, key::Named, Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, opaque, row, text};
+use iced::widget::{
+    button, column, container, mouse_area, opaque, row, scrollable, text, text_input, Column,
+};
 use iced::{Alignment, Background, Color, Element, Length, Theme};
 
 use crate::ui::{self, FAINT, MUTED, TEXT};
-use crate::Message;
+use crate::{App, Message};
 
 /// An app-wide shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,8 @@ pub enum Global {
     Palette,
     /// ⌘N: a new chat.
     NewChat,
+    /// ⌘K: search everything.
+    Search,
 }
 
 impl Global {
@@ -34,6 +38,9 @@ impl Global {
             Key::Character(c) if c.eq_ignore_ascii_case("n") && !modifiers.shift() => {
                 Some(Global::NewChat)
             }
+            Key::Character(c) if c.eq_ignore_ascii_case("k") && !modifiers.shift() => {
+                Some(Global::Search)
+            }
             _ => None,
         }
     }
@@ -43,6 +50,7 @@ impl Global {
             Global::Sheet => Message::ShortcutsToggle,
             Global::Palette => Message::PaletteOpen,
             Global::NewChat => Message::ChatNew,
+            Global::Search => Message::SearchOpen,
         }
     }
 }
@@ -55,6 +63,7 @@ pub const SHEET: [(&str, &[(&str, &str)]); 5] = [
             ("⌘ /", "Show or hide this list"),
             ("⌘ ⇧ P", "Run a command by name"),
             ("⌘ N", "Start a new chat"),
+            ("⌘ K", "Search chats, notes, cards, papers and the palace"),
         ],
     ),
     (
@@ -157,7 +166,8 @@ pub fn sheet<'a>() -> Element<'a, Message> {
     backdrop.into()
 }
 
-/// The key-press listener for the app-wide shortcuts, and Esc while the sheet is open.
+/// The key-press listener for the app-wide shortcuts, and Esc while the sheet or the
+/// search is open.
 pub fn listen(sheet_open: bool) -> iced::Subscription<Message> {
     let global = iced::event::listen_with(|event, _, _| match event {
         iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
@@ -175,6 +185,92 @@ pub fn listen(sheet_open: bool) -> iced::Subscription<Message> {
         _ => None,
     });
     iced::Subscription::batch([global, close])
+}
+
+/// The search box's widget id, to focus it.
+pub const SEARCH_ALL: &str = "search-everything";
+
+/// The search panel (⌘K): a box, then what was found, grouped by kind. Picking a hit
+/// opens it; Esc or a click outside closes the panel.
+pub fn search<'a>(app: &'a App) -> Element<'a, Message> {
+    use mnemo_core::search::Hit;
+    let query = app.search_all.as_deref().unwrap_or_default();
+    let mut col = column![
+        text_input("Search chats, notes, cards, papers and the palace", query)
+            .id(SEARCH_ALL)
+            .on_input(Message::SearchAll)
+            .on_submit(Message::SearchPick(0))
+            .size(15)
+            .padding([10, 12])
+            .style(ui::filter_input)
+    ]
+    .spacing(10);
+    let hits = &app.search_hits;
+    if !query.trim().is_empty() && hits.is_empty() {
+        col = col.push(text("Nothing found.").size(13).color(MUTED));
+    }
+    let mut list = Column::new().spacing(4);
+    let mut last = "";
+    for (i, h) in hits.iter().enumerate() {
+        if h.kind() != last {
+            last = h.kind();
+            list = list.push(
+                container(text(last).size(12).color(MUTED)).padding(iced::Padding {
+                    top: if i == 0 { 0.0 } else { 8.0 },
+                    ..iced::Padding::ZERO
+                }),
+            );
+        }
+        let (main, sub): (String, Option<String>) = match h {
+            Hit::Chat { title, snippet, .. } => (title.clone(), snippet.clone()),
+            Hit::Note { name, line, .. } => (line.clone(), Some(name.clone())),
+            Hit::Card {
+                question, answer, ..
+            } => (question.clone(), Some(answer.clone())),
+            Hit::Paper { title, .. } => (title.clone(), None),
+            Hit::Palace { title, topic } => (title.clone(), Some(format!("In the {topic} house"))),
+        };
+        let mut body = column![text(main).size(14).color(TEXT)].spacing(1);
+        if let Some(sub) = sub.filter(|s| !s.is_empty()) {
+            body = body.push(text(sub).size(12).color(MUTED));
+        }
+        list = list.push(
+            button(body)
+                .width(Length::Fill)
+                .padding([5, 8])
+                .style(if i == 0 { ui::chip } else { ui::icon_button })
+                .on_press(Message::SearchPick(i)),
+        );
+    }
+    col = col.push(scrollable(list).height(Length::Fixed(420.0)));
+    col = col.push(
+        text("Enter opens the first · Esc closes")
+            .size(11)
+            .color(FAINT),
+    );
+    let card = container(col)
+        .padding(16)
+        .max_width(620)
+        .style(ui::editor_panel);
+    mouse_area(
+        container(opaque(card))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .padding(iced::Padding {
+                top: 80.0,
+                ..iced::Padding::ZERO
+            })
+            .style(|_: &Theme| container::Style {
+                background: Some(Background::Color(Color {
+                    a: 0.35,
+                    ..Color::BLACK
+                })),
+                ..container::Style::default()
+            }),
+    )
+    .on_press(Message::SearchClose)
+    .into()
 }
 
 #[cfg(test)]
@@ -196,6 +292,7 @@ mod tests {
             "⌘P alone is not it"
         );
         assert_eq!(Global::from_press(&ch("n"), cmd), Some(Global::NewChat));
+        assert_eq!(Global::from_press(&ch("k"), cmd), Some(Global::Search));
         assert_eq!(Global::from_press(&ch("/"), Modifiers::empty()), None);
         assert!(closes(&Key::Named(Named::Escape)));
     }
@@ -203,6 +300,6 @@ mod tests {
     #[test]
     fn the_sheet_lists_every_app_wide_shortcut() {
         let anywhere: Vec<&str> = SHEET[0].1.iter().map(|(k, _)| *k).collect();
-        assert_eq!(anywhere, ["⌘ /", "⌘ ⇧ P", "⌘ N"]);
+        assert_eq!(anywhere, ["⌘ /", "⌘ ⇧ P", "⌘ N", "⌘ K"]);
     }
 }

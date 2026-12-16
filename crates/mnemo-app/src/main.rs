@@ -185,6 +185,11 @@ pub enum Message {
     SourcesToggle,
     /// Shows or hides the keyboard shortcut sheet (⌘/).
     ShortcutsToggle,
+    /// Search everything (⌘K): open the panel, a new query, open hit `.0`, close.
+    SearchOpen,
+    SearchAll(String),
+    SearchPick(usize),
+    SearchClose,
     /// Starts a focus session, or stops the one running.
     FocusToggle,
     /// A second of a focus session.
@@ -754,6 +759,9 @@ pub struct App {
     pub source_count: usize,
     /// The keyboard shortcut sheet (⌘/) is open.
     shortcuts_open: bool,
+    /// Search everything (⌘K): the query while the panel is open, and what it found.
+    pub search_all: Option<String>,
+    pub search_hits: Vec<mnemo_core::search::Hit>,
     /// A focus session: when it started, its Activity entry, and whether its break began.
     focus_session: Option<(u64, u64, bool)>,
     pub research: Option<Research>,
@@ -1563,6 +1571,8 @@ impl App {
             use_sources: true,
             source_count: 0,
             shortcuts_open: false,
+            search_all: None,
+            search_hits: Vec::new(),
             focus_session: None,
             research: None,
             papers: Default::default(),
@@ -1790,7 +1800,7 @@ impl App {
             Subscription::none()
         };
         Subscription::batch([
-            shortcuts::listen(self.shortcuts_open),
+            shortcuts::listen(self.shortcuts_open || self.search_all.is_some()),
             focus_clock,
             voice,
             tick,
@@ -2818,7 +2828,60 @@ impl App {
             Message::DueTick => self.remind_if_due(),
             Message::WindowFocus(f) => self.focused = f,
             Message::FileDropped(p) => self.add_source(&p),
-            Message::ShortcutsToggle => self.shortcuts_open = !self.shortcuts_open,
+            Message::ShortcutsToggle => {
+                if self.search_all.is_some() {
+                    // Esc closes the search first.
+                    self.search_all = None;
+                } else {
+                    self.shortcuts_open = !self.shortcuts_open;
+                }
+            }
+            Message::SearchOpen => {
+                self.shortcuts_open = false;
+                self.chat_history = chat_store::list(&self.chats_dir);
+                self.search_all = Some(String::new());
+                self.search_hits.clear();
+                self.focus_after = Some(shortcuts::SEARCH_ALL);
+            }
+            Message::SearchAll(q) => {
+                self.search_hits = mnemo_core::search::all(
+                    &q,
+                    &self.chat_history,
+                    self.project.as_ref().map(|p| p.root.as_path()),
+                    &self.checks,
+                    &self.papers,
+                    &self.palace.palace,
+                );
+                self.search_all = Some(q);
+            }
+            Message::SearchClose => self.search_all = None,
+            Message::SearchPick(i) => {
+                use mnemo_core::search::Hit;
+                let Some(hit) = self.search_hits.get(i).cloned() else {
+                    return;
+                };
+                self.search_all = None;
+                match hit {
+                    Hit::Chat { id, .. } | Hit::Paper { chat: Some(id), .. } => {
+                        self.leave_review();
+                        self.chat_open = true;
+                        self.history_open = false;
+                        self.cards_open = false;
+                        self.open_chat(&id);
+                    }
+                    Hit::Paper { chat: None, .. } => {}
+                    Hit::Note { path, .. } => {
+                        self.workspace_open = true;
+                        self.open_file(path);
+                    }
+                    Hit::Card { .. } => {
+                        self.chat_open = true;
+                        self.history_open = false;
+                        self.cards_open = true;
+                    }
+                    Hit::Palace { .. } => self.apply(Message::ShowPalace),
+                }
+            }
             Message::FocusToggle => {
                 let now = chat_store::now_secs();
                 match self.focus_session.take() {
@@ -7047,6 +7110,9 @@ given to the tutor.",
             layout = layout
                 .push(ui::line(Length::Fixed(1.0), Length::Fill, ui::BORDER))
                 .push(sidebar::view(self));
+        }
+        if self.search_all.is_some() {
+            return iced::widget::stack![layout, shortcuts::search(self)].into();
         }
         if self.shortcuts_open {
             return iced::widget::stack![layout, shortcuts::sheet()].into();
