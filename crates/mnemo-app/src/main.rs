@@ -327,6 +327,13 @@ pub enum Message {
     CardPack(Option<String>),
     /// Saves a pack as one file to send to someone.
     SharePack(String),
+    /// Starts a quick match round with the shown pack's cards (`None`: every pack).
+    MatchStart(Option<String>),
+    /// Picks a tile: a front, or a back, by pair.
+    MatchPick(mnemo_core::matching::Side, usize),
+    MatchClose,
+    /// A second of a quick match round (the clock moves).
+    MatchTick,
     /// Saves a pack as Anki's text notes, for Anki's File → Import.
     AnkiExport(String),
     /// Saves the open chat as a lesson handout in the project's notes.
@@ -703,6 +710,8 @@ pub struct App {
     pub card_form: cards::Form,
     /// The pack the cards panel shows (`None`: every card).
     pub card_pack: Option<String>,
+    /// A quick match round (Cards panel), while one is open.
+    pub match_round: Option<mnemo_core::matching::Round>,
     /// What happened to the last pack shared or opened, for the Cards panel.
     pub share_note: Option<String>,
     /// The cards panel's tab: the learner's own cards, or the generated ones.
@@ -1592,6 +1601,7 @@ impl App {
             cards_open: false,
             card_form: Default::default(),
             card_pack: None,
+            match_round: None,
             share_note: None,
             card_tab: Default::default(),
             confirm_delete: None,
@@ -1867,9 +1877,20 @@ impl App {
         } else {
             Subscription::none()
         };
+        // The quick match clock, while a round is under way.
+        let match_clock = if self
+            .match_round
+            .as_ref()
+            .is_some_and(|r| r.finished.is_none())
+        {
+            iced::time::every(Duration::from_secs(1)).map(|_| Message::MatchTick)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             shortcuts::listen(self.shortcuts_open || self.search_all.is_some()),
             focus_clock,
+            match_clock,
             voice,
             tick,
             stream,
@@ -3532,6 +3553,38 @@ impl App {
                 self.card_form = Default::default();
             }
             Message::SharePack(pack) => self.share_pack(&pack),
+            Message::MatchStart(pack) => {
+                let now = chat_store::now_secs();
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(now);
+                self.match_round =
+                    mnemo_core::matching::Round::new(&self.checks, pack.as_deref(), now, seed);
+                self.cards_open = true;
+                self.history_open = false;
+            }
+            Message::MatchPick(side, pair) => {
+                let now = chat_store::now_secs();
+                if let Some(r) = &mut self.match_round {
+                    let done = r.finished.is_some();
+                    r.pick(side, pair, now);
+                    if !done && r.finished.is_some() {
+                        let result = r.result();
+                        let pack = r.pack.clone().unwrap_or_else(|| "every pack".into());
+                        self.activity.record(
+                            ActivityKind::Thinking,
+                            format!("Quick match: {pack}"),
+                            vec![
+                                result,
+                                "A warm-up: the cards' reviews are unchanged".to_string(),
+                            ],
+                        );
+                    }
+                }
+            }
+            Message::MatchClose => self.match_round = None,
+            Message::MatchTick => {}
             Message::AnkiExport(pack) => self.share_pack_as(&pack, true),
             Message::Handout => {
                 let title = self.conversation.title();

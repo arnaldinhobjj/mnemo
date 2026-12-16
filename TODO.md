@@ -138,7 +138,10 @@ evidence, most use, least new machinery.
 - [x] **28. Even out the load** (Anki load balancing): spread due reviews so no day has a pile; a daily cap with a catch-up mode after time away. Built 2026-12-16 (`Deck::even_out`): after a right answer that sets a wait of a week or more, the review moves up to a tenth of the wait (at most 4 days) either way to the day with the fewest reviews. The daily cap is the review's 10 cards, most overdue first; from 30 due the invite says it's a pile from time away, to clear a review or two a day.
 - [x] **29. Keyboard reviews** (Anki): Space shows the answer, 1-4 marks it, with a shortcut sheet. Built 2026-12-16: Space (as well as Enter) shows a memory card's answer and moves on, 1–3 mark it, 1–5 pick a quick check's option; the shortcut sheet (⌘/, item 46) lists them.
 - [x] **30. ★ Review stats** (Anki statistics): how much is being remembered, a forecast of reviews for the next 30 days, and a calendar of days studied, in the You tab. Built 2026-12-16 as the You tab's **Reviews** section (`mnemo_core::stats`).
-- [ ] **31. Quick match game** (Quizlet Match): a short timed round pairing terms with meanings from due cards, as a low-stakes warm-up. Evidence: keep it low-stakes; retrieval still counts.
+- [x] **31. Quick match game** (Quizlet Match): a short timed round pairing terms with meanings from due cards, as a low-stakes warm-up. Evidence: keep it low-stakes; retrieval still counts.
+  Built 2026-12-16: **Quick match** in the Cards panel (for the shown pack, or every pack): up to 6 fronts and
+  shuffled backs, due cards first and no two cloze siblings, with a clock, misses outlined in red and Play again.
+  A round only logs its time; matching is recognition, so the cards' review dates don't move.
 - [ ] **32. Mixed question types per idea** (Quizlet Learn): the same idea comes back as multiple choice, then fill-in, then free recall as it gets stronger.
 
 ### Habits and motivation

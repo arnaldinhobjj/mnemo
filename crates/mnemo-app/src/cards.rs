@@ -119,6 +119,9 @@ fn msg(m: FormMsg) -> Message {
 /// The memory cards panel, in place of the chat's messages.
 pub fn panel(app: &App) -> Element<'_, Message> {
     let now = mnemo_core::chat_store::now_secs();
+    if let Some(round) = &app.match_round {
+        return match_board(app, round, now);
+    }
     let mut col = Column::new().spacing(12).padding(Padding {
         top: 16.0,
         right: 22.0,
@@ -229,6 +232,16 @@ pub fn panel(app: &App) -> Element<'_, Message> {
             );
         }
     }
+    // A quick match round with the shown cards, when there are enough of them.
+    let pack = shown.map(str::to_string);
+    if mnemo_core::matching::Round::new(&app.checks, pack.as_deref(), now, 1).is_some() {
+        head = head.push(
+            button(text("Quick match").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::MatchStart(pack)),
+        );
+    }
     if let Some(pack) = shown.filter(|p| !p.is_empty()) {
         head = head.push(
             button(text("Share pack").size(13))
@@ -281,6 +294,128 @@ pub fn panel(app: &App) -> Element<'_, Message> {
 
 /// The packs as pills: every card, each pack and the cards in none, each with how many
 /// of the tab's cards it holds.
+/// A quick match round: fronts on the left, backs shuffled on the right; pick one of
+/// each that belong together.
+fn match_board<'a>(
+    app: &'a App,
+    round: &'a mnemo_core::matching::Round,
+    now: u64,
+) -> Element<'a, Message> {
+    use mnemo_core::matching::{clock, Side};
+    let title = match round.pack.as_deref() {
+        Some("") => "Quick match · no pack".to_string(),
+        Some(p) => format!("Quick match · {p}"),
+        None => "Quick match".to_string(),
+    };
+    let status = match round.finished {
+        Some(_) => round.result(),
+        None => format!(
+            "{} · {} left{}",
+            clock(round.seconds(now)),
+            round.left(),
+            match round.misses {
+                0 => String::new(),
+                1 => " · 1 miss".to_string(),
+                m => format!(" · {m} misses"),
+            }
+        ),
+    };
+    let head = row![
+        icon(&ui::CARDS, 18.0, ui::ACCENT_INK),
+        text(title).size(18).font(SEMIBOLD).width(Length::Fill),
+        button(text("Close").size(13))
+            .padding([5, 12])
+            .style(ui::chip)
+            .on_press(Message::MatchClose),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let tile = |label: &'a str, side: Side, pair: usize| -> Element<'a, Message> {
+        let matched = round.matched[pair];
+        let picked = round.picked == Some((side, pair));
+        let missed = round.missed.is_some_and(|(f, b)| match side {
+            Side::Front => f == pair,
+            Side::Back => b == pair,
+        });
+        let b = button(
+            text(label.to_string())
+                .size(14)
+                .color(if matched { FAINT } else { TEXT }),
+        )
+        .width(Length::Fill)
+        .padding([10, 14])
+        .style(move |t: &iced::Theme, st| {
+            let mut s = ui::choice(picked)(t, st);
+            s.border.radius = 10.0.into();
+            if matched {
+                s.background = None;
+                s.shadow = iced::Shadow::default();
+                s.border.color = ui::BORDER;
+                s.text_color = FAINT;
+            } else if missed {
+                s.border.color = ui::BAD;
+                s.border.width = 2.0;
+            }
+            s
+        });
+        if matched || round.finished.is_some() {
+            b.into()
+        } else {
+            b.on_press(Message::MatchPick(side, pair)).into()
+        }
+    };
+    let fronts = round
+        .pairs
+        .iter()
+        .enumerate()
+        .fold(column![].spacing(8), |c, (i, (f, _))| {
+            c.push(tile(f, Side::Front, i))
+        });
+    let backs = round.backs.iter().fold(column![].spacing(8), |c, &p| {
+        c.push(tile(&round.pairs[p].1, Side::Back, p))
+    });
+    let mut col = Column::new()
+        .push(
+            column![
+        head,
+        text(
+            "Pick a question, then its answer. A warm-up: matching shows the answer, so your \
+             cards' reviews still come from recalling them."
+        )
+        .size(13)
+        .color(MUTED),
+        text(status).size(14).font(SEMIBOLD),
+        row![fronts.width(Length::Fill), backs.width(Length::Fill)].spacing(14),
+    ]
+            .spacing(12),
+        )
+        .spacing(12)
+        .padding(Padding {
+            top: 16.0,
+            right: 22.0,
+            bottom: 16.0,
+            left: 16.0,
+        });
+    if round.finished.is_some() {
+        col = col.push(
+            row![
+                button(text("Play again").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::MatchStart(round.pack.clone())),
+                button(text("Back to cards").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::MatchClose),
+            ]
+            .spacing(8),
+        );
+    }
+    scrollable(crate::chat::reading(app, col))
+        .height(Length::Fill)
+        .into()
+}
+
 fn pack_pills<'a>(
     counts: Vec<(Option<String>, usize)>,
     shown: Option<&str>,
