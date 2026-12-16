@@ -446,6 +446,8 @@ struct Stream {
     source: StreamSource,
     /// The Activity step for this reply.
     activity: u64,
+    /// What each request behind the reply used, for Activity once it ends.
+    spent: Vec<anthropic::Usage>,
 }
 
 enum StreamSource {
@@ -669,6 +671,8 @@ pub struct App {
     /// Claude was busy and the reply in progress is waiting to ask again: the line shown
     /// above it.
     pub reply_wait: Option<String>,
+    /// The AI is thinking before it writes: who, and since when (the line above the reply).
+    pub reply_thinking: Option<(&'static str, std::time::Instant)>,
     stream: Option<Stream>,
     /// Research first: whether the next new chat starts with a researched, reviewed
     /// paper; the run under way; every paper kept (`~/Mnemo/Papers`); the open chat's
@@ -1366,6 +1370,7 @@ impl App {
             local_finding: None,
             team_stage: None,
             reply_wait: None,
+            reply_thinking: None,
             stream: None,
             research_first: false,
             research: None,
@@ -4023,6 +4028,7 @@ check it again later without help.",
         self.stream = Some(Stream {
             source,
             activity: id,
+            spent: Vec::new(),
         });
         self.history_open = false;
         self.cards_open = false;
@@ -4345,6 +4351,8 @@ given to the tutor.",
                     };
                     match e {
                         anthropic::Event::Started { model } => {
+                            // A try that got through: no longer waiting to ask again.
+                            self.reply_wait = None;
                             self.activity.note(activity, format!("Answered by {model}"));
                         }
                         anthropic::Event::Retrying {
@@ -4362,10 +4370,23 @@ given to the tutor.",
                                 ),
                             );
                             self.reply_wait = Some(line);
+                            self.reply_thinking = None;
+                        }
+                        anthropic::Event::Thinking => {
+                            self.reply_wait = None;
+                            if self.reply_thinking.is_none() {
+                                self.reply_thinking = Some((name, std::time::Instant::now()));
+                            }
                         }
                         anthropic::Event::Text(t) => {
                             self.reply_wait = None;
+                            self.reply_thinking = None;
                             text.push_str(&t);
+                        }
+                        anthropic::Event::Usage(u) => {
+                            if let Some(s) = &mut self.stream {
+                                s.spent.push(u);
+                            }
                         }
                         anthropic::Event::FellBack { from, to } => {
                             self.activity
@@ -4412,7 +4433,11 @@ given to the tutor.",
                         if let Some(s) = self.stream.take() {
                             self.team_stage = None;
                             self.reply_wait = None;
+                            self.reply_thinking = None;
                             self.conversation.end_reply(false);
+                            if let Some(line) = chat::spent_line(&s.spent) {
+                                self.activity.note(s.activity, line);
+                            }
                             self.activity.fail(s.activity, message);
                             self.save_chat();
                         }
@@ -4706,7 +4731,11 @@ given to the tutor.",
         }
         self.team_stage = None;
         self.reply_wait = None;
+        self.reply_thinking = None;
         self.conversation.end_reply(stopped);
+        if let Some(line) = chat::spent_line(&stream.spent) {
+            self.activity.note(stream.activity, line);
+        }
         if stopped {
             self.activity.note(stream.activity, "Stopped by the user");
         } else {

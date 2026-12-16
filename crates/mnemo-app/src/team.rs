@@ -268,14 +268,21 @@ pub enum Event {
     Unchecked(String),
 }
 
-/// A whole reply from a request that is not shown as it arrives.
-fn ask(seat: &Seat, req: &Request, cancel: &AtomicBool) -> Result<String, String> {
+/// A whole reply from a request that is not shown as it arrives. What it used is still
+/// reported (as a `Reply(Usage)`), so the message's cost counts every request behind it.
+fn ask(
+    seat: &Seat,
+    req: &Request,
+    cancel: &AtomicBool,
+    report: &impl Fn(Event),
+) -> Result<String, String> {
     let mut text = String::new();
     let mut end = None;
     seat.backend.stream(req, cancel, |e| match e {
         anthropic::Event::Text(t) => text.push_str(&t),
         anthropic::Event::Done { .. } => end = Some(Ok(())),
         anthropic::Event::Failed(m) => end = Some(Err(m)),
+        anthropic::Event::Usage(u) => report(Event::Reply(anthropic::Event::Usage(u))),
         _ => {}
     });
     match end {
@@ -337,6 +344,7 @@ pub fn run(seats: &Seats, request: &Request, cancel: &AtomicBool, report: &impl 
         &seats.orchestrator,
         &route_request(seats.orchestrator.model, &question, before),
         cancel,
+        report,
     ) {
         Ok(text) => read_route(&text),
         // The learner still gets an answer when the orchestrator cannot be reached.
@@ -401,6 +409,7 @@ pub fn run(seats: &Seats, request: &Request, cancel: &AtomicBool, report: &impl 
                 &draft,
             ),
             cancel,
+            report,
         ) {
             Ok(text) => read_check(&text),
             Err(message) => {

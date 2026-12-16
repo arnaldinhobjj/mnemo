@@ -14,6 +14,10 @@
 //! A request that finds Claude busy (overloaded, rate limited, a passing server error or no
 //! connection) is sent again after a growing wait, as long as nothing of the reply has been
 //! shown yet: see [`Retry::chat`] and [`Event::Retrying`].
+//!
+//! While Claude thinks before its first words the stream says so ([`Event::Thinking`]):
+//! thinking text is omitted by default on current models, so only the block's start is
+//! seen. Each reply ends with what it used ([`Event::Usage`]), priced by [`price`].
 
 use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,6 +136,8 @@ pub struct Request {
 pub enum Event {
     /// The model that is answering (it can differ from the one asked after a fallback).
     Started { model: String },
+    /// The model started thinking (its thoughts are not shown, only that it is thinking).
+    Thinking,
     /// A piece of the reply's text.
     Text(String),
     /// A model declined and a fallback model carried on.
@@ -151,8 +157,84 @@ pub enum Event {
         tries: u32,
         reason: String,
     },
+    /// What the reply used, sent once just before [`Event::Done`] when the server says.
+    Usage(Usage),
     /// The request failed; the message is fit to show to the user.
     Failed(String),
+}
+
+/// The tokens one reply used.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// The model that answered (after a fallback, the fallback).
+    pub model: String,
+    /// Input read at the full price.
+    pub input: u64,
+    /// Input read back from the prompt cache.
+    pub cache_read: u64,
+    /// Input written to the prompt cache.
+    pub cache_write: u64,
+    /// The reply, thinking included.
+    pub output: u64,
+    /// A model on the learner's own computer: nothing to pay.
+    pub local: bool,
+}
+
+impl Usage {
+    /// All the input, whatever it cost.
+    pub fn prompt(&self) -> u64 {
+        self.input + self.cache_read + self.cache_write
+    }
+
+    /// What it cost in US dollars, at the list prices in [`price`]; zero for a local model,
+    /// `None` for a model whose price isn't known.
+    pub fn cost(&self) -> Option<f64> {
+        if self.local {
+            return Some(0.0);
+        }
+        let p = price(&self.model, self.prompt())?;
+        let m = |tokens: u64, per_million: f64| tokens as f64 * per_million / 1_000_000.0;
+        Some(
+            m(self.input, p.input)
+                + m(self.cache_read, p.cache_read)
+                + m(self.cache_write, p.input * 1.25)
+                + m(self.output, p.output),
+        )
+    }
+}
+
+/// When the prices in [`price`] were last checked against Anthropic's list.
+pub const PRICES_CHECKED: &str = "2026-11-03";
+
+/// A model's list price in US dollars per million tokens. Writing to the 5-minute prompt
+/// cache costs 1.25 times the input price.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+}
+
+/// The price of `model` (an API model id, as [`Event::Started`] names it) for a request
+/// whose whole prompt is `prompt` tokens (Haiku costs more past 100,000). The app's three
+/// models and the ones their fallbacks may hand over to; `None` for any other.
+pub fn price(model: &str, prompt: u64) -> Option<Price> {
+    let p = |input: f64, output: f64, cache_read: f64| Price {
+        input,
+        output,
+        cache_read,
+    };
+    // Longest ids first, so "claude-opus-5-5" isn't read as "claude-opus-5".
+    Some(match model {
+        m if m.starts_with("claude-opus-5-5") => p(4.0, 20.0, 0.20),
+        m if m.starts_with("claude-sonnet-5-5") => p(2.0, 10.0, 0.10),
+        m if m.starts_with("claude-haiku-5-5") && prompt > 100_000 => p(0.50, 2.50, 0.05),
+        m if m.starts_with("claude-haiku-5-5") => p(0.10, 0.50, 0.01),
+        m if m.starts_with("claude-opus-5") => p(5.0, 25.0, 0.50),
+        m if m.starts_with("claude-opus-4-8") => p(5.0, 25.0, 0.50),
+        m if m.starts_with("claude-sonnet-5") => p(2.0, 10.0, 0.20),
+        _ => return None,
+    })
 }
 
 /// Builds the JSON body for a request.
@@ -379,7 +461,7 @@ pub fn read_events(body: impl Read, cancel: &AtomicBool, on_event: &mut impl FnM
 fn read(body: impl Read, cancel: &AtomicBool, on_event: &mut impl FnMut(Event)) -> Option<Failure> {
     let mut shown = false;
     let mut forward = |e: Event| {
-        shown |= !matches!(e, Event::Started { .. });
+        shown |= !matches!(e, Event::Started { .. } | Event::Thinking | Event::Usage(_));
         on_event(e);
     };
     let failure = read_inner(body, cancel, &mut forward);
@@ -443,6 +525,8 @@ fn read_inner(
 #[derive(Default)]
 struct Parser {
     model: String,
+    /// What the server reported so far (`message_start`, then `message_delta`).
+    usage: Option<Usage>,
     stop_reason: Option<String>,
     done: bool,
     /// The stream's own `error` event, if it sent one.
@@ -450,6 +534,24 @@ struct Parser {
 }
 
 impl Parser {
+    /// Takes in a `usage` object. `message_delta`'s counts are running totals for the
+    /// whole reply, so each one given replaces the one before.
+    fn count(&mut self, usage: &Value) {
+        if !usage.is_object() {
+            return;
+        }
+        let u = self.usage.get_or_insert_with(Usage::default);
+        let set = |field: &str, slot: &mut u64| {
+            if let Some(n) = usage[field].as_u64() {
+                *slot = n;
+            }
+        };
+        set("input_tokens", &mut u.input);
+        set("cache_read_input_tokens", &mut u.cache_read);
+        set("cache_creation_input_tokens", &mut u.cache_write);
+        set("output_tokens", &mut u.output);
+    }
+
     /// Returns true once the stream is over.
     fn handle(&mut self, data: &str, on_event: &mut impl FnMut(Event)) -> bool {
         let Ok(v) = serde_json::from_str::<Value>(data) else {
@@ -458,6 +560,7 @@ impl Parser {
         match v["type"].as_str().unwrap_or_default() {
             "message_start" => {
                 self.model = v["message"]["model"].as_str().unwrap_or_default().into();
+                self.count(&v["message"]["usage"]);
                 on_event(Event::Started {
                     model: self.model.clone(),
                 });
@@ -475,6 +578,8 @@ impl Parser {
                         from: name("from"),
                         to: name("to"),
                     });
+                } else if block["type"] == "thinking" || block["type"] == "redacted_thinking" {
+                    on_event(Event::Thinking);
                 } else if block["type"] == "text" {
                     if let Some(t) = block["text"].as_str().filter(|t| !t.is_empty()) {
                         on_event(Event::Text(t.into()));
@@ -504,9 +609,14 @@ impl Parser {
                 if let Some(r) = v["delta"]["stop_reason"].as_str() {
                     self.stop_reason = Some(r.into());
                 }
+                self.count(&v["usage"]);
             }
             "message_stop" => {
                 self.done = true;
+                if let Some(mut usage) = self.usage.take() {
+                    usage.model = self.model.clone();
+                    on_event(Event::Usage(usage));
+                }
                 on_event(Event::Done {
                     stop_reason: self.stop_reason.take().unwrap_or_else(|| "end_turn".into()),
                 });
@@ -567,7 +677,7 @@ fn short(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
@@ -621,7 +731,7 @@ mod tests {
     }
 
     const SSE: &str = "event: message_start\n\
-data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-5-5\"}}\n\n\
+data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":1200,\"cache_read_input_tokens\":8000,\"cache_creation_input_tokens\":0,\"output_tokens\":1}}}\n\n\
 event: content_block_start\n\
 data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n\
 event: content_block_start\n\
@@ -653,13 +763,62 @@ data: {\"type\":\"message_stop\"}\n\n";
                 Event::Started {
                     model: "claude-opus-5-5".into()
                 },
+                Event::Thinking,
                 Event::Text("A cam ".into()),
                 Event::Text("pushes.".into()),
+                Event::Usage(Usage {
+                    model: "claude-opus-5-5".into(),
+                    input: 1200,
+                    cache_read: 8000,
+                    cache_write: 0,
+                    output: 4,
+                    local: false,
+                }),
                 Event::Done {
                     stop_reason: "end_turn".into()
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_reply_is_priced_by_the_model_that_answered() {
+        let usage = |model: &str| Usage {
+            model: model.into(),
+            input: 1_000_000,
+            cache_read: 1_000_000,
+            cache_write: 1_000_000,
+            output: 1_000_000,
+            local: false,
+        };
+        // Opus 5.5: $4 in, $0.20 cached, $5 written to the cache, $20 out.
+        let opus = usage("claude-opus-5-5").cost().unwrap();
+        assert!((opus - 29.20).abs() < 1e-9, "{opus}");
+        let sonnet = usage("claude-sonnet-5-5").cost().unwrap();
+        assert!((sonnet - 14.60).abs() < 1e-9, "{sonnet}");
+        // Haiku past 100,000 prompt tokens costs five times as much.
+        let small = Usage {
+            input: 1000,
+            output: 1000,
+            ..usage("claude-haiku-5-5")
+        };
+        let small = Usage {
+            cache_read: 0,
+            cache_write: 0,
+            ..small
+        };
+        assert!((small.cost().unwrap() - 0.0006).abs() < 1e-12);
+        assert_eq!(price("claude-haiku-5-5", 200_000).unwrap().input, 0.50);
+        // A fallback is priced as itself, not as the model asked for.
+        assert_eq!(price("claude-opus-5", 0).unwrap().input, 5.0);
+        assert_eq!(price("claude-opus-5-5", 0).unwrap().input, 4.0);
+        assert_eq!(usage("some-new-model").cost(), None);
+        let local = Usage {
+            local: true,
+            ..usage("llama3.2")
+        };
+        assert_eq!(local.cost(), Some(0.0));
+        assert_eq!(local.prompt(), 3_000_000);
     }
 
     #[test]
@@ -771,12 +930,12 @@ data: {\"type\":\"message_stop\"}\n\n";
         assert!(head.contains(&format!("anthropic-version: {API_VERSION}")));
         assert!(head.contains(FALLBACK_BETA));
         assert!(body.contains("claude-sonnet-5-5"));
-        assert_eq!(events.len(), 4, "{events:?}");
+        assert_eq!(events.len(), 6, "{events:?}");
         assert!(matches!(events.last(), Some(Event::Done { .. })));
     }
 
     /// Serves one canned answer per connection, in order, and reports how many requests came.
-    fn serve(answers: Vec<String>) -> (String, std::thread::JoinHandle<usize>) {
+    pub(crate) fn serve(answers: Vec<String>) -> (String, std::thread::JoinHandle<usize>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let server = std::thread::spawn(move || {
@@ -805,14 +964,14 @@ data: {\"type\":\"message_stop\"}\n\n";
         (url, server)
     }
 
-    fn status(code: u16, extra: &str, body: &str) -> String {
+    pub(crate) fn status(code: u16, extra: &str, body: &str) -> String {
         format!(
             "HTTP/1.1 {code} Busy\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         )
     }
 
-    fn ok(sse: &str) -> String {
+    pub(crate) fn ok(sse: &str) -> String {
         format!(
             "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{sse}"
         )
@@ -894,6 +1053,14 @@ data: {\"type\":\"message_stop\"}\n\n";
 
         // Nothing shown yet: asked again, and the second answer arrives.
         let (url, server) = serve(vec![ok(&format!("{start}{error}")), ok(SSE)]);
+        let events = run(url, QUICK);
+        assert_eq!(server.join().unwrap(), 2);
+        assert!(events.iter().any(|e| matches!(e, Event::Retrying { .. })));
+        assert!(matches!(events.last(), Some(Event::Done { .. })));
+
+        // Thinking shows no words, so an overload while thinking is asked again too.
+        let thinking = "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n";
+        let (url, server) = serve(vec![ok(&format!("{start}{thinking}{error}")), ok(SSE)]);
         let events = run(url, QUICK);
         assert_eq!(server.join().unwrap(), 2);
         assert!(events.iter().any(|e| matches!(e, Event::Retrying { .. })));

@@ -74,6 +74,14 @@ mnemo_start --projects-dir /tmp/mnemo-check/Projects
 To check the busy path, start the mock with `MOCK_CLAUDE_BUSY=2` (the first two requests
 answer 529 overloaded) and the app with `MNEMO_CLAUDE_RETRY_MS=3000` so the "Trying again"
 line stays long enough to screenshot.
+`MOCK_LOCAL_BUSY=2` does the same for the local AI (two 503 "Loading model" answers):
+"The local AI is busy right now. Trying again in 2 s (try 2 of 4)…". Every mock reply
+thinks first for `MOCK_THINK_SECS` (0.8 s by default; 7 leaves time to screenshot
+"Claude is thinking… 5 s" above the reply, and qwen3:8b thinks in `reasoning_content`
+for the local side). The finished reply's Activity step (click "Reply to …") ends with
+its tokens and cost, such as "11,712 tokens in (8,889 from the cache), 911 out · about
+$0.0313" (the mock writes the cached system block on first sight and reads it after);
+a local reply says "free, on this computer", a team's "5 requests: …".
 
 Click **Connect Claude** in the footer under the composer (chat layout: about 608, 844),
 type `sk-ant-test-key-1234`, press Return, then `mnemo_ask`. Any other key gets a 401, which

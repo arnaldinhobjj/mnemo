@@ -48,6 +48,14 @@ Local AI: the same server speaks the OpenAI chat API without a key, for the app'
 AI (address http://127.0.0.1:<port>/v1): GET /v1/models lists llama3.2 and qwen3:8b, and
 POST /v1/chat/completions streams the same replies as the Claude side. MOCK_LOCAL_KEY=k
 makes both answer 401 unless sent `Authorization: Bearer k`, to check the Key box.
+MOCK_LOCAL_BUSY=N makes the first N chat requests answer 503 "Loading model", to check the
+local AI is asked again. qwen3:8b thinks first (in `reasoning_content`, as LM Studio sends it).
+
+Thinking and tokens: every reply starts with a thinking block that lasts MOCK_THINK_SECS
+(0.8 s by default; set 8 to screenshot "Claude is thinking… 5 s"), and reports token counts
+like the real APIs (input about a quarter of the request's characters; the system prompt
+written to the cache on first sight and read from it after; on the local side only when
+asked with `stream_options.include_usage`).
 """
 import base64, json, os, re, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +65,10 @@ POLLS = int(os.environ.get('MOCK_VIDEO_POLLS', '3'))
 FLAKY = {'starts': int(os.environ.get('MOCK_VIDEO_FLAKY', '0'))}
 FLAKY_POLLS = FLAKY['starts'] > 0
 BUSY = {'left': int(os.environ.get('MOCK_CLAUDE_BUSY', '0'))}
+LOCAL_BUSY = {'left': int(os.environ.get('MOCK_LOCAL_BUSY', '0'))}
+THINK_SECS = float(os.environ.get('MOCK_THINK_SECS', '0.8'))
+# System prompts seen before: their tokens are read from the cache.
+CACHED = set()
 JOBS = {}  # id -> {"polls": n, "blocked": bool}
 
 def make_clip():
@@ -683,6 +695,10 @@ class H(BaseHTTPRequestHandler):
             if body.get('model') not in ('llama3.2', 'qwen3:8b'):
                 self.json(404, {"error": {"message": f"model '{body.get('model')}' not found"}})
                 return
+            if LOCAL_BUSY['left'] > 0:
+                LOCAL_BUSY['left'] -= 1
+                self.json(503, {"error": "Loading model"})
+                return
             turns = body['messages']
             system = turns[0]['content'] if turns and turns[0].get('role') == 'system' else ''
             words = reply_for({"system": system, "messages": [m for m in turns if m.get('role') != 'system']}).split(' ')
@@ -693,11 +709,22 @@ class H(BaseHTTPRequestHandler):
                      "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
                 self.wfile.write(f"data: {json.dumps(d)}\n\n".encode()); self.wfile.flush()
             chunk({"role": "assistant", "content": ""})
-            time.sleep(0.8)
+            if body['model'] == 'qwen3:8b':
+                steps = max(1, int(THINK_SECS / 0.2))
+                for _ in range(steps):
+                    chunk({"reasoning_content": "Let me think. "})
+                    time.sleep(0.2)
+            else:
+                time.sleep(THINK_SECS)
             for i in range(0, len(words), 3):
                 chunk({"content": ' '.join(words[i:i+3]) + (' ' if i+3 < len(words) else '')})
                 time.sleep(0.05)
             chunk({}, "stop")
+            if (body.get('stream_options') or {}).get('include_usage'):
+                d = {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": body['model'], "choices": [],
+                     "usage": {"prompt_tokens": len(json.dumps(turns)) // 4,
+                               "completion_tokens": int(len(words) * 1.3)}}
+                self.wfile.write(f"data: {json.dumps(d)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
             return
         if self.headers.get('x-api-key') != 'sk-ant-test-key-1234':
@@ -716,9 +743,18 @@ class H(BaseHTTPRequestHandler):
         self.send_header('content-type', 'text/event-stream'); self.end_headers()
         def ev(d):
             self.wfile.write(f"event: {d['type']}\ndata: {json.dumps(d)}\n\n".encode()); self.wfile.flush()
-        ev({"type":"message_start","message":{"id":"msg_1","model":body["model"]}})
+        # Only the first system block is marked for caching; the context after it changes.
+        system = body.get('system', '')
+        system_text = json.dumps(system[0] if isinstance(system, list) and system else system)
+        seen = system_text in CACHED
+        CACHED.add(system_text)
+        usage = {"input_tokens": len(json.dumps(body.get('messages', []))) // 4,
+                 "cache_creation_input_tokens": 0 if seen else len(system_text) // 4,
+                 "cache_read_input_tokens": len(system_text) // 4 if seen else 0,
+                 "output_tokens": 1}
+        ev({"type":"message_start","message":{"id":"msg_1","model":body["model"],"usage":usage}})
         ev({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}})
-        time.sleep(0.8)
+        time.sleep(THINK_SECS)
         if body.get('tools'):
             # Web searches: the research agent finds pages; the reviewer spot-checks one.
             researcher = 'research agent' in str(body.get('system', ''))[:200]
@@ -731,7 +767,7 @@ class H(BaseHTTPRequestHandler):
         for i in range(0, len(words), 3):
             ev({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":' '.join(words[i:i+3]) + (' ' if i+3 < len(words) else '')}})
             time.sleep(0.05)
-        ev({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":200}})
+        ev({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":int(len(words) * 1.3)}})
         ev({"type":"message_stop"})
     def log_message(self, *a): pass
 
