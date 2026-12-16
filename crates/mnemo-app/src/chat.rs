@@ -31,6 +31,7 @@ use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
 use crate::{ai_ui, slash, voice_ui, AiMsg, App, Message, PlayerPlace, Playing, VoiceMsg};
 use mnemo_app::animations::{self, Animation, Segment};
 use mnemo_app::research;
+use mnemo_app::scenes::Scene;
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
 /// put in the memory palace.
@@ -39,6 +40,8 @@ pub enum ReplyBlock {
     Animation(Animation),
     /// An animation covered until the learner predicts what it will show (or skips).
     Predict(Animation),
+    /// A short animated scene the reply wrote for what it explains.
+    Scene(Box<Scene>),
     Palace(Lesson),
     /// A lesson's explainer video (its storyboard; the clips are made in the background).
     Video(Storyboard),
@@ -271,6 +274,7 @@ fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
         }
         Segment::Animation(a) => ReplyBlock::Animation(a),
         Segment::Predict(a) => ReplyBlock::Predict(a),
+        Segment::Scene(sc) => ReplyBlock::Scene(sc),
     }))
 }
 
@@ -838,7 +842,10 @@ pub fn placeholder_reply(c: &ReplyContext<'_>) -> String {
         None => "your project's notes and files, once you create a project".into(),
     };
     let shown = animations::for_question(c.question);
-    let animations = if shown.is_empty() {
+    let scene = mnemo_app::scenes::for_question(c.question);
+    let animations = if let (true, Some(body)) = (shown.is_empty(), scene) {
+        format!("\n\nMeanwhile, this animation shows how it works:\n\n```scene\n{body}\n```")
+    } else if shown.is_empty() {
         String::new()
     } else {
         let blocks: Vec<String> = shown
@@ -4219,6 +4226,14 @@ fn messages(app: &App) -> Element<'_, Message> {
                                 animation_card(*a, clock, i, b, None)
                             }
                             ReplyBlock::Predict(a) => predict_card(*a, i, b),
+                            ReplyBlock::Scene(sc) => {
+                                let clock =
+                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or(AnimClock {
+                                        t: 0.0,
+                                        paused: app.reduce_motion(),
+                                    });
+                                scene_card(sc, clock, i, b, attempt_after_watching(app, i))
+                            }
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
                             ReplyBlock::Teaching(_) if hide_idea => Space::new().height(0).into(),
@@ -5070,6 +5085,43 @@ fn animation_card(
     block: usize,
     attempt: Option<Message>,
 ) -> Element<'static, Message> {
+    moving_card(
+        a.title().to_string(),
+        a.diagram(clock.t),
+        a.caption(clock.t),
+        clock,
+        (msg, block),
+        attempt,
+    )
+}
+
+/// A scene the reply wrote: the same card as a named animation, with its beat's caption.
+fn scene_card(
+    sc: &Scene,
+    clock: AnimClock,
+    msg: usize,
+    block: usize,
+    attempt: Option<Message>,
+) -> Element<'static, Message> {
+    moving_card(
+        sc.heading().to_string(),
+        sc.diagram(clock.t),
+        sc.caption(clock.t),
+        clock,
+        (msg, block),
+        attempt,
+    )
+}
+
+/// Title with Pause/Play and Restart, the drawing, its caption, and the attempt line.
+fn moving_card(
+    title: String,
+    diagram: animations::Diagram,
+    caption: String,
+    clock: AnimClock,
+    (msg, block): (usize, usize),
+    attempt: Option<Message>,
+) -> Element<'static, Message> {
     let control = |label: &'static str, m: Message| {
         button(text(label).size(12))
             .padding([3, 10])
@@ -5079,7 +5131,7 @@ fn animation_card(
     container(
         column![
             row![
-                text(a.title()).size(14).font(Font {
+                text(title).size(14).font(Font {
                     weight: Weight::Semibold,
                     ..Font::DEFAULT
                 }),
@@ -5092,10 +5144,10 @@ fn animation_card(
             ]
             .spacing(6)
             .align_y(Alignment::Center),
-            canvas(a.diagram(clock.t))
+            canvas(diagram)
                 .width(Length::Fill)
                 .height(Length::Fixed(210.0)),
-            text(a.caption(clock.t)).size(13).color(MUTED),
+            text(caption).size(13).color(MUTED),
         ]
         .extend(attempt.map(attempt_row))
         .spacing(8),
@@ -6821,6 +6873,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Predict(_) => "predict",
+                ReplyBlock::Scene(_) => "scene",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
@@ -6866,6 +6919,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Predict(_) => "predict",
+                ReplyBlock::Scene(_) => "scene",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",

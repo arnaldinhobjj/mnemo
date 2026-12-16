@@ -12,7 +12,8 @@ read its two tables before adding or changing a way Mnemo teaches).
   templates (engine; memory palace houses and objects), reusable parts library (`library.rs`).
 - `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / You / Part),
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
-  (`palace_view.rs`), the chat's teaching animations (`animations.rs`) and the keyboard
+  (`palace_view.rs`), the chat's teaching animations (`animations.rs`; the scene the tutor
+  draws for every explanation is `scenes.rs`) and the keyboard
   shortcuts, their sheet and the ⌘K search panel (`shortcuts.rs`).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
   review reminders, explainer video storyboards (`video.rs`) and adaptive teaching

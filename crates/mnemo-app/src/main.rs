@@ -4716,7 +4716,9 @@ impl App {
                 blocks.iter().enumerate().filter_map(move |(b, block)| {
                     matches!(
                         block,
-                        chat::ReplyBlock::Animation(_) | chat::ReplyBlock::Predict(_)
+                        chat::ReplyBlock::Animation(_)
+                            | chat::ReplyBlock::Predict(_)
+                            | chat::ReplyBlock::Scene(_)
                     )
                     .then_some((m, b))
                 })

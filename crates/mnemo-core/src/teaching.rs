@@ -93,7 +93,7 @@ impl Approach {
 the analogy onto the real thing, and say where the analogy stops working"
             }
             Approach::Picture => {
-                "make it visible: a teaching animation if one fits, the 3D model (what to \
+                "make it visible: a teaching animation or a scene drawn for it, the 3D model (what to \
 explode, run or select, and what to watch), or a small text diagram in a code block"
             }
             Approach::Steps => {

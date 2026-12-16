@@ -7,6 +7,7 @@ pub mod notify;
 pub mod recap_play;
 pub mod renderer;
 pub mod research;
+pub mod scenes;
 pub mod stroke;
 pub mod talk;
 pub mod team;
