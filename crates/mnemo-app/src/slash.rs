@@ -299,6 +299,18 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "code".into(),
+                label: "A JavaScript playground to run code in".into(),
+                run: if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::PlaygroundOpen)
+                },
+            },
+            &["playground", "javascript", "program", "run"],
+        ),
+        (
+            Entry {
                 name: "map".into(),
                 label: "A mind map of what you've learnt".into(),
                 run: Ok(Message::ToggleMap),
@@ -498,7 +510,8 @@ mod tests {
             names(&all[..n]),
             [
                 "hint", "another", "teach", "quiz", "blank", "order", "problem", "guide",
-                "handout", "graph", "map", "roleplay", "report", "cards", "research", "new"
+                "handout", "graph", "code", "map", "roleplay", "report", "cards", "research",
+                "new"
             ]
         );
         assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);

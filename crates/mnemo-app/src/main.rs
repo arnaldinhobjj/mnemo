@@ -20,6 +20,7 @@ mod handout;
 mod mind_map;
 mod occlude;
 mod palace_view;
+mod playground_ui;
 mod shortcuts;
 mod sidebar;
 mod slash;
@@ -367,6 +368,16 @@ pub enum Message {
     MapAsk(String),
     /// The picture card editor.
     Occlude(occlude::Msg),
+    /// Runs code playground `.1` of message `.0`.
+    PlayRun(usize, usize),
+    PlayDone(usize, usize, mnemo_core::playground::Run),
+    /// Makes the playground's program editable.
+    PlayEditStart(usize, usize),
+    PlayEdit(usize, usize, text_editor::Action),
+    /// Sends the program and what it printed, asking what happened.
+    PlayAsk(usize, usize),
+    /// Opens an empty code playground (`/code`).
+    PlaygroundOpen,
     /// Opens (or closes) the roleplay set-up above the composer.
     RoleplaySetup,
     RoleplayWho(String),
@@ -786,6 +797,8 @@ pub struct App {
     anim_clocks: HashMap<(usize, usize), chat::AnimClock>,
     /// Each graph's sliders and typed function, by (message, block).
     pub plots: HashMap<(usize, usize), graph::State>,
+    /// Code playgrounds in the open chat, by (message, block): the edited program and its run.
+    pub plays: HashMap<(usize, usize), playground_ui::State>,
     /// The mind map is shown in place of the chat, for one subject or all.
     pub map_open: bool,
     pub map_subject: Option<String>,
@@ -986,6 +999,9 @@ fn parse_args() -> Args {
 }
 
 /// What `/graph` shows the learner as having asked.
+/// What `/code` shows as the learner's message.
+const PLAYGROUND_ASK: &str = "Open a code playground.";
+
 const GRAPH_ASK: &str = "Show me a graph I can try functions on.";
 
 /// What a photo sent without words asks.
@@ -1740,6 +1756,7 @@ impl App {
             chat_blocks: Vec::new(),
             anim_clocks: HashMap::new(),
             plots: HashMap::new(),
+            plays: HashMap::new(),
             says: HashMap::new(),
             roleplay: None,
             roleplay_setup: None,
@@ -3096,6 +3113,10 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         // Opening the new-project form puts the cursor straight into its name field.
         let focus_name = matches!(message, Message::ToggleNewProject) && !self.creating_project;
+        // A playground run happens on its own thread; its result comes back as PlayDone.
+        if let Message::PlayRun(m, b) = message {
+            return self.play_run(m, b);
+        }
         // New chats and opening the chat put the cursor in the composer.
         let focus_search = matches!(message, Message::ToggleHistory) && !self.history_open;
         let focus_rename = matches!(message, Message::RenameStart(_));
@@ -3254,6 +3275,37 @@ impl App {
                 }
             }
             Message::Occlude(m) => self.occlude(m),
+            Message::PlayRun(..) => {}
+            Message::PlayDone(m, b, run) => {
+                let state = self.plays.entry((m, b)).or_default();
+                state.running = false;
+                state.run = Some(run);
+            }
+            Message::PlayEditStart(m, b) => {
+                if let Some(code) = self.play_code(m, b) {
+                    self.plays.entry((m, b)).or_default().editor =
+                        Some(text_editor::Content::with_text(&code));
+                }
+            }
+            Message::PlayEdit(m, b, action) => {
+                if let Some(e) = self.plays.get_mut(&(m, b)).and_then(|s| s.editor.as_mut()) {
+                    e.perform(action);
+                }
+            }
+            Message::PlayAsk(m, b) => {
+                let ask = self.play_code(m, b).zip(
+                    self.plays
+                        .get(&(m, b))
+                        .and_then(|s| s.run.as_ref())
+                        .cloned(),
+                );
+                if let Some((code, run)) = ask {
+                    self.apply(Message::ChatSuggest(mnemo_core::playground::ask_about(
+                        &code, &run,
+                    )));
+                }
+            }
+            Message::PlaygroundOpen => self.playground_open(),
             Message::RoleplaySetup => {
                 self.roleplay_setup = match self.roleplay_setup {
                     Some(_) => None,
@@ -4221,6 +4273,7 @@ impl App {
                 self.anim_clocks.clear();
                 self.plots.clear();
                 self.says.clear();
+                self.plays.clear();
                 self.revealed.clear();
                 self.selecting = None;
                 self.video_connect = None;
@@ -6768,6 +6821,67 @@ pick that file; the cards go into the deck “{pack}”.",
     }
 
     /// `/graph`: a blank graph in the chat, made here without asking the tutor.
+    /// The program in playground `b` of message `m`: as edited, else as the reply wrote it.
+    fn play_code(&self, m: usize, b: usize) -> Option<String> {
+        let original = self
+            .chat_blocks
+            .get(m)?
+            .get(b)
+            .and_then(|block| match block {
+                chat::ReplyBlock::Playground(code) => Some(code.as_str()),
+                _ => None,
+            })?;
+        Some(
+            self.plays
+                .get(&(m, b))
+                .map_or_else(|| original.to_string(), |s| s.code(original)),
+        )
+    }
+
+    /// Runs playground `b` of message `m` in the sandbox, on its own thread.
+    fn play_run(&mut self, m: usize, b: usize) -> Task<Message> {
+        let Some(code) = self.play_code(m, b) else {
+            return Task::none();
+        };
+        let state = self.plays.entry((m, b)).or_default();
+        if state.running {
+            return Task::none();
+        }
+        state.running = true;
+        let (tx, rx) = iced::futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(mnemo_core::playground::run(&code));
+        });
+        Task::perform(rx, move |run| {
+            Message::PlayDone(
+                m,
+                b,
+                run.unwrap_or_else(|_| mnemo_core::playground::Run {
+                    error: Some("The run stopped unexpectedly.".to_string()),
+                    ..Default::default()
+                }),
+            )
+        })
+    }
+
+    /// `/code`: an empty playground, without asking Claude.
+    fn playground_open(&mut self) {
+        if self.busy() {
+            return;
+        }
+        self.composer = text_editor::Content::new();
+        self.conversation.push_user(PLAYGROUND_ASK);
+        self.chat_blocks.push(Vec::new());
+        let reply = chat::playground_reply();
+        self.conversation.start_reply();
+        self.conversation.append(&reply);
+        self.conversation.end_reply(false);
+        self.chat_blocks.push(chat::blocks(&reply));
+        self.history_open = false;
+        self.cards_open = false;
+        self.save_chat();
+    }
+
     fn graph_open(&mut self) {
         if self.busy() {
             return;
@@ -8160,6 +8274,7 @@ pick that file; the cards go into the deck “{pack}”.",
                 self.anim_clocks.clear();
                 self.plots.clear();
                 self.says.clear();
+                self.plays.clear();
                 self.revealed.clear();
                 self.selecting = None;
                 self.video_connect = None;
@@ -8227,6 +8342,7 @@ pick that file; the cards go into the deck “{pack}”.",
         self.anim_clocks.retain(|(m, _), _| *m < i);
         self.plots.retain(|(m, _), _| *m < i);
         self.says.retain(|(m, _), _| *m < i);
+        self.plays.retain(|(m, _), _| *m < i);
         self.revealed.retain(|(m, _)| *m < i);
         self.hovered_message = None;
         self.ask(text);
@@ -8255,10 +8371,14 @@ pick that file; the cards go into the deck “{pack}”.",
                     self.anim_clocks.clear();
                     self.plots.clear();
                     self.says.clear();
+                    self.plays.clear();
                     self.says.clear();
+                    self.plays.clear();
                     self.plots.clear();
                     self.says.clear();
+                    self.plays.clear();
                     self.says.clear();
+                    self.plays.clear();
                     self.revealed.clear();
                     self.selecting = None;
                     self.video_connect = None;

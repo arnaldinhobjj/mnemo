@@ -68,6 +68,8 @@ pub enum ReplyBlock {
     Plot(mnemo_core::plot::Plot),
     /// A phrase to say aloud, checked word by word.
     Say(mnemo_core::pronounce::Say),
+    /// A short JavaScript program to run in the sandbox.
+    Playground(String),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -229,7 +231,16 @@ fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                                         mnemo_core::pronounce::parse_block,
                                         ReplyBlock::Say,
                                         out,
-                                        &plain_blocks,
+                                        &|t, out| {
+                                            fenced(
+                                                t,
+                                                PLAYGROUND_FENCE,
+                                                mnemo_core::playground::parse_block,
+                                                ReplyBlock::Playground,
+                                                out,
+                                                &plain_blocks,
+                                            )
+                                        },
                                     )
                                 },
                             )
@@ -267,6 +278,7 @@ const STEPCHECK_FENCE: &str = "```stepcheck";
 const PLAN_FENCE: &str = "```plan";
 pub const PLOT_FENCE: &str = "```plot";
 const SAY_FENCE: &str = "```say";
+const PLAYGROUND_FENCE: &str = "```playground";
 
 /// `reply` with the JSON of its `n`th readable `plot` block (from 0) replaced by `json`.
 pub fn replace_plot(reply: &str, n: usize, json: &str) -> Option<String> {
@@ -287,6 +299,15 @@ pub fn replace_plot(reply: &str, n: usize, json: &str) -> Option<String> {
 }
 
 /// What `/graph` puts in the chat: a graph with nothing on it yet.
+/// The reply that opens an empty code playground (`/code`), made without asking Claude.
+pub fn playground_reply() -> String {
+    format!(
+        "Here's a playground for JavaScript. Press **Edit** to write your own, then **Run**; \
+`console.log` prints a line.\n\n{PLAYGROUND_FENCE}\n{}\n```",
+        "// Try changing this, then Run.\nconst squares = [1, 2, 3, 4].map((n) => n * n);\nconsole.log(squares);"
+    )
+}
+
 pub fn graph_reply() -> String {
     format!(
         "Here's a graph to try functions on. Type one below it, such as `y = x^2 - 3`, and \
@@ -4204,6 +4225,9 @@ fn messages(app: &App) -> Element<'_, Message> {
                                 crate::graph::card(p, app.plots.get(&(i, b)), i, b)
                             }
                             ReplyBlock::Say(say) => say_card(app, say, i, b),
+                            ReplyBlock::Playground(code) => {
+                                crate::playground_ui::card(code, app.plays.get(&(i, b)), i, b)
+                            }
                         });
                     }
                 }
@@ -6711,6 +6735,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Plan(_) => "plan",
                 ReplyBlock::Plot(_) => "plot",
                 ReplyBlock::Say(_) => "say",
+                ReplyBlock::Playground(_) => "playground",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -6754,6 +6779,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Plan(_) => "plan",
                 ReplyBlock::Plot(_) => "plot",
                 ReplyBlock::Say(_) => "say",
+                ReplyBlock::Playground(_) => "playground",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

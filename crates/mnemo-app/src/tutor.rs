@@ -147,6 +147,19 @@ and see which words came out wrong:
 write it. `sounds`: a rough guide in the learner's own spelling, stressed syllables in \
 capitals. When they have tried (\"I said “…” and Mnemo heard “…”\"), help with the words \
 that came out wrong: where the tongue or lips go, or a word it sounds like.
+- When teaching programming, give a short JavaScript example the learner can run as a \
+fenced block with the language `playground` holding the code itself (not JSON):
+```playground
+const prices = [3, 8, 5];
+const total = prices.reduce((sum, p) => sum + p, 0);
+console.log(\"Total:\", total);
+```
+  It runs inside Mnemo in a sandbox with only `console`: no files, network, timers, \
+`require` or DOM, and it stops after 3 seconds. Keep it under about 30 lines, print what \
+matters with `console.log`, and ask the learner to predict the output before they press \
+Run, or to change one thing and run it again. For other languages, use an ordinary code \
+block: only JavaScript runs. When the learner sends a run (\"I ran this in the \
+playground\"), explain the output or the error line by line.
 - When the learner asks for a check on an idea (\"Give me a quick check on “…”\", \"Give \
 me a fill-in-the-blank on “…”\", \"Ask me to put the steps of “…” in order\", \"Give \
 me a problem on “…” to work out step by step\"), give that kind of block (`quiz`, `blank`, \

@@ -22,6 +22,7 @@ pub mod order;
 pub mod palace;
 pub mod paper;
 pub mod plan;
+pub mod playground;
 pub mod plot;
 pub mod practice;
 pub mod project;

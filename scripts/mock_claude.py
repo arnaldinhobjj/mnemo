@@ -475,6 +475,14 @@ def chat_reply(body, system=''):
                 "are open together for a few degrees [Valve timing.pdf, p. 2]. That is because "
                 "the intake valve opens just before top dead centre [Valve timing.pdf, p. 1], "
                 "while the exhaust valve hasn't quite closed." + QUIZ + TEACH % ('steps', 'new'))
+    if last.startswith('i ran this in the playground'):
+        return ("It printed the squares because `map` makes a new array, calling your arrow "
+                "function once per number. Try changing `n * n` to `n * 2` and predict the "
+                "output before you run it.")
+    if 'loops in javascript' in last:
+        return ("A `for` loop repeats a block while its condition holds. Predict what this "
+                "prints, then press Run:\n\n```playground\nlet total = 0;\nfor (let i = 1; "
+                "i <= 4; i++) {\n  total += i;\n  console.log(i, total);\n}\ntotal\n```")
     if last.startswith('plan my study:'):
         return ("Here's how I'd split it: how the engine breathes first, then what times it, "
                 "then what keeps it running smoothly.\n\n```plan\n- The four-stroke cycle\n"
