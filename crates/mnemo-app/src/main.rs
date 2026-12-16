@@ -314,6 +314,8 @@ pub enum Message {
     Card(cards::FormMsg),
     /// Shows one pack in the cards panel (`None`: every card; "" the cards in no pack).
     CardPack(Option<String>),
+    /// Saves a pack as one file to send to someone.
+    SharePack(String),
     /// Reviews the due cards of one pack.
     ReviewPack(String),
     /// Asks Mnemo for more cards like the learner's own card at this deck index, in a
@@ -684,6 +686,8 @@ pub struct App {
     pub card_form: cards::Form,
     /// The pack the cards panel shows (`None`: every card).
     pub card_pack: Option<String>,
+    /// What happened to the last pack shared or opened, for the Cards panel.
+    pub share_note: Option<String>,
     /// The cards panel's tab: the learner's own cards, or the generated ones.
     pub card_tab: cards::Tab,
     /// Chat waiting for a second press to be deleted.
@@ -1529,6 +1533,7 @@ impl App {
             cards_open: false,
             card_form: Default::default(),
             card_pack: None,
+            share_note: None,
             card_tab: Default::default(),
             confirm_delete: None,
             chat_title: None,
@@ -2827,6 +2832,13 @@ impl App {
             Message::PalaceFrame(now) => self.palace.frame(now),
             Message::DueTick => self.remind_if_due(),
             Message::WindowFocus(f) => self.focused = f,
+            Message::FileDropped(p)
+                if p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case(mnemo_core::share::EXTENSION)) =>
+            {
+                self.open_pack(&p)
+            }
             Message::FileDropped(p) => self.add_source(&p),
             Message::ShortcutsToggle => {
                 if self.search_all.is_some() {
@@ -3363,6 +3375,7 @@ impl App {
                 self.card_tab = tab;
                 self.card_form = Default::default();
             }
+            Message::SharePack(pack) => self.share_pack(&pack),
             Message::CardPack(pack) => {
                 self.card_pack = pack;
                 self.card_form = Default::default();
@@ -5629,6 +5642,96 @@ given to the tutor.",
                 .activity
                 .start(ActivityKind::File, "Update today's learning note");
             self.activity.fail(id, e.to_string());
+        }
+    }
+
+    /// Saves pack `pack`'s memory cards as one file in `Shared` (beside `Projects`), to
+    /// send to someone, and shows it in the Finder.
+    fn share_pack(&mut self, pack: &str) {
+        use mnemo_core::checks::Check;
+        let cards: Vec<&mnemo_core::flash::Flash> = self
+            .checks
+            .in_pack(pack)
+            .into_iter()
+            .filter_map(|i| match &self.checks.cards[i].check {
+                Check::Flash(f) => Some(f),
+                _ => None,
+            })
+            .collect();
+        if cards.is_empty() {
+            return;
+        }
+        let dir = self
+            .projects_dir
+            .parent()
+            .unwrap_or(&self.projects_dir)
+            .join("Shared");
+        let path = dir.join(mnemo_core::share::file_name(pack));
+        let text = mnemo_core::share::export(pack, &cards);
+        let n = cards.len();
+        match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text)) {
+            Ok(()) => {
+                self.share_note = Some(format!(
+                    "Saved {n} card{} as {}. Send that file; whoever opens it in Mnemo \
+(drop it on the window) gets the pack, without your review history.",
+                    if n == 1 { "" } else { "s" },
+                    path.display()
+                ));
+                self.activity.record(
+                    ActivityKind::File,
+                    format!("Shared the pack {pack}"),
+                    vec![path.display().to_string()],
+                );
+                if cfg!(target_os = "macos") {
+                    let _ = std::process::Command::new("open")
+                        .arg("-R")
+                        .arg(&path)
+                        .spawn();
+                }
+            }
+            Err(e) => self.share_note = Some(format!("Couldn't save the pack: {e}")),
+        }
+    }
+
+    /// Opens a shared pack dropped on the window: its cards join the learner's own, in a
+    /// pack of its name (a card with the same front already kept is left as it is).
+    fn open_pack(&mut self, path: &std::path::Path) {
+        let read = std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| mnemo_core::share::import(&t).map_err(str::to_string));
+        self.chat_open = true;
+        self.history_open = false;
+        self.cards_open = true;
+        match read {
+            Ok((pack, cards)) => {
+                let now = chat_store::now_secs();
+                let total = cards.len();
+                let added = cards
+                    .into_iter()
+                    .filter(|c| {
+                        self.checks
+                            .add_card(c.clone(), None, "", now, now)
+                            .is_some()
+                    })
+                    .count();
+                self.save_checks();
+                self.card_pack = Some(pack.clone());
+                self.card_tab = cards::Tab::Mine;
+                self.share_note = Some(match added {
+                    0 => format!("You already have every card in “{pack}”."),
+                    n if n == total => format!("Added the pack “{pack}”: {n} cards, due now."),
+                    n => format!(
+                        "Added {n} cards to “{pack}”; {} you already had.",
+                        total - n
+                    ),
+                });
+                self.activity.record(
+                    ActivityKind::File,
+                    format!("Opened the pack {pack}"),
+                    vec![format!("{added} of {total} cards added")],
+                );
+            }
+            Err(e) => self.share_note = Some(e),
         }
     }
 

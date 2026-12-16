@@ -229,8 +229,19 @@ pub fn panel(app: &App) -> Element<'_, Message> {
             );
         }
     }
+    if let Some(pack) = shown.filter(|p| !p.is_empty()) {
+        head = head.push(
+            button(text("Share pack").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::SharePack(pack.to_string())),
+        );
+    }
     if !all.is_empty() || shown.is_some() {
-        col = col.push(head);
+        col = col.push(head.spacing(6));
+    }
+    if let Some(note) = &app.share_note {
+        col = col.push(text(note.as_str()).size(12).color(MUTED));
     }
     if all.is_empty() {
         col = col.push(

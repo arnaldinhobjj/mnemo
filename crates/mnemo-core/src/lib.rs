@@ -22,6 +22,7 @@ pub mod recall;
 pub mod reminders;
 pub mod rhythm;
 pub mod search;
+pub mod share;
 pub mod sources;
 pub mod spend;
 pub mod stats;
