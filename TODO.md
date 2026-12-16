@@ -137,7 +137,7 @@ evidence, most use, least new machinery.
 - [ ] **36. Weekly recap** (Duolingo weekly report): ideas learned, ideas made solid, time studied, and what is coming up.
 - [ ] **37. Learning path view** (Duolingo path, Brilliant courses): a plan's lessons shown as a path with the current step, done steps and what unlocks next.
 - [ ] **38. Focus session** (study timer apps): a 25-minute session with a break, notifications held, and the session logged in Activity.
-- [ ] **39. Reviews from the menu bar** (Anki-style widgets, RemNote mobile): a menu bar item with the due count that opens a two-minute review.
+- [ ] **39. Reviews from the menu bar** (Anki-style widgets, RemNote mobile): a menu bar item with the due count that opens a two-minute review. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.
 - [ ] **40. Progress report to share** (Khanmigo teacher and parent views): a PDF of what was studied and known, for a teacher, parent or the learner's own records.
 
 ### Notes and finding things
@@ -145,16 +145,16 @@ evidence, most use, least new machinery.
 - [ ] **41. Search everything** (Notion, ChatGPT chat search): Cmd-K across chats, notes, cards, papers and palace objects.
 - [ ] **42. Linked notes** (RemNote, Obsidian backlinks): ideas, notes and cards link to each other, and each idea's page lists everything about it.
 - [ ] **43. Today's learning note** (RemNote daily docs): an automatic note per day of what was studied, with links back to the chats.
-- [ ] **44. Explain with Mnemo from any app** (macOS Services, Readwise-style capture): select text anywhere on the Mac and send it to Mnemo to explain or turn into a card.
+- [ ] **44. Explain with Mnemo from any app** (macOS Services, Readwise-style capture): select text anywhere on the Mac and send it to Mnemo to explain or turn into a card. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.
 
 ### App quality
 
 - [ ] **45. First-run setup** (Duolingo onboarding): ask what to learn and why, set the weekly goal, and open with a first short lesson so the first win comes fast. Overlaps Milestone 8's onboarding line.
 - [ ] **46. Shortcut sheet and command palette** (Mac apps): Cmd-/ lists every shortcut; Cmd-Shift-P runs any command by name, sharing the slash commands' list.
 - [x] **47. Rate a reply** (ChatGPT, Khanmigo feedback): thumbs up or down on a reply, and "this looks wrong", which asks the AI team to recheck it within its usual limit. Built 2026-12-16: **Helpful** / **Not helpful** under a reply (on hover; kept in the chat file as `rating`, logged in Activity with the approach), and after Not helpful on the last reply **This looks wrong**, which sends an ordinary turn (`chat::LOOKS_WRONG`), so the team checks it in its usual loop. Still open: use ratings in the learner profile.
-- [ ] **48. iPhone companion** (AnkiMobile, RemNote, Duolingo): reviews and the weekly goal on the phone, synced through iCloud. Large; needs the bundled app first.
+- [ ] **48. iPhone companion** (AnkiMobile, RemNote, Duolingo): reviews and the weekly goal on the phone, synced through iCloud. Large; needs the bundled app first. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.
 - [ ] **49. Reduced motion and larger text** (Apple accessibility settings, Duolingo): follow macOS reduce motion and text size across chat, animations and the palace walk. Overlaps Milestone 8's accessibility line.
-- [ ] **50. Monthly spending cap** (usage limits in NotebookLM and Duolingo Max): a monthly spending cap the learner sets for Claude, videos and research, with a warning before a request would pass it.
+- [x] **50. Monthly spending cap** (usage limits in NotebookLM and Duolingo Max): a monthly spending cap the learner sets for Claude, videos and research, with a warning before a request would pass it. Built 2026-12-16 for Claude (`mnemo_core::spend`, `spending.json`): each reply's cost is added to its month; the API key card shows the month's spending and the limit ($5 to $100); the footer shows it when a limit is set; at the limit nothing more goes to Claude (the text stays in the composer), a local AI carries on. Videos keep their own limit. Still open: count research runs (their requests don't report usage to the app yet).
 
 Sources: [Khanmigo interactive diagrams](https://blog.khanacademy.org/?p=22106), [Gemini Guided Learning](https://blog.google/products-and-platforms/products/gemini/guided-learning-google-gemini/), [ChatGPT Study mode vs Guided Learning](https://pearson.com/international-schools/international-schools-blog/2026/02/what-is-gemini_s-guided-learning-and-chatgpts-study-mode-.html), [NotebookLM for students](https://blog.google/technology/google-labs/notebooklm-student-features/), [NotebookLM Mind Maps](https://techradar.com/computing/artificial-intelligence/googles-notebooklm-adds-mind-maps-to-its-string-of-research-tools-to-help-you-learn-faster-than-ever), [RemNote FSRS](https://www.remnote.com/feature/fsrs), [Anki deck options (FSRS)](https://docs.ankiweb.net/deck-options.html), [Brilliant on the App Store](https://apps.apple.com/us/app/-/id913335252), [Duolingo Max](https://blog.duolingo.com/duolingo-max), [Explain My Answer now free](https://blog.duolingo.com/explain-my-answer-now-free).
 

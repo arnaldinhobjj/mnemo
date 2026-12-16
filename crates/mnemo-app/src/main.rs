@@ -417,6 +417,8 @@ pub enum Message {
     ResearchToggle,
     /// Guide me: Mnemo answers with questions and hints until the learner has tried.
     GuideToggle,
+    /// The monthly limit for Claude, in dollars (`None`: no limit).
+    SpendCap(Option<u32>),
     /// Rate reply `.0`: helpful (`true`) or not; the same rating again takes it back.
     Rate(usize, bool),
     /// "This looks wrong" on reply `.0`: ask for it to be checked and corrected.
@@ -723,6 +725,8 @@ pub struct App {
     /// Explainer videos: the chosen video AI, its key, and every clip's state by
     /// (storyboard id, scene). Jobs report back over `video_rx`.
     video_settings: VideoSettings,
+    /// What Claude cost each month, and the learner's monthly limit for it.
+    spending: mnemo_core::spend::Spending,
     video_key: Option<(String, keys::Source)>,
     video_states: HashMap<(String, usize), SceneState>,
     /// The Activity entry of each storyboard being made.
@@ -971,6 +975,11 @@ a different way from before, then give me a fresh quick check on it.",
         card.check.question(),
         card.check.answer()
     ))
+}
+
+/// This month, as `YYYY-MM` (UTC), the key for spending.
+fn this_month() -> String {
+    mnemo_core::video::month_of(std::time::SystemTime::now())
 }
 
 /// The hour of the day on the Mac's clock (0 to 23), for the reminder's time of day.
@@ -1488,6 +1497,7 @@ impl App {
             paper_open: false,
             paper_blocks: Vec::new(),
             video_settings: VideoSettings::default(),
+            spending: Default::default(),
             video_key: None,
             video_states: HashMap::new(),
             video_activity: HashMap::new(),
@@ -1544,6 +1554,7 @@ impl App {
             app.ai.local_ready(),
         );
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
+        app.spending = mnemo_core::spend::Spending::load(&settings_dir(&app.projects_dir));
         app.video_key = app.video_keys().get();
         app.voice = Voice::load(
             &settings_dir(&app.projects_dir),
@@ -2101,6 +2112,11 @@ impl App {
     /// mode). While the tutor is still answering it joins the queue instead.
     fn send_composer(&mut self) {
         self.slash_sel = 0;
+        // At the monthly limit, the text stays in the composer and the API key card says
+        // why.
+        if self.refuse_if_capped() {
+            return;
+        }
         let Some(q) = self.take_composer() else {
             return;
         };
@@ -2226,6 +2242,53 @@ impl App {
         // Counted as sent either way, so a missing notifier isn't retried every minute.
         self.reminders.last_sent = now;
         self.save_reminders();
+    }
+
+    fn save_spending(&mut self) {
+        if let Err(e) = self.spending.save(&settings_dir(&self.projects_dir)) {
+            self.key_error = Some(format!("Couldn't save this month's spending: {e}"));
+        }
+    }
+
+    /// The monthly limit for Claude is reached and the chat would go to Claude (a local AI
+    /// costs nothing, so it carries on).
+    pub fn claude_capped(&self) -> bool {
+        let to_claude = self
+            .seat(mnemo_core::team::Ai::Chat)
+            .is_some_and(|s| !s.backend.is_local());
+        to_claude
+            && matches!(
+                self.spending.standing(&this_month()),
+                mnemo_core::spend::Standing::Reached(..)
+            )
+    }
+
+    /// What to say about the monthly limit for Claude, if anything.
+    pub fn spend_note(&self) -> Option<String> {
+        self.spending.note(&this_month())
+    }
+
+    /// Claude spending this month, in dollars.
+    pub fn claude_spent_this_month(&self) -> f64 {
+        self.spending.spent_in(&this_month())
+    }
+
+    /// At the limit: opens the API key card with why, and logs it once; true if refused.
+    fn refuse_if_capped(&mut self) -> bool {
+        if !self.claude_capped() {
+            return false;
+        }
+        let note = self.spend_note().unwrap_or_default();
+        if self.key_error.as_deref() != Some(note.as_str()) {
+            self.activity.record(
+                ActivityKind::Brain,
+                "Not sent: monthly Claude limit reached".to_string(),
+                vec![note.clone()],
+            );
+        }
+        self.key_error = Some(note);
+        self.connect_open = true;
+        true
     }
 
     fn save_reminders(&mut self) {
@@ -3578,6 +3641,13 @@ impl App {
                     self.ask(chat::LOOKS_WRONG.to_string());
                 }
             }
+            Message::SpendCap(cap) => {
+                self.spending.monthly_cap = cap.map(f64::from);
+                self.save_spending();
+                if !self.claude_capped() {
+                    self.key_error = None;
+                }
+            }
             Message::GuideToggle => {
                 self.guide_me = !self.guide_me;
                 self.activity.record(
@@ -4088,6 +4158,9 @@ check it again later without help.",
     /// Sends a question to the main chat and starts streaming the reply: from Claude when a
     /// Claude model is chosen and a key is set, otherwise the built-in placeholder.
     fn ask(&mut self, question: String) {
+        if self.refuse_if_capped() {
+            return;
+        }
         // A run that ended without a paper to teach from gives way to the conversation.
         if self.research.as_ref().is_some_and(|r| r.ended.is_some()) {
             self.research = None;
@@ -4658,6 +4731,10 @@ given to the tutor.",
                             text.push_str(&t);
                         }
                         anthropic::Event::Usage(u) => {
+                            if let Some(cost) = u.cost().filter(|c| *c > 0.0) {
+                                self.spending.add(&this_month(), cost);
+                                self.save_spending();
+                            }
                             if let Some(s) = &mut self.stream {
                                 s.spent.push(u);
                             }

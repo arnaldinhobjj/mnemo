@@ -1190,8 +1190,15 @@ fn footer(app: &App) -> Element<'_, Message> {
         ],
         (Some(_), Some(_)) => row![
             note(format!(
-                "{} · Claude can make mistakes, so check important facts ·",
-                app.model
+                "{} · Claude can make mistakes, so check important facts{} ·",
+                app.model,
+                app.spending
+                    .monthly_cap
+                    .map(|c| format!(
+                        " · ${:.2} of ${c:.0} this month",
+                        app.claude_spent_this_month()
+                    ))
+                    .unwrap_or_default()
             )),
             link("API key"),
         ],
@@ -1274,6 +1281,7 @@ fn connect_card(app: &App) -> Element<'_, Message> {
                         .on_press(Message::KeyForget),
                 );
             }
+            body = body.push(spend_limit(app));
         }
         None => {
             body = body.push(
@@ -1324,6 +1332,43 @@ fn connect_card(app: &App) -> Element<'_, Message> {
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
+}
+
+/// In the API key card: Claude's spending this month and the monthly limit for it.
+fn spend_limit(app: &App) -> Element<'_, Message> {
+    let cap = app.spending.monthly_cap;
+    let mut caps = row![text("Monthly limit").size(12).color(MUTED)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for choice in mnemo_core::spend::CAPS {
+        let on = cap.map(|c| c.round() as u32) == choice;
+        caps = caps.push(
+            button(text(choice.map_or("None".to_string(), |d| format!("${d}"))).size(12))
+                .padding([3, 10])
+                .style(ui::toggle_chip(on))
+                .on_press(Message::SpendCap(choice)),
+        );
+    }
+    column![
+        text(format!(
+            "Spent on Claude this month: about ${:.2}{}",
+            app.claude_spent_this_month(),
+            cap.map(|c| format!(" of ${c:.0}")).unwrap_or_default()
+        ))
+        .size(13)
+        .color(TEXT),
+        caps.wrap(),
+        text(
+            "At the limit nothing more is sent to Claude until next month; a local AI \
+carries on. It uses list prices, and research runs and videos aren't counted here (videos \
+have their own limit on the video card). Set a limit in the Anthropic console too for a \
+hard stop."
+        )
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(6)
+    .into()
 }
 
 /// The list of past chats: search, open, rename (pencil) or delete (asks once more).

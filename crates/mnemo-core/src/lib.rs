@@ -18,6 +18,7 @@ pub mod quiz;
 pub mod recall;
 pub mod reminders;
 pub mod rhythm;
+pub mod spend;
 pub mod stats;
 pub mod steps;
 pub mod store;
