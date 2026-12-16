@@ -62,10 +62,12 @@ pub fn note(
         if !by_chat.contains_key(&chat) {
             order.push(chat.clone());
         }
-        by_chat
-            .entry(chat)
-            .or_default()
-            .push(format!("- **{}**: {}", c.name, c.status_words(now)));
+        by_chat.entry(chat).or_default().push(format!(
+            "- **[{}]({})**: {}",
+            c.name,
+            crate::ideas::idea_link(&c.name),
+            c.status_words(now)
+        ));
     }
     let answered: Vec<&crate::checks::Card> =
         deck.cards.iter().filter(|c| today(c.recall.last)).collect();
@@ -173,7 +175,7 @@ mod tests {
         let title = |id: &str| (id == "c1").then(|| "How cams work".to_string());
         let n = note(&cs, &deck, now, &title).unwrap();
         assert!(n.starts_with("# Learning on 1970-04-11\n"));
-        assert!(n.contains("## Ideas (2)\n\nFrom [How cams work](mnemo://chat/c1):\n\n- **Cams**: Landed today\n- **Valves**: Learning\n"));
+        assert!(n.contains("## Ideas (2)\n\nFrom [How cams work](mnemo://chat/c1):\n\n- **[Cams](mnemo://idea/Cams)**: Landed today\n- **[Valves](mnemo://idea/Valves)**: Learning\n"));
         assert!(!n.contains("Old idea"));
         assert!(n.contains("## Reviews\n\n1 answered today, 0 of them remembered."));
         assert!(n.contains("To look at again:\n\n- Missed?\n"));

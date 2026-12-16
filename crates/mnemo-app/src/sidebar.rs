@@ -626,6 +626,19 @@ fn idea_row<'a>(
     if !history.is_empty() {
         line = line.push(history_toggle(&c.name, open));
     }
+    line = line.push(
+        tooltip(
+            button(icon(&ui::DOC, 13.0, FAINT))
+                .padding(3)
+                .style(ui::icon_button)
+                .on_press(Message::IdeaPage(c.name.clone())),
+            container(text("Its page: everything on it, linked").size(12))
+                .padding([4, 8])
+                .style(ui::tooltip_box),
+            tooltip::Position::Left,
+        )
+        .gap(4),
+    );
     if c.chat.is_some() {
         line = line.push(icon(&ui::CHEVRON_RIGHT, 13.0, FAINT));
     }

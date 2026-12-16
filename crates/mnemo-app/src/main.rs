@@ -353,6 +353,8 @@ pub enum Message {
     PlotRemove(usize, usize, usize),
     /// `/graph`: a graph to try functions on.
     GraphOpen,
+    /// Opens an idea's page (made fresh): everything Mnemo holds on it, linked.
+    IdeaPage(String),
     /// Saves a report of what the learner studied and knows in the project's notes.
     ProgressReport,
     /// Reviews the due cards of one pack.
@@ -3188,6 +3190,7 @@ impl App {
                 }
             }
             Message::GraphOpen => self.graph_open(),
+            Message::IdeaPage(name) => self.idea_page(&name),
             Message::ShortcutsToggle => {
                 if self.search_all.is_some() {
                     // Esc closes the search first.
@@ -4465,6 +4468,18 @@ impl App {
                 };
             }
             Message::LinkClicked(uri) => {
+                // Links between notes: an idea's page, or a file of the project.
+                if let Some(name) = mnemo_core::ideas::read_idea_link(uri.as_str()) {
+                    self.idea_page(&name);
+                    return;
+                }
+                if let Some(rel) = mnemo_core::ideas::read_file_link(uri.as_str()) {
+                    if let Some(root) = self.project.as_ref().map(|p| p.root.clone()) {
+                        self.workspace_open = true;
+                        self.open_file(root.join(rel));
+                    }
+                    return;
+                }
                 // A daily note's link back to a chat reopens it.
                 if let Some(id) = mnemo_core::daily::read_chat_link(uri.as_str()) {
                     let id = id.to_string();
@@ -6411,6 +6426,39 @@ pick that file; the cards go into the deck “{pack}”.",
             self.chat_blocks[m] = chat::blocks(&self.conversation.messages[m].text);
             self.save_chat();
         }
+    }
+
+    /// Writes idea `name`'s page into `notes/ideas/` and opens it.
+    fn idea_page(&mut self, name: &str) {
+        let Some(c) = self.concepts.get(name).cloned() else {
+            let id = self
+                .activity
+                .start(ActivityKind::File, format!("Open the page of “{name}”"));
+            self.activity
+                .fail(id, "Mnemo hasn't taught this idea yet, so it has no page.");
+            return;
+        };
+        let chats: Vec<(String, String)> = self
+            .chat_history
+            .iter()
+            .filter(|s| s.taught(&c.name) || c.chat.as_deref() == Some(s.id.as_str()))
+            .map(|s| (s.id.clone(), s.title.clone()))
+            .collect();
+        let notes = self
+            .project
+            .as_ref()
+            .map(|p| mnemo_core::ideas::mentions(&p.root, &c.name))
+            .unwrap_or_default();
+        let text = mnemo_core::ideas::page(
+            &c,
+            &self.concepts,
+            &self.checks,
+            &chats,
+            &notes,
+            mnemo_core::chat_store::now_secs(),
+        );
+        let file = format!("ideas/{}", mnemo_core::ideas::file_name(&c.name));
+        self.save_note(&file, &text, format!("Opened the page of “{}”", c.name));
     }
 
     /// `/graph`: a blank graph in the chat, made here without asking the tutor.
