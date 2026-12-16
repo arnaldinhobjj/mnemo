@@ -182,6 +182,8 @@ pub enum Message {
     ToggleReminders,
     AnimToggle(usize, usize),
     AnimRestart(usize, usize),
+    /// Uncovers a predict-first animation without a prediction.
+    AnimReveal(usize, usize),
     SetRpm(f32),
     SetThrottle(f32),
     SetEngineSpeed(Speed),
@@ -640,6 +642,8 @@ pub struct App {
     chat_blocks: Vec<Vec<chat::ReplyBlock>>,
     /// Playback of each animation in the chat, by (message, block).
     anim_clocks: HashMap<(usize, usize), chat::AnimClock>,
+    /// Predict-first animations the learner chose to watch without predicting.
+    pub revealed: std::collections::HashSet<(usize, usize)>,
     anim_last: Option<iced::time::Instant>,
     composer: text_editor::Content,
     depth: Depth,
@@ -1113,9 +1117,13 @@ impl Review {
         }
     }
 
-    /// What the learner asks Mnemo about a check they just missed.
-    fn ask_about(&self) -> Option<String> {
+    /// What the learner asks Mnemo about a check they just answered: why their answer was
+    /// right (**Explain my answer**, after a right one), or help with one they missed.
+    pub fn ask_about(&self) -> Option<String> {
         use mnemo_core::checks::Check;
+        if self.was_right() {
+            return self.explain_right();
+        }
         let sure = if self.sure == Some(mnemo_core::quiz::Sure::Sure) {
             " I was sure of it."
         } else {
@@ -1164,6 +1172,37 @@ explain why it goes in that order?",
                     names(&right)
                 ))
             }
+            _ => None,
+        }
+    }
+
+    /// Asking why a right answer is right (and, for a quick check, why the others are
+    /// wrong): a right answer can be half a guess, and the reason is what lasts. None for a
+    /// memory card, which the learner marks themselves.
+    fn explain_right(&self) -> Option<String> {
+        use mnemo_core::checks::Check;
+        let guessed = if self.sure == Some(mnemo_core::quiz::Sure::Guessing) {
+            " I was guessing."
+        } else {
+            ""
+        };
+        match (&self.check, self.picked, &self.typed) {
+            (Check::Choice(q), Some(k), _) => Some(format!(
+                "Explain my answer: in my review, “{}” I picked “{}”, which is right.{guessed} \
+Why is it right, and why are the other options wrong?",
+                q.question, q.options[k].text
+            )),
+            (Check::Blank(b), _, Some(Some(t))) => Some(format!(
+                "Explain my answer: in my review, “{}” I wrote “{t}”, which is right.{guessed} \
+Why is that the answer?",
+                b.prompt
+            )),
+            (Check::Order(o), _, _) => Some(format!(
+                "Explain my answer: in my review I put “{}” in the right order: {}. Why does \
+it have to go in that order?",
+                o.prompt,
+                o.steps.join(" → ")
+            )),
             _ => None,
         }
     }
@@ -1357,6 +1396,7 @@ impl App {
             conversation: Conversation::default(),
             chat_blocks: Vec::new(),
             anim_clocks: HashMap::new(),
+            revealed: Default::default(),
             anim_last: None,
             composer: text_editor::Content::new(),
             depth: Depth::default(),
@@ -2556,6 +2596,10 @@ impl App {
                 clock.paused = !clock.paused;
                 self.anim_last = None;
             }
+            Message::AnimReveal(m, b) => {
+                self.revealed.insert((m, b));
+                self.anim_clocks.insert((m, b), chat::AnimClock::default());
+            }
             Message::AnimRestart(m, b) => {
                 self.anim_clocks.insert((m, b), chat::AnimClock::default());
                 self.anim_last = None;
@@ -3184,6 +3228,7 @@ impl App {
                 self.outbox.clear();
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
+                self.revealed.clear();
                 self.video_connect = None;
                 self.close_chat_player();
                 self.composer = text_editor::Content::new();
@@ -3416,7 +3461,11 @@ impl App {
             .enumerate()
             .flat_map(|(m, blocks)| {
                 blocks.iter().enumerate().filter_map(move |(b, block)| {
-                    matches!(block, chat::ReplyBlock::Animation(_)).then_some((m, b))
+                    matches!(
+                        block,
+                        chat::ReplyBlock::Animation(_) | chat::ReplyBlock::Predict(_)
+                    )
+                    .then_some((m, b))
                 })
             })
             .collect()
@@ -6006,6 +6055,7 @@ given to the tutor.",
                 self.chat_id = Some(saved.id);
                 self.chat_created = saved.created;
                 self.anim_clocks.clear();
+                self.revealed.clear();
                 self.video_connect = None;
                 self.close_chat_player();
             }
@@ -6065,6 +6115,7 @@ given to the tutor.",
         self.conversation.truncate(i);
         self.chat_blocks.truncate(i);
         self.anim_clocks.retain(|(m, _), _| *m < i);
+        self.revealed.retain(|(m, _)| *m < i);
         self.hovered_message = None;
         self.ask(text);
     }
@@ -6090,6 +6141,7 @@ given to the tutor.",
                     self.conversation = Conversation::default();
                     self.chat_blocks.clear();
                     self.anim_clocks.clear();
+                    self.revealed.clear();
                     self.video_connect = None;
                     self.close_chat_player();
                 }

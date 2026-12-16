@@ -409,6 +409,14 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    if last.startswith('let me predict'):
+        return ("Before you watch, a guess: as the cam's lobe comes round to the follower, "
+                "what happens to the valve, and when does it close again?"
+                + "\n\n```animation\ncam-valve predict\n```\n" + TEACH % ('picture', 'new'))
+    if last.startswith('i think the valve'):
+        return ("You got the main thing: the lobe pushes the valve open. It closes again as the "
+                "lobe passes, pulled shut by its spring. Watch the spring in the animation above."
+                + TEACH % ('picture', 'understood'))
     # Before a lesson: the app says when a deeper lesson opens a chat. The mock asks its two
     # questions unless Engineering already has ideas recorded, then pitches the lesson.
     opens = system.split('This message opens a new chat at', 1)

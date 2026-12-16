@@ -37,6 +37,8 @@ use mnemo_app::research;
 pub enum ReplyBlock {
     Markdown(Box<markdown::Content>),
     Animation(Animation),
+    /// An animation covered until the learner predicts what it will show (or skips).
+    Predict(Animation),
     Palace(Lesson),
     /// A lesson's explainer video (its storyboard; the clips are made in the background).
     Video(Storyboard),
@@ -213,6 +215,7 @@ fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
             ReplyBlock::Markdown(Box::new(markdown::Content::parse(&keep_quote_lines(t))))
         }
         Segment::Animation(a) => ReplyBlock::Animation(a),
+        Segment::Predict(a) => ReplyBlock::Predict(a),
     }))
 }
 
@@ -2661,9 +2664,16 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             .on_press(Message::ReviewNext)]
             .spacing(8)
             .align_y(Alignment::Center);
-            if !r.was_right() {
+            if r.ask_about().is_some() {
+                // Quick checks, blanks and orders get **Explain my answer**, right or wrong;
+                // a memory card the learner couldn't remember gets help remembering it.
+                let label = if r.check.is_flash() {
+                    "Ask Mnemo about it"
+                } else {
+                    "Explain my answer"
+                };
                 actions = actions.push(
-                    button(text("Ask Mnemo about it").size(13))
+                    button(text(label).size(13))
                         .padding([6, 12])
                         .style(ui::chip)
                         .on_press(Message::ReviewAsk),
@@ -3398,6 +3408,12 @@ fn messages(app: &App) -> Element<'_, Message> {
                                     app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
                                 animation_card(*a, clock, i, b, attempt_after_watching(app, i))
                             }
+                            ReplyBlock::Predict(a) if !predicting(app, i, b) => {
+                                let clock =
+                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
+                                animation_card(*a, clock, i, b, None)
+                            }
+                            ReplyBlock::Predict(a) => predict_card(*a, i, b),
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
                             ReplyBlock::Teaching(_) if hide_idea => Space::new().height(0).into(),
@@ -4253,6 +4269,57 @@ fn animation_card(
             text(a.caption(clock.t)).size(13).color(MUTED),
         ]
         .extend(attempt.map(attempt_row))
+        .spacing(8),
+    )
+    .padding(12)
+    .width(Length::Fill)
+    .style(ui::editor_panel)
+    .into()
+}
+
+/// Whether the predict-first animation at (`msg`, `block`) is still covered: nothing has
+/// been said since its reply, and **Show it** hasn't been pressed.
+pub fn predicting(app: &App, msg: usize, block: usize) -> bool {
+    msg + 1 == app.conversation.messages.len() && !app.revealed.contains(&(msg, block))
+}
+
+/// A predict-first animation, covered: its title, a nudge to say what will happen in the
+/// message box, and **Show it** for a learner who would rather just watch.
+fn predict_card(a: Animation, msg: usize, block: usize) -> Element<'static, Message> {
+    container(
+        column![
+            row![
+                icon(&ui::BULB, 16.0, ui::BUSY),
+                text(a.title()).size(14).font(Font {
+                    weight: Weight::Semibold,
+                    ..Font::DEFAULT
+                }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            container(
+                column![
+                    text("Predict first").size(14).color(TEXT),
+                    text(
+                        "What do you think it will show? Write your guess below and send it; \
+the animation plays as soon as you do. A wrong guess helps too: it makes the answer stick."
+                    )
+                    .size(13)
+                    .color(MUTED),
+                    button(text("Just show it").size(12))
+                        .padding([4, 10])
+                        .style(ui::chip)
+                        .on_press(Message::AnimReveal(msg, block)),
+                ]
+                .spacing(8)
+                .align_x(Alignment::Center),
+            )
+            .padding(16)
+            .width(Length::Fill)
+            .height(Length::Fixed(210.0))
+            .align_y(iced::alignment::Vertical::Center)
+            .style(ui::sidebar_panel),
+        ]
         .spacing(8),
     )
     .padding(12)
@@ -5495,6 +5562,7 @@ come back tomorrow; the other a little later each time."
             .map(|b| match b {
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Animation(_) => "anim",
+                ReplyBlock::Predict(_) => "predict",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
@@ -5534,6 +5602,7 @@ come back tomorrow; the other a little later each time."
             .map(|b| match b {
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Animation(_) => "anim",
+                ReplyBlock::Predict(_) => "predict",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",

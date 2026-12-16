@@ -56,6 +56,12 @@ four-stroke
 ```
 ````
 
+Write `four-stroke predict` instead to ask for a guess first (Predict, then run: predicting
+before watching helps more than watching). The card shows **Predict first** in place of the
+canvas until the learner sends any message or clicks **Just show it** (`Message::AnimReveal`,
+`App::revealed`); the reply should end with the question to guess at, and the next reply
+answers the guess. Use it for one animation per lesson at most, not for every picture.
+
 Animations are one way of teaching among several. When a learner is lost, Claude switches
 approach (`mnemo_core::teaching`); the `picture` approach is where an animation fits best,
 so a new animation also widens what "explain it with a picture" can show. Keep the
