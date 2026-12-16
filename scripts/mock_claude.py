@@ -409,6 +409,11 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    if last.startswith('plan my study:'):
+        return ("Here's how I'd split it: how the engine breathes first, then what times it, "
+                "then what keeps it running smoothly.\n\n```plan\n- The four-stroke cycle\n"
+                "- Why the camshaft turns at half speed\n- Valve timing and overlap\n"
+                "- The firing order of four cylinders\n```")
     if last.startswith('make a study guide of this chat'):
         return ("## Glossary\n\n- **Crankshaft**: turns the pistons' up-and-down into turning.\n"
                 "- **Camshaft**: a shaft with lobes that push the valves open.\n"

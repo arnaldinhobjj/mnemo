@@ -419,6 +419,16 @@ pub enum Message {
     GuideToggle,
     /// The monthly limit for Claude, in dollars (`None`: no limit).
     SpendCap(Option<u32>),
+    /// The study plan form: the goal, the date, and asking Mnemo for the lessons.
+    PlanGoal(String),
+    PlanDate(String),
+    PlanMake,
+    /// Marks lesson `.0` of the plan done, or not done again.
+    PlanTick(usize),
+    /// Starts lesson `.0` of the plan in a new chat.
+    PlanStart(usize),
+    /// Drops the plan.
+    PlanDrop,
     /// Rate reply `.0`: helpful (`true`) or not; the same rating again takes it back.
     Rate(usize, bool),
     /// "This looks wrong" on reply `.0`: ask for it to be checked and corrected.
@@ -727,6 +737,10 @@ pub struct App {
     video_settings: VideoSettings,
     /// What Claude cost each month, and the learner's monthly limit for it.
     spending: mnemo_core::spend::Spending,
+    /// The study plan with a goal date, if the learner made one.
+    plan: Option<mnemo_core::plan::Plan>,
+    /// The You tab's form for a new plan.
+    plan_form: PlanForm,
     video_key: Option<(String, keys::Source)>,
     video_states: HashMap<(String, usize), SceneState>,
     /// The Activity entry of each storyboard being made.
@@ -978,6 +992,15 @@ a different way from before, then give me a fresh quick check on it.",
 }
 
 /// This month, as `YYYY-MM` (UTC), the key for spending.
+/// The You tab's form for a new study plan.
+#[derive(Debug, Clone, Default)]
+struct PlanForm {
+    goal: String,
+    /// `YYYY-MM-DD`.
+    date: String,
+    error: Option<String>,
+}
+
 /// A file name from a title: lower case, words joined by "-", at most 60 characters.
 fn file_slug(title: &str) -> String {
     let mut out = String::new();
@@ -1515,6 +1538,8 @@ impl App {
             paper_blocks: Vec::new(),
             video_settings: VideoSettings::default(),
             spending: Default::default(),
+            plan: None,
+            plan_form: PlanForm::default(),
             video_key: None,
             video_states: HashMap::new(),
             video_activity: HashMap::new(),
@@ -1572,6 +1597,7 @@ impl App {
         );
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
         app.spending = mnemo_core::spend::Spending::load(&settings_dir(&app.projects_dir));
+        app.plan = mnemo_core::plan::Plan::load(&learner_dir(&app.projects_dir));
         app.video_key = app.video_keys().get();
         app.voice = Voice::load(
             &settings_dir(&app.projects_dir),
@@ -3658,6 +3684,58 @@ impl App {
                     self.ask(chat::LOOKS_WRONG.to_string());
                 }
             }
+            Message::PlanGoal(g) => {
+                self.plan_form.goal = g;
+                self.plan_form.error = None;
+            }
+            Message::PlanDate(d) => {
+                self.plan_form.date = d;
+                self.plan_form.error = None;
+            }
+            Message::PlanMake => {
+                use mnemo_core::plan;
+                let now = mnemo_core::chat_store::now_secs();
+                match plan::check_goal(&self.plan_form.goal, &self.plan_form.date, now) {
+                    Err(why) => self.plan_form.error = Some(why.to_string()),
+                    Ok(deadline) => {
+                        let days =
+                            deadline.saturating_sub(plan::day_of(now)) / mnemo_core::palace::DAY;
+                        let ask =
+                            plan::request(&self.plan_form.goal, &plan::date_words(deadline), days);
+                        if !self.conversation.messages.is_empty() {
+                            self.apply(Message::ChatNew);
+                        }
+                        self.apply(Message::ChatSuggest(ask));
+                    }
+                }
+            }
+            Message::PlanTick(i) => {
+                let now = mnemo_core::chat_store::now_secs();
+                if let Some(p) = &mut self.plan {
+                    p.toggle(i, now);
+                }
+                self.save_plan();
+            }
+            Message::PlanStart(i) => {
+                if let Some(ask) = self.plan.as_ref().and_then(|p| p.lesson_request(i)) {
+                    if !self.conversation.messages.is_empty() {
+                        self.apply(Message::ChatNew);
+                    }
+                    self.apply(Message::ChatSuggest(ask));
+                }
+            }
+            Message::PlanDrop => {
+                if let Err(e) = mnemo_core::plan::Plan::remove(&learner_dir(&self.projects_dir)) {
+                    self.plan_form.error = Some(format!("Couldn't drop the plan: {e}"));
+                } else {
+                    self.plan = None;
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        "Dropped the study plan".to_string(),
+                        Vec::new(),
+                    );
+                }
+            }
             Message::SpendCap(cap) => {
                 self.spending.monthly_cap = cap.map(f64::from);
                 self.save_spending();
@@ -5116,6 +5194,7 @@ given to the tutor.",
             self.record_recall();
             self.record_steps();
             self.keep_study_guide();
+            self.keep_plan();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
@@ -5284,6 +5363,55 @@ given to the tutor.",
                 "Added to notes/highlights.md.".to_string()
             }
             Err(e) => format!("Couldn't add it to notes: {e}"),
+        }
+    }
+
+    /// After the reply to a plan request ([`mnemo_core::plan::request`]): keeps its
+    /// lessons as the study plan, laid out over the days to the goal, and pulls reviews in
+    /// to come back before the goal day.
+    fn keep_plan(&mut self) {
+        use mnemo_core::plan;
+        let asked = self
+            .conversation
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.speaker == Speaker::User)
+            .and_then(|m| plan::read_request(&m.text));
+        let Some((goal, date)) = asked else {
+            return;
+        };
+        let Some(steps) = self
+            .conversation
+            .messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::plan_of(&m.text))
+        else {
+            return;
+        };
+        let Some(deadline) = plan::parse_date(&date) else {
+            return;
+        };
+        let now = mnemo_core::chat_store::now_secs();
+        self.plan = Some(plan::Plan::new(&goal, &date, deadline, &steps, now));
+        self.plan_form = PlanForm::default();
+        self.save_plan();
+        self.save_checks();
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Made a study plan: {goal}"),
+            vec![format!("{} lessons by {date}", steps.len())],
+        );
+    }
+
+    fn save_plan(&mut self) {
+        let Some(p) = &self.plan else { return };
+        if let Err(e) = p.save(&learner_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::Brain, "Save the study plan");
+            self.activity.fail(id, e.to_string());
         }
     }
 
@@ -6027,6 +6155,11 @@ given to the tutor.",
     }
 
     fn save_checks(&mut self) {
+        // With a study plan, reviews peak just before its goal day.
+        if let Some(p) = &self.plan {
+            self.checks
+                .peak_by(p.deadline, mnemo_core::chat_store::now_secs());
+        }
         if let Err(e) = self.checks.save(&learner_dir(&self.projects_dir)) {
             let id = self
                 .activity

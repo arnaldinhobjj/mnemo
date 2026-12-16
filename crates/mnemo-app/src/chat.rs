@@ -62,6 +62,8 @@ pub enum ReplyBlock {
     Problem(Problem),
     /// How the learner's steps went: the first wrong one and why.
     Marking(Marking),
+    /// The lessons of a study plan, in order.
+    Plan(Vec<String>),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -202,7 +204,16 @@ fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                 steps::parse_marking,
                 ReplyBlock::Marking,
                 out,
-                &plain_blocks,
+                &|t, out| {
+                    fenced(
+                        t,
+                        PLAN_FENCE,
+                        mnemo_core::plan::parse_block,
+                        ReplyBlock::Plan,
+                        out,
+                        &plain_blocks,
+                    )
+                },
             )
         },
     );
@@ -231,6 +242,15 @@ const ORDER_FENCE: &str = "```order";
 const CARDS_FENCE: &str = "```cards";
 const PROBLEM_FENCE: &str = "```problem";
 const STEPCHECK_FENCE: &str = "```stepcheck";
+const PLAN_FENCE: &str = "```plan";
+
+/// The lessons of the study plan in a reply, if any.
+pub fn plan_of(reply: &str) -> Option<Vec<String>> {
+    split_fence(reply, PLAN_FENCE, mnemo_core::plan::parse_block)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
+}
 
 /// The last step check problem a reply sets, if any.
 pub fn problem_of(reply: &str) -> Option<Problem> {
@@ -2997,6 +3017,57 @@ fn problem_card<'a>(app: &'a App, msg: usize, p: &'a Problem) -> Element<'a, Mes
 
 /// How the learner's steps went: each step with a tick up to the first wrong one, that one
 /// crossed with why, later ones left unmarked, then what to do next and a way to do it.
+/// A study plan in a reply: its lessons in order, and where the plan is kept.
+fn plan_card<'a>(app: &'a App, steps: &'a [String]) -> Element<'a, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![row![
+        icon(&ui::BULB, 16.0, ui::ACCENT_INK),
+        text("Study plan")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+        text(format!(
+            "{} lesson{}",
+            steps.len(),
+            if steps.len() == 1 { "" } else { "s" }
+        ))
+        .size(12)
+        .color(MUTED),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(6);
+    for (i, s) in steps.iter().enumerate() {
+        col = col.push(
+            row![
+                text(format!("{}.", i + 1)).size(13).color(MUTED).width(24),
+                text(s.as_str()).size(14).color(TEXT).width(Length::Fill),
+            ]
+            .spacing(4),
+        );
+    }
+    col = col.push(
+        text(match &app.plan {
+            Some(p) if p.steps.iter().map(|s| &s.title).eq(steps.iter()) => format!(
+                "Kept in the You tab, spread over the days to {}. Reviews come back just \
+before then.",
+                p.date
+            ),
+            _ => "Plans are kept in the You tab.".to_string(),
+        })
+        .size(12)
+        .color(MUTED),
+    );
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 fn marking_card<'a>(app: &'a App, msg: usize, m: &'a Marking) -> Element<'a, Message> {
     let messages = &app.conversation.messages;
     let asked = msg
@@ -3893,6 +3964,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Diagnose(d) => diagnose_card(app, i, d),
                             ReplyBlock::Problem(p) => problem_card(app, i, p),
                             ReplyBlock::Marking(m) => marking_card(app, i, m),
+                            ReplyBlock::Plan(steps) => plan_card(app, steps),
                         });
                     }
                 }
@@ -6108,6 +6180,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Diagnose(_) => "diagnose",
                 ReplyBlock::Problem(_) => "problem",
                 ReplyBlock::Marking(_) => "marking",
+                ReplyBlock::Plan(_) => "plan",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -6148,6 +6221,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Diagnose(_) => "diagnose",
                 ReplyBlock::Problem(_) => "problem",
                 ReplyBlock::Marking(_) => "marking",
+                ReplyBlock::Plan(_) => "plan",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

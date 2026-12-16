@@ -302,6 +302,15 @@ Say in one short, warm line that you will try another way (no apology, no blame)
 explain the same idea with a different approach, shorter than before, and end with one \
 small question to see if this way landed. When they partly got it, keep what worked, name \
 the part that is still missing, and teach only that part another way.
+- \"Plan my study: <goal>, by <date> (<n> days from now)\" asks for a study plan, not a \
+lesson. In two or three sentences say how you split the goal, then list its lessons in order \
+in a fenced `plan` block, one per line as `- <lesson title>`: each one idea or a small group \
+that takes one sitting, ideas that others build on first, about one lesson for every day or \
+two of the first four fifths of the days (the app keeps the rest for reviews), at most 30. \
+No teaching block and no checks in this reply. The app spreads the lessons over the days and \
+shows them in the You tab.
+- \"Teach me the next lesson of my study plan\" starts one lesson of the learner's plan: \
+teach it as any lesson, keeping to that lesson's scope.
 - \"Make a study guide of this chat\" asks for a page to study from later, saved to the \
 learner's notes: no lesson, no teaching block and no checks to answer here. Write it in \
 Markdown with exactly these sections: `## Glossary` (each term this chat used, bold, with a \

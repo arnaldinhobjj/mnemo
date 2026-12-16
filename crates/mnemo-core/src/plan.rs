@@ -1,0 +1,367 @@
+//! A study plan with a goal date: the learner names a goal ("pass the anatomy exam") and a
+//! day; Mnemo writes the lessons it takes (a `plan` block in its reply) and they are laid
+//! out over the days left, keeping the last part of the time for reviews only. Reviews of
+//! what was learnt are pulled in to come back just before the date ([`Deck::peak_by`]
+//! in `checks.rs`), so they peak when they are needed.
+//!
+//! One plan at a time, for the learner, in `plan.json` in the learner folder.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::palace::DAY;
+
+const FILE: &str = "plan.json";
+
+/// The share of the days kept for reviews only, at the end of the plan.
+pub const REVIEW_SHARE: f64 = 0.2;
+
+/// Most lessons in one plan.
+pub const MAX_STEPS: usize = 30;
+
+/// The furthest a goal date may be.
+pub const MAX_DAYS: u64 = 365;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    /// The lesson, as Mnemo named it.
+    pub title: String,
+    /// The day it is planned for (the start of that day, UTC).
+    pub day: u64,
+    /// When the learner marked it done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    /// What the learner wants to reach, in their words.
+    pub goal: String,
+    /// The goal day as the learner gave it (`YYYY-MM-DD`).
+    pub date: String,
+    /// The start of the goal day (UTC).
+    pub deadline: u64,
+    pub created: u64,
+    #[serde(default)]
+    pub steps: Vec<Step>,
+}
+
+/// The start of the UTC day holding `t`.
+pub fn day_of(t: u64) -> u64 {
+    t - t % DAY
+}
+
+/// Reads `YYYY-MM-DD` as the start of that day (UTC).
+pub fn parse_date(s: &str) -> Option<u64> {
+    let mut it = s.trim().splitn(3, '-');
+    let y: i64 = it.next()?.parse().ok()?;
+    let m: i64 = it.next()?.parse().ok()?;
+    let d: i64 = it.next()?.parse().ok()?;
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let days = days_from_civil(y, m, d);
+    // Reject days a month doesn't have (31 April becomes 1 May otherwise).
+    (civil_from_days(days) == (y, m, d)).then_some(days as u64 * DAY)
+}
+
+/// The `YYYY-MM-DD` of the day holding `t` (UTC).
+pub fn date_words(t: u64) -> String {
+    let (y, m, d) = civil_from_days((t / DAY) as i64);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+// Howard Hinnant's day-count algorithms.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (
+        if m <= 2 {
+            yoe + era * 400 + 1
+        } else {
+            yoe + era * 400
+        },
+        m,
+        d,
+    )
+}
+
+/// Why a goal can't be planned yet, in the learner's words; `Ok` with the deadline when it
+/// can.
+pub fn check_goal(goal: &str, date: &str, now: u64) -> Result<u64, &'static str> {
+    if goal.trim().is_empty() {
+        return Err("Say what you want to reach.");
+    }
+    let Some(deadline) = parse_date(date) else {
+        return Err("Write the date as year-month-day, like 2027-03-20.");
+    };
+    let days = deadline.saturating_sub(day_of(now)) / DAY;
+    if deadline <= day_of(now) {
+        return Err("Pick a day after today.");
+    }
+    if days > MAX_DAYS {
+        return Err("Pick a day within a year.");
+    }
+    Ok(deadline)
+}
+
+/// What the learner sends to ask for a plan.
+pub fn request(goal: &str, date: &str, days: u64) -> String {
+    format!(
+        "Plan my study: “{}”, by {date} ({days} day{} from now).",
+        goal.trim(),
+        if days == 1 { "" } else { "s" }
+    )
+}
+
+/// The goal and date of a [`request`], if `text` is one.
+pub fn read_request(text: &str) -> Option<(String, String)> {
+    let rest = text.trim().strip_prefix("Plan my study: “")?;
+    let (goal, rest) = rest.split_once("”, by ")?;
+    let date = rest.split_whitespace().next()?;
+    Some((goal.to_string(), date.to_string()))
+}
+
+/// The lessons in a `plan` block: one per line, as a list (`- `, `* ` or `1. `).
+pub fn parse_block(body: &str) -> Option<Vec<String>> {
+    let steps: Vec<String> = body
+        .lines()
+        .map(str::trim)
+        .filter_map(|l| {
+            let l = l
+                .strip_prefix("- ")
+                .or_else(|| l.strip_prefix("* "))
+                .or_else(|| {
+                    let (n, rest) = l.split_once(". ")?;
+                    n.chars().all(|c| c.is_ascii_digit()).then_some(rest)
+                })?;
+            let l = l.trim();
+            (!l.is_empty()).then(|| l.to_string())
+        })
+        .take(MAX_STEPS)
+        .collect();
+    (!steps.is_empty()).then_some(steps)
+}
+
+/// Lays `titles` out from today to the day before `deadline`: lessons spread evenly over
+/// the first part of the days, the last [`REVIEW_SHARE`] kept for reviews only (at least
+/// one day when there are three or more).
+pub fn lay_out(titles: &[String], now: u64, deadline: u64) -> Vec<Step> {
+    let today = day_of(now);
+    let days = (deadline.saturating_sub(today) / DAY).max(1);
+    let review = if days >= 3 {
+        ((days as f64 * REVIEW_SHARE).round() as u64).max(1)
+    } else {
+        0
+    };
+    let learn = (days - review).max(1);
+    let n = titles.len().max(1) as u64;
+    titles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| Step {
+            title: t.clone(),
+            day: today + (i as u64 * learn / n) * DAY,
+            done: None,
+        })
+        .collect()
+}
+
+impl Plan {
+    pub fn new(goal: &str, date: &str, deadline: u64, titles: &[String], now: u64) -> Plan {
+        Plan {
+            goal: goal.trim().to_string(),
+            date: date.to_string(),
+            deadline,
+            created: now,
+            steps: lay_out(titles, now, deadline),
+        }
+    }
+
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join(FILE)
+    }
+
+    pub fn load(dir: &Path) -> Option<Plan> {
+        std::fs::read_to_string(Self::path(dir))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+    }
+
+    pub fn save(&self, dir: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let json = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        std::fs::write(Self::path(dir), json)
+    }
+
+    pub fn remove(dir: &Path) -> io::Result<()> {
+        match std::fs::remove_file(Self::path(dir)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn done(&self) -> usize {
+        self.steps.iter().filter(|s| s.done.is_some()).count()
+    }
+
+    /// Days left until the goal day (0 on the day itself).
+    pub fn days_left(&self, now: u64) -> u64 {
+        self.deadline.saturating_sub(day_of(now)) / DAY
+    }
+
+    /// The first lesson not done yet.
+    pub fn next(&self) -> Option<usize> {
+        self.steps.iter().position(|s| s.done.is_none())
+    }
+
+    /// Lessons planned for before today that aren't done.
+    pub fn behind(&self, now: u64) -> usize {
+        self.steps
+            .iter()
+            .filter(|s| s.done.is_none() && s.day < day_of(now))
+            .count()
+    }
+
+    /// Marks lesson `i` done (or not done again).
+    pub fn toggle(&mut self, i: usize, now: u64) {
+        if let Some(s) = self.steps.get_mut(i) {
+            s.done = match s.done {
+                Some(_) => None,
+                None => Some(now),
+            };
+        }
+    }
+
+    /// One line on where the plan stands.
+    pub fn standing(&self, now: u64) -> String {
+        let left = self.days_left(now);
+        let total = self.steps.len();
+        let done = self.done();
+        let days = match left {
+            0 => "The goal day is today.".to_string(),
+            1 => "1 day to go.".to_string(),
+            n => format!("{n} days to go."),
+        };
+        let pace = if done == total {
+            "Every lesson is done: reviews now keep it fresh for the day.".to_string()
+        } else {
+            match self.behind(now) {
+                0 => format!("{done} of {total} lessons done, on track."),
+                n => format!(
+                    "{done} of {total} lessons done, {n} behind: one extra lesson a day \
+catches up."
+                ),
+            }
+        };
+        format!("{days} {pace}")
+    }
+
+    /// What to send to start lesson `i`.
+    pub fn lesson_request(&self, i: usize) -> Option<String> {
+        let s = self.steps.get(i)?;
+        Some(format!(
+            "Teach me the next lesson of my study plan (“{}”): {}.",
+            self.goal, s.title
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_read_and_write_both_ways() {
+        let t = parse_date("2027-03-20").unwrap();
+        assert_eq!(date_words(t), "2027-03-20");
+        assert_eq!(date_words(t + DAY - 1), "2027-03-20");
+        assert_eq!(parse_date("2026-12-16"), Some(1_797_379_200));
+        assert_eq!(parse_date("2027-02-29"), None, "not a leap year");
+        assert!(parse_date("2028-02-29").is_some());
+        assert_eq!(parse_date("20 March"), None);
+    }
+
+    #[test]
+    fn goals_need_words_and_a_day_ahead() {
+        let now = parse_date("2026-12-16").unwrap() + 3600;
+        assert!(check_goal("", "2027-01-01", now).is_err());
+        assert_eq!(
+            check_goal("Exam", "2026-12-16", now),
+            Err("Pick a day after today.")
+        );
+        assert_eq!(
+            check_goal("Exam", "2028-01-01", now),
+            Err("Pick a day within a year.")
+        );
+        assert_eq!(
+            check_goal("Exam", "2026-12-26", now),
+            parse_date("2026-12-26").ok_or("")
+        );
+    }
+
+    #[test]
+    fn requests_and_blocks_round_trip() {
+        let r = request("Pass the anatomy exam", "2027-03-20", 94);
+        assert_eq!(
+            read_request(&r),
+            Some(("Pass the anatomy exam".into(), "2027-03-20".into()))
+        );
+        assert_eq!(read_request("Plan my day"), None);
+        let steps = parse_block("\n- Bones\n2. Muscles\n* Nerves\nNot a step\n-  \n").unwrap();
+        assert_eq!(steps, ["Bones", "Muscles", "Nerves"]);
+        assert_eq!(parse_block("\nnothing\n"), None);
+    }
+
+    #[test]
+    fn lessons_spread_out_and_leave_days_for_reviews() {
+        let now = parse_date("2026-12-16").unwrap() + 3600;
+        let deadline = parse_date("2026-12-26").unwrap();
+        let titles: Vec<String> = (1..=4).map(|i| format!("Lesson {i}")).collect();
+        let mut plan = Plan::new("Exam", "2026-12-26", deadline, &titles, now);
+        let days: Vec<u64> = plan
+            .steps
+            .iter()
+            .map(|s| (s.day - day_of(now)) / DAY)
+            .collect();
+        // Ten days: two kept for reviews, the four lessons over the first eight.
+        assert_eq!(days, [0, 2, 4, 6]);
+        assert_eq!(plan.next(), Some(0));
+        assert_eq!(
+            plan.standing(now),
+            "10 days to go. 0 of 4 lessons done, on track."
+        );
+        let later = now + 3 * DAY;
+        assert_eq!(plan.behind(later), 2);
+        plan.toggle(0, later);
+        plan.toggle(1, later);
+        assert_eq!(
+            (plan.done(), plan.behind(later), plan.next()),
+            (2, 0, Some(2))
+        );
+        plan.toggle(1, later);
+        assert_eq!(plan.next(), Some(1));
+        assert!(plan
+            .lesson_request(1)
+            .unwrap()
+            .ends_with("(“Exam”): Lesson 2."));
+    }
+}

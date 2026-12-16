@@ -368,6 +368,8 @@ fn dot<'a>(colour: Color) -> Element<'a, Message> {
 
 fn you(app: &App) -> Element<'_, Message> {
     let content = column![
+        section("Study plan", plan_section(app)),
+        separator(),
         section("This week", week_section(app)),
         separator(),
         section("Coming back", rhythm_section(app)),
@@ -828,6 +830,146 @@ fn goal_controls(app: &App) -> Element<'_, Message> {
         );
     }
     col.into()
+}
+
+/// The study plan: a form for a goal and its date until there is one, then the plan's
+/// lessons by day, what is done, and the next one to start.
+fn plan_section(app: &App) -> Element<'_, Message> {
+    let now = mnemo_core::chat_store::now_secs();
+    let Some(plan) = &app.plan else {
+        let f = &app.plan_form;
+        let field = |placeholder: &'static str, value: &str, on: fn(String) -> Message| {
+            text_input(placeholder, value)
+                .on_input(on)
+                .on_submit(Message::PlanMake)
+                .size(13)
+                .padding([6, 8])
+                .style(ui::filter_input)
+        };
+        let mut col = column![
+            text(
+                "Name a goal and its day. Mnemo plans the lessons over the days left, keeps \
+the last days for reviews, and brings reviews back just before the day."
+            )
+            .size(13)
+            .color(MUTED),
+            field(
+                "Goal, for example Pass the anatomy exam",
+                &f.goal,
+                Message::PlanGoal
+            ),
+            row![
+                field("Date, like 2027-03-20", &f.date, Message::PlanDate),
+                button(text("Make a plan").size(13).color(ui::ON_ACCENT))
+                    .padding([6, 12])
+                    .style(ui::round(ui::ACCENT, !app.conversation.is_streaming()))
+                    .on_press_maybe(
+                        (!app.conversation.is_streaming()).then_some(Message::PlanMake)
+                    ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8);
+        if let Some(e) = &f.error {
+            col = col.push(text(e.as_str()).size(12).color(BAD));
+        }
+        return col.into();
+    };
+    let total = plan.steps.len().max(1);
+    let share = plan.done() as f32 / total as f32;
+    let part = |portion: f32, colour: Color| -> Option<Element<'_, Message>> {
+        let portion = (portion * 1000.0).round() as u16;
+        (portion > 0).then(|| {
+            container(Space::new().width(Length::Fill).height(6))
+                .width(Length::FillPortion(portion))
+                .style(move |_: &Theme| container::Style {
+                    background: Some(Background::Color(colour)),
+                    border: border::rounded(3),
+                    ..container::Style::default()
+                })
+                .into()
+        })
+    };
+    let bar = Row::new()
+        .push(part(share, OK))
+        .push(part(1.0 - share, BORDER))
+        .spacing(2);
+    let mut col = column![
+        row![
+            text(plan.goal.as_str())
+                .size(14)
+                .font(SEMIBOLD)
+                .color(TEXT)
+                .width(Length::Fill),
+            text(day_label(plan.deadline)).size(12).color(MUTED),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        bar,
+        text(plan.standing(now)).size(13).color(MUTED),
+    ]
+    .spacing(8);
+    let next = plan.next();
+    let today = mnemo_core::plan::day_of(now);
+    for (i, s) in plan.steps.iter().enumerate() {
+        let done = s.done.is_some();
+        let tick = button(
+            text(if done { "✓" } else { " " })
+                .size(12)
+                .color(ui::ON_ACCENT)
+                .align_x(Alignment::Center),
+        )
+        .width(20)
+        .padding([1, 0])
+        .style(ui::round(if done { OK } else { BORDER }, true))
+        .on_press(Message::PlanTick(i));
+        let late = !done && s.day < today;
+        let mut line = row![
+            tick,
+            column![
+                text(s.title.as_str())
+                    .size(13)
+                    .color(if done { MUTED } else { TEXT }),
+                text(if s.day == today {
+                    "Today".to_string()
+                } else {
+                    day_label(s.day)
+                })
+                .size(11)
+                .color(if late { BAD } else { FAINT }),
+            ]
+            .spacing(1)
+            .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if next == Some(i) {
+            line = line.push(
+                button(text("Start").size(12))
+                    .padding([3, 10])
+                    .style(ui::chip)
+                    .on_press_maybe(
+                        (!app.conversation.is_streaming()).then_some(Message::PlanStart(i)),
+                    ),
+            );
+        }
+        col = col.push(line);
+    }
+    col = col.push(
+        button(text("Drop this plan").size(12).color(FAINT))
+            .padding(0)
+            .style(button::text)
+            .on_press(Message::PlanDrop),
+    );
+    col.into()
+}
+
+/// A day as "Fri 18 Dec".
+fn day_label(t: u64) -> String {
+    chrono::DateTime::from_timestamp(t as i64, 0)
+        .map(|d| d.format("%a %-d %b").to_string())
+        .unwrap_or_default()
 }
 
 /// The weekly recap: new ideas, ideas made solid, reviews and sittings over the last

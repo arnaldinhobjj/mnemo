@@ -536,6 +536,24 @@ impl Deck {
         order
     }
 
+    /// For a study plan's goal day: brings every card in reviews that would next come back
+    /// after the day before `deadline` to that day, so what was learnt is fresh on the day.
+    /// Does nothing once that day has come. Returns how many cards moved.
+    pub fn peak_by(&mut self, deadline: u64, now: u64) -> usize {
+        let eve = deadline.saturating_sub(crate::palace::DAY);
+        if eve <= now {
+            return 0;
+        }
+        let mut moved = 0;
+        for c in &mut self.cards {
+            if c.asked_in_reviews() && c.recall.due > eve {
+                c.recall.due = eve;
+                moved += 1;
+            }
+        }
+        moved
+    }
+
     pub fn due_count(&self, now: u64) -> usize {
         self.cards
             .iter()
@@ -885,5 +903,21 @@ mod tests {
         assert_eq!(Deck::load(&dir), d);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(Deck::load(&dir), Deck::default());
+    }
+
+    #[test]
+    fn a_goal_day_pulls_later_reviews_in_to_its_eve() {
+        let now = 100 * DAY;
+        let mut d = Deck::default();
+        let soon = d.add(quiz("Soon?"), None, "A", Outcome::Missed, now);
+        let late = d.add(quiz("Late?"), None, "B", Outcome::Right, now);
+        d.cards[late].recall.due = now + 40 * DAY;
+        let soon_due = d.cards[soon].recall.due;
+        assert!(soon_due < now + 9 * DAY);
+        assert_eq!(d.peak_by(now + 10 * DAY, now), 1);
+        assert_eq!(d.cards[late].recall.due, now + 9 * DAY);
+        assert_eq!(d.cards[soon].recall.due, soon_due);
+        // Once the eve has come, nothing moves.
+        assert_eq!(d.peak_by(now + DAY, now + DAY), 0);
     }
 }
