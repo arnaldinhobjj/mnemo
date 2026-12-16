@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod blank;
+pub mod character;
 pub mod chat;
 pub mod chat_store;
 pub mod checks;

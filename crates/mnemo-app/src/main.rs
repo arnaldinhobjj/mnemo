@@ -203,6 +203,10 @@ pub enum Message {
     SetGoal(u8),
     /// Shows or hides the gentle streak in the You tab.
     StreakToggle,
+    /// Mnemo's tone in the open project.
+    CharacterPick(mnemo_core::character::Character),
+    /// The open project's speaking voice; `None` follows Voice input.
+    CharacterVoice(Option<mnemo_voice::speech::SpeechVoice>),
     /// The time of day reminders may go out from (a label of `reminders::TIMES`).
     SetReminderTime(&'static str),
     AnimToggle(usize, usize),
@@ -1959,6 +1963,39 @@ impl App {
         }
     }
 
+    /// Writes the open project's character and voice to its project file.
+    fn save_character(&mut self) {
+        let Some(p) = &self.project else { return };
+        let what = match p.meta.character {
+            mnemo_core::character::Character::Warm => "Mnemo's usual tone".to_string(),
+            c => format!("a {} tone", c.name().to_lowercase()),
+        };
+        let voice = self
+            .project_voice()
+            .map(|v| v.name().to_string())
+            .unwrap_or_else(|| "the Voice input voice".into());
+        let title = format!("Set Mnemo's character for {}", p.meta.name);
+        match p.save() {
+            Ok(()) => {
+                self.activity.record(
+                    ActivityKind::File,
+                    title,
+                    vec![format!("Speaks in {what}, with {voice}")],
+                );
+            }
+            Err(e) => {
+                let id = self.activity.start(ActivityKind::File, title);
+                self.activity.fail(id, e.to_string());
+            }
+        }
+    }
+
+    /// The open project's own speaking voice, if it has one.
+    fn project_voice(&self) -> Option<mnemo_voice::speech::SpeechVoice> {
+        let name = self.project.as_ref()?.meta.voice.clone()?;
+        serde_json::from_value(serde_json::Value::String(name)).ok()
+    }
+
     /// Starts a spoken conversation, or opens the voice card when Whisper or the voice
     /// isn't set up yet.
     fn start_talk(&mut self) {
@@ -1970,7 +2007,12 @@ impl App {
             return;
         }
         self.voice.discard();
-        let voice = self.voice.settings.speech;
+        // The project's own voice when it is on this computer; Supertonic's speakers all
+        // come in one download, so any of them is there once one is.
+        let voice = self
+            .project_voice()
+            .filter(|v| v.installed(self.voice.voices_dir()))
+            .unwrap_or(self.voice.settings.speech);
         let setup = talk::Setup {
             voice,
             voices_dir: self.voice.voices_dir().to_path_buf(),
@@ -2956,6 +2998,22 @@ impl App {
             Message::StreakToggle => {
                 self.reminders.streak = !self.reminders.streak;
                 self.save_reminders();
+            }
+            Message::CharacterPick(c) => {
+                if let Some(p) = &mut self.project {
+                    p.meta.character = c;
+                    self.save_character();
+                }
+            }
+            Message::CharacterVoice(v) => {
+                if let Some(p) = &mut self.project {
+                    p.meta.voice = v.and_then(|v| {
+                        serde_json::to_value(v)
+                            .ok()
+                            .and_then(|j| j.as_str().map(str::to_string))
+                    });
+                    self.save_character();
+                }
             }
             Message::SetGoal(days) => {
                 self.reminders.goal = days.clamp(1, mnemo_core::rhythm::DAYS as u8);
@@ -4598,6 +4656,11 @@ check it again later without help.",
                     selected: selected.map(|p| (p.name.as_str(), p.description.as_str())),
                     project: self.project.as_ref().map(|p| p.meta.name.as_str()),
                     teaching: [
+                        // The tone picked for this project (You tab, Mnemo's character).
+                        self.project
+                            .as_ref()
+                            .map(|p| mnemo_core::character::context(p.meta.character))
+                            .unwrap_or_default(),
                         quiz_note,
                         {
                             let notes = chat::teaching_notes(&self.conversation.messages);

@@ -374,6 +374,8 @@ fn you(app: &App) -> Element<'_, Message> {
         separator(),
         section("Coming back", rhythm_section(app)),
         separator(),
+        section("Mnemo's character", character_section(app)),
+        separator(),
         section("Reviews", stats_section(app)),
         separator(),
         section("What you know", known_section(app)),
@@ -715,6 +717,91 @@ fn idea_history<'a>(
 
 /// The last week: one square per day, filled on days with a review, and a line on the
 /// rhythm to aim for (`mnemo_core::rhythm`).
+/// The voice picker's choices: the Voice input voice, or one of the voices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VoicePick {
+    Usual,
+    Own(mnemo_voice::speech::SpeechVoice),
+}
+
+impl std::fmt::Display for VoicePick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VoicePick::Usual => f.write_str("Same as Voice input"),
+            VoicePick::Own(v) => f.write_str(v.name()),
+        }
+    }
+}
+
+/// Mnemo's tone and speaking voice in the open project.
+fn character_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::character::Character;
+    let Some(project) = &app.project else {
+        return text("Open a project to pick how Mnemo sounds in it.")
+            .size(12)
+            .color(MUTED)
+            .into();
+    };
+    let now = project.meta.character;
+    let chips = Character::ALL.iter().fold(row![].spacing(4), |r, c| {
+        let on = *c == now;
+        r.push(
+            button(text(c.name()).size(12))
+                .padding([3, 9])
+                .style(move |t: &Theme, st| {
+                    if on {
+                        ui::pill(true)(t, st)
+                    } else {
+                        ui::chip(t, st)
+                    }
+                })
+                .on_press(Message::CharacterPick(*c)),
+        )
+    });
+    let voices: Vec<VoicePick> = std::iter::once(VoicePick::Usual)
+        .chain(
+            mnemo_voice::speech::SpeechVoice::ALL
+                .iter()
+                .map(|v| VoicePick::Own(*v)),
+        )
+        .collect();
+    let chosen = project
+        .meta
+        .voice
+        .as_ref()
+        .and_then(|n| serde_json::from_value(serde_json::Value::String(n.clone())).ok())
+        .map(VoicePick::Own)
+        .unwrap_or(VoicePick::Usual);
+    let voice_row = row![
+        text("Voice").size(13).color(TEXT).width(Length::Fill),
+        iced::widget::pick_list(voices, Some(chosen), |v| {
+            Message::CharacterVoice(match v {
+                VoicePick::Usual => None,
+                VoicePick::Own(v) => Some(v),
+            })
+        })
+        .text_size(12)
+        .padding([3, 8])
+        .style(ui::quiet_pick)
+        .menu_style(ui::quiet_menu),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    column![
+        chips,
+        text(now.blurb()).size(12).color(MUTED),
+        voice_row,
+        text(format!(
+            "Kept for {}; the way Mnemo teaches stays the same.",
+            project.meta.name
+        ))
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(6)
+    .into()
+}
+
 fn rhythm_section(app: &App) -> Element<'_, Message> {
     use mnemo_core::rhythm;
     let now = mnemo_core::chat_store::now_secs();

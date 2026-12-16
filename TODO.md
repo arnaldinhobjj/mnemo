@@ -103,7 +103,11 @@ evidence, most use, least new machinery.
 - [ ] **11. Code playground** (Brilliant coding, Khan Academy): run short Python or JavaScript snippets in a sandbox inside the chat for programming lessons.
 - [ ] **12. Roleplay practice** (Duolingo Video Call and Roleplay): talk with a character through Talk with Mnemo, such as a language partner, an interviewer or a historical figure, then get notes on what to fix.
 - [ ] **13. Pronunciation check** (Duolingo, Speak): for language subjects, compare what Whisper heard with the target phrase and mark the words that came out wrong.
-- [ ] **14. Choose the tutor's character** (Duolingo characters, Khanmigo personas): pick a tone and a speaking voice for Mnemo (calm, upbeat, strict), kept per project.
+- [x] **14. Choose the tutor's character** (Duolingo characters, Khanmigo personas): pick a tone and a speaking voice for Mnemo (calm, upbeat, strict), kept per project.
+  Built 2026-12-16: the You tab's **Mnemo's character** picks Warm (usual), Calm, Upbeat, Strict or Playful and a
+  speaking voice for the open project, kept in `mnemo-project.json`. Only the tone line in the context changes;
+  the teaching rules and blocks stay the same, and Strict may never shame. Talk with Mnemo uses the project's voice
+  when it is on the computer.
 
 ### Learning from your own material
 

@@ -23,6 +23,17 @@ pub struct ProjectMeta {
     pub name: String,
     /// Seconds since the Unix epoch.
     pub created: u64,
+    /// The tone Mnemo takes in this project (`character.rs`).
+    #[serde(default, skip_serializing_if = "is_warm")]
+    pub character: crate::character::Character,
+    /// The speaking voice for this project, as the voice settings store it (such as
+    /// `"male2"`); `None` uses the one chosen under Voice input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+}
+
+fn is_warm(c: &crate::character::Character) -> bool {
+    *c == crate::character::Character::Warm
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -146,6 +157,8 @@ impl Project {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
+            character: Default::default(),
+            voice: None,
         };
         std::fs::write(
             root.join(PROJECT_FILE),
@@ -179,11 +192,21 @@ impl Project {
                     .unwrap_or("Project")
                     .to_string(),
                 created: 0,
+                character: Default::default(),
+                voice: None,
             });
         Ok(Project {
             meta,
             root: root.to_path_buf(),
         })
+    }
+
+    /// Writes the project file again, after its character or voice changed.
+    pub fn save(&self) -> io::Result<()> {
+        std::fs::write(
+            self.root.join(PROJECT_FILE),
+            serde_json::to_vec_pretty(&self.meta).map_err(io::Error::other)?,
+        )
     }
 
     /// Every project directly inside `dir` (folders holding a project file), sorted by
