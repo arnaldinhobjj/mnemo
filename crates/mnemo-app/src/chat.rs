@@ -1960,16 +1960,21 @@ fn rescue_button<'a>(app: &App, i: usize) -> Element<'a, Message> {
 fn report_line<'a>(app: &'a App, question: &str) -> Option<Element<'a, Message>> {
     let i = app.checks.find(question)?;
     let line: Element<'a, Message> = match &app.checks.cards[i].flagged {
-        Some(why) if app.checks.cards[i].is_hard() => row![
-            text(format!("Taken out of reviews: {why}."))
-                .size(12)
-                .color(MUTED)
-                .width(Length::Fill),
-            rescue_button(app, i),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .into(),
+        // A hard card's line takes the whole width, its button at the end.
+        Some(why) if app.checks.cards[i].is_hard() => {
+            return Some(
+                row![
+                    text(format!("Taken out of reviews: {why}."))
+                        .size(12)
+                        .color(MUTED)
+                        .width(Length::Fill),
+                    rescue_button(app, i),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into(),
+            )
+        }
         Some(why) => text(format!("Taken out of reviews: {why}."))
             .size(12)
             .color(MUTED)
@@ -3244,6 +3249,67 @@ fn status_colour(s: mnemo_core::mastery::Status) -> Color {
     }
 }
 
+/// The line under a reply: **Select text**, **Helpful** and **Not helpful** on hover (a
+/// given rating stays), and after **Not helpful** on the last reply, **This looks wrong**.
+fn reply_tools<'a>(app: &App, i: usize, m: &ChatMessage, last: bool) -> Element<'a, Message> {
+    let hovered = app.hovered_message == Some(i);
+    if !hovered && m.rating.is_none() {
+        return Space::new().height(21).into();
+    }
+    let tool = |label: &'static str,
+                ic: &'static std::sync::LazyLock<iced::widget::svg::Handle>,
+                on: bool,
+                msg: Message| {
+        button(
+            row![
+                icon(ic, 12.0, if on { ui::ACCENT_INK } else { MUTED }),
+                text(label).size(12).color(if on { TEXT } else { MUTED })
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        )
+        .padding([2, 6])
+        .style(ui::icon_button)
+        .on_press(msg)
+    };
+    let mut row = iced::widget::Row::new()
+        .spacing(4)
+        .align_y(Alignment::Center);
+    if hovered {
+        row = row.push(tool(
+            "Select text",
+            &ui::PENCIL,
+            false,
+            Message::SelectStart(i),
+        ));
+    }
+    if hovered || m.rating == Some(true) {
+        row = row.push(tool(
+            "Helpful",
+            &ui::CHECK,
+            m.rating == Some(true),
+            Message::Rate(i, true),
+        ));
+    }
+    if hovered || m.rating == Some(false) {
+        row = row.push(tool(
+            "Not helpful",
+            &ui::CLOSE,
+            m.rating == Some(false),
+            Message::Rate(i, false),
+        ));
+    }
+    if m.rating == Some(false) && last && !app.conversation.is_streaming() {
+        row = row.push(
+            button(text("This looks wrong").size(12))
+                .padding([2, 10])
+                .style(ui::chip)
+                .on_press(Message::LooksWrong(i)),
+        );
+    }
+    container(row).height(21).into()
+}
+
 /// A reply as plain text for selecting: its fenced blocks (checks, cards, animations,
 /// the teaching note) left out, and Markdown's emphasis marks taken off.
 pub fn plain_reply(reply: &str) -> String {
@@ -3286,6 +3352,11 @@ pub fn whole_words(all: &str, sel: &str) -> String {
     }
     all[from..to].to_string()
 }
+
+/// What **This looks wrong** sends: an ordinary turn, so the AI team checks the answer in
+/// its usual loop (never a separate check).
+pub const LOOKS_WRONG: &str = "This looks wrong to me. Please check your last reply step by \
+step, say plainly what, if anything, was wrong, and correct it.";
 
 /// What the learner asks about words selected in a reply.
 pub fn ask_about_selection(sel: &str) -> String {
@@ -3804,25 +3875,10 @@ fn messages(app: &App) -> Element<'_, Message> {
                 } else if m.stopped {
                     reply = reply.push(text("Stopped").size(12).color(FAINT));
                 }
-                // Highlight to act: on hover, a way to select words in the reply.
+                // On hover: select words in the reply (Highlight to act), and rate it. A
+                // rating stays shown once given.
                 if !m.streaming && !m.text.is_empty() && selecting.is_none() {
-                    let tool: Element<'_, Message> = if app.hovered_message == Some(i) {
-                        button(
-                            row![
-                                icon(&ui::PENCIL, 12.0, MUTED),
-                                text("Select text").size(12).color(MUTED)
-                            ]
-                            .spacing(4)
-                            .align_y(Alignment::Center),
-                        )
-                        .padding([2, 6])
-                        .style(ui::icon_button)
-                        .on_press(Message::SelectStart(i))
-                        .into()
-                    } else {
-                        Space::new().height(21).into()
-                    };
-                    reply = reply.push(tool);
+                    reply = reply.push(reply_tools(app, i, m, last));
                 }
                 col = col.push(
                     mouse_area(reply)

@@ -151,7 +151,7 @@ evidence, most use, least new machinery.
 
 - [ ] **45. First-run setup** (Duolingo onboarding): ask what to learn and why, set the weekly goal, and open with a first short lesson so the first win comes fast. Overlaps Milestone 8's onboarding line.
 - [ ] **46. Shortcut sheet and command palette** (Mac apps): Cmd-/ lists every shortcut; Cmd-Shift-P runs any command by name, sharing the slash commands' list.
-- [ ] **47. Rate a reply** (ChatGPT, Khanmigo feedback): thumbs up or down on a reply, and "this looks wrong", which asks the AI team to recheck it within its usual limit.
+- [x] **47. Rate a reply** (ChatGPT, Khanmigo feedback): thumbs up or down on a reply, and "this looks wrong", which asks the AI team to recheck it within its usual limit. Built 2026-12-16: **Helpful** / **Not helpful** under a reply (on hover; kept in the chat file as `rating`, logged in Activity with the approach), and after Not helpful on the last reply **This looks wrong**, which sends an ordinary turn (`chat::LOOKS_WRONG`), so the team checks it in its usual loop. Still open: use ratings in the learner profile.
 - [ ] **48. iPhone companion** (AnkiMobile, RemNote, Duolingo): reviews and the weekly goal on the phone, synced through iCloud. Large; needs the bundled app first.
 - [ ] **49. Reduced motion and larger text** (Apple accessibility settings, Duolingo): follow macOS reduce motion and text size across chat, animations and the palace walk. Overlaps Milestone 8's accessibility line.
 - [ ] **50. Monthly spending cap** (usage limits in NotebookLM and Duolingo Max): a monthly spending cap the learner sets for Claude, videos and research, with a warning before a request would pass it.

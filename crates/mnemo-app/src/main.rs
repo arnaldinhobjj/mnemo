@@ -417,6 +417,10 @@ pub enum Message {
     ResearchToggle,
     /// Guide me: Mnemo answers with questions and hints until the learner has tried.
     GuideToggle,
+    /// Rate reply `.0`: helpful (`true`) or not; the same rating again takes it back.
+    Rate(usize, bool),
+    /// "This looks wrong" on reply `.0`: ask for it to be checked and corrected.
+    LooksWrong(usize),
     /// Stop the research under way.
     ResearchCancel,
     /// Research the same question again after it failed or did not pass.
@@ -3537,6 +3541,43 @@ impl App {
                 self.follow_reply();
             }
             Message::ResearchToggle => self.research_first = !self.research_first,
+            Message::Rate(i, helpful) => {
+                if let Some(m) = self
+                    .conversation
+                    .messages
+                    .get_mut(i)
+                    .filter(|m| m.speaker == Speaker::Mnemo && !m.streaming)
+                {
+                    m.rating = if m.rating == Some(helpful) {
+                        None
+                    } else {
+                        Some(helpful)
+                    };
+                    let rating = m.rating;
+                    let approach = chat::teaching_note(&m.text)
+                        .map(|n| format!("Explained {}", n.approach.label()));
+                    if let Some(r) = rating {
+                        self.activity.record(
+                            ActivityKind::Brain,
+                            if r {
+                                "Rated a reply helpful".to_string()
+                            } else {
+                                "Rated a reply not helpful".to_string()
+                            },
+                            approach.into_iter().collect(),
+                        );
+                    }
+                    self.save_chat();
+                }
+            }
+            Message::LooksWrong(i) => {
+                if !self.conversation.is_streaming() && i + 1 == self.conversation.messages.len() {
+                    if let Some(m) = self.conversation.messages.get_mut(i) {
+                        m.rating = Some(false);
+                    }
+                    self.ask(chat::LOOKS_WRONG.to_string());
+                }
+            }
             Message::GuideToggle => {
                 self.guide_me = !self.guide_me;
                 self.activity.record(

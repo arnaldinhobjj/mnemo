@@ -409,6 +409,11 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    if last.startswith('this looks wrong to me'):
+        return ("Good catch to question it. Checking step by step: the crank turns twice per "
+                "cycle and each valve opens once, so the camshaft turns once per cycle, at half "
+                "crank speed. That part stands; what I left out is why: each valve opens once "
+                "per cycle." + TEACH % ('steps', 'partly'))
     if 'Guide me is on' in context_of(body) and not last.startswith(('my answer', 'filled in', 'my order', 'my steps')):
         return ("Let's work it out together. How many times does each valve need to open in "
                 "one cycle, and how many crank turns does a cycle take? Have a go at those two "

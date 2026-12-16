@@ -27,6 +27,9 @@ pub struct ChatMessage {
     /// `None` for a reply made without the team.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<crate::team::Note>,
+    /// How the learner rated this reply: `Some(true)` helpful, `Some(false)` not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -83,6 +86,7 @@ impl Conversation {
             streaming: false,
             stopped: false,
             team: None,
+            rating: None,
         });
     }
 
@@ -94,6 +98,7 @@ impl Conversation {
             streaming: true,
             stopped: false,
             team: None,
+            rating: None,
         });
     }
 
