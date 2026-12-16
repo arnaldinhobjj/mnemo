@@ -381,6 +381,14 @@ a delayed test taken without help is the only proof of it.
   words); it answers "Make me 3 more memory cards like this one" with three cards in
   the pack named; the prompt's example block must parse (a test checks it).
 
+- **Picture cards** (Anki's image occlusion): `Flash::picture` holds the picture, its boxes
+  (`Cover`, in thousandths of the picture so they fit any size) and the box asked. Make
+  them only with `flash::occlusion`, one card per labelled box, every box covered on each
+  ("hide all, guess one": the other labels can't give the answer away). The editor is
+  `occlude.rs` (opened from the composer's photo); the face draws the picture as an image
+  widget under a canvas, since a canvas draws its own images above its shapes. Editing a
+  card's words keeps its picture (`Deck::edit_card`).
+
 ## Changing mixed practice
 
 - Never reveal which idea a question tests before it is answered: not in the question,

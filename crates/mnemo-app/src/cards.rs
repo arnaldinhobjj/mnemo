@@ -606,6 +606,9 @@ fn card_row<'a>(app: &'a App, i: usize, card: &'a Card, now: u64) -> Element<'a,
     if !card.concept.is_empty() {
         notes.push(format!("from “{}”", card.concept));
     }
+    if f.picture.is_some() {
+        notes.push("picture card".to_string());
+    }
     match f.hint(&app.palace.palace, card.chat.as_deref()) {
         Some(Hint::Palace { house, .. }) => notes.push(format!("hint in the {house} house")),
         Some(Hint::Words(_)) => notes.push("hint in words".to_string()),
@@ -708,6 +711,9 @@ fn hint_box<'a>(hint: Hint) -> Element<'a, Message> {
 /// its back and the three marks. A missed card stays up with its answer.
 pub fn face<'a>(app: &'a App, r: &'a Review, card: &'a Card, f: &'a Flash) -> Column<'a, Message> {
     let mut col = column![text(f.front.clone()).size(16).color(TEXT)].spacing(10);
+    if let Some(p) = &f.picture {
+        col = col.push(crate::occlude::picture(p, r.turned));
+    }
     let hint = f.hint(&app.palace.palace, card.chat.as_deref());
     let hint_icon = match &hint {
         Some(Hint::Words(_)) => &ui::BULB,

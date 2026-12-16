@@ -399,8 +399,13 @@ impl Deck {
                 ..
             }) => {
                 // Who made a card doesn't change when it is reworded.
-                let mine = old.mine;
-                *old = Flash { mine, ..card };
+                // Nor does its picture: the form edits only the words.
+                let (mine, picture) = (old.mine, old.picture.take());
+                *old = Flash {
+                    mine,
+                    picture: card.picture.or(picture),
+                    ..card
+                };
                 true
             }
             _ => false,

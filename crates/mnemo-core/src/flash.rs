@@ -13,6 +13,10 @@
 //! That moves the card along the ladder but is never proof of learning for an idea: a
 //! self-mark is the learner's own judgement, which is weak evidence beside an answer the
 //! app or Claude marks.
+//!
+//! A picture card (Anki's image occlusion, to-do item 22) shows a diagram or photo with
+//! boxes over its labels: every box is covered and one is marked, and the back is what that
+//! box hides. One card per box, made together from one picture ([`occlusion`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +50,95 @@ pub struct Flash {
     /// have it unset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mine: bool,
+    /// A picture card: the picture, its covered boxes and the one asked about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
+}
+
+/// One box over a picture, in thousandths of its width and height from the top left, so
+/// it stays put however large the picture is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cover {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// Thousandths: a cover's whole span.
+pub const SPAN: u16 = 1000;
+
+/// The smallest box side kept, in thousandths (a slip of the mouse makes none).
+pub const MIN_SIDE: u16 = 12;
+
+/// Most boxes on one picture.
+pub const MAX_COVERS: usize = 24;
+
+impl Cover {
+    /// The box between two corners given as fractions of the picture (any order), clamped
+    /// to the picture; `None` when it is too thin to be meant.
+    pub fn between(a: (f32, f32), b: (f32, f32)) -> Option<Cover> {
+        let t = |v: f32| (v.clamp(0.0, 1.0) * SPAN as f32).round() as u16;
+        let (x0, x1) = (t(a.0.min(b.0)), t(a.0.max(b.0)));
+        let (y0, y1) = (t(a.1.min(b.1)), t(a.1.max(b.1)));
+        (x1 - x0 >= MIN_SIDE && y1 - y0 >= MIN_SIDE).then_some(Cover {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+        })
+    }
+
+    /// Whether the point (fractions of the picture) is inside it.
+    pub fn holds(&self, p: (f32, f32)) -> bool {
+        let (x, y) = (p.0 * SPAN as f32, p.1 * SPAN as f32);
+        x >= self.x as f32
+            && x <= (self.x + self.w) as f32
+            && y >= self.y as f32
+            && y <= (self.y + self.h) as f32
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    /// The picture file (kept in the project's `photos/`).
+    pub image: String,
+    pub covers: Vec<Cover>,
+    /// The box this card asks about.
+    pub ask: usize,
+}
+
+/// The cards for a picture with boxes over its labels: one per box that has an answer,
+/// each showing every box covered and asking about its own. `title` names the picture
+/// on the fronts ("Heart diagram: what is under box 2?"), which keeps them apart in the
+/// deck. Boxes left without an answer stay covered on every card but get none of their own.
+pub fn occlusion(image: &str, title: &str, boxes: &[(Cover, String)]) -> Vec<Flash> {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = if title.is_empty() {
+        "Picture".to_string()
+    } else {
+        title
+    };
+    let covers: Vec<Cover> = boxes.iter().take(MAX_COVERS).map(|(c, _)| *c).collect();
+    boxes
+        .iter()
+        .take(MAX_COVERS)
+        .enumerate()
+        .filter_map(|(i, (_, label))| {
+            let mut card = Flash::new(
+                &format!("{title}: what is under box {}?", i + 1),
+                label,
+                "",
+                None,
+            )?;
+            card.picture = Some(Picture {
+                image: image.to_string(),
+                covers: covers.clone(),
+                ask: i,
+            });
+            Some(card)
+        })
+        .collect()
 }
 
 /// How a request for more cards like one of the learner's own begins (the mock and the
@@ -136,6 +229,7 @@ impl Flash {
             place,
             pack: String::new(),
             mine: false,
+            picture: None,
         })
     }
 
@@ -248,6 +342,43 @@ pub fn parse_block(json: &str) -> Option<Set> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_picture_makes_one_card_per_labelled_box() {
+        use super::*;
+        let a = Cover::between((0.5, 0.5), (0.1, 0.2)).unwrap();
+        assert_eq!(
+            a,
+            Cover {
+                x: 100,
+                y: 200,
+                w: 400,
+                h: 300
+            }
+        );
+        assert!(a.holds((0.3, 0.3)) && !a.holds((0.6, 0.3)));
+        assert_eq!(Cover::between((0.5, 0.5), (0.505, 0.9)), None, "too thin");
+        let b = Cover::between((0.6, 0.6), (2.0, 0.7)).unwrap();
+        assert_eq!(b.x + b.w, SPAN, "clamped to the picture");
+        let c = Cover::between((0.0, 0.0), (0.1, 0.1)).unwrap();
+        let cards = occlusion(
+            "/p/heart.png",
+            "  Heart   diagram ",
+            &[
+                (a, "Left atrium".to_string()),
+                (b, " ".to_string()),
+                (c, "Aorta".to_string()),
+            ],
+        );
+        assert_eq!(cards.len(), 2, "the unlabelled box makes no card");
+        assert_eq!(cards[0].front, "Heart diagram: what is under box 1?");
+        assert_eq!(cards[1].front, "Heart diagram: what is under box 3?");
+        assert_eq!(cards[1].back, "Aorta");
+        let p = cards[1].picture.as_ref().unwrap();
+        assert_eq!((p.covers.len(), p.ask), (3, 2), "every box stays covered");
+        let json = serde_json::to_string(&cards[1]).unwrap();
+        assert_eq!(serde_json::from_str::<Flash>(&json).unwrap(), cards[1]);
+    }
+
     use super::*;
     use crate::palace::{Item, Object, Recall};
 

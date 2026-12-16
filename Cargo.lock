@@ -3015,6 +3015,7 @@ dependencies = [
  "cpal",
  "glam 0.30.10",
  "iced",
+ "imagesize",
  "mnemo-3d",
  "mnemo-core",
  "mnemo-llm",

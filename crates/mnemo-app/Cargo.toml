@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 mnemo-3d = { path = "../mnemo-3d" }
+imagesize = "0.13"
 mnemo-core = { path = "../mnemo-core" }
 mnemo-llm = { path = "../mnemo-llm" }
 mnemo-voice = { path = "../mnemo-voice" }

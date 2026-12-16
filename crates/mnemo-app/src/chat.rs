@@ -1163,6 +1163,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         "Past chats".to_string()
     } else if app.cards_open {
         "Memory cards".to_string()
+    } else if app.occlude.is_some() {
+        "Picture cards".to_string()
     } else if app.map_open {
         "Mind map".to_string()
     } else {
@@ -1198,6 +1200,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         history(app)
     } else if app.cards_open {
         crate::cards::panel(app)
+    } else if let Some(ed) = &app.occlude {
+        crate::occlude::panel(ed)
     } else if app.map_open {
         crate::mind_map::panel(app)
     } else if app.conversation.is_empty() && app.research.is_some() {
@@ -5326,6 +5330,11 @@ fn composer(app: &App) -> Element<'_, Message> {
                 ]
                 .spacing(2)
                 .width(Length::Fill),
+                // A diagram can become cards that hide its labels.
+                button(text("Make picture cards").size(12))
+                    .padding([4, 10])
+                    .style(ui::chip)
+                    .on_press(Message::Occlude(crate::occlude::Msg::Open)),
                 button(icon(&ui::CLOSE, 12.0, MUTED))
                     .padding(3)
                     .style(ui::icon_button)

@@ -17,7 +17,7 @@ read its two tables before adding or changing a way Mnemo teaches).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
   review reminders, explainer video storyboards (`video.rs`) and adaptive teaching
   (`teaching.rs`: approaches, the reply's `teaching` block, the learner profile; `quiz.rs`
-  and `checks.rs`: quick checks and their reviews; `flash.rs`: memory cards, kept in the
+  and `checks.rs`: quick checks and their reviews; `flash.rs`: memory cards (and picture cards, edited in `mnemo-app`'s `occlude.rs`), kept in the
   same review deck (the Cards panel and the card's faces are `mnemo-app`'s `cards.rs`);
   `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
   `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats; `fsrs.rs`: the FSRS schedule option and how well it predicts;

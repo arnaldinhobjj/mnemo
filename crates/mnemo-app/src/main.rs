@@ -18,6 +18,7 @@ mod engine_run;
 mod graph;
 mod handout;
 mod mind_map;
+mod occlude;
 mod palace_view;
 mod shortcuts;
 mod sidebar;
@@ -364,6 +365,8 @@ pub enum Message {
     MapPick(Option<String>),
     /// Asks the tutor about an idea from the map.
     MapAsk(String),
+    /// The picture card editor.
+    Occlude(occlude::Msg),
     /// Saves a report of what the learner studied and knows in the project's notes.
     ProgressReport,
     /// Reviews the due cards of one pack.
@@ -828,6 +831,8 @@ pub struct App {
     pub research_first: bool,
     /// A photo of a problem waiting to go with the next message (dropped on the window).
     pub photo: Option<PathBuf>,
+    /// The picture card editor, while it is open.
+    pub occlude: Option<occlude::Editor>,
     /// Guide me is on (see `tutor::GUIDE_ME`); it can be turned off mid-chat.
     pub guide_me: bool,
     /// Teach from my sources: the project's `sources/` files go with each question.
@@ -988,6 +993,9 @@ fn load_images(paths: &[String]) -> Vec<anthropic::Image> {
         })
         .collect()
 }
+
+/// The pack picture cards go in.
+const PICTURE_PACK: &str = "Pictures";
 
 /// `name` in `dir`, or "name 2", "name 3"… when a file there already has it.
 fn unused_name(dir: &Path, name: &str) -> PathBuf {
@@ -1720,6 +1728,7 @@ impl App {
             anim_clocks: HashMap::new(),
             plots: HashMap::new(),
             says: HashMap::new(),
+            occlude: None,
             map_open: false,
             map_subject: None,
             map_pick: None,
@@ -3103,6 +3112,12 @@ impl App {
         // Plotting a function keeps the cursor in the graph's box, for the next one.
         let focus_plot = match message {
             Message::PlotAdd(m, b) => Some(graph::input_id(m, b)),
+            // A box just drawn on a picture: type what it hides straight away.
+            Message::Occlude(occlude::Msg::Add(_)) => self
+                .occlude
+                .as_ref()
+                .filter(|ed| ed.boxes.len() < mnemo_core::flash::MAX_COVERS)
+                .map(|ed| occlude::label_id(ed.boxes.len())),
             _ => None,
         };
         self.apply(message);
@@ -3214,6 +3229,7 @@ impl App {
             Message::GraphOpen => self.graph_open(),
             Message::IdeaPage(name) => self.idea_page(&name),
             Message::ToggleMap => {
+                self.occlude = None;
                 self.map_open = !self.map_open;
                 self.map_pick = None;
                 if self.map_open {
@@ -3222,6 +3238,7 @@ impl App {
                     self.chat_open = true;
                 }
             }
+            Message::Occlude(m) => self.occlude(m),
             Message::MapSubject(s) => {
                 self.map_subject = s;
                 self.map_pick = None;
@@ -3909,6 +3926,7 @@ impl App {
             }
             Message::ToggleCards => {
                 self.map_open = false;
+                self.occlude = None;
                 self.cards_open = !self.cards_open;
                 self.history_open = false;
                 self.card_form = Default::default();
@@ -4039,6 +4057,7 @@ impl App {
             Message::ToggleHistory => {
                 self.cards_open = false;
                 self.map_open = false;
+                self.occlude = None;
                 self.history_open = !self.history_open;
                 self.confirm_delete = None;
                 self.renaming = None;
@@ -4136,6 +4155,7 @@ impl App {
             }
             Message::ChatNew => {
                 self.map_open = false;
+                self.occlude = None;
                 self.ready_check = None;
                 self.placement = None;
                 self.end_stream(true);
@@ -4775,6 +4795,108 @@ is \"{}\".",
         self.keep_quiz(q, right, ruled > 0, sure);
         self.record_ready(unaided);
         quiz_note
+    }
+
+    /// The picture card editor: open it on the composer's photo, draw and label boxes, and
+    /// keep one card per labelled box in the Pictures pack.
+    fn occlude(&mut self, m: occlude::Msg) {
+        use occlude::Msg;
+        match m {
+            Msg::Open => {
+                let Some(photo) = self.photo.clone() else {
+                    return;
+                };
+                match occlude::Editor::open(photo) {
+                    Ok(ed) => {
+                        self.occlude = Some(ed);
+                        self.map_open = false;
+                        self.cards_open = false;
+                        self.history_open = false;
+                        self.chat_open = true;
+                    }
+                    Err(e) => {
+                        let id = self
+                            .activity
+                            .start(ActivityKind::File, "Make picture cards".to_string());
+                        self.activity.fail(id, e);
+                    }
+                }
+            }
+            Msg::Close => self.occlude = None,
+            Msg::Title(t) => {
+                if let Some(ed) = &mut self.occlude {
+                    ed.title = t;
+                }
+            }
+            Msg::Add(c) => {
+                if let Some(ed) = &mut self.occlude {
+                    if ed.boxes.len() < mnemo_core::flash::MAX_COVERS {
+                        ed.boxes.push((c, String::new()));
+                        ed.error = None;
+                        return;
+                    }
+                    ed.error = Some(format!(
+                        "A picture takes at most {} boxes.",
+                        mnemo_core::flash::MAX_COVERS
+                    ));
+                }
+            }
+            Msg::Label(i, v) => {
+                if let Some((_, l)) = self.occlude.as_mut().and_then(|ed| ed.boxes.get_mut(i)) {
+                    *l = v;
+                }
+            }
+            Msg::Remove(i) => {
+                if let Some(ed) = &mut self.occlude {
+                    if i < ed.boxes.len() {
+                        ed.boxes.remove(i);
+                    }
+                }
+            }
+            Msg::Save => {
+                let Some(ed) = &mut self.occlude else {
+                    return;
+                };
+                let cards =
+                    mnemo_core::flash::occlusion(&ed.image.to_string_lossy(), &ed.title, &ed.boxes);
+                let pack = self
+                    .checks
+                    .packs()
+                    .into_iter()
+                    .find(|p| mnemo_core::flash::same_pack(p, PICTURE_PACK))
+                    .unwrap_or_else(|| PICTURE_PACK.to_string());
+                let now = chat_store::now_secs();
+                let mut made = Vec::new();
+                for card in cards {
+                    let card = card.in_pack(&pack).by_me();
+                    let front = card.front.clone();
+                    if self.checks.add_card(card, None, "", now, now).is_some() {
+                        made.push(front);
+                    }
+                }
+                if made.is_empty() {
+                    ed.error = Some(
+                        "Cards for this picture are already in your deck: give it another name."
+                            .to_string(),
+                    );
+                    return;
+                }
+                self.occlude = None;
+                self.save_checks();
+                self.activity.record(
+                    ActivityKind::Brain,
+                    format!(
+                        "Made {} picture card{}",
+                        made.len(),
+                        if made.len() == 1 { "" } else { "s" }
+                    ),
+                    made,
+                );
+                // Show them where they are kept.
+                self.card_pack = Some(pack);
+                self.cards_open = true;
+            }
+        }
     }
 
     /// Counts an answer of the placement running in this chat; once it is over, skips the
