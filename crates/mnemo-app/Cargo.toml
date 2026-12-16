@@ -14,6 +14,7 @@ glam.workspace = true
 bytemuck.workspace = true
 serde_json.workspace = true
 cpal = "0.16"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 pollster = "0.4"

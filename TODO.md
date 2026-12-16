@@ -131,7 +131,7 @@ evidence, most use, least new machinery.
 
 ### Habits and motivation
 
-- [ ] **33. ★ Weekly practice goal** (Duolingo daily goal, Brilliant reminders): the learner sets how many sessions a week (three suggested) and a time of day; the You tab shows the week. Evidence: three or more sessions a week; no rewards for engagement alone, so no points or leagues.
+- [x] **33. ★ Weekly practice goal** (Duolingo daily goal, Brilliant reminders): the learner sets how many sessions a week (three suggested) and a time of day; the You tab shows the week. Evidence: three or more sessions a week; no rewards for engagement alone, so no points or leagues. Built 2026-12-16 in the You tab's Coming back: goal − / + and **Remind me** (any time, or from 8:00, 12:00, 16:00, 19:00, 21:00).
 - [ ] **34. Gentle streak, off by default** (Duolingo streaks and freezes): counts days with a real review or lesson, with built-in rest days so a missed day never resets it. Evidence: motivation from early real success, not payment for engagement; keep it optional.
 - [ ] **35. ★ End-of-lesson summary** (Duolingo, Brilliant): what was learned, which ideas landed, and when the next review is due, with one button to start it.
 - [ ] **36. Weekly recap** (Duolingo weekly report): ideas learned, ideas made solid, time studied, and what is coming up.

@@ -743,10 +743,11 @@ is what makes ideas last.",
                 rhythm::TARGET
             )
         } else {
-            rhythm::summary(&days)
+            rhythm::summary_for(&days, app.reminders.goal())
         })
         .size(13)
         .color(MUTED),
+        goal_controls(app),
     ]
     .spacing(6)
     .padding(iced::Padding {
@@ -754,6 +755,77 @@ is what makes ideas last.",
         ..iced::Padding::ZERO
     })
     .into()
+}
+
+/// The weekly practice goal (days a week, − and +) and the time of day reminders may go
+/// out from, or a way to turn reminders back on.
+fn goal_controls(app: &App) -> Element<'_, Message> {
+    use mnemo_core::reminders::TIMES;
+    let goal = app.reminders.goal();
+    let step = |label: &'static str, to: usize, ok: bool| {
+        button(text(label).size(13).align_x(Alignment::Center))
+            .width(26)
+            .padding([2, 0])
+            .style(ui::chip)
+            .on_press_maybe(ok.then_some(Message::SetGoal(to as u8)))
+    };
+    let goal_row = row![
+        text("Weekly goal").size(13).color(TEXT).width(Length::Fill),
+        step("−", goal.saturating_sub(1), goal > 1),
+        text(format!(
+            "{goal} {} a week",
+            if goal == 1 { "day" } else { "days" }
+        ))
+        .size(13)
+        .color(TEXT)
+        .width(100)
+        .align_x(Alignment::Center),
+        step("+", goal + 1, goal < mnemo_core::rhythm::DAYS),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let labels: Vec<&'static str> = TIMES.iter().map(|(l, _)| *l).collect();
+    let time_row: Element<'_, Message> = if app.reminders.enabled {
+        row![
+            text("Remind me").size(13).color(TEXT).width(Length::Fill),
+            iced::widget::pick_list(
+                labels,
+                Some(app.reminders.time_label()),
+                Message::SetReminderTime
+            )
+            .text_size(13)
+            .padding([3, 8]),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        row![
+            text("Reminders are off")
+                .size(13)
+                .color(MUTED)
+                .width(Length::Fill),
+            button(text("Turn on").size(13))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::ToggleReminders),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    };
+    let mut col = column![goal_row, time_row].spacing(6);
+    if goal < mnemo_core::rhythm::TARGET {
+        col = col.push(
+            text(format!(
+                "{} days a week is what the research found works; fewer still helps.",
+                mnemo_core::rhythm::TARGET
+            ))
+            .size(12)
+            .color(FAINT),
+        );
+    }
+    col.into()
 }
 
 /// Review stats: how much of what comes back is remembered, the cards in reviews, a

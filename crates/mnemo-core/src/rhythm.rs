@@ -69,26 +69,37 @@ pub fn week(times: &[u64], now: u64) -> [bool; DAYS] {
     days
 }
 
-/// One line on the week: how many days had a review, and what to aim for.
+/// One line on the week: how many days had a review, and what to aim for ([`TARGET`]).
 pub fn summary(days: &[bool; DAYS]) -> String {
+    summary_for(days, TARGET)
+}
+
+/// [`summary`] for the learner's own weekly goal of `goal` days (1 to 7).
+pub fn summary_for(days: &[bool; DAYS], goal: usize) -> String {
+    let goal = goal.clamp(1, DAYS);
     let n = days.iter().filter(|d| **d).count();
     let today = days[DAYS - 1];
     match n {
         0 => format!(
-            "No reviews in the last {DAYS} days. A few minutes on {TARGET} days a week is \
-what keeps ideas from slipping."
+            "No reviews in the last {DAYS} days. A few minutes on {goal} {} a week is \
+what keeps ideas from slipping.",
+            if goal == 1 { "day" } else { "days" }
         ),
-        n if n >= TARGET => format!(
+        n if n >= goal && goal >= TARGET => format!(
             "You came back on {n} of the last {DAYS} days. That's the rhythm that makes \
 ideas last."
         ),
+        n if n >= goal => format!(
+            "You came back on {n} of the last {DAYS} days: your goal is met. {TARGET} days a \
+week is what makes ideas last best."
+        ),
         n => {
-            let left = TARGET - n;
+            let left = goal - n;
             let days_word = if left == 1 { "day" } else { "days" };
             let when = if today { "" } else { " Today could be one." };
             format!(
                 "You came back on {n} of the last {DAYS} days. {left} more {days_word} \
-this week makes {TARGET}.{when}"
+this week makes {goal}.{when}"
             )
         }
     }
@@ -161,6 +172,13 @@ Today could be one."
         days[0] = true;
         days[3] = true;
         assert!(summary(&days).ends_with("That's the rhythm that makes ideas last."));
+        // The learner's own goal.
+        assert_eq!(
+            summary_for(&days, 5),
+            "You came back on 3 of the last 7 days. 2 more days this week makes 5."
+        );
+        assert!(summary_for(&days, 2).contains("your goal is met"));
+        assert!(summary_for(&[false; DAYS], 1).contains("on 1 day a week"));
         // Older than a week, or in the future: not counted.
         assert_eq!(week(&[1, 10 * DAY + 5], 10 * DAY), [false; DAYS]);
     }

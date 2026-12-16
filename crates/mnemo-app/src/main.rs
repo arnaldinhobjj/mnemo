@@ -180,6 +180,10 @@ pub enum Message {
     WindowFocus(bool),
     /// Turn review reminders on or off.
     ToggleReminders,
+    /// The weekly practice goal: days a week with a review (1 to 7).
+    SetGoal(u8),
+    /// The time of day reminders may go out from (a label of `reminders::TIMES`).
+    SetReminderTime(&'static str),
     AnimToggle(usize, usize),
     AnimRestart(usize, usize),
     /// Uncovers a predict-first animation without a prediction.
@@ -945,6 +949,12 @@ a different way from before, then give me a fresh quick check on it.",
         card.check.question(),
         card.check.answer()
     ))
+}
+
+/// The hour of the day on the Mac's clock (0 to 23), for the reminder's time of day.
+fn local_hour() -> u8 {
+    use chrono::Timelike;
+    chrono::Local::now().hour() as u8
 }
 
 /// "s" unless there is exactly one.
@@ -2175,7 +2185,7 @@ impl App {
         let (objects, (checks, cards)) = (self.palace.due_now(), self.checks.due_kinds(now));
         if !self
             .reminders
-            .should_send(objects + checks + cards, self.focused, now)
+            .should_send(objects + checks + cards, self.focused, now, local_hour())
         {
             return;
         }
@@ -2602,6 +2612,19 @@ impl App {
             Message::ToggleReminders => {
                 self.reminders.enabled = !self.reminders.enabled;
                 self.save_reminders();
+            }
+            Message::SetGoal(days) => {
+                self.reminders.goal = days.clamp(1, mnemo_core::rhythm::DAYS as u8);
+                self.save_reminders();
+            }
+            Message::SetReminderTime(label) => {
+                if let Some((_, hour)) = mnemo_core::reminders::TIMES
+                    .iter()
+                    .find(|(l, _)| *l == label)
+                {
+                    self.reminders.hour = *hour;
+                    self.save_reminders();
+                }
             }
             Message::AnimFrame(now) => {
                 let dt = self
