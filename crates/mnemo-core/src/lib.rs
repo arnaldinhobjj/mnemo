@@ -13,6 +13,7 @@ pub mod display;
 pub mod feedback;
 pub mod flash;
 pub mod focus;
+pub mod fsrs;
 pub mod mastery;
 pub mod matching;
 pub mod order;

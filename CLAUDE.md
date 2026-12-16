@@ -20,7 +20,7 @@ read its two tables before adding or changing a way Mnemo teaches).
   and `checks.rs`: quick checks and their reviews; `flash.rs`: memory cards, kept in the
   same review deck (the Cards panel and the card's faces are `mnemo-app`'s `cards.rs`);
   `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
-  `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats;
+  `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats; `fsrs.rs`: the FSRS schedule option and how well it predicts;
   `spend.rs`: the monthly limit for Claude; `plan.rs`: the study plan with a goal date; `sources.rs`: teaching from the project's
   `sources/` files, with citations; `focus.rs`: focus sessions; `daily.rs`: today's learning note; `search.rs`: search everything; `share.rs`: card packs as files; `character.rs`: the tutor's tone and voice per project, kept in `mnemo-project.json`; `display.rs`: text size and reduced motion; `anki.rs`: Anki's text notes in and out; `matching.rs`: Quick match; `welcome.rs`: the first-run welcome; `plot.rs`: graphs (the `plot` block and its expressions), drawn by `mnemo-app`'s `graph.rs`).
   `paper.rs`: research papers (Research first: a research agent writes a cited paper, a

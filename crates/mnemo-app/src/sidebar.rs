@@ -380,6 +380,8 @@ fn you(app: &App) -> Element<'_, Message> {
         separator(),
         section("Reviews", stats_section(app)),
         separator(),
+        section("Review schedule", schedule_section(app)),
+        separator(),
         section("What you know", known_section(app)),
         button(text("Save a learning report to notes").size(12))
             .padding([4, 10])
@@ -746,6 +748,63 @@ fn choice_row<'a, T: Copy + PartialEq + 'a>(
         .spacing(6)
         .align_y(Alignment::Center)
         .into()
+}
+
+/// Fixed gaps or FSRS, FSRS's retention target, and how well FSRS predicts this learner.
+fn schedule_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::fsrs::{Schedule, RETENTIONS};
+    let now = app.checks.schedule;
+    let kind = |s: Schedule| if s.is_fsrs() { "FSRS" } else { "Fixed gaps" };
+    let mut col = column![choice_row(
+        "Spacing",
+        &[Schedule::Fixed, Schedule::Fsrs { retention: 0.9 }],
+        if now.is_fsrs() {
+            Schedule::Fsrs { retention: 0.9 }
+        } else {
+            Schedule::Fixed
+        },
+        kind,
+        |s| Message::Schedule(match s {
+            Schedule::Fixed => Schedule::Fixed,
+            Schedule::Fsrs { .. } => Schedule::Fsrs { retention: 0.9 },
+        }),
+    )]
+    .spacing(8);
+    if now.is_fsrs() {
+        let pct = |r: f64| match (r * 100.0).round() as u32 {
+            80 => "80%",
+            85 => "85%",
+            90 => "90%",
+            _ => "95%",
+        };
+        col = col.push(choice_row(
+            "Remember",
+            &RETENTIONS,
+            RETENTIONS
+                .iter()
+                .copied()
+                .min_by(|a, b| {
+                    (a - now.retention())
+                        .abs()
+                        .total_cmp(&(b - now.retention()).abs())
+                })
+                .unwrap_or(0.9),
+            pct,
+            |r| Message::Schedule(Schedule::Fsrs { retention: r }),
+        ));
+    }
+    let note = if now.is_fsrs() {
+        "FSRS learns how hard each card is and sets its wait so you still remember it, \
+about as often as you chose, when it comes back. Higher means more reviews. Cards keep their \
+next date; the new waits start from their next answer."
+    } else {
+        "Each card you remember waits longer: 1, 3, 7, 14, 30, 60, then 120 days. FSRS \
+is an option that sets the wait per card instead; the evidence that it helps is still thin, \
+so fixed gaps stay the default."
+    };
+    col = col.push(text(note).size(12).color(MUTED));
+    col = col.push(text(app.checks.fsrs.summary()).size(12).color(FAINT));
+    col.into()
 }
 
 /// Text size and motion.

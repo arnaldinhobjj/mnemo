@@ -222,7 +222,7 @@ pub fn due_words(checks: usize, cards: usize) -> String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     #[serde(flatten)]
     pub check: Check,
@@ -247,6 +247,9 @@ pub struct Card {
     /// When the last counted miss was (seconds since the epoch).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub lapsed: u64,
+    /// The memory as FSRS models it, updated on every answer whichever schedule is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<crate::fsrs::Memory>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -271,10 +274,16 @@ pub const HARD: &str = "you missed it on 4 different days, so it needs teaching 
 /// fresh check from the new lesson comes first.
 pub const RESCUED_AFTER: u64 = 24 * 60 * 60;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Deck {
     #[serde(default)]
     pub cards: Vec<Card>,
+    /// How reviews are spaced: the fixed gaps (the default) or FSRS.
+    #[serde(default)]
+    pub schedule: crate::fsrs::Schedule,
+    /// How well FSRS has predicted the review answers so far (kept whichever is on).
+    #[serde(default)]
+    pub fsrs: crate::fsrs::Tally,
 }
 
 impl Deck {
@@ -338,6 +347,7 @@ impl Deck {
                     flagged: None,
                     lapses: 0,
                     lapsed: 0,
+                    memory: None,
                 });
                 self.cards.len() - 1
             }
@@ -372,6 +382,7 @@ impl Deck {
             flagged: None,
             lapses: 0,
             lapsed: 0,
+            memory: None,
         });
         Some(self.cards.len() - 1)
     }
@@ -501,13 +512,45 @@ impl Deck {
         let Some(c) = self.cards.get_mut(i) else {
             return false;
         };
+        // FSRS's view, kept whichever schedule is on: its prediction is scored on a real
+        // review (a day or more after the last answer), then the memory is updated.
+        let days = if c.recall.tries == 0 {
+            0.0
+        } else {
+            now.saturating_sub(c.recall.last) as f64 / DAY as f64
+        };
+        if let (Some(m), true) = (c.memory, days >= 1.0) {
+            self.fsrs.add(
+                crate::fsrs::retrievability(days, m.stability),
+                outcome == Outcome::Right,
+            );
+        }
+        let rating = match outcome {
+            Outcome::Right => crate::fsrs::Rating::Good,
+            Outcome::Helped => crate::fsrs::Rating::Hard,
+            Outcome::Missed => crate::fsrs::Rating::Again,
+        };
+        let memory = crate::fsrs::next(c.memory, rating, days);
+        c.memory = Some(memory);
+        let fsrs_wait = match self.schedule {
+            crate::fsrs::Schedule::Fsrs { .. } => {
+                Some(crate::fsrs::wait(memory, self.schedule.retention()))
+            }
+            crate::fsrs::Schedule::Fixed => None,
+        };
         match outcome {
             Outcome::Right => {
                 c.recall.record(Grade::Remembered, now);
+                if let Some(w) = fsrs_wait {
+                    c.recall.due = now + w;
+                }
                 self.even_out(i, now);
             }
             Outcome::Helped => {
                 c.recall.record(Grade::Half, now);
+                if let Some(w) = fsrs_wait {
+                    c.recall.due = now + w;
+                }
                 self.even_out(i, now);
             }
             Outcome::Missed => {
@@ -758,6 +801,42 @@ fn idea_key(concept: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn fsrs_sets_the_wait_when_chosen_and_is_scored_either_way() {
+        let now = 1_000 * DAY;
+        let mut fixed = Deck::default();
+        let a = fixed.add(quiz("A?"), None, "A", Outcome::Right, now);
+        assert_eq!(fixed.cards[a].recall.due, now + DAY, "fixed: the first gap");
+        assert!(fixed.cards[a].memory.is_some(), "FSRS follows along");
+        assert_eq!(fixed.fsrs.reviews, 0, "a first answer is not a review");
+        let later = now + 3 * DAY;
+        fixed.record(a, Outcome::Right, later);
+        assert_eq!(fixed.fsrs.reviews, 1);
+        assert_eq!(fixed.fsrs.right, 1);
+
+        let mut fsrs = Deck {
+            schedule: crate::fsrs::Schedule::Fsrs { retention: 0.9 },
+            ..Deck::default()
+        };
+        let b = fsrs.add(quiz("B?"), None, "B", Outcome::Right, now);
+        let first = fsrs.cards[b].memory.unwrap();
+        assert_eq!(
+            fsrs.cards[b].recall.due,
+            now + crate::fsrs::wait(first, 0.9),
+            "FSRS: the wait from its memory model"
+        );
+        let mut keen = Deck {
+            schedule: crate::fsrs::Schedule::Fsrs { retention: 0.95 },
+            ..Deck::default()
+        };
+        let c = keen.add(quiz("C?"), None, "C", Outcome::Right, now);
+        assert!(keen.cards[c].recall.due <= fsrs.cards[b].recall.due);
+        // A miss still comes back soon, whichever schedule.
+        fsrs.record(b, Outcome::Missed, later);
+        assert_eq!(fsrs.cards[b].recall.due, later + RETRY_AFTER);
+    }
+
     use super::*;
     use crate::palace::DAY;
     use crate::quiz::Choice;

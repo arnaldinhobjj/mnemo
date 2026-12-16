@@ -207,6 +207,8 @@ pub enum Message {
     StreakToggle,
     /// Text size (You tab, or ⌘+ / ⌘− / ⌘0).
     TextSize(mnemo_core::display::TextSize),
+    /// How reviews are spaced (You tab, Review schedule).
+    Schedule(mnemo_core::fsrs::Schedule),
     /// One text size bigger (`true`) or smaller.
     TextStep(bool),
     Motion(mnemo_core::display::Motion),
@@ -3275,6 +3277,20 @@ impl App {
             Message::StreakToggle => {
                 self.reminders.streak = !self.reminders.streak;
                 self.save_reminders();
+            }
+            Message::Schedule(s) => {
+                self.checks.schedule = s;
+                self.activity.record(
+                    ActivityKind::File,
+                    match s {
+                        mnemo_core::fsrs::Schedule::Fixed => "Reviews: fixed gaps".to_string(),
+                        mnemo_core::fsrs::Schedule::Fsrs { retention } => {
+                            format!("Reviews: FSRS, aiming for {:.0}%", retention * 100.0)
+                        }
+                    },
+                    Vec::new(),
+                );
+                self.save_checks();
             }
             Message::TextSize(s) => {
                 self.display.text = s;
