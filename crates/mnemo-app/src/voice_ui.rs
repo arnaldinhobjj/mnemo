@@ -44,7 +44,7 @@ pub fn mic_button(app: &App, target: Target) -> Element<'_, Message> {
     };
     // The composer's also stops a blank's recording: the chat scrolls as the listening
     // line grows, which moves the blank's own button, but never the composer's.
-    let mine = v.target == target || (target == Target::Composer && v.target == Target::Blank);
+    let mine = v.target == target || (target == Target::Composer && v.target.in_chat());
     if app.talk.is_some() {
         return tooltip(
             button(icon(&ui::MIC, size, FAINT))
@@ -118,7 +118,7 @@ fn so_far(words: &str) -> String {
 /// its growing words would push the blank (and its stop button) up under the pointer.
 pub fn banner(app: &App, target: Target) -> Option<Element<'_, Message>> {
     let v = &app.voice;
-    let shows = v.target == target || (target == Target::Composer && v.target == Target::Blank);
+    let shows = v.target == target || (target == Target::Composer && v.target.in_chat());
     if !shows {
         return None;
     }

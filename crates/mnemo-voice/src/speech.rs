@@ -296,36 +296,29 @@ impl Speaker {
         Ok(Speaker { engine })
     }
 
+    /// Says `text` in another of the loaded model's voices (`voice`; Supertonic's ten
+    /// speakers share one model, so a second voice needs no second load). The Mac's voice
+    /// has only itself and says it as usual.
+    pub fn say_as(&self, text: &str, language: &str, voice: SpeechVoice) -> Result<Audio, String> {
+        match &self.engine {
+            #[cfg(feature = "speech")]
+            Engine::Sherpa { tts, speaker } => {
+                sherpa_say(tts, voice.speaker().unwrap_or(*speaker), text, language)
+            }
+            _ => {
+                let _ = voice;
+                self.say(text, language)
+            }
+        }
+    }
+
     /// Says `text`, in `language` (a Whisper code; the Mac's voice ignores it), into
     /// sound. Takes about a quarter of the sound's own length on a 4-core computer; call
     /// it off the UI thread.
     pub fn say(&self, text: &str, language: &str) -> Result<Audio, String> {
         match &self.engine {
             #[cfg(feature = "speech")]
-            Engine::Sherpa { tts, speaker } => {
-                let lang = if speaks(language) { language } else { "en" };
-                let extra = std::collections::HashMap::from([(
-                    "lang".to_string(),
-                    serde_json::Value::from(lang),
-                )]);
-                let config = sherpa_onnx::GenerationConfig {
-                    sid: *speaker,
-                    // Fewer steps than the 8 of sherpa-onnx's example: about twice as quick
-                    // to start speaking, for a voice that still sounds whole (a guess,
-                    // judged by numbers, not by ear).
-                    num_steps: STEPS,
-                    speed: SPEED,
-                    extra: Some(extra),
-                    ..Default::default()
-                };
-                let audio = tts
-                    .generate_with_config(text, &config, None::<fn(&[f32], f32) -> bool>)
-                    .ok_or("The voice couldn't say that.")?;
-                Ok(Audio {
-                    samples: audio.samples().to_vec(),
-                    rate: audio.sample_rate().max(1) as u32,
-                })
-            }
+            Engine::Sherpa { tts, speaker } => sherpa_say(tts, *speaker, text, language),
             Engine::Mac => {
                 let _ = language;
                 mac_say(text)
@@ -397,6 +390,36 @@ fn mac_say(text: &str) -> Result<Audio, String> {
     };
     let _ = fs::remove_file(&output);
     result
+}
+
+/// Says `text` with Supertonic's speaker number `speaker`.
+#[cfg(feature = "speech")]
+fn sherpa_say(
+    tts: &sherpa_onnx::OfflineTts,
+    speaker: i32,
+    text: &str,
+    language: &str,
+) -> Result<Audio, String> {
+    let lang = if speaks(language) { language } else { "en" };
+    let extra =
+        std::collections::HashMap::from([("lang".to_string(), serde_json::Value::from(lang))]);
+    let config = sherpa_onnx::GenerationConfig {
+        sid: speaker,
+        // Fewer steps than the 8 of sherpa-onnx's example: about twice as quick
+        // to start speaking, for a voice that still sounds whole (a guess,
+        // judged by numbers, not by ear).
+        num_steps: STEPS,
+        speed: SPEED,
+        extra: Some(extra),
+        ..Default::default()
+    };
+    let audio = tts
+        .generate_with_config(text, &config, None::<fn(&[f32], f32) -> bool>)
+        .ok_or("The voice couldn't say that.")?;
+    Ok(Audio {
+        samples: audio.samples().to_vec(),
+        rate: audio.sample_rate().max(1) as u32,
+    })
 }
 
 /// A WAV file's sound as mono samples: 16-bit or 32-bit float PCM, any channel count.

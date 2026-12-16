@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 mnemo-3d = { path = "../mnemo-3d" }
+imagesize = "0.13"
 mnemo-core = { path = "../mnemo-core" }
 mnemo-llm = { path = "../mnemo-llm" }
 mnemo-voice = { path = "../mnemo-voice" }
@@ -14,6 +15,7 @@ glam.workspace = true
 bytemuck.workspace = true
 serde_json.workspace = true
 cpal = "0.16"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 pollster = "0.4"

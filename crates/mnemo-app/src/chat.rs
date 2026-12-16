@@ -22,6 +22,7 @@ use mnemo_core::order::{self, Order};
 use mnemo_core::palace::{self, Lesson};
 use mnemo_core::quiz::{self, Quiz};
 use mnemo_core::recall::{self, Recall};
+use mnemo_core::steps::{self, Marking, Problem};
 use mnemo_core::teaching::{self, Approach, Note};
 use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
@@ -36,6 +37,8 @@ use mnemo_app::research;
 pub enum ReplyBlock {
     Markdown(Box<markdown::Content>),
     Animation(Animation),
+    /// An animation covered until the learner predicts what it will show (or skips).
+    Predict(Animation),
     Palace(Lesson),
     /// A lesson's explainer video (its storyboard; the clips are made in the background).
     Video(Storyboard),
@@ -55,6 +58,20 @@ pub enum ReplyBlock {
     Cards(mnemo_core::flash::Set),
     /// The questions asked before a lesson, to find out what the learner already knows.
     Diagnose(Diagnosis),
+    /// A problem to work out in the learner's own steps (step check).
+    Problem(Problem),
+    /// How the learner's steps went: the first wrong one and why.
+    Marking(Marking),
+    /// The lessons of a study plan, in order.
+    Plan(Vec<String>),
+    /// A graph: curves, points and sliders (also the learner's own graphing calculator).
+    Plot(mnemo_core::plot::Plot),
+    /// A phrase to say aloud, checked word by word.
+    Say(mnemo_core::pronounce::Say),
+    /// A short JavaScript program to run in the sandbox.
+    Playground(String),
+    /// A two-voice spoken recap of the lesson.
+    Recap(mnemo_core::recap::Recap),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -151,7 +168,7 @@ fn rest_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                                         diagnosis::parse_block,
                                         ReplyBlock::Diagnose,
                                         out,
-                                        &plain_blocks,
+                                        &step_blocks,
                                     )
                                 },
                             )
@@ -180,6 +197,72 @@ fn fenced<T>(
     }
 }
 
+/// Step check problems and their markings, then animations and Markdown.
+fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    fenced(
+        text,
+        PROBLEM_FENCE,
+        steps::parse_problem,
+        ReplyBlock::Problem,
+        out,
+        &|t, out| {
+            fenced(
+                t,
+                STEPCHECK_FENCE,
+                steps::parse_marking,
+                ReplyBlock::Marking,
+                out,
+                &|t, out| {
+                    fenced(
+                        t,
+                        PLAN_FENCE,
+                        mnemo_core::plan::parse_block,
+                        ReplyBlock::Plan,
+                        out,
+                        &|t, out| {
+                            fenced(
+                                t,
+                                PLOT_FENCE,
+                                mnemo_core::plot::parse_block,
+                                ReplyBlock::Plot,
+                                out,
+                                &|t, out| {
+                                    fenced(
+                                        t,
+                                        SAY_FENCE,
+                                        mnemo_core::pronounce::parse_block,
+                                        ReplyBlock::Say,
+                                        out,
+                                        &|t, out| {
+                                            fenced(
+                                                t,
+                                                PLAYGROUND_FENCE,
+                                                mnemo_core::playground::parse_block,
+                                                ReplyBlock::Playground,
+                                                out,
+                                                &|t, out| {
+                                                    fenced(
+                                                        t,
+                                                        RECAP_FENCE,
+                                                        mnemo_core::recap::parse_block,
+                                                        ReplyBlock::Recap,
+                                                        out,
+                                                        &plain_blocks,
+                                                    )
+                                                },
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        },
+    );
+}
+
 /// Animations and Markdown.
 fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
     out.extend(animations::split(text).into_iter().map(|seg| match seg {
@@ -187,6 +270,7 @@ fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
             ReplyBlock::Markdown(Box::new(markdown::Content::parse(&keep_quote_lines(t))))
         }
         Segment::Animation(a) => ReplyBlock::Animation(a),
+        Segment::Predict(a) => ReplyBlock::Predict(a),
     }))
 }
 
@@ -200,6 +284,88 @@ const BLANK_FENCE: &str = "```blank";
 const COMPLETE_FENCE: &str = "```complete";
 const ORDER_FENCE: &str = "```order";
 const CARDS_FENCE: &str = "```cards";
+const PROBLEM_FENCE: &str = "```problem";
+const STEPCHECK_FENCE: &str = "```stepcheck";
+const PLAN_FENCE: &str = "```plan";
+pub const PLOT_FENCE: &str = "```plot";
+const SAY_FENCE: &str = "```say";
+const PLAYGROUND_FENCE: &str = "```playground";
+const RECAP_FENCE: &str = "```recap";
+
+/// `reply` with the JSON of its `n`th readable `plot` block (from 0) replaced by `json`.
+pub fn replace_plot(reply: &str, n: usize, json: &str) -> Option<String> {
+    let mut from = 0;
+    let mut seen = 0;
+    loop {
+        let start = from + animations::find_fence(&reply[from..], PLOT_FENCE)?;
+        let body = start + PLOT_FENCE.len();
+        let close = body + reply.get(body..)?.find("\n```")?;
+        if mnemo_core::plot::parse_block(&reply[body..close]).is_some() {
+            if seen == n {
+                return Some(format!("{}\n{json}{}", &reply[..body], &reply[close..]));
+            }
+            seen += 1;
+        }
+        from = close + 4;
+    }
+}
+
+/// What `/graph` puts in the chat: a graph with nothing on it yet.
+/// The reply that opens an empty code playground (`/code`), made without asking Claude.
+pub fn playground_reply() -> String {
+    format!(
+        "Here's a playground for JavaScript. Press **Edit** to write your own, then **Run**; \
+`console.log` prints a line.\n\n{PLAYGROUND_FENCE}\n{}\n```",
+        "// Try changing this, then Run.\nconst squares = [1, 2, 3, 4].map((n) => n * n);\nconsole.log(squares);"
+    )
+}
+
+pub fn graph_reply() -> String {
+    format!(
+        "Here's a graph to try functions on. Type one below it, such as `y = x^2 - 3`, and \
+point at the graph to read off values.\n\n{PLOT_FENCE}\n{}\n```",
+        r#"{"title": "Your graph", "functions": [], "x": [-10, 10]}"#
+    )
+}
+
+/// The lessons of the study plan in a reply, if any.
+pub fn plan_of(reply: &str) -> Option<Vec<String>> {
+    split_fence(reply, PLAN_FENCE, mnemo_core::plan::parse_block)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
+}
+
+/// The last step check problem a reply sets, if any.
+pub fn problem_of(reply: &str) -> Option<Problem> {
+    split_fence(reply, PROBLEM_FENCE, steps::parse_problem)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
+}
+
+/// The marking of the learner's steps in a reply, if any.
+pub fn marking_of(reply: &str) -> Option<Marking> {
+    split_fence(reply, STEPCHECK_FENCE, steps::parse_marking)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
+}
+
+/// How many times the learner has sent steps on the latest problem in the chat: the
+/// steps messages after the last reply that set one.
+pub fn step_tries(messages: &[ChatMessage]) -> usize {
+    let set = messages
+        .iter()
+        .rposition(|m| m.speaker == Speaker::Mnemo && problem_of(&m.text).is_some());
+    let Some(set) = set else {
+        return 0;
+    };
+    messages[set + 1..]
+        .iter()
+        .filter(|m| m.speaker == Speaker::User && steps::read(&m.text).is_some())
+        .count()
+}
 
 /// The memory cards a finished reply made, to keep.
 pub fn card_sets(reply: &str) -> Vec<mnemo_core::flash::Set> {
@@ -391,6 +557,7 @@ fn check_answer(text: &str) -> bool {
         mnemo_core::quiz::ANSWER_PREFIX,
         mnemo_core::blank::ANSWER_PREFIX,
         mnemo_core::order::ANSWER_PREFIX,
+        steps::HEADING,
     ]
     .iter()
     .any(|p| text.starts_with(p))
@@ -746,7 +913,8 @@ pub enum AnswerKey {
 /// with a lone digit.
 pub fn answer_key(key: &keyboard::Key, letters: bool) -> Option<AnswerKey> {
     match key {
-        keyboard::Key::Named(key::Named::Enter) => Some(AnswerKey::Next),
+        // Space too, as in Anki; a message never starts with one.
+        keyboard::Key::Named(key::Named::Enter | key::Named::Space) => Some(AnswerKey::Next),
         keyboard::Key::Named(key::Named::Escape) if letters => Some(AnswerKey::Close),
         keyboard::Key::Character(c) => {
             let mut chars = c.chars();
@@ -1028,6 +1196,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
         "Past chats".to_string()
     } else if app.cards_open {
         "Memory cards".to_string()
+    } else if app.occlude.is_some() {
+        "Picture cards".to_string()
+    } else if app.map_open {
+        "Mind map".to_string()
     } else {
         app.chat_title
             .clone()
@@ -1061,6 +1233,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
         history(app)
     } else if app.cards_open {
         crate::cards::panel(app)
+    } else if let Some(ed) = &app.occlude {
+        crate::occlude::panel(ed)
+    } else if app.map_open {
+        crate::mind_map::panel(app)
     } else if app.conversation.is_empty() && app.research.is_some() {
         research_screen(app)
     } else if app.conversation.is_empty() {
@@ -1127,8 +1303,15 @@ fn footer(app: &App) -> Element<'_, Message> {
         ],
         (Some(_), Some(_)) => row![
             note(format!(
-                "{} · Claude can make mistakes, so check important facts ·",
-                app.model
+                "{} · Claude can make mistakes, so check important facts{} ·",
+                app.model,
+                app.spending
+                    .monthly_cap
+                    .map(|c| format!(
+                        " · ${:.2} of ${c:.0} this month",
+                        app.claude_spent_this_month()
+                    ))
+                    .unwrap_or_default()
             )),
             link("API key"),
         ],
@@ -1152,6 +1335,20 @@ fn footer(app: &App) -> Element<'_, Message> {
             "Voice input",
             Message::Voice(VoiceMsg::ToggleSettings),
         ))
+        .push(note("·".into()))
+        .push(
+            button(
+                text(mnemo_core::focus::label(
+                    app.focus_started(),
+                    mnemo_core::chat_store::now_secs(),
+                ))
+                .size(11)
+                .color(ui::ACCENT_INK),
+            )
+            .padding([0, 2])
+            .style(ui::icon_button)
+            .on_press(Message::FocusToggle),
+        )
         .spacing(4)
         .align_y(Alignment::Center)
         .wrap()
@@ -1211,6 +1408,7 @@ fn connect_card(app: &App) -> Element<'_, Message> {
                         .on_press(Message::KeyForget),
                 );
             }
+            body = body.push(spend_limit(app));
         }
         None => {
             body = body.push(
@@ -1263,6 +1461,43 @@ fn connect_card(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// In the API key card: Claude's spending this month and the monthly limit for it.
+fn spend_limit(app: &App) -> Element<'_, Message> {
+    let cap = app.spending.monthly_cap;
+    let mut caps = row![text("Monthly limit").size(12).color(MUTED)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for choice in mnemo_core::spend::CAPS {
+        let on = cap.map(|c| c.round() as u32) == choice;
+        caps = caps.push(
+            button(text(choice.map_or("None".to_string(), |d| format!("${d}"))).size(12))
+                .padding([3, 10])
+                .style(ui::toggle_chip(on))
+                .on_press(Message::SpendCap(choice)),
+        );
+    }
+    column![
+        text(format!(
+            "Spent on Claude this month: about ${:.2}{}",
+            app.claude_spent_this_month(),
+            cap.map(|c| format!(" of ${c:.0}")).unwrap_or_default()
+        ))
+        .size(13)
+        .color(TEXT),
+        caps.wrap(),
+        text(
+            "At the limit nothing more is sent to Claude until next month; a local AI \
+carries on. It uses list prices, and research runs and videos aren't counted here (videos \
+have their own limit on the video card). Set a limit in the Anthropic console too for a \
+hard stop."
+        )
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(6)
+    .into()
+}
+
 /// The list of past chats: search, open, rename (pencil) or delete (asks once more).
 fn history(app: &App) -> Element<'_, Message> {
     use mnemo_core::chat_store::Match;
@@ -1296,7 +1531,7 @@ fn history(app: &App) -> Element<'_, Message> {
     // leads here). Hidden while searching, to keep the results together.
     if app.chat_search.trim().is_empty() {
         let due = app.checks.due_count(now);
-        if due > 0 {
+        if due > 0 || !app.checks.hard().is_empty() {
             list = list.push(container(review_invite(app, due)).padding(Padding {
                 top: 0.0,
                 right: 0.0,
@@ -1435,6 +1670,12 @@ fn empty_state(app: &App) -> Element<'_, Message> {
             .padding(16)
             .into();
     }
+    if let Some(form) = &app.first_run {
+        return container(container(welcome_card(app, form)).max_width(480))
+            .center(Length::Fill)
+            .padding(16)
+            .into();
+    }
     let due = app.checks.due_count(mnemo_core::chat_store::now_secs());
     let mut chips = Column::new().spacing(8).width(Length::Fill);
     for s in suggestions(app) {
@@ -1472,6 +1713,120 @@ fn empty_state(app: &App) -> Element<'_, Message> {
     .center(Length::Fill)
     .padding(16)
     .into()
+}
+
+/// The first-run welcome: what to learn and why, days a week, then a short first lesson.
+fn welcome_card<'a>(app: &App, form: &'a crate::FirstRunForm) -> Element<'a, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let whys = mnemo_core::welcome::WHYS
+        .iter()
+        .enumerate()
+        .fold(iced::widget::Row::new().spacing(6), |r, (i, w)| {
+            r.push(
+                button(text(*w).size(13))
+                    .padding([4, 10])
+                    .style(ui::choice(form.why == Some(i)))
+                    .on_press(Message::FirstWhy(i)),
+            )
+        })
+        .wrap();
+    let days =
+        (1..=mnemo_core::rhythm::DAYS as u8).fold(iced::widget::Row::new().spacing(4), |r, d| {
+            r.push(
+                button(text(d.to_string()).size(13).align_x(Alignment::Center))
+                    .width(32)
+                    .padding([4, 0])
+                    .style(ui::choice(form.days == d))
+                    .on_press(Message::FirstDays(d)),
+            )
+        });
+    let mut col = column![
+        text("Welcome to Mnemo")
+            .size(30)
+            .font(ui::DISPLAY)
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+        text(
+            "Tell Mnemo what you'd like to learn, and your first short lesson starts right \
+             away. What you make goes in a project folder of its own."
+        )
+        .size(14)
+        .color(MUTED)
+        .align_x(Alignment::Center)
+        .width(Length::Fill),
+        Space::new().height(6),
+        text("What do you want to learn?").size(14).font(semibold),
+        text_input(
+            "For example: how car engines work, Spanish, cell biology",
+            &form.subject
+        )
+        .on_input(Message::FirstSubject)
+        .on_submit(Message::FirstStart)
+        .padding([8, 10])
+        .size(14),
+        text("Why? (optional)").size(14).font(semibold),
+        whys,
+        text("Days a week you'd like to study")
+            .size(14)
+            .font(semibold),
+        days,
+        text(format!(
+            "{} days a week is what the research found works; fewer still helps.",
+            mnemo_core::rhythm::TARGET
+        ))
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(8);
+    if app.api_key.is_none() && !app.ai.local_ready() {
+        col = col.push(
+            column![
+                text(
+                    "No AI is connected yet, so the lesson would be a placeholder. Connect \
+                     one first:"
+                )
+                .size(13)
+                .color(MUTED),
+                row![
+                    button(text("Connect Claude").size(13))
+                        .padding([4, 10])
+                        .style(ui::chip)
+                        .on_press(Message::ToggleConnect),
+                    button(text("Use a local AI").size(13))
+                        .padding([4, 10])
+                        .style(ui::chip)
+                        .on_press(Message::Ai(AiMsg::Toggle)),
+                ]
+                .spacing(6),
+            ]
+            .spacing(6),
+        );
+    }
+    if let Some(e) = &form.error {
+        col = col.push(text(e.as_str()).size(13).color(ui::BAD));
+    }
+    col = col.push(
+        row![
+            button(text("Start my first lesson").size(14).color(ui::ON_ACCENT))
+                .padding([8, 16])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::FirstStart),
+            Space::new().width(Length::Fill),
+            button(text("Skip").size(13).color(MUTED))
+                .padding([6, 4])
+                .style(button::text)
+                .on_press(Message::FirstSkip),
+        ]
+        .align_y(Alignment::Center),
+    );
+    container(col)
+        .padding(20)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
 }
 
 /// A check question: its options as buttons while it can be answered (the latest reply,
@@ -1827,7 +2182,12 @@ fn blank_input<'a>(
 ) -> Element<'a, Message> {
     let (before, after) = b.parts();
     let ready = !app.blank_draft.trim().is_empty();
-    let input = iced::widget::text_input("type the missing word", &app.blank_draft)
+    let placeholder = if b.prompt.ends_with(mnemo_core::checks::TYPED_GAP) {
+        "type the answer"
+    } else {
+        "type the missing word"
+    };
+    let input = iced::widget::text_input(placeholder, &app.blank_draft)
         .id(BLANK)
         .on_input(Message::BlankInput)
         .on_submit_maybe(ready.then_some(submit.clone()))
@@ -1867,11 +2227,51 @@ fn blank_input<'a>(
     col.push(actions).into()
 }
 
+/// The line about a hard card: missed on too many days, taken out of reviews.
+fn hard_note<'a>(line: &str) -> Element<'a, Message> {
+    row![
+        icon(&ui::BULB, 14.0, ui::ACCENT_INK),
+        text(line.to_string())
+            .size(13)
+            .color(TEXT)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// **Teach it another way** for hard card `i` (`Message::Rescue`); greyed while a reply
+/// streams.
+fn rescue_button<'a>(app: &App, i: usize) -> Element<'a, Message> {
+    let idle = !app.conversation.is_streaming();
+    button(text("Teach it another way").size(13))
+        .padding([6, 12])
+        .style(ui::chip)
+        .on_press_maybe(idle.then_some(Message::Rescue(i)))
+        .into()
+}
+
 /// Under a check kept for reviews: **Report a mistake**, which takes it out of reviews
 /// (`Message::ReportCheck`), or, once it is out, why. Nothing for a check not in the deck.
 fn report_line<'a>(app: &'a App, question: &str) -> Option<Element<'a, Message>> {
     let i = app.checks.find(question)?;
     let line: Element<'a, Message> = match &app.checks.cards[i].flagged {
+        // A hard card's line takes the whole width, its button at the end.
+        Some(why) if app.checks.cards[i].is_hard() => {
+            return Some(
+                row![
+                    text(format!("Taken out of reviews: {why}."))
+                        .size(12)
+                        .color(MUTED)
+                        .width(Length::Fill),
+                    rescue_button(app, i),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into(),
+            )
+        }
         Some(why) => text(format!("Taken out of reviews: {why}."))
             .size(12)
             .color(MUTED)
@@ -1893,6 +2293,8 @@ fn report_line<'a>(app: &'a App, question: &str) -> Option<Element<'a, Message>>
 fn blank_title(b: &Blank) -> &'static str {
     if b.is_complete() {
         "Complete the solution"
+    } else if b.prompt.ends_with(mnemo_core::checks::TYPED_GAP) {
+        "Type the answer"
     } else {
         "Fill in the blank"
     }
@@ -2262,11 +2664,54 @@ fn quiz_options<'a>(
     col
 }
 
-/// On the empty chat when quick checks are due: how many, and a button to review them.
+/// On the empty chat when quick checks are due: how many, and a button to review them;
+/// under it, when there are hard cards, the offer to teach one another way.
 pub fn review_invite(app: &App, due: usize) -> Element<'_, Message> {
-    if due == 0 {
-        return Space::new().height(0).into();
+    let hard = app.checks.hard();
+    let mut col = Column::new().spacing(8);
+    if due > 0 {
+        col = col.push(due_invite(app, due));
     }
+    if let Some(&i) = hard.first() {
+        let c = &app.checks.cards[i];
+        let what = if c.concept.trim().is_empty() {
+            format!("“{}”", c.check.question())
+        } else {
+            format!("“{}”", c.concept.trim())
+        };
+        let more = match hard.len() {
+            1 => String::new(),
+            n => format!(" ({} more after it)", n - 1),
+        };
+        col = col.push(
+            container(
+                row![
+                    column![
+                        text(format!("A hard card: {what}")).size(14).color(TEXT),
+                        text(format!(
+                            "Missed on 4 different days, so it's out of reviews until it's \
+taught another way{more}."
+                        ))
+                        .size(12)
+                        .color(MUTED),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    rescue_button(app, i),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(ui::editor_panel),
+        );
+    }
+    col.into()
+}
+
+/// How many quick checks are due, and a button to review them.
+fn due_invite(app: &App, due: usize) -> Element<'_, Message> {
     let n = due.min(mnemo_core::checks::REVIEW_LIMIT);
     // The review mixes its ideas (`Deck::due`); say so when there is more than one.
     let ideas = app.checks.due_ideas(
@@ -2287,7 +2732,13 @@ pub fn review_invite(app: &App, due: usize) -> Element<'_, Message> {
                 })
                 .size(14)
                 .color(TEXT),
-                text(if ideas > 1 {
+                text(if due >= mnemo_core::checks::CATCH_UP_AT {
+                    format!(
+                        "A pile from time away: the ones nearest to slipping come first, {} \
+at a time. A review or two a day clears it; there's no need to do it all at once.",
+                        mnemo_core::checks::REVIEW_LIMIT
+                    )
+                } else if ideas > 1 {
                     format!("{ideas} ideas, mixed together. A minute now keeps them for months.")
                 } else if app.checks.due_kinds(mnemo_core::chat_store::now_secs()).1 > 0 {
                     format!(
@@ -2480,6 +2931,23 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 .size(13)
                 .color(MUTED),
         );
+        if let Some(&i) = r.hard.first() {
+            let what = match r.hard.len() {
+                1 => "One card is".to_string(),
+                n => format!("{n} cards are"),
+            };
+            col = col.push(
+                row![
+                    hard_note(&format!(
+                        "{what} out of reviews as hard: missed on 4 different days. Have it \
+taught another way rather than asked again unchanged."
+                    )),
+                    rescue_button(app, i),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
         col = col.push(
             row![
                 button(text("Done").size(14).color(ui::ON_ACCENT))
@@ -2499,11 +2967,19 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                     .color(MUTED),
             );
         } else if r.fresh && !r.answered() {
-            col = col.push(
-                text("A new question on an idea you got right last time.")
-                    .size(12)
-                    .color(MUTED),
-            );
+            // A multiple-choice check asks for more as its idea gets stronger.
+            let line = match (&card.check, &r.check) {
+                (Check::Choice(_), Check::Blank(_)) => {
+                    "You've got this one right twice in a row: no options this time, type the \
+answer."
+                }
+                (Check::Choice(_), Check::Flash(_)) => {
+                    "You know this one well: from memory this time. Say the answer to \
+yourself, then turn the card."
+                }
+                _ => "A new question on an idea you got right last time.",
+            };
+            col = col.push(text(line).size(12).color(MUTED));
         }
         // A memory card's idea often names its answer: shown once the card is turned.
         if !card.concept.is_empty() && (!r.check.is_flash() || r.turned) {
@@ -2579,7 +3055,13 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             }
         }
         if r.answered() {
-            if !r.was_right() {
+            let hard = r.card().filter(|i| r.hard.contains(i));
+            if hard.is_some() {
+                col = col.push(hard_note(
+                    "You've missed this on 4 different days, so it leaves reviews: seeing it \
+again unchanged won't help. Have it taught another way instead.",
+                ));
+            } else if !r.was_right() {
                 col = col.push(
                     text(if r.comes_back() {
                         "It comes back at the end of this review."
@@ -2601,9 +3083,18 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             .on_press(Message::ReviewNext)]
             .spacing(8)
             .align_y(Alignment::Center);
-            if !r.was_right() {
+            if let Some(i) = hard {
+                actions = actions.push(rescue_button(app, i));
+            } else if r.ask_about().is_some() {
+                // Quick checks, blanks and orders get **Explain my answer**, right or wrong;
+                // a memory card the learner couldn't remember gets help remembering it.
+                let label = if r.check.is_flash() {
+                    "Ask Mnemo about it"
+                } else {
+                    "Explain my answer"
+                };
                 actions = actions.push(
-                    button(text("Ask Mnemo about it").size(13))
+                    button(text(label).size(13))
                         .padding([6, 12])
                         .style(ui::chip)
                         .on_press(Message::ReviewAsk),
@@ -2622,8 +3113,12 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
                 .push(text("Enter").size(11).color(FAINT));
             col = col.push(actions);
         }
-        // A memory card is the learner's to edit or delete in the cards panel.
-        if let Some(i) = r.card().filter(|_| !r.check.is_flash()) {
+        // A memory card is the learner's to edit or delete in the cards panel; a hard card
+        // has its note above.
+        if let Some(i) = r
+            .card()
+            .filter(|i| !r.check.is_flash() && !r.hard.contains(i))
+        {
             col = col.extend(report_line(app, app.checks.cards[i].check.question()));
         }
     }
@@ -2715,6 +3210,231 @@ fn feedback_card(f: &Feedback) -> Element<'_, Message> {
         .into()
 }
 
+/// A step check problem: the task, then **Write my steps** while it waits for them, which
+/// puts the composer in steps mode (one step per line).
+fn problem_card<'a>(app: &'a App, msg: usize, p: &'a Problem) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let answered = messages
+        .get(msg + 1)
+        .is_some_and(|m| m.speaker == Speaker::User && steps::read(&m.text).is_some());
+    let open = !answered
+        && msg + 1 == messages.len()
+        && !messages[msg].streaming
+        && !messages[msg].stopped;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![
+        row![
+            icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
+            text("Work it out step by step").size(13).font(semibold),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(p.task.clone()).size(15).color(TEXT),
+    ]
+    .spacing(10);
+    if open {
+        if app.steps_for.is_some() {
+            col = col.push(
+                text("Write your steps below, one per line. I'll mark the first one that goes wrong.")
+                    .size(12)
+                    .color(MUTED),
+            );
+        } else {
+            let concept = teaching_note(&messages[msg].text)
+                .map(|n| n.concept)
+                .unwrap_or_else(|| "this problem".to_string());
+            col = col.push(
+                button(text("Write my steps").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::StepsStart(concept)),
+            );
+        }
+    } else if !answered && !messages[msg].streaming {
+        col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// How the learner's steps went: each step with a tick up to the first wrong one, that one
+/// crossed with why, later ones left unmarked, then what to do next and a way to do it.
+/// A study plan in a reply: its lessons in order, and where the plan is kept.
+fn plan_card<'a>(app: &'a App, steps: &'a [String]) -> Element<'a, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![row![
+        icon(&ui::BULB, 16.0, ui::ACCENT_INK),
+        text("Study plan")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+        text(format!(
+            "{} lesson{}",
+            steps.len(),
+            if steps.len() == 1 { "" } else { "s" }
+        ))
+        .size(12)
+        .color(MUTED),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(6);
+    for (i, s) in steps.iter().enumerate() {
+        col = col.push(
+            row![
+                text(format!("{}.", i + 1)).size(13).color(MUTED).width(24),
+                text(s.as_str()).size(14).color(TEXT).width(Length::Fill),
+            ]
+            .spacing(4),
+        );
+    }
+    col = col.push(
+        text(match &app.plan {
+            Some(p) if p.steps.iter().map(|s| &s.title).eq(steps.iter()) => format!(
+                "Kept in the You tab, spread over the days to {}. Reviews come back just \
+before then.",
+                p.date
+            ),
+            _ => "Plans are kept in the You tab.".to_string(),
+        })
+        .size(12)
+        .color(MUTED),
+    );
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+fn marking_card<'a>(app: &'a App, msg: usize, m: &'a Marking) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let asked = msg
+        .checked_sub(1)
+        .and_then(|i| messages.get(i))
+        .filter(|u| u.speaker == Speaker::User)
+        .and_then(|u| steps::read(&u.text));
+    let (asked_concept, written) = asked.unwrap_or_default();
+    let concept = if m.concept.is_empty() {
+        asked_concept.to_string()
+    } else {
+        m.concept.clone()
+    };
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let (badge, colour) = match m.outcome() {
+        steps::Outcome::Solved => ("Solved".to_string(), ui::OK),
+        steps::Outcome::WrongAt(i) => (format!("Step {} needs a fix", i + 1), ui::BAD),
+        steps::Outcome::Unfinished => ("On track so far".to_string(), ui::BUSY),
+    };
+    let mut col = column![row![
+        icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
+        text("Your steps")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+        container(text(badge).size(12).color(colour))
+            .padding([2, 8])
+            .style(move |_: &Theme| container::Style {
+                background: Some(Background::Color(Color { a: 0.12, ..colour })),
+                border: Border {
+                    radius: 9.0.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            }),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(8);
+    for (i, step) in written.iter().enumerate() {
+        let (mark, tint, words): (Element<'a, Message>, Color, Color) = match m.wrong {
+            Some(w) if i == w => (icon(&ui::CLOSE, 14.0, ui::BAD), ui::BAD, TEXT),
+            Some(w) if i > w => (text("·").size(14).color(FAINT).into(), FAINT, FAINT),
+            _ => (icon(&ui::CHECK, 14.0, ui::OK), MUTED, TEXT),
+        };
+        col = col.push(
+            row![
+                text(format!("{}.", i + 1)).size(13).color(tint).width(20),
+                mark,
+                text(step.clone()).size(14).color(words).width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Start),
+        );
+        if m.wrong == Some(i) && !m.why.is_empty() {
+            col = col.push(
+                container(text(m.why.clone()).size(13).color(TEXT)).padding(Padding {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: 2.0,
+                    left: 50.0,
+                }),
+            );
+        }
+    }
+    if let Some(w) = m.wrong.filter(|&w| w + 1 < written.len()) {
+        col = col.push(
+            text(format!(
+                "Steps after {} aren't marked yet: they rest on it.",
+                w + 1
+            ))
+            .size(12)
+            .color(FAINT),
+        );
+    }
+    if m.wrong.is_some() && written.is_empty() && !m.why.is_empty() {
+        col = col.push(text(m.why.clone()).size(13).color(TEXT));
+    }
+    if !m.next.is_empty() && !m.solved {
+        col = col.push(
+            row![
+                icon(&ui::BULB, 13.0, ui::BUSY),
+                text(m.next.clone())
+                    .size(13)
+                    .color(MUTED)
+                    .width(Length::Fill),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Start),
+        );
+    }
+    let latest = msg + 1 == messages.len() && !messages[msg].streaming && !messages[msg].stopped;
+    if latest && !m.solved && app.steps_for.is_none() && !written.is_empty() {
+        let (label, kept) = match m.outcome() {
+            steps::Outcome::WrongAt(w) => {
+                (format!("Fix step {}", w + 1), steps::fix_text(&written, w))
+            }
+            _ => (
+                "Add the next step".to_string(),
+                steps::fix_text(&written, written.len()),
+            ),
+        };
+        col = col.push(
+            button(text(label).size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::StepsFix(concept, kept)),
+        );
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// A wrap-up's grading: one row per idea with its level and a short note.
 fn recall_card(r: &Recall) -> Element<'_, Message> {
     let semibold = Font {
@@ -2757,6 +3477,313 @@ fn recall_card(r: &Recall) -> Element<'_, Message> {
     }
     container(col)
         .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// Under the last wrap-up of a chat: the lesson in one card. The ideas it taught, each
+/// with where it stands now, how many of its checks and cards are in reviews, when the
+/// first comes back, and one button: **Review now** when some are due, or a new lesson.
+fn lesson_summary<'a>(app: &'a App, recalled: &Recall) -> Element<'a, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let now = mnemo_core::chat_store::now_secs();
+    // The ideas the chat taught and the ones its wrap-up graded, in order, once each.
+    let mut ideas: Vec<String> = Vec::new();
+    let taught = teaching_notes(&app.conversation.messages)
+        .into_iter()
+        .map(|n| n.concept);
+    for idea in taught.chain(recalled.items.iter().map(|i| i.concept.clone())) {
+        if !idea.trim().is_empty() && !ideas.iter().any(|i| i.eq_ignore_ascii_case(&idea)) {
+            ideas.push(idea);
+        }
+    }
+    let mut col = column![row![
+        icon(&ui::BULB, 16.0, ui::ACCENT_INK),
+        text("Lesson summary")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+        text(format!(
+            "{} idea{}",
+            ideas.len(),
+            if ideas.len() == 1 { "" } else { "s" }
+        ))
+        .size(12)
+        .color(MUTED),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(8);
+    for idea in &ideas {
+        let (words, colour) = match app.concepts.get(idea) {
+            Some(c) => (c.status_words(now), status_colour(c.status())),
+            None => ("Learning".to_string(), FAINT),
+        };
+        col = col.push(
+            row![
+                text(idea.clone()).size(14).color(TEXT).width(Length::Fill),
+                text(words).size(12).color(colour),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    // What comes back from this lesson: its checks and cards, by chat or by idea.
+    let chat = app.chat_id.as_deref();
+    let mine: Vec<&mnemo_core::checks::Card> = app
+        .checks
+        .cards
+        .iter()
+        .filter(|c| c.asked_in_reviews())
+        .filter(|c| {
+            (chat.is_some() && c.chat.as_deref() == chat)
+                || ideas.iter().any(|i| i.eq_ignore_ascii_case(&c.concept))
+        })
+        .collect();
+    let next = mine.iter().map(|c| c.recall.due).min();
+    let due_all = app.checks.due_count(now);
+    col = col.push(
+        text(match next {
+            None => "Nothing from this lesson is in reviews yet: answer a quick check or \
+make memory cards and it comes back just before you'd forget it."
+                .to_string(),
+            Some(due) => format!(
+                "{} {} on these ideas {} in reviews. {}",
+                mine.len(),
+                if mine.len() == 1 {
+                    "check or card"
+                } else {
+                    "checks and cards"
+                },
+                if mine.len() == 1 { "is" } else { "are" },
+                if due <= now {
+                    "Some are due now.".to_string()
+                } else {
+                    format!(
+                        "The first comes back {}.",
+                        mnemo_core::stats::due_words(due, now)
+                    )
+                }
+            ),
+        })
+        .size(13)
+        .color(MUTED),
+    );
+    let action: Element<'_, Message> = if due_all > 0 {
+        button(
+            text(format!(
+                "Review now · {}",
+                due_all.min(mnemo_core::checks::REVIEW_LIMIT)
+            ))
+            .size(13)
+            .color(ui::ON_ACCENT),
+        )
+        .padding([6, 14])
+        .style(ui::round(ui::ACCENT, true))
+        .on_press(Message::ReviewStart)
+        .into()
+    } else {
+        button(text("Start a new lesson").size(13))
+            .padding([6, 12])
+            .style(ui::chip)
+            .on_press(Message::ChatNew)
+            .into()
+    };
+    let guide = button(text("Study guide").size(13))
+        .padding([6, 12])
+        .style(ui::chip)
+        .on_press_maybe(
+            (!app.conversation.is_streaming())
+                .then(|| Message::ChatSuggest(slash::STUDY_GUIDE.to_string())),
+        );
+    let handout = button(text("Handout").size(13))
+        .padding([6, 12])
+        .style(ui::chip)
+        .on_press_maybe((!app.conversation.is_streaming()).then_some(Message::Handout));
+    col = col.push(row![action, guide, handout].spacing(8));
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// The colour of an idea's status, as the You tab shows it.
+fn status_colour(s: mnemo_core::mastery::Status) -> Color {
+    use mnemo_core::mastery::Status;
+    match s {
+        Status::Mastered => ui::ACCENT_INK,
+        Status::Solid => ui::OK,
+        Status::Landed => ui::LANDED,
+        Status::Shaky => ui::BUSY,
+        Status::Learning => FAINT,
+    }
+}
+
+/// The line under a reply: **Select text**, **Helpful** and **Not helpful** on hover (a
+/// given rating stays), and after **Not helpful** on the last reply, **This looks wrong**.
+fn reply_tools<'a>(app: &App, i: usize, m: &ChatMessage, last: bool) -> Element<'a, Message> {
+    let hovered = app.hovered_message == Some(i);
+    if !hovered && m.rating.is_none() {
+        return Space::new().height(21).into();
+    }
+    let tool = |label: &'static str,
+                ic: &'static std::sync::LazyLock<iced::widget::svg::Handle>,
+                on: bool,
+                msg: Message| {
+        button(
+            row![
+                icon(ic, 12.0, if on { ui::ACCENT_INK } else { MUTED }),
+                text(label).size(12).color(if on { TEXT } else { MUTED })
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        )
+        .padding([2, 6])
+        .style(ui::icon_button)
+        .on_press(msg)
+    };
+    let mut row = iced::widget::Row::new()
+        .spacing(4)
+        .align_y(Alignment::Center);
+    if hovered {
+        row = row.push(tool(
+            "Select text",
+            &ui::PENCIL,
+            false,
+            Message::SelectStart(i),
+        ));
+    }
+    if hovered || m.rating == Some(true) {
+        row = row.push(tool(
+            "Helpful",
+            &ui::CHECK,
+            m.rating == Some(true),
+            Message::Rate(i, true),
+        ));
+    }
+    if hovered || m.rating == Some(false) {
+        row = row.push(tool(
+            "Not helpful",
+            &ui::CLOSE,
+            m.rating == Some(false),
+            Message::Rate(i, false),
+        ));
+    }
+    if m.rating == Some(false) && last && !app.conversation.is_streaming() {
+        row = row.push(
+            button(text("This looks wrong").size(12))
+                .padding([2, 10])
+                .style(ui::chip)
+                .on_press(Message::LooksWrong(i)),
+        );
+    }
+    container(row).height(21).into()
+}
+
+/// A reply as plain text for selecting: its fenced blocks (checks, cards, animations,
+/// the teaching note) left out, and Markdown's emphasis marks taken off.
+pub fn plain_reply(reply: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut fenced = false;
+    for line in reply.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if !fenced {
+            out.push(line);
+        }
+    }
+    let text = out.join("\n").replace("**", "").replace("__", "");
+    let mut lines: Vec<&str> = text.lines().collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    while lines.first().is_some_and(|l| l.trim().is_empty()) {
+        lines.remove(0);
+    }
+    lines.join("\n")
+}
+
+/// A selection widened to whole words: a drag that starts or ends inside a word takes the
+/// whole word. Found by its first place in `all`; unchanged if it isn't there.
+pub fn whole_words(all: &str, sel: &str) -> String {
+    let Some(start) = all.find(sel).filter(|_| !sel.is_empty()) else {
+        return sel.to_string();
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '\'' || c == '-';
+    let mut from = start;
+    while let Some(c) = all[..from].chars().next_back().filter(|&c| word(c)) {
+        from -= c.len_utf8();
+    }
+    let mut to = start + sel.len();
+    while let Some(c) = all[to..].chars().next().filter(|&c| word(c)) {
+        to += c.len_utf8();
+    }
+    all[from..to].to_string()
+}
+
+/// What **This looks wrong** sends: an ordinary turn, so the AI team checks the answer in
+/// its usual loop (never a separate check).
+pub const LOOKS_WRONG: &str = "This looks wrong to me. Please check your last reply step by \
+step, say plainly what, if anything, was wrong, and correct it.";
+
+/// What the learner asks about words selected in a reply.
+pub fn ask_about_selection(sel: &str) -> String {
+    format!("About this part of your reply: “{sel}”. Can you explain it in more depth?")
+}
+
+/// A reply shown as selectable text (Highlight to act): select words, then **Ask about
+/// this**, **Make a card** (the words go on a new card's back) or **Add to notes**.
+fn select_panel<'a>(app: &'a App, content: &'a text_editor::Content) -> Element<'a, Message> {
+    let picked = content.selection().is_some_and(|s| !s.trim().is_empty());
+    let idle = !app.conversation.is_streaming();
+    let chip = |label: &'static str, msg: Message, ok: bool| {
+        button(text(label).size(13))
+            .padding([5, 12])
+            .style(ui::chip)
+            .on_press_maybe(ok.then_some(msg))
+    };
+    let editor = text_editor(content)
+        .on_action(Message::SelectAction)
+        .size(15)
+        .padding(10)
+        .height(Length::Shrink);
+    let actions = row![
+        chip("Ask about this", Message::SelectAsk, picked && idle),
+        chip("Make a card", Message::SelectCard, picked),
+        chip(
+            "Add to notes",
+            Message::SelectNote,
+            picked && app.project.is_some()
+        ),
+        Space::new().width(Length::Fill),
+        button(text("Done").size(13))
+            .padding([5, 12])
+            .style(ui::pill(false))
+            .on_press(Message::SelectDone),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let hint = match (&app.select_note, picked, app.project.is_some()) {
+        (Some(note), _, _) => note.clone(),
+        (None, false, _) => {
+            "Select words in the reply, then choose what to do with them.".to_string()
+        }
+        (None, true, false) => "Open a project to keep notes.".to_string(),
+        (None, true, true) => String::new(),
+    };
+    let mut col = column![editor, actions].spacing(8);
+    if !hint.is_empty() {
+        col = col.push(text(hint).size(12).color(MUTED));
+    }
+    container(col)
+        .padding(10)
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
@@ -2829,7 +3856,9 @@ pub fn teach_back_offer(app: &App) -> Option<String> {
         || blank_of(&reply.text).is_some()
         || order_of(&reply.text).is_some()
         || feedback_of(&reply.text).is_some()
-        || recall_of(&reply.text).is_some();
+        || recall_of(&reply.text).is_some()
+        || problem_of(&reply.text).is_some()
+        || marking_of(&reply.text).is_some_and(|m| !m.solved);
     let same = |c: &str| c.trim().eq_ignore_ascii_case(concept.trim());
     let taught_here = messages.iter().any(|m| {
         m.speaker == Speaker::User && feedback::read(&m.text).is_some_and(|(c, _)| same(c))
@@ -2909,7 +3938,10 @@ fn another_way(app: &App) -> Element<'_, Message> {
     // options are the way to answer it), nor once the answer has been shown.
     let step = hint_step(&app.conversation.messages);
     let open_quiz = app.conversation.messages.last().is_some_and(|m| {
-        quiz_of(&m.text).is_some() || blank_of(&m.text).is_some() || order_of(&m.text).is_some()
+        quiz_of(&m.text).is_some()
+            || blank_of(&m.text).is_some()
+            || order_of(&m.text).is_some()
+            || problem_of(&m.text).is_some()
     });
     let hint = (!open_quiz && step < HINTS.len()).then(|| {
         button(
@@ -2996,7 +4028,7 @@ fn another_way(app: &App) -> Element<'_, Message> {
 
 /// Shows replies' Markdown with code blocks on a white card in ink colours (iced's own
 /// code blocks are dark).
-struct PaperCode;
+pub struct PaperCode;
 
 impl<'a> markdown::Viewer<'a, Message> for PaperCode {
     fn on_link_click(url: markdown::Uri) -> Message {
@@ -3101,6 +4133,16 @@ fn messages(app: &App) -> Element<'_, Message> {
                     .into(),
                     None => text(m.text.clone()).size(15).into(),
                 };
+                // A photo sent with the message shows above its text.
+                let body: Element<'_, Message> = if m.images.is_empty() {
+                    body
+                } else {
+                    let mut with = Column::new().spacing(8);
+                    for p in &m.images {
+                        with = with.push(photo_thumb(p, 220.0));
+                    }
+                    with.push(body).into()
+                };
                 let bubble = row![
                     Space::new().width(Length::Fill),
                     container(body)
@@ -3146,7 +4188,13 @@ fn messages(app: &App) -> Element<'_, Message> {
                 // In mixed practice, which idea a question is about stays hidden until it
                 // has been answered.
                 let hide_idea = (last && practising(app)) || diagnosis_of(&m.text).is_some();
-                if !m.text.is_empty() {
+                let selecting = app
+                    .selecting
+                    .as_ref()
+                    .filter(|(k, _)| *k == i && !m.streaming);
+                if let Some((_, content)) = selecting {
+                    reply = reply.push(select_panel(app, content));
+                } else if !m.text.is_empty() {
                     for (b, block) in app.chat_blocks.get(i).into_iter().flatten().enumerate() {
                         reply = reply.push(match block {
                             ReplyBlock::Markdown(content) => markdown::view_with(
@@ -3156,9 +4204,21 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ),
                             ReplyBlock::Animation(a) => {
                                 let clock =
-                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
+                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or(AnimClock {
+                                        t: 0.0,
+                                        paused: app.reduce_motion(),
+                                    });
                                 animation_card(*a, clock, i, b, attempt_after_watching(app, i))
                             }
+                            ReplyBlock::Predict(a) if !predicting(app, i, b) => {
+                                let clock =
+                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or(AnimClock {
+                                        t: 0.0,
+                                        paused: app.reduce_motion(),
+                                    });
+                                animation_card(*a, clock, i, b, None)
+                            }
+                            ReplyBlock::Predict(a) => predict_card(*a, i, b),
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
                             ReplyBlock::Teaching(_) if hide_idea => Space::new().height(0).into(),
@@ -3170,12 +4230,29 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Recall(r) => recall_card(r),
                             ReplyBlock::Cards(set) => crate::cards::reply_card(app, set),
                             ReplyBlock::Diagnose(d) => diagnose_card(app, i, d),
+                            ReplyBlock::Problem(p) => problem_card(app, i, p),
+                            ReplyBlock::Marking(m) => marking_card(app, i, m),
+                            ReplyBlock::Plan(steps) => plan_card(app, steps),
+                            ReplyBlock::Plot(p) => {
+                                crate::graph::card(p, app.plots.get(&(i, b)), i, b)
+                            }
+                            ReplyBlock::Say(say) => say_card(app, say, i, b),
+                            ReplyBlock::Playground(code) => {
+                                crate::playground_ui::card(code, app.plays.get(&(i, b)), i, b)
+                            }
+                            ReplyBlock::Recap(r) => recap_card(app, r, i, b),
                         });
                     }
                 }
                 if !m.streaming {
                     if let Some(note) = &m.team {
                         reply = reply.push(ai_ui::note_line(note));
+                    }
+                }
+                // After a wrap-up's grading, the lesson in one card.
+                if last && !m.streaming {
+                    if let Some(r) = recall_of(&m.text) {
+                        reply = reply.push(lesson_summary(app, &r));
                     }
                 }
                 if last && !m.streaming && !m.stopped && teaching_note(&m.text).is_some() {
@@ -3198,7 +4275,16 @@ fn messages(app: &App) -> Element<'_, Message> {
                 } else if m.stopped {
                     reply = reply.push(text("Stopped").size(12).color(FAINT));
                 }
-                col = col.push(reply);
+                // On hover: select words in the reply (Highlight to act), and rate it. A
+                // rating stays shown once given.
+                if !m.streaming && !m.text.is_empty() && selecting.is_none() {
+                    reply = reply.push(reply_tools(app, i, m, last));
+                }
+                col = col.push(
+                    mouse_area(reply)
+                        .on_enter(Message::HoverMessage(Some(i)))
+                        .on_exit(Message::HoverMessage(None)),
+                );
             }
         }
     }
@@ -4020,6 +5106,57 @@ fn animation_card(
     .into()
 }
 
+/// Whether the predict-first animation at (`msg`, `block`) is still covered: nothing has
+/// been said since its reply, and **Show it** hasn't been pressed.
+pub fn predicting(app: &App, msg: usize, block: usize) -> bool {
+    msg + 1 == app.conversation.messages.len() && !app.revealed.contains(&(msg, block))
+}
+
+/// A predict-first animation, covered: its title, a nudge to say what will happen in the
+/// message box, and **Show it** for a learner who would rather just watch.
+fn predict_card(a: Animation, msg: usize, block: usize) -> Element<'static, Message> {
+    container(
+        column![
+            row![
+                icon(&ui::BULB, 16.0, ui::BUSY),
+                text(a.title()).size(14).font(Font {
+                    weight: Weight::Semibold,
+                    ..Font::DEFAULT
+                }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            container(
+                column![
+                    text("Predict first").size(14).color(TEXT),
+                    text(
+                        "What do you think it will show? Write your guess below and send it; \
+the animation plays as soon as you do. A wrong guess helps too: it makes the answer stick."
+                    )
+                    .size(13)
+                    .color(MUTED),
+                    button(text("Just show it").size(12))
+                        .padding([4, 10])
+                        .style(ui::chip)
+                        .on_press(Message::AnimReveal(msg, block)),
+                ]
+                .spacing(8)
+                .align_x(Alignment::Center),
+            )
+            .padding(16)
+            .width(Length::Fill)
+            .height(Length::Fixed(210.0))
+            .align_y(iced::alignment::Vertical::Center)
+            .style(ui::sidebar_panel),
+        ]
+        .spacing(8),
+    )
+    .padding(12)
+    .width(Length::Fill)
+    .style(ui::editor_panel)
+    .into()
+}
+
 /// The slash-command menu above the composer's text while it holds "/" and a word: the
 /// matching commands (the ones that can run first, the highlighted one marked), each greyed
 /// with why when it can't run now.
@@ -4116,11 +5253,18 @@ fn composer(app: &App) -> Element<'_, Message> {
         .placeholder(match &app.teach_back {
             Some(concept) => format!("Explain “{concept}” in your own words, as if to a friend…"),
             None if app.attempting => "Your best try, however rough…".to_string(),
+            None if app.steps_for.is_some() => {
+                "One step per line (Shift+Enter for the next line)…".to_string()
+            }
             None => "Ask Mnemo anything…".to_string(),
         })
         .on_action(Message::ChatAction)
         .key_binding({
-            let live = if app.composer.is_empty() && app.teach_back.is_none() && !app.attempting {
+            let live = if app.composer.is_empty()
+                && app.teach_back.is_none()
+                && !app.attempting
+                && app.steps_for.is_none()
+            {
                 app.live_answer_keys()
             } else {
                 (0, false)
@@ -4169,6 +5313,58 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    if let Some(r) = &app.roleplay {
+        let mut line = row![
+            icon(&ui::CHAT, 13.0, ui::ACCENT_INK),
+            text(if r.ending {
+                "Roleplay over · notes on what to fix".to_string()
+            } else {
+                format!("Roleplay · Mnemo plays {}", r.who)
+            })
+            .size(12)
+            .color(MUTED)
+            .width(Length::Fill),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        if !r.ending {
+            let free = !app.conversation.is_streaming();
+            line = line.push(
+                button(text("End and get notes").size(12))
+                    .padding([3, 10])
+                    .style(ui::chip)
+                    .on_press_maybe(free.then_some(Message::RoleplayEnd)),
+            );
+        }
+        above = above.push(
+            line.push(
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::RoleplayCancel),
+            ),
+        );
+    }
+    if let Some(who) = &app.roleplay_setup {
+        above = above.push(roleplay_setup(app, who));
+    }
+    if let Some(concept) = &app.steps_for {
+        above = above.push(
+            row![
+                icon(&ui::PENCIL, 13.0, ui::ACCENT_INK),
+                text(format!("Your steps · {concept}"))
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::StepsCancel),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
     if app.attempting {
         above = above.push(
             row![
@@ -4192,6 +5388,34 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    if let Some(photo) = &app.photo {
+        let name = photo
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        above = above.push(
+            row![
+                photo_thumb(&photo.to_string_lossy(), 56.0),
+                column![
+                    text("Photo for your next message").size(12).color(MUTED),
+                    text(name).size(12).color(FAINT),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                // A diagram can become cards that hide its labels.
+                button(text("Make picture cards").size(12))
+                    .padding([4, 10])
+                    .style(ui::chip)
+                    .on_press(Message::Occlude(crate::occlude::Msg::Open)),
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::PhotoClear),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    }
     let voice = voice_ui::talk_banner(app)
         .or_else(|| voice_ui::banner(app, mnemo_app::voice::Target::Composer));
     let queue = queue_list(app);
@@ -4201,7 +5425,11 @@ fn composer(app: &App) -> Element<'_, Message> {
     }
     let menu = slash_menu(app);
     let gap = if app.teach_back.is_some()
+        || app.roleplay.is_some()
+        || app.roleplay_setup.is_some()
+        || app.photo.is_some()
         || app.attempting
+        || app.steps_for.is_some()
         || menu.is_some()
         || has_queue
         || voice.is_some()
@@ -4238,15 +5466,253 @@ fn composer(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-/// Below 520 px the composer's controls don't fit on one line (the depth, Research first
-/// and model lists take about 370 px, the round buttons 120 more).
-const NARROW_CONTROLS: f32 = 520.0;
+/// A phrase to say aloud: the phrase, what it means and how it sounds, a microphone, and
+/// after a try each word marked (right, close, wrong or not heard).
+fn say_card<'a>(
+    app: &'a App,
+    say: &'a mnemo_core::pronounce::Say,
+    msg: usize,
+    block: usize,
+) -> Element<'a, Message> {
+    use mnemo_core::pronounce::Mark;
+    let mut col = column![row![
+        column![text(say.phrase.clone()).size(18).font(Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        }),]
+        .extend(
+            (!say.meaning.is_empty())
+                .then(|| text(say.meaning.clone()).size(13).color(MUTED).into())
+        )
+        .extend((!say.sounds.is_empty()).then(|| {
+            text(format!("Sounds like: {}", say.sounds))
+                .size(12)
+                .color(FAINT)
+                .into()
+        }))
+        .spacing(3)
+        .width(Length::Fill),
+        voice_ui::mic_button(app, mnemo_app::voice::Target::Say(msg, block)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)]
+    .spacing(10);
+    match app.says.get(&(msg, block)) {
+        Some(a) => {
+            let mut words = row![].spacing(6);
+            for w in &a.words {
+                let (colour, under) = match w.mark {
+                    Mark::Right => (ui::OK, None),
+                    Mark::Close => (ui::BUSY, w.heard.clone()),
+                    Mark::Wrong => (ui::BAD, w.heard.clone()),
+                    Mark::Missed => (ui::BAD, Some("not heard".to_string())),
+                };
+                words = words.push(
+                    column![text(w.word.clone()).size(16).color(colour)]
+                        .extend(under.map(|h| text(h).size(11).color(FAINT).into()))
+                        .spacing(1),
+                );
+            }
+            col = col.push(row![words].wrap());
+            col = col.push(
+                row![text(a.summary()).size(13).color(TEXT).width(Length::Fill)]
+                    .extend((!a.perfect()).then(|| {
+                        button(text("Help me with these").size(12))
+                            .padding([3, 10])
+                            .style(ui::chip)
+                            .on_press_maybe(
+                                (!app.conversation.is_streaming())
+                                    .then(|| Message::ChatSuggest(a.help_request(&say.phrase))),
+                            )
+                            .into()
+                    }))
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+            );
+            col = col.push(
+                text(format!(
+                    "Heard: “{}”. Say it again with the microphone to try once more.",
+                    a.heard
+                ))
+                .size(12)
+                .color(FAINT),
+            );
+        }
+        None => {
+            col = col.push(
+                text(
+                    "Press the microphone, say it, then press stop. Whisper writes down what \
+it heard on this computer and Mnemo marks each word. It hears words, not accents.",
+                )
+                .size(12)
+                .color(FAINT),
+            );
+        }
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// A spoken recap: its lines as a script, with Play / Stop; the line being said is marked.
+fn recap_card<'a>(
+    app: &'a App,
+    r: &'a mnemo_core::recap::Recap,
+    msg: usize,
+    block: usize,
+) -> Element<'a, Message> {
+    use mnemo_core::recap::Voice;
+    let playing = app
+        .recap
+        .as_ref()
+        .filter(|(m, b, _)| (*m, *b) == (msg, block))
+        .map(|(_, _, p)| p.line());
+    let minutes = r.seconds().div_ceil(60).max(1);
+    let title = if r.title.is_empty() {
+        "Spoken recap".to_string()
+    } else {
+        r.title.clone()
+    };
+    let button_row = row![
+        button(
+            text(if playing.is_some() {
+                "Stop"
+            } else {
+                "Play recap"
+            })
+            .size(13)
+            .color(ui::ON_ACCENT)
+        )
+        .padding([6, 16])
+        .style(ui::round(ui::ACCENT, true))
+        .on_press(if playing.is_some() {
+            Message::RecapStop
+        } else {
+            Message::RecapPlay(msg, block)
+        }),
+        text(format!(
+            "About {minutes} min · two voices on this computer, free and offline"
+        ))
+        .size(11)
+        .color(FAINT),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+    let mut col = column![
+        text(title).size(14).font(Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        }),
+        button_row,
+    ]
+    .spacing(8);
+    if let Some(note) = &app.recap_note {
+        col = col.push(text(note.as_str()).size(12).color(ui::BAD));
+    }
+    for (k, line) in r.lines.iter().enumerate() {
+        let now = playing == Some(k);
+        let who = match line.voice {
+            Voice::Host => "Mnemo",
+            Voice::Guest => "Sam",
+        };
+        col = col.push(
+            container(
+                row![
+                    text(who).size(12).color(MUTED).width(Length::Fixed(52.0)),
+                    text(line.text.as_str())
+                        .size(13)
+                        .color(TEXT)
+                        .width(Length::Fill),
+                ]
+                .spacing(8),
+            )
+            .padding([3, 6])
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: now.then_some(Background::Color(ui::ACCENT)),
+                border: iced::border::rounded(6),
+                ..container::Style::default()
+            }),
+        );
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// The roleplay set-up: examples to start at once, or who to play typed in.
+fn roleplay_setup<'a>(app: &'a App, who: &'a str) -> Element<'a, Message> {
+    use mnemo_core::roleplay::EXAMPLES;
+    let free = !app.conversation.is_streaming();
+    let mut chips = row![].spacing(6);
+    for (label, who) in EXAMPLES {
+        chips = chips.push(
+            button(text(label).size(12))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press_maybe(free.then(|| Message::RoleplayStart(Some(who.to_string())))),
+        );
+    }
+    let ready = free && mnemo_core::roleplay::tidy(who).is_some();
+    column![
+        row![
+            text("Roleplay: who should Mnemo play? Notes on what to fix come when you end it.")
+                .size(12)
+                .color(MUTED)
+                .width(Length::Fill),
+            button(icon(&ui::CLOSE, 12.0, MUTED))
+                .padding(3)
+                .style(ui::icon_button)
+                .on_press(Message::RoleplaySetup),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+        row![chips].wrap(),
+        row![
+            text_input("Or describe them, like a shopkeeper in Paris", who)
+                .on_input(Message::RoleplayWho)
+                .on_submit(Message::RoleplayStart(None))
+                .size(13)
+                .padding([6, 8])
+                .style(ui::filter_input),
+            button(text("Start").size(13).color(ui::ON_ACCENT))
+                .padding([6, 14])
+                .style(ui::round(ui::ACCENT, ready))
+                .on_press_maybe(ready.then_some(Message::RoleplayStart(None))),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(8)
+    .into()
+}
+
+/// A picture from a file, scaled to fit `size` square (a photo sent with a message).
+fn photo_thumb(path: &str, size: f32) -> Element<'static, Message> {
+    if std::path::Path::new(path).exists() {
+        iced::widget::image(iced::widget::image::Handle::from_path(path))
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size * 0.75))
+            .content_fit(iced::ContentFit::Contain)
+            .into()
+    } else {
+        text("Photo no longer on disk").size(12).color(FAINT).into()
+    }
+}
+
+/// Below 620 px the composer's controls don't fit on one line (the depth, Research first,
+/// Guide me and model lists take about 470 px, the round buttons 120 more).
+const NARROW_CONTROLS: f32 = 620.0;
 
 /// The composer's controls: how deep, Research first, the model, the microphone, the wave
 /// (talk) and Send / Stop. `narrow` puts them on two lines.
 fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
     let streaming = app.conversation.is_streaming();
-    let typed = !app.composer.text().trim().is_empty();
+    let typed = !app.composer.text().trim().is_empty() || app.photo.is_some();
     let send = button(icon(&ui::ARROW_UP, 16.0, ui::ON_ACCENT))
         .padding(8)
         .style(ui::round(ui::ACCENT, typed))
@@ -4298,9 +5764,14 @@ fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
     );
     if narrow {
         return column![
-            row![depth, research_toggle(app)]
-                .spacing(6)
-                .align_y(Alignment::Center),
+            row![
+                depth,
+                research_toggle(app),
+                guide_toggle(app),
+                sources_toggle(app)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
             row![
                 model,
                 Space::new().width(Length::Fill),
@@ -4317,6 +5788,8 @@ fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
     row![
         depth,
         research_toggle(app),
+        guide_toggle(app),
+        sources_toggle(app),
         Space::new().width(Length::Fill),
         model,
         voice.0,
@@ -4366,6 +5839,7 @@ fn queue_list(app: &App) -> Option<Element<'_, Message>> {
         let shown: String = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mode = match (&q.teach_back, q.attempting) {
             (Some(c), _) => Some(format!("Teaching it back · {c}")),
+            (None, _) if q.steps_for.is_some() => Some("Your steps".to_string()),
             (None, true) => Some("Your try".to_string()),
             _ => None,
         };
@@ -4446,6 +5920,78 @@ fn queued_text<'a>(shown: String) -> Element<'a, Message> {
         .into()
     })
     .height(Length::Shrink)
+    .into()
+}
+
+/// **Guide me**: with it on, Mnemo answers with questions and hints until the learner has
+/// tried (`tutor::GUIDE_ME`). It can be switched at any point of a chat.
+/// Teach from my sources, on or off: shown once the project's `sources/` holds a file
+/// Mnemo can read.
+fn sources_toggle(app: &App) -> Element<'_, Message> {
+    if app.source_count == 0 {
+        return Space::new().width(0).into();
+    }
+    let on = app.use_sources;
+    let pill = button(
+        row![
+            icon(&ui::DOC, 13.0, if on { ui::ON_ACCENT } else { MUTED }),
+            text(format!("Sources {}", app.source_count))
+                .size(12)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 10])
+    .style(ui::pill(on))
+    .on_press(Message::SourcesToggle);
+    tooltip(
+        pill,
+        container(
+            text(
+                "Mnemo teaches from the files in this project's sources folder and cites \
+the page or section each point comes from. Drop a PDF, notes or a saved web page on the \
+window to add one.",
+            )
+            .size(12),
+        )
+        .padding([4, 8])
+        .max_width(300)
+        .style(ui::tooltip_box),
+        tooltip::Position::Top,
+    )
+    .gap(4)
+    .into()
+}
+
+fn guide_toggle(app: &App) -> Element<'_, Message> {
+    let on = app.guide_me;
+    let pill = button(
+        row![
+            icon(&ui::BULB, 13.0, if on { ui::ON_ACCENT } else { MUTED }),
+            text("Guide me").size(12).wrapping(text::Wrapping::None),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 10])
+    .style(ui::pill(on))
+    .on_press(Message::GuideToggle);
+    tooltip(
+        pill,
+        container(
+            text(
+                "Mnemo answers with questions and hints until you've had a go, and gives \
+the full answer once you've tried twice or ask for it.",
+            )
+            .size(12),
+        )
+        .padding([4, 8])
+        .max_width(300)
+        .style(ui::tooltip_box),
+        tooltip::Position::Top,
+    )
+    .gap(4)
     .into()
 }
 
@@ -4819,6 +6365,30 @@ fn dollars(amount: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_graph_is_written_back_into_its_message() {
+        let reply = graph_reply();
+        let blocks = blocks(&reply);
+        let Some(ReplyBlock::Plot(mut p)) = blocks
+            .into_iter()
+            .find(|b| matches!(b, ReplyBlock::Plot(_)))
+        else {
+            panic!("no graph in {reply}");
+        };
+        assert!(p.curves.is_empty());
+        p.curves
+            .push(mnemo_core::plot::Curve::new("y = 2x", String::new(), &[]).unwrap());
+        let text = format!("Before\n\n```plot\nnot json\n```\n\n{reply}");
+        let changed = replace_plot(&text, 0, &p.to_json()).unwrap();
+        assert!(
+            changed.contains("```plot\nnot json\n```"),
+            "an unreadable block is skipped"
+        );
+        assert!(changed.contains(r#""functions":["2x"]"#), "{changed}");
+        assert!(changed.ends_with("\n```"));
+        assert!(replace_plot(&changed, 1, "{}").is_none());
+    }
+
     use super::*;
 
     #[test]
@@ -4918,6 +6488,10 @@ come back tomorrow; the other a little later each time."
         assert_eq!(answer_key(&ch("5"), true), Some(AnswerKey::Pick(4)));
         assert_eq!(answer_key(&ch("6"), true), None);
         assert_eq!(answer_key(&ch("0"), true), None);
+        assert_eq!(
+            answer_key(&Key::Named(Named::Space), false),
+            Some(AnswerKey::Next)
+        );
         // Letters only when nothing has focus: in the composer they start a message.
         assert_eq!(answer_key(&ch("c"), true), Some(AnswerKey::Pick(2)));
         assert_eq!(answer_key(&ch("C"), true), Some(AnswerKey::Pick(2)));
@@ -4946,6 +6520,8 @@ come back tomorrow; the other a little later each time."
             .map(|b| match b {
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Diagnose(_) => "diagnose",
+                ReplyBlock::Problem(_) => "problem",
+                ReplyBlock::Marking(_) => "marking",
                 ReplyBlock::Teaching(_) => "teaching",
                 _ => "other",
             })
@@ -5140,6 +6716,24 @@ come back tomorrow; the other a little later each time."
     }
 
     #[test]
+    fn a_reply_reads_as_plain_text_for_selecting() {
+        let reply = "\nThe **cam** turns at half speed.\n\n```quiz\n{\"question\": \"Q?\"}\n```\n\nEach valve opens once.\n\n```teaching\n{}\n```\n";
+        assert_eq!(
+            plain_reply(reply),
+            "The cam turns at half speed.\n\n\nEach valve opens once."
+        );
+        assert_eq!(
+            whole_words("and that takes two full turns", "kes two full tu"),
+            "takes two full turns"
+        );
+        assert_eq!(whole_words("a b", "zz"), "zz");
+        assert_eq!(
+            ask_about_selection("half speed"),
+            "About this part of your reply: “half speed”. Can you explain it in more depth?"
+        );
+    }
+
+    #[test]
     fn teaching_notes_follow_the_replies() {
         let mut c = mnemo_core::chat::Conversation::default();
         c.push_user("Why?");
@@ -5226,6 +6820,7 @@ come back tomorrow; the other a little later each time."
             .map(|b| match b {
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Animation(_) => "anim",
+                ReplyBlock::Predict(_) => "predict",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
@@ -5236,6 +6831,13 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Recall(_) => "recall",
                 ReplyBlock::Cards(_) => "cards",
                 ReplyBlock::Diagnose(_) => "diagnose",
+                ReplyBlock::Problem(_) => "problem",
+                ReplyBlock::Marking(_) => "marking",
+                ReplyBlock::Plan(_) => "plan",
+                ReplyBlock::Plot(_) => "plot",
+                ReplyBlock::Say(_) => "say",
+                ReplyBlock::Playground(_) => "playground",
+                ReplyBlock::Recap(_) => "recap",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -5263,6 +6865,7 @@ come back tomorrow; the other a little later each time."
             .map(|b| match b {
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Animation(_) => "anim",
+                ReplyBlock::Predict(_) => "predict",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
@@ -5273,6 +6876,13 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Recall(_) => "recall",
                 ReplyBlock::Cards(_) => "cards",
                 ReplyBlock::Diagnose(_) => "diagnose",
+                ReplyBlock::Problem(_) => "problem",
+                ReplyBlock::Marking(_) => "marking",
+                ReplyBlock::Plan(_) => "plan",
+                ReplyBlock::Plot(_) => "plot",
+                ReplyBlock::Say(_) => "say",
+                ReplyBlock::Playground(_) => "playground",
+                ReplyBlock::Recap(_) => "recap",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

@@ -12,19 +12,22 @@ read its two tables before adding or changing a way Mnemo teaches).
   templates (engine; memory palace houses and objects), reusable parts library (`library.rs`).
 - `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / You / Part),
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
-  (`palace_view.rs`) and the chat's teaching animations (`animations.rs`).
+  (`palace_view.rs`), the chat's teaching animations (`animations.rs`) and the keyboard
+  shortcuts, their sheet and the ⌘K search panel (`shortcuts.rs`).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
   review reminders, explainer video storyboards (`video.rs`) and adaptive teaching
   (`teaching.rs`: approaches, the reply's `teaching` block, the learner profile; `quiz.rs`
-  and `checks.rs`: quick checks and their reviews; `flash.rs`: memory cards, kept in the
+  and `checks.rs`: quick checks and their reviews; `flash.rs`: memory cards (and picture cards, edited in `mnemo-app`'s `occlude.rs`), kept in the
   same review deck (the Cards panel and the card's faces are `mnemo-app`'s `cards.rs`);
   `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
-  `mastery.rs`: what the learner knows).
+  `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats; `fsrs.rs`: the FSRS schedule option and how well it predicts;
+  `spend.rs`: the monthly limit for Claude; `plan.rs`: the study plan with a goal date, its ready checks and course placement; `sources.rs`: teaching from the project's
+  `sources/` files, with citations; `focus.rs`: focus sessions; `daily.rs`: today's learning note; `search.rs`: search everything; `share.rs`: card packs as files; `character.rs`: the tutor's tone and voice per project, kept in `mnemo-project.json`; `display.rs`: text size and reduced motion; `anki.rs`: Anki's text notes in and out; `matching.rs`: Quick match; `welcome.rs`: the first-run welcome; `plot.rs`: graphs (the `plot` block and its expressions), drawn by `mnemo-app`'s `graph.rs`; `pronounce.rs`: the `say` block and marking a spoken try word by word; `roleplay.rs`: roleplay practice and its notes; `recap.rs`: the two-voice spoken recap (played by `mnemo-app`'s `recap_play.rs`); `playground.rs`: running JavaScript in a QuickJS sandbox (the card is `mnemo-app`'s `playground_ui.rs`); `ideas.rs`: each idea's linked page and the `mnemo://idea/…` and `mnemo://file/…` links; `idea_map.rs`: the mind map's layout, drawn by `mnemo-app`'s `mind_map.rs`).
   `paper.rs`: research papers (Research first: a research agent writes a cited paper, a
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
   `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on
   the user's key.
-  `mnemo-llm`: Claude (Messages API over SSE), a local AI (`local.rs`: any OpenAI-compatible
+  `mnemo-llm`: Claude (Messages API over SSE, with pictures on a turn: `anthropic::Image`), a local AI (`local.rs`: any OpenAI-compatible
   server such as Ollama or LM Studio; `Backend` is either one), Gemini's video model
   (Interactions API), and the per-provider API key store. `mnemo-brain`: stub.
   The AI team: `mnemo_core::team` (the specialists, reading the orchestrator's `route` and

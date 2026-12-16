@@ -30,7 +30,10 @@ cycle, crank and rod, cam and valve, firing order, timing chain) are **worked ex
 6. **Use the palette in `animations.rs`** (`INK`, `MUTED`, `METAL`, `DARK_METAL`, `CASTING`,
    `SPARK`) and add named colours there for new subjects; fixed things lighter, moving or
    important things darker or coloured; translucent fills for fluids and fields.
-7. **Look at every frame before you say it works:** render contact sheets with the
+7. **Reduced motion:** a new card's clock comes from `fresh_clock()`, which starts paused
+   when `app.reduce_motion()` is on (the Mac's setting or the You tab's); never start one
+   with `AnimClock::default()`, except on the learner's own Restart.
+8. **Look at every frame before you say it works:** render contact sheets with the
    `animation_frames` example, then check the card once in the running app.
 
 ## How it fits together
@@ -55,6 +58,12 @@ A reply asks for an animation like this (one name per block, at most two per rep
 four-stroke
 ```
 ````
+
+Write `four-stroke predict` instead to ask for a guess first (Predict, then run: predicting
+before watching helps more than watching). The card shows **Predict first** in place of the
+canvas until the learner sends any message or clicks **Just show it** (`Message::AnimReveal`,
+`App::revealed`); the reply should end with the question to guess at, and the next reply
+answers the guess. Use it for one animation per lesson at most, not for every picture.
 
 Animations are one way of teaching among several. When a learner is lost, Claude switches
 approach (`mnemo_core::teaching`); the `picture` approach is where an animation fits best,

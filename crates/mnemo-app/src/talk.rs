@@ -461,7 +461,7 @@ fn speak(
 
 /// Stand-in sound for a sentence: silence as long as saying it would take (about
 /// three words a second).
-fn silence_for(text: &str) -> Audio {
+pub(crate) fn silence_for(text: &str) -> Audio {
     let words = text.split_whitespace().count().max(1);
     Audio {
         samples: vec![0.0; words * 22_050 / 3],
@@ -493,7 +493,7 @@ pub struct Player {
 const LEVEL_HOLD: Duration = Duration::from_millis(250);
 
 impl Player {
-    fn start() -> Player {
+    pub(crate) fn start() -> Player {
         let queue = Arc::new(Mutex::new(Queue::default()));
         let q = queue.clone();
         let _ =
@@ -511,7 +511,7 @@ impl Player {
     }
 
     /// Adds `audio` to what is to be played.
-    fn push(&self, audio: &Audio) {
+    pub(crate) fn push(&self, audio: &Audio) {
         let mut q = lock(&self.queue);
         // Wait for the output to say its rate (it opens at once; a clock uses 22.05 kHz).
         let rate = if q.rate == 0 { audio.rate } else { q.rate };
@@ -526,13 +526,13 @@ impl Player {
         q.levels.clear();
     }
 
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         let mut q = lock(&self.queue);
         q.samples.clear();
         q.closed = true;
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         !lock(&self.queue).samples.is_empty()
     }
 

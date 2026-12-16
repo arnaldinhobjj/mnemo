@@ -84,6 +84,7 @@ impl Ctx {
                 chat::quiz_of(&m.text).is_some()
                     || chat::blank_of(&m.text).is_some()
                     || chat::order_of(&m.text).is_some()
+                    || chat::problem_of(&m.text).is_some()
             }),
             ideas,
             wrapping: messages
@@ -121,6 +122,7 @@ pub fn check_request(kind: &str, concept: &str) -> String {
     match kind {
         "blank" => format!("Give me a fill-in-the-blank on “{concept}”."),
         "order" => format!("Ask me to put the steps of “{concept}” in order."),
+        "problem" => format!("Give me a problem on “{concept}” to work out step by step."),
         _ => format!("Give me a quick check on “{concept}”."),
     }
 }
@@ -128,11 +130,21 @@ pub fn check_request(kind: &str, concept: &str) -> String {
 /// Whether a learner message is one of [`check_request`]'s: it asks to be checked, not
 /// taught, so the reply puts nothing in front of the learner but the question.
 pub fn is_check_request(text: &str) -> bool {
-    ["quiz", "blank", "order"].iter().any(|kind| {
+    ["quiz", "blank", "order", "problem"].iter().any(|kind| {
         let whole = check_request(kind, "\u{0}");
         let (before, after) = whole.split_once('\u{0}').unwrap_or((&whole, ""));
         text.len() > before.len() + after.len() && text.starts_with(before) && text.ends_with(after)
     })
+}
+
+/// What the learner asks for to get a study guide of the chat: a glossary, the key ideas
+/// and short-answer questions. The reply is saved to the project's `notes/`.
+pub const STUDY_GUIDE: &str =
+    "Make a study guide of this chat: a glossary, the key ideas and short-answer questions.";
+
+/// Whether a learner message asks for a study guide ([`STUDY_GUIDE`]).
+pub fn is_study_guide_request(text: &str) -> bool {
+    text.trim() == STUDY_GUIDE
 }
 
 /// Every command, in menu order: the everyday ones, then one per way of explaining.
@@ -221,6 +233,28 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "problem".into(),
+                label: "Work a problem out, step by step".into(),
+                run: send(check_request("problem", &concept), true, true),
+            },
+            &["solve", "exercise", "practise-steps"],
+        ),
+        (
+            Entry {
+                name: "recap".into(),
+                label: "A spoken recap of this lesson, in two voices".into(),
+                run: if ctx.ideas.is_empty() {
+                    Err("After a lesson")
+                } else if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::ChatSuggest(mnemo_core::recap::request("")))
+                },
+            },
+            &["listen", "audio", "podcast", "overview"],
+        ),
+        (
+            Entry {
                 name: "wrap".into(),
                 label: format!(
                     "Wrap up: recall this chat's {} from memory",
@@ -238,6 +272,84 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
                 },
             },
             &["recall", "summary", "sum-up"],
+        ),
+        (
+            Entry {
+                name: "guide".into(),
+                label: "A study guide of this chat, saved to notes".into(),
+                run: if ctx.ideas.is_empty() {
+                    Err(LESSON)
+                } else {
+                    send(STUDY_GUIDE.into(), false, true)
+                },
+            },
+            &["study-guide", "glossary", "notes"],
+        ),
+        (
+            Entry {
+                name: "handout".into(),
+                label: "Save this lesson as a handout in notes".into(),
+                run: if ctx.ideas.is_empty() {
+                    Err(LESSON)
+                } else if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::Handout)
+                },
+            },
+            &["export", "print", "pdf"],
+        ),
+        (
+            Entry {
+                name: "graph".into(),
+                label: "A graph to try functions on".into(),
+                run: if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::GraphOpen)
+                },
+            },
+            &["plot", "function", "calculator", "desmos"],
+        ),
+        (
+            Entry {
+                name: "code".into(),
+                label: "A JavaScript playground to run code in".into(),
+                run: if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::PlaygroundOpen)
+                },
+            },
+            &["playground", "javascript", "program", "run"],
+        ),
+        (
+            Entry {
+                name: "map".into(),
+                label: "A mind map of what you've learnt".into(),
+                run: Ok(Message::ToggleMap),
+            },
+            &["mind-map", "ideas", "overview"],
+        ),
+        (
+            Entry {
+                name: "roleplay".into(),
+                label: "Practise talking with a character, then get notes".into(),
+                run: if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::RoleplaySetup)
+                },
+            },
+            &["role", "character", "conversation", "speaking"],
+        ),
+        (
+            Entry {
+                name: "report".into(),
+                label: "A report of what you've learnt, saved in notes".into(),
+                run: Ok(Message::ProgressReport),
+            },
+            &["progress", "parent", "record"],
         ),
         (
             Entry {
@@ -410,7 +522,11 @@ mod tests {
         let n = runnable(&all);
         assert_eq!(
             names(&all[..n]),
-            ["hint", "another", "teach", "quiz", "blank", "order", "cards", "research", "new"]
+            [
+                "hint", "another", "teach", "quiz", "blank", "order", "problem", "recap", "guide",
+                "handout", "graph", "code", "map", "roleplay", "report", "cards", "research",
+                "new"
+            ]
         );
         assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);
         assert_eq!(

@@ -72,10 +72,7 @@ pub fn request(title: &str, image: &str, lesson: &str, answer: &str) -> Request 
         model: Model::Haiku,
         system: system_prompt(),
         context: String::new(),
-        turns: vec![Turn {
-            role: Role::User,
-            text,
-        }],
+        turns: vec![Turn::new(Role::User, text)],
         effort: Effort::Low,
         max_tokens: 300,
         web_search: None,

@@ -21,17 +21,44 @@ pub struct Reminders {
     /// When the last reminder went out (seconds since the epoch; 0 = never).
     #[serde(default)]
     pub last_sent: u64,
+    /// The weekly practice goal: days a week with a review (1 to 7; three suggested).
+    #[serde(default = "default_goal")]
+    pub goal: u8,
+    /// The hour of the day (0 to 23, local time) from which a reminder may go out;
+    /// `None` for any time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hour: Option<u8>,
+    /// Show the gentle streak in the You tab (off unless the learner turns it on).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub streak: bool,
 }
 
 fn on() -> bool {
     true
 }
 
+fn default_goal() -> u8 {
+    crate::rhythm::TARGET as u8
+}
+
+/// The times of day the learner can pick for reminders: label and hour.
+pub const TIMES: [(&str, Option<u8>); 6] = [
+    ("Any time", None),
+    ("Morning, from 8:00", Some(8)),
+    ("Midday, from 12:00", Some(12)),
+    ("Afternoon, from 16:00", Some(16)),
+    ("Evening, from 19:00", Some(19)),
+    ("Night, from 21:00", Some(21)),
+];
+
 impl Default for Reminders {
     fn default() -> Self {
         Self {
             enabled: true,
             last_sent: 0,
+            goal: default_goal(),
+            hour: None,
+            streak: false,
         }
     }
 }
@@ -58,9 +85,27 @@ impl Reminders {
     }
 
     /// Whether to send a reminder now: on, something due, Mnemo not in front (the learner
-    /// can already see the badge), and none sent in the last [`MIN_GAP`].
-    pub fn should_send(&self, due: usize, focused: bool, now: u64) -> bool {
-        self.enabled && due > 0 && !focused && now.saturating_sub(self.last_sent) >= MIN_GAP
+    /// can already see the badge), none sent in the last [`MIN_GAP`], and the local time
+    /// (`local_hour`) at or past the learner's chosen hour.
+    pub fn should_send(&self, due: usize, focused: bool, now: u64, local_hour: u8) -> bool {
+        self.enabled
+            && due > 0
+            && !focused
+            && now.saturating_sub(self.last_sent) >= MIN_GAP
+            && self.hour.is_none_or(|h| local_hour >= h)
+    }
+
+    /// The weekly goal, kept between 1 and 7 days.
+    pub fn goal(&self) -> usize {
+        usize::from(self.goal).clamp(1, crate::rhythm::DAYS)
+    }
+
+    /// The label of the chosen time of day ([`TIMES`]).
+    pub fn time_label(&self) -> &'static str {
+        TIMES
+            .iter()
+            .find(|(_, h)| *h == self.hour)
+            .map_or(TIMES[0].0, |(l, _)| l)
     }
 
     /// The notification's title and body for `objects` due in the palace and `checks`
@@ -128,15 +173,23 @@ mod tests {
     fn sends_about_once_a_day_and_only_in_the_background() {
         let now = 10 * MIN_GAP;
         let mut r = Reminders::default();
-        assert!(r.should_send(3, false, now));
-        assert!(!r.should_send(0, false, now), "nothing due");
-        assert!(!r.should_send(3, true, now), "Mnemo is in front");
+        assert!(r.should_send(3, false, now, 12));
+        assert!(!r.should_send(0, false, now, 12), "nothing due");
+        assert!(!r.should_send(3, true, now, 12), "Mnemo is in front");
         r.last_sent = now - MIN_GAP + 1;
-        assert!(!r.should_send(3, false, now), "sent less than a day ago");
+        assert!(
+            !r.should_send(3, false, now, 12),
+            "sent less than a day ago"
+        );
         r.last_sent = now - MIN_GAP;
-        assert!(r.should_send(3, false, now));
+        assert!(r.should_send(3, false, now, 12));
+        // Only from the chosen hour of the day.
+        r.hour = Some(19);
+        assert!(!r.should_send(3, false, now, 18), "before the chosen time");
+        assert!(r.should_send(3, false, now, 19));
+        assert_eq!(r.time_label(), "Evening, from 19:00");
         r.enabled = false;
-        assert!(!r.should_send(3, false, now), "turned off");
+        assert!(!r.should_send(3, false, now, 12), "turned off");
     }
 
     #[test]
@@ -148,9 +201,22 @@ mod tests {
         let r = Reminders {
             enabled: false,
             last_sent: 42,
+            goal: 5,
+            hour: Some(8),
+            streak: true,
         };
         r.save(&dir).unwrap();
         assert_eq!(Reminders::load(&dir), r);
+        // A file saved before the goal existed loads with the suggested three days.
+        std::fs::write(
+            Reminders::path(&dir),
+            r#"{"enabled": true, "last_sent": 7}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (Reminders::load(&dir).goal(), Reminders::load(&dir).hour),
+            (3, None)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

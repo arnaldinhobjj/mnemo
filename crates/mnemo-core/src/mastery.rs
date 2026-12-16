@@ -548,6 +548,15 @@ impl Concept {
             .count()
     }
 
+    /// Whether a proof of learning (a right answer without help after a rest of [`LATER`]
+    /// or more) was given at or after `t`.
+    pub fn proved_since(&self, t: u64) -> bool {
+        (0..self.seen.len()).any(|i| {
+            let s = &self.seen[i];
+            s.at >= t && s.evidence.passes() && self.rested(i) >= LATER
+        })
+    }
+
     pub fn status(&self) -> Status {
         let Some(latest) = self.seen.last() else {
             return Status::Learning;

@@ -212,7 +212,13 @@ pub fn prompt_catalog() -> String {
          to understand. Put a fenced block on its own lines, with the language `animation` and \
          one name inside:\n\n```animation\nfour-stroke\n```\n\n\
          Use at most two per reply, only where they fit the question, and explain in your text \
-         what to watch for. Available animations:\n",
+         what to watch for. To have the learner predict before watching, write `predict` \
+         after the name on the same line (`cam-valve predict`): the card stays covered until \
+         they answer or press Show it. Then end your text by asking what they expect to \
+         happen (not what to watch for), and in your next reply compare their prediction with \
+         what the animation shows, naming what they got right first. Guessing before seeing \
+         makes the answer stick, so use it for a mechanism whose outcome can be reasoned \
+         out. Available animations:\n",
     );
     for a in Animation::ALL {
         out.push_str(&format!("- `{}`: {}.\n", a.name(), a.summary()));
@@ -225,6 +231,8 @@ pub fn prompt_catalog() -> String {
 pub enum Segment<'a> {
     Text(&'a str),
     Animation(Animation),
+    /// An animation the learner predicts before watching (`name predict`).
+    Predict(Animation),
 }
 
 /// Splits reply text at its ```` ```animation ```` blocks. A block still streaming in (no
@@ -251,8 +259,17 @@ pub fn split(reply: &str) -> Vec<Segment<'_>> {
             return out;
         };
         let name = &rest[body_start..body_start + close];
-        if let Some(a) = Animation::from_name(name) {
-            out.push(Segment::Animation(a));
+        let mut words = name.split_whitespace();
+        let first = words.next().unwrap_or_default();
+        let predict = words
+            .next()
+            .is_some_and(|w| w.eq_ignore_ascii_case("predict"));
+        if let Some(a) = Animation::from_name(if predict { first } else { name }) {
+            out.push(if predict {
+                Segment::Predict(a)
+            } else {
+                Segment::Animation(a)
+            });
         }
         rest = &rest[body_start + close + 3..];
     }
@@ -1284,6 +1301,10 @@ mod tests {
                 Segment::Animation(Animation::FourStroke),
                 Segment::Text("\n\nAfter."),
             ]
+        );
+        assert_eq!(
+            split("```animation\ncam-valve predict\n```"),
+            vec![Segment::Predict(Animation::CamValve)]
         );
         // Unknown names are dropped; other code blocks stay text.
         assert_eq!(split("```animation\nwarp\n```"), vec![]);

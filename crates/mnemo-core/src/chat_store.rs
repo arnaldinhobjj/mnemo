@@ -86,6 +86,17 @@ pub enum Match {
 }
 
 impl ChatSummary {
+    /// Whether a reply in this chat taught idea `concept` (its teaching block names it).
+    pub fn taught(&self, concept: &str) -> bool {
+        let name = concept.trim().to_lowercase();
+        !name.is_empty()
+            && self.haystack.iter().any(|m| {
+                m.contains("```teaching")
+                    && (m.contains(&format!("\"concept\": \"{name}\""))
+                        || m.contains(&format!("\"concept\":\"{name}\"")))
+            })
+    }
+
     /// Whether every word of `query` appears in the title or the messages (case-insensitive),
     /// and where. An empty query matches everything.
     pub fn search(&self, query: &str) -> Option<Match> {

@@ -30,6 +30,16 @@ source scripts/headless.sh
 mnemo_start --projects-dir /tmp/mnemo-check/Projects
 ```
 
+xdotool can't drag a file onto the window. To check what a dropped file does (a photo for
+the next message, a card pack, Anki notes, a new source), start with `--drop <file>`: the
+app takes it as if it were dropped once it is open. The mock answers a message carrying a
+picture with "I can see your photo…".
+
+A phrase to say aloud: ask the mock "How do I say where is the station in Spanish?" for a
+`say` card, set Whisper up as below, start with `MNEMO_VOICE_MOCK="donde esto estacion"`,
+press the card's microphone (right of the phrase) and stop it with the composer's: the card
+marks "está" close (heard "esto"), "la" not heard, and **Help me with these** sends both.
+
 ## The functions
 
 | Function | Does |

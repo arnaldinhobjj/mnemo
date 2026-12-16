@@ -27,6 +27,12 @@ pub struct ChatMessage {
     /// `None` for a reply made without the team.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<crate::team::Note>,
+    /// How the learner rated this reply: `Some(true)` helpful, `Some(false)` not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<bool>,
+    /// Pictures the learner sent with this message (a photo of a problem), as file paths.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -43,6 +49,7 @@ pub fn headed(text: &str) -> bool {
         || crate::recall::read(text).is_some()
         || crate::practice::read(text).is_some()
         || crate::diagnosis::is_answer(text)
+        || crate::steps::read(text).is_some()
 }
 
 impl Conversation {
@@ -76,12 +83,19 @@ impl Conversation {
     }
 
     pub fn push_user(&mut self, text: impl Into<String>) {
+        self.push_user_with(text, Vec::new());
+    }
+
+    /// A learner message with pictures attached (file paths).
+    pub fn push_user_with(&mut self, text: impl Into<String>, images: Vec<String>) {
         self.messages.push(ChatMessage {
             speaker: Speaker::User,
             text: text.into(),
             streaming: false,
             stopped: false,
             team: None,
+            rating: None,
+            images,
         });
     }
 
@@ -93,6 +107,8 @@ impl Conversation {
             streaming: true,
             stopped: false,
             team: None,
+            rating: None,
+            images: Vec::new(),
         });
     }
 
@@ -162,6 +178,21 @@ pub fn word_chunks(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_photo_is_kept_with_its_message_and_old_chats_still_load() {
+        let mut c = Conversation::default();
+        c.push_user_with("Help?", vec!["/p/photos/q3.png".into()]);
+        c.push_user("Plain");
+        let json = serde_json::to_string(&c).unwrap();
+        assert_eq!(json.matches("\"images\"").count(), 1, "{json}");
+        let back: Conversation = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            back.messages[0].images,
+            vec!["/p/photos/q3.png".to_string()]
+        );
+        assert!(back.messages[1].images.is_empty());
+    }
 
     #[test]
     fn title_comes_from_the_first_question() {

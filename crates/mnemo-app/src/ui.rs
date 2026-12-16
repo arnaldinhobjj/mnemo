@@ -409,6 +409,19 @@ pub fn hint_panel(_: &Theme) -> container::Style {
     }
 }
 
+/// Code and its output: a quiet panel with a thin rule, so the program reads first.
+pub fn code_panel(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(SIDEBAR_BG)),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
 pub fn editor_panel(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(EDITOR_BG)),

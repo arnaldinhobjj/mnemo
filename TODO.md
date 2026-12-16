@@ -25,7 +25,7 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] Palace: walk & recall mode. **Walk & recall** on a house (its card, or the controls when one house is shown) takes off the roof and goes stop by stop: the camera frames each object, the card asks what it stands for (type an answer or just think it), shows the answer and lesson, and you mark it remembered or missed. The end shows the score and the missed objects, with **Walk the missed ones**. Results are kept per item (`Recall` in `palace.json`), shown as "x/y recalled" in the house card, and logged as a Brain step in Activity.
 - [x] Palace: spaced repetition. Every walk answer moves an object along a review ladder (1, 3, 7, 14, 30, 60, 120 days; a miss starts it again, due at once). **Review N due** (all houses, or one house's card and controls) walks only the due objects, house to house in walking order, at most 20, choosing new and missed ones first when more are due. The house card shows when each object is due; the bottom bar counts what is due; the end of a walk says when the next review is. During walks the floors above the stop come off and back rooms are seen from above.
 - [x] Palace walk: the camera glides between stops instead of cutting (eased, rising and stepping back mid-way; into another house or floor from its overview), and every object is framed through its room's open front on a diagonal between the side objects, so nothing stands in front of it.
-- [ ] Palace walk: a true first-person path through the doorways (eye height, turning at corners); a reduced-motion setting that cuts instead of gliding.
+- [ ] Palace walk: a true first-person path through the doorways (eye height, turning at corners). (The reduced-motion cut is done: item 49.)
 - [x] Palace reviews: a due-count badge on the chat's **Palace** button (with a "N objects due for review" tooltip) and on the **Memory palace** tab; it updates once a minute as objects come due and disappears when nothing is due.
 - [x] Palace reviews: a system notification when objects are due ("Time to walk your memory palace · N objects are due for review"; with quick checks due too it says "Time for a quick review" and counts both), sent while Mnemo is open but not in front, at most about once a day (`mnemo_core::reminders`, `reminders.json` beside the palace), logged in Activity. macOS uses `osascript`, Linux `notify-send`. A bell in the palace controls turns it off and on.
 - [ ] Reminders while Mnemo is closed (a launch agent, or `UNUserNotificationCenter` scheduling once the app is bundled), a chosen time of day, and clicking the notification to open the review. Under `osascript` macOS shows them as coming from Script Editor until the app is bundled.
@@ -76,6 +76,153 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Activity panel: persist steps and Outputs per project (Outputs only lists this session's files now), filter by clicking a legend kind, copy details, "running" spinner animation, link a step to the file it wrote.
 - [ ] Save the current model as GLB into the project (export, not just the assembly JSON).
 - [ ] Remember explorer camera/explode state per model file.
+
+## From similar apps (review of 2026-12-16)
+
+Fifty improvements taken from what comparable learning apps do: AI tutors (Khanmigo, ChatGPT
+Study mode, Gemini Guided Learning), study-from-your-sources tools (NotebookLM), spaced
+repetition (Anki with FSRS, RemNote, Quizlet) and habit or learn-by-doing apps (Duolingo,
+Brilliant). Each names where the idea comes from; "Evidence" points at the tables in
+`docs/research/` where they bear on it. Items that overlap an older line above say so, and the
+older line stays the detailed one. ★ marks the ten suggested first, in order: strongest
+evidence, most use, least new machinery.
+
+### Teaching and tutoring
+
+- [x] **1. ★ Step check** (Khanmigo, step-based tutors): for a worked problem the learner types their steps; Mnemo marks the first wrong step and says why, not just the final answer. Evidence: step-level feedback 0.76 against answer-only 0.31. Built (`mnemo_core::steps`, the ```` ```problem ```` and ```` ```stepcheck ```` blocks, **Write my steps** / **Fix step N**, `/problem`); mock-tested only.
+- [ ] Step check, next: bring solved problems back in reviews (marking needs Claude, so a review would have to ask before showing it, which reviews avoid today); show the "My steps" heading as a small label in the bubble like a teach-back; check with a real Claude key how often it finds the right first wrong step.
+- [x] **2. ★ Explain my answer** (Duolingo, free for all since Jan 2026): after any quick check, one click explains why the picked option is right or wrong, about the task and with no praise. Evidence: elaborated feedback 0.49 against right/wrong 0.05. Built 2026-12-16: quick checks already explained a wrong pick; a review answered right now shows **Explain my answer** too ("Explain my answer: in my review, …"), and a memory card shows **Ask Mnemo about it**.
+- [x] **3. Guide-me mode** (ChatGPT Study mode, Khanmigo): a composer switch that makes Mnemo answer only with questions and hints until the learner has tried, and that can be turned off mid-chat. Evidence: answers withheld until an attempt (medium). Built 2026-12-16 as the composer's **Guide me** pill (`tutor::GUIDE_ME`).
+- [x] **4. ★ Study plan with a goal date** (Gemini Guided Learning, RemNote exam scheduler): the learner names a goal ("pass the anatomy exam, 20 March"); Mnemo lays out lessons over the days, shows progress and spaces reviews to peak on that date. Built 2026-12-16: the You tab's **Study plan** form (goal and `YYYY-MM-DD`) sends a plan request; the reply's ```plan block of lessons is laid out over the days (`mnemo_core::plan`), the last fifth kept for reviews; lessons are ticked off by hand, **Start** opens the next in a new chat, and reviews due after the eve of the goal day are pulled in to it (`Deck::peak_by`, applied whenever the deck is saved).
+- [x] **5. Course placement** (Brilliant diagnostics): a short placement for a whole subject that picks where the plan starts, building on the Before we start card (which covers one lesson).
+  Built 2026-12-16: a new study plan shows **Find where to start** until a lesson is done. It opens a chat where
+  Mnemo asks one quick check per lesson, in order, with no teaching (`plan::Placement`, at most 8). A right answer
+  without help skips that lesson (ticked, "Known already"); two misses in a row end it, and the lessons left are
+  spread again from today. The answers are not evidence and are not kept for reviews, like the Before we start card.
+- [x] **6. Ready-to-move-on check** (Khan Academy mastery challenges): before a plan step counts as done, a short unaided check mixing its ideas. Evidence: proof of learning is a delayed test without the tutor.
+  Built 2026-12-16: the plan's next lesson has **Ready to move on?**, which opens a chat where Mnemo asks 3 quick
+  checks mixing its ideas, one at a time, with no teaching first (`plan::ReadyCheck`). Only a right answer without a
+  hint and not a guess counts; 3 of 3 ticks the lesson ("Ready check passed"), otherwise it stays open. Ticking
+  by hand still works. Not yet: a delay before the check (it can run straight after the lesson).
+- [x] **7. ★ Predict, then run** (Brilliant): before a 3D model or animation runs, ask what will happen ("what does the exhaust valve do on the power stroke?"), then show it. Evidence: predicting first g = 0.54, with prompt feedback. Built 2026-12-16 for chat animations: a reply with an `animation` block reading `name predict` hides the animation behind a **Predict first** card until the learner sends a guess (or clicks **Just show it**); the tutor then answers the guess. Still open: the same for the 3D model's run panel.
+- [x] **8. Interactive diagrams in replies** (Khanmigo with Gemini, 2026): charts, number lines, geometry and function plots the learner can drag, made by the tutor when a picture would help. Overlaps "Lesson cards, diagrams" in Milestone 2. Built 2026-12-16 as graphs: a reply's `plot` block (`mnemo_core::plot`, drawn by `mnemo-app`'s `graph.rs`) holds curves y = f(x) with their names written on them, labelled points and up to 3 sliders; dragging a slider moves the curves and any point written in it (a vertex at y = "c"), and pointing reads off x and y. The tutor is asked to have the learner predict before dragging. Not done: number lines, geometry and draggable points (only sliders move things).
+- [x] **9. Graphing calculator in chat** (Desmos-style, used inside Khan Academy): type a function, see and move its graph beside the explanation. Built 2026-12-16: `/graph` puts an empty graph in the chat without asking the tutor; under any graph, type a function ("3 sin x", "y = 2x - 1", "1/x": + - * / ^, brackets, sin cos tan sqrt abs ln log exp, pi, e, implicit products) and press Plot; curves can be taken off again. The graph is written back into the message, so it is saved with the chat and the tutor sees what is on it.
+- [x] **10. Photo of a problem** (Gemini, ChatGPT): drop a screenshot or photo of homework or a diagram; Mnemo reads it (Claude vision) and guides through it without solving it outright. Built 2026-12-16: a PNG, JPEG, GIF or WebP dropped on the window (up to 5 MB) is copied to the project's `photos/` folder and shown above the composer; it goes with the next message (or alone: "Can you help me with the problem in this photo?") as an image block, stays in the chat's history, and the tutor is told to say what it sees, ask about anything it can't read, then guide step by step. A local AI gets the text only, with a note. `mnemo-app --drop <file>` takes a file as if dropped (for headless checks). Not done: a camera button and pasting a picture from the clipboard (iced's clipboard is text only).
+- [x] **11. Code playground** (Brilliant coding, Khan Academy): run short Python or JavaScript snippets in a sandbox inside the chat for programming lessons.
+  Built 2026-12-16 for JavaScript: a reply's `playground` block (plain code) shows a card with **Run**, **Edit** and
+  **Ask about this**; `/code` opens one without asking Claude. Programs run in QuickJS (`mnemo_core::playground`,
+  through `rquickjs`) on their own thread with only `console`: no files, network, timers or `require`, stopped
+  after 3 seconds or 64 MB, at most 200 lines of output. Errors name the line. Not yet: Python (it would need the
+  learner's own Python outside any sandbox; a question in the workbook), and an edited program is not kept when the
+  chat is reopened.
+- [x] **12. Roleplay practice** (Duolingo Video Call and Roleplay): talk with a character through Talk with Mnemo, such as a language partner, an interviewer or a historical figure, then get notes on what to fix.
+  Built 2026-12-16: `/roleplay` opens a set-up above the composer with four examples (a café in Madrid, a job
+  interview, Ada Lovelace, an unhappy customer) or a character typed in. Mnemo stays in character in short turns and
+  corrects nothing during the scene; **End and get notes** asks for what went well and at most three fixes, each
+  quoting the learner with a better way to say it (`mnemo_core::roleplay`). Start and end are plain messages, so a
+  typed one works too, and Talk with Mnemo uses the same chat. Not yet: a separate voice for the character.
+- [x] **13. Pronunciation check** (Duolingo, Speak): for language subjects, compare what Whisper heard with the target phrase and mark the words that came out wrong. Built 2026-12-16: a reply's `say` block (phrase, meaning, how it sounds) shows a card with its own microphone; Whisper writes down the try on this computer and `mnemo_core::pronounce::compare` lines it up word by word (right, close, wrong, not heard; accents and punctuation ignored), with **Help me with these** sending the tutor what was heard. Whisper hears words, not sounds, so it can't grade an accent; the card says so. Not done: phoneme-level scoring.
+- [x] **14. Choose the tutor's character** (Duolingo characters, Khanmigo personas): pick a tone and a speaking voice for Mnemo (calm, upbeat, strict), kept per project.
+  Built 2026-12-16: the You tab's **Mnemo's character** picks Warm (usual), Calm, Upbeat, Strict or Playful and a
+  speaking voice for the open project, kept in `mnemo-project.json`. Only the tone line in the context changes;
+  the teaching rules and blocks stay the same, and Strict may never shame. Talk with Mnemo uses the project's voice
+  when it is on the computer.
+
+### Learning from your own material
+
+- [x] **15. ★ Teach from my sources** (NotebookLM): add PDFs, web pages, slides or notes to a project; Mnemo teaches and makes checks from them, citing the page each claim comes from (Research first already has the citation format). Built 2026-12-16 (`mnemo_core::sources`): PDFs (text layer, by page, through `pdf-extract`), Markdown, text, CSV and saved HTML pages in the project's `sources/` go with each question while the composer's **Sources N** pill is on; the tutor teaches from them and cites `[file, p. N]` or `[file, § N]` (other files are cut into numbered sections). Dropping a file on the window copies it into `sources/`. At most 140,000 characters are sent; files past that are named as left out. Not yet: slides (export them as PDF), scanned PDFs, fetching a web page from its address, and caching what is sent (prompt caching would cut the cost of long sources).
+- [x] **16. Study guide** (NotebookLM): one click turns a lesson or source into a glossary, key ideas and short-answer questions, saved to the project's `notes/`. Built 2026-12-16 for lessons: `/guide` or the lesson summary's **Study guide** button asks for it (`slash::STUDY_GUIDE`, a tutor prompt rule fixes its four sections) and the reply is saved as `notes/study-guide-<chat title>.md`. Sources come with item 15.
+- [x] **17. Mind map** (NotebookLM): a zoomable map of a topic's ideas; click a branch to ask about it, coloured by what the learner knows. Overlaps "What you know: a map view of the `builds_on` links".
+  Built 2026-12-16: `/map` or the You tab's **See them as a mind map** opens the map of the ideas the learner has met,
+  per subject (chips at the top), laid out in columns by their `builds_on` links (`mnemo_core::idea_map`, drawn by
+  `mnemo-app`'s `mind_map.rs`). Boxes are coloured by status, dashed when an idea was named as a foundation but never
+  taught; the wheel zooms, dragging pans, and clicking an idea shows **Ask about it** (a new chat) and **Its page**.
+  Not yet: lines that skip a column are drawn behind the boxes in between, and at most 60 ideas are shown.
+- [x] **18. Spoken recap** (NotebookLM Audio Overviews): a short two-voice recap of a lesson made with the local Supertonic voices, so it costs nothing and plays offline; the learner can say what to focus on.
+  Built 2026-12-16: `/recap` (or "Make a spoken recap of this lesson, focusing on …") gets a `recap` block: 8 to 16
+  spoken lines in which Mnemo asks and Sam, a curious learner, answers, sometimes with a common mistake that is then
+  fixed (`mnemo_core::recap`). **Play recap** says them in turn with the project's voice and the same number from the
+  other set (Female 2 and Male 2: one Supertonic model, `Speaker::say_as`), marking the line being said
+  (`mnemo_app::recap_play`). Without a speaking voice it opens the Voice input card. Checked headless with the
+  voice stand-in (silence as long as each line); the real voices have not been heard here.
+- [x] **19. Lesson handout** (NotebookLM, Khanmigo): export a lesson with its pictures, checks and cards as PDF or Markdown.
+  Built 2026-12-16: `/handout` (or the lesson summary's **Handout** button) saves the chat as Markdown in
+  `notes/handouts/` with the checks as lists and their answers at the end, and opens it. For a PDF, print
+  the note from the Mac's print dialog; a built-in PDF writer is a question in the workbook.
+
+### Memory cards and reviews
+
+- [x] **20. ★ Highlight to act** (RemNote inline cards, ChatGPT "ask about this"): select words in a reply or note, then Make a card, Ask about this or Add to notes. Built 2026-12-16: **Select text** under a reply (on hover) shows it as selectable plain text (iced's text and Markdown can't be selected); a drag snaps to whole words; **Make a card** opens a new card with the words on its back, **Add to notes** appends to the project's `notes/highlights.md`. Still open: selecting in notes and papers.
+- [x] **21. Cloze cards** (Anki, RemNote): hide a phrase in a sentence; one sentence can make several cards. Split out of the memory-cards line in Milestone 2. Built 2026-12-16 in the card form: a sentence with [bracketed] phrases and an empty back makes one card per phrase (`flash::cloze`, front shows […]). Still open: cloze cards in Claude's `cards` block.
+- [x] **22. Picture cards with hidden labels** (Anki Image Occlusion): cover labels on a diagram or on a 3D snapshot of a model and ask for each one.
+  Built 2026-12-16 for pictures: drop a diagram or photo on the window and press **Make picture cards** on the
+  composer's photo. Drag a box over each label and type what it hides; **Keep** makes one memory card per labelled
+  box in the **Pictures** pack (`mnemo_core::flash::occlusion`, the editor is `mnemo-app`'s `occlude.rs`). In a
+  review every box is covered, the asked one is marked **?**, and turning the card opens it. Not yet: a 3D snapshot of
+  the model as the picture, and the picture travelling inside a shared pack (it stays a path on this computer).
+- [x] **23. Anki import and export** (Anki, RemNote migration): read and write `.apkg` decks, so learners bring their decks and can leave with them. Overlaps Milestone 3's export line.
+  Built 2026-12-16 with Anki's plain-text notes rather than `.apkg`: the Cards panel's **For Anki** saves a pack as
+  `~/Mnemo/Shared/<pack>.anki.txt` (Front, Back, Hint; deck named after the pack) for Anki's File → Import, and an
+  Anki "Notes in Plain Text" export (or any `.tsv`) dropped on the window becomes a pack named after its deck, with
+  HTML fields made plain and cloze notes turned into gap cards. Review history doesn't travel. `.apkg` (a zipped
+  SQLite database, with media) is a question in the workbook.
+- [x] **24. Share a pack** (Anki shared decks, Quizlet sets): save a card pack as one file to send to a friend, and open one received. Built 2026-12-16 (`mnemo_core::share`): **Share pack** in the Cards panel saves the pack's memory cards (front, back, hint; no history or palace places) as `~/Mnemo/Shared/<pack>.mnemopack` and shows it in the Finder; dropping a `.mnemopack` on the window adds its cards as your own, in that pack, skipping fronts you already have. The drop itself can't be driven in the container: check it on a real Mac (the import is unit-tested).
+- [x] **25. FSRS option** (Anki, RemNote): the FSRS scheduler with a "how much do you want to remember" setting, kept beside today's fixed gaps. Evidence: fixed spacing is the benchmark and per-learner models are optional (low confidence), so measure it against today's schedule before making it the default. Overlaps Milestone 3's FSRS line. Built 2026-12-16: `mnemo_core::fsrs` (FSRS-5 with its default weights); You tab → Review schedule picks Fixed gaps (default) or FSRS with 80/85/90/95% retention, saved in `checks.json`. Every card keeps an FSRS memory state whichever is on, and each review scores FSRS's prediction before the answer, shown as "FSRS expected X% right and you got Y%" after 20 reviews. Not done: fitting the weights to the learner's own history.
+- [x] **26. ★ Hard-card rescue** (Anki leeches): a card or check missed again and again is taken out of reviews and re-taught a different way, using the adaptive approaches, instead of being shown again unchanged. Built 2026-12-16: missed on 4 different days, a card leaves reviews as hard; **Teach it another way** (in the review, under the review invite and under the check in its lesson) asks for a new approach and a fresh check, and the card returns a day later from the bottom of the ladder.
+- [x] **27. Keep related cards apart** (Anki sibling burying): two cards about the same idea are not shown on the same day. Built 2026-12-16 (`Deck::siblings`, `Deck::available`): two quick checks on the same idea, or two cloze cards cut from one sentence, are siblings; a card waits `SIBLING_REST` (16 h) after a sibling was answered right, and only one cloze card of a sentence goes in a review. Missed siblings still come back together, since relearning needs them, and cards of one memory card set are not siblings (they ask different facts).
+- [x] **28. Even out the load** (Anki load balancing): spread due reviews so no day has a pile; a daily cap with a catch-up mode after time away. Built 2026-12-16 (`Deck::even_out`): after a right answer that sets a wait of a week or more, the review moves up to a tenth of the wait (at most 4 days) either way to the day with the fewest reviews. The daily cap is the review's 10 cards, most overdue first; from 30 due the invite says it's a pile from time away, to clear a review or two a day.
+- [x] **29. Keyboard reviews** (Anki): Space shows the answer, 1-4 marks it, with a shortcut sheet. Built 2026-12-16: Space (as well as Enter) shows a memory card's answer and moves on, 1–3 mark it, 1–5 pick a quick check's option; the shortcut sheet (⌘/, item 46) lists them.
+- [x] **30. ★ Review stats** (Anki statistics): how much is being remembered, a forecast of reviews for the next 30 days, and a calendar of days studied, in the You tab. Built 2026-12-16 as the You tab's **Reviews** section (`mnemo_core::stats`).
+- [x] **31. Quick match game** (Quizlet Match): a short timed round pairing terms with meanings from due cards, as a low-stakes warm-up. Evidence: keep it low-stakes; retrieval still counts.
+  Built 2026-12-16: **Quick match** in the Cards panel (for the shown pack, or every pack): up to 6 fronts and
+  shuffled backs, due cards first and no two cloze siblings, with a clock, misses outlined in red and Play again.
+  A round only logs its time; matching is recognition, so the cards' review dates don't move.
+- [x] **32. Mixed question types per idea** (Quizlet Learn): the same idea comes back as multiple choice, then fill-in, then free recall as it gets stronger.
+  Built 2026-12-16 in `Card::asked`: a multiple-choice check right twice in a row comes back with its answer typed
+  (`typed_form`, when the right option is three words or fewer), and right four times in a row as free recall
+  (`recall_form`: the question alone, the answer and why on the back, marked by the learner). A miss resets the
+  streak, so the options come back. Typed answers count as evidence like picks; free recall, like memory cards, moves
+  the card but is not evidence for the idea.
+
+### Habits and motivation
+
+- [x] **33. ★ Weekly practice goal** (Duolingo daily goal, Brilliant reminders): the learner sets how many sessions a week (three suggested) and a time of day; the You tab shows the week. Evidence: three or more sessions a week; no rewards for engagement alone, so no points or leagues. Built 2026-12-16 in the You tab's Coming back: goal − / + and **Remind me** (any time, or from 8:00, 12:00, 16:00, 19:00, 21:00).
+- [x] **34. Gentle streak, off by default** (Duolingo streaks and freezes): counts days with a real review or lesson, with built-in rest days so a missed day never resets it. Evidence: motivation from early real success, not payment for engagement; keep it optional. Built 2026-12-16 (`rhythm::streak`): off until the learner turns on **Streak** under Coming back (saved in `reminders.json`); counts days with a lesson or a review in the current run, and up to two rest days in a row never break it. No reminders or pressure come from it.
+- [x] **35. ★ End-of-lesson summary** (Duolingo, Brilliant): what was learned, which ideas landed, and when the next review is due, with one button to start it. Built 2026-12-16 as the **Lesson summary** card under a Wrap up's grading. Still open: offer it when a chat ends without a Wrap up.
+- [x] **36. Weekly recap** (Duolingo weekly report): ideas learned, ideas made solid, time studied, and what is coming up. Built 2026-12-16: the You tab's **This week** section (`stats::week`): new ideas, ideas made solid (proved this week), reviews and the days they fell on, sittings (moments of study grouped 30 minutes apart; Mnemo does not time study, so no minutes are shown) and reviews due over the next seven days.
+- [x] **37. Learning path view** (Duolingo path, Brilliant courses): a plan's lessons shown as a path with the current step, done steps and what unlocks next. Built 2026-12-16 with item 4: the You tab's Study plan lists the plan's lessons in order, done ones ticked and greyed, late ones' days in red, and **Start** on the current one.
+- [x] **38. Focus session** (study timer apps): a 25-minute session with a break, notifications held, and the session logged in Activity. Built 2026-12-16 (`mnemo_core::focus`): **Focus 25 min** in the footer starts 25 minutes of study then a 5-minute break, with a countdown in its place (click to stop), a notification when the break starts, review reminders held until it's over, and the session in Activity.
+- [ ] **39. Reviews from the menu bar** (Anki-style widgets, RemNote mobile): a menu bar item with the due count that opens a two-minute review. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.
+- [x] **40. Progress report to share** (Khanmigo teacher and parent views): a PDF of what was studied and known, for a teacher, parent or the learner's own records.
+  Built 2026-12-16: `/report` (or the You tab's button) saves `notes/reports/learning-report-<date>.md`: what
+  is known by subject, how solid each idea is, and review stats. Markdown, like item 19.
+
+### Notes and finding things
+
+- [x] **41. Search everything** (Notion, ChatGPT chat search): Cmd-K across chats, notes, cards, papers and palace objects. Built 2026-12-16 (`mnemo_core::search`, the panel in `shortcuts.rs`): ⌘K searches chats, the open project's `notes/` (daily notes included), quick checks and memory cards, papers and palace objects, every word in any order; Enter or a click opens a hit (a chat, the note, the Cards panel, a paper's chat, the palace). Not yet: the project's `sources/`.
+- [x] **42. Linked notes** (RemNote, Obsidian backlinks): ideas, notes and cards link to each other, and each idea's page lists everything about it. Built 2026-12-16 (`mnemo_core::ideas`): the page icon on an idea in the You tab writes `notes/ideas/<idea>.md` fresh and opens it: status and next step, what it builds on and what builds on it (each linked to its own page), the chats that taught it, its cards and checks with their next date, the lines of the learner's notes that name it (linked) and its history. Links `mnemo://idea/<name>` and `mnemo://file/<path>` work in any note Mnemo shows, and the daily note links its ideas. Not done: links typed by the learner in their own notes ([[wiki]] style).
+- [x] **43. Today's learning note** (RemNote daily docs): an automatic note per day of what was studied, with links back to the chats. Built 2026-12-16 (`mnemo_core::daily`): `notes/daily/YYYY-MM-DD.md` in the open project is rewritten after each lesson reply and each answer saved: the day's ideas by chat with their status, links that reopen each chat (`mnemo://chat/<id>`), and the day's reviews with the ones to look at again. Markdown files now open formatted in their tab, so the links work in Mnemo. Dates are UTC days, like the rest of the review data.
+- [ ] **44. Explain with Mnemo from any app** (macOS Services, Readwise-style capture): select text anywhere on the Mac and send it to Mnemo to explain or turn into a card. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.
+
+### App quality
+
+- [x] **45. First-run setup** (Duolingo onboarding): ask what to learn and why, set the weekly goal, and open with a first short lesson so the first win comes fast. Overlaps Milestone 8's onboarding line.
+  Built 2026-12-16: on a first start (no projects, no chats) the empty chat shows **Welcome to Mnemo**: what to
+  learn, why (chips, optional), days a week, and a nudge to connect Claude or a local AI when none is. **Start my
+  first lesson** makes a project named after the subject, sets the weekly goal and asks for a five-minute lesson on
+  one core idea ending with a check (`welcome.rs`, `Learner/first-run.json`); **Skip** hides it for good.
+- [x] **46. Shortcut sheet and command palette** (Mac apps): Cmd-/ lists every shortcut; Cmd-Shift-P runs any command by name, sharing the slash commands' list. Built 2026-12-16 (`shortcuts.rs`): ⌘/ opens a sheet of every shortcut by where it works (Esc or a click outside closes it), ⌘⇧P opens the composer's slash-command menu to run any command by name, ⌘N starts a chat. Cmd is Ctrl off the Mac.
+- [x] **47. Rate a reply** (ChatGPT, Khanmigo feedback): thumbs up or down on a reply, and "this looks wrong", which asks the AI team to recheck it within its usual limit. Built 2026-12-16: **Helpful** / **Not helpful** under a reply (on hover; kept in the chat file as `rating`, logged in Activity with the approach), and after Not helpful on the last reply **This looks wrong**, which sends an ordinary turn (`chat::LOOKS_WRONG`), so the team checks it in its usual loop. Still open: use ratings in the learner profile.
+- [ ] **48. iPhone companion** (AnkiMobile, RemNote, Duolingo): reviews and the weekly goal on the phone, synced through iCloud. Large; needs the bundled app first. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.
+- [x] **49. Reduced motion and larger text** (Apple accessibility settings, Duolingo): follow macOS reduce motion and text size across chat, animations and the palace walk. Overlaps Milestone 8's accessibility line.
+  Built 2026-12-16: the You tab's **Display** section (and ⌘+ / ⌘− / ⌘0) sets Usual, Large or Larger, the window's
+  scale factor; Motion follows the Mac's Reduce motion (`defaults read com.apple.universalaccess reduceMotion`,
+  `MNEMO_REDUCE_MOTION` in checks) or is set to Less or Full. Less motion: chat animations wait for Play and the
+  palace walk cuts between stops. Kept in `~/Mnemo/Learner/display.json`. Not yet: the Mac's own text size
+  (macOS has no app-wide text size to follow), checked on a real Mac.
+- [x] **50. Monthly spending cap** (usage limits in NotebookLM and Duolingo Max): a monthly spending cap the learner sets for Claude, videos and research, with a warning before a request would pass it. Built 2026-12-16 for Claude (`mnemo_core::spend`, `spending.json`): each reply's cost is added to its month; the API key card shows the month's spending and the limit ($5 to $100); the footer shows it when a limit is set; at the limit nothing more goes to Claude (the text stays in the composer), a local AI carries on. Videos keep their own limit. Still open: count research runs (their requests don't report usage to the app yet).
+
+Sources: [Khanmigo interactive diagrams](https://blog.khanacademy.org/?p=22106), [Gemini Guided Learning](https://blog.google/products-and-platforms/products/gemini/guided-learning-google-gemini/), [ChatGPT Study mode vs Guided Learning](https://pearson.com/international-schools/international-schools-blog/2026/02/what-is-gemini_s-guided-learning-and-chatgpts-study-mode-.html), [NotebookLM for students](https://blog.google/technology/google-labs/notebooklm-student-features/), [NotebookLM Mind Maps](https://techradar.com/computing/artificial-intelligence/googles-notebooklm-adds-mind-maps-to-its-string-of-research-tools-to-help-you-learn-faster-than-ever), [RemNote FSRS](https://www.remnote.com/feature/fsrs), [Anki deck options (FSRS)](https://docs.ankiweb.net/deck-options.html), [Brilliant on the App Store](https://apps.apple.com/us/app/-/id913335252), [Duolingo Max](https://blog.duolingo.com/duolingo-max), [Explain My Answer now free](https://blog.duolingo.com/explain-my-answer-now-free).
 
 ## Milestone 0 — spikes
 

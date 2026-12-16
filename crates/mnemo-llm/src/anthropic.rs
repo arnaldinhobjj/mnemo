@@ -114,6 +114,57 @@ pub enum Role {
 pub struct Turn {
     pub role: Role,
     pub text: String,
+    /// Pictures sent with the text (a photo of a problem, a screenshot).
+    pub images: Vec<Image>,
+}
+
+impl Turn {
+    pub fn new(role: Role, text: impl Into<String>) -> Turn {
+        Turn {
+            role,
+            text: text.into(),
+            images: Vec::new(),
+        }
+    }
+}
+
+/// A picture for Claude to look at: PNG, JPEG, GIF or WebP, base64-encoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub media_type: &'static str,
+    pub data: String,
+}
+
+/// Largest picture Claude takes.
+pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+impl Image {
+    /// The media type for a file extension Claude reads, if it is one.
+    pub fn media_type(ext: &str) -> Option<&'static str> {
+        match ext.to_ascii_lowercase().as_str() {
+            "png" => Some("image/png"),
+            "jpg" | "jpeg" => Some("image/jpeg"),
+            "gif" => Some("image/gif"),
+            "webp" => Some("image/webp"),
+            _ => None,
+        }
+    }
+
+    /// A picture from a file's bytes and extension, or why it can't be sent.
+    pub fn from_file(bytes: &[u8], ext: &str) -> Result<Image, String> {
+        let media_type = Image::media_type(ext)
+            .ok_or_else(|| "Claude reads PNG, JPEG, GIF and WebP pictures.".to_string())?;
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return Err(format!(
+                "The picture is {} MB; Claude takes up to 5 MB.",
+                bytes.len().div_ceil(1024 * 1024)
+            ));
+        }
+        Ok(Image {
+            media_type,
+            data: crate::video::encode_base64(bytes),
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -275,29 +326,50 @@ pub fn body(req: &Request) -> Value {
 /// side merged (roles must alternate), and leading assistant turns removed (the first
 /// message must be the user's).
 pub fn messages(turns: &[Turn]) -> Vec<Value> {
-    let mut out: Vec<(Role, String)> = Vec::new();
+    let mut out: Vec<(Role, String, Vec<&Image>)> = Vec::new();
     for t in turns {
         let text = t.text.trim();
-        if text.is_empty() {
+        if text.is_empty() && t.images.is_empty() {
             continue;
         }
         if out.is_empty() && t.role == Role::Assistant {
             continue;
         }
         match out.last_mut() {
-            Some((role, prev)) if *role == t.role => {
-                prev.push_str("\n\n");
-                prev.push_str(text);
+            Some((role, prev, images)) if *role == t.role => {
+                if !text.is_empty() {
+                    prev.push_str("\n\n");
+                    prev.push_str(text);
+                }
+                images.extend(&t.images);
             }
-            _ => out.push((t.role, text.to_string())),
+            _ => out.push((t.role, text.to_string(), t.images.iter().collect())),
         }
     }
     out.into_iter()
-        .map(|(role, text)| {
-            json!({
-                "role": if role == Role::User { "user" } else { "assistant" },
-                "content": text,
-            })
+        .map(|(role, text, images)| {
+            let role = if role == Role::User {
+                "user"
+            } else {
+                "assistant"
+            };
+            if images.is_empty() {
+                return json!({ "role": role, "content": text });
+            }
+            // Pictures first, then the words about them.
+            let mut content: Vec<Value> = images
+                .iter()
+                .map(|i| {
+                    json!({
+                        "type": "image",
+                        "source": { "type": "base64", "media_type": i.media_type, "data": i.data },
+                    })
+                })
+                .collect();
+            if !text.is_empty() {
+                content.push(json!({ "type": "text", "text": text }));
+            }
+            json!({ "role": role, "content": content })
         })
         .collect()
 }
@@ -683,10 +755,26 @@ pub(crate) mod tests {
     use std::net::TcpListener;
 
     fn turn(role: Role, text: &str) -> Turn {
-        Turn {
-            role,
-            text: text.into(),
-        }
+        Turn::new(role, text)
+    }
+
+    #[test]
+    fn pictures_go_before_the_words_in_their_message() {
+        let png = Image::from_file(b"\x89PNG", "PNG").unwrap();
+        assert_eq!(png.media_type, "image/png");
+        let mut asked = turn(Role::User, "Help me with this");
+        asked.images.push(png);
+        let m = messages(&[
+            asked,
+            turn(Role::Assistant, "Sure."),
+            turn(Role::User, "Next"),
+        ]);
+        assert_eq!(m[0]["content"][0]["type"], "image");
+        assert_eq!(m[0]["content"][0]["source"]["media_type"], "image/png");
+        assert_eq!(m[0]["content"][1]["text"], "Help me with this");
+        assert_eq!(m[2]["content"], "Next", "plain text without pictures");
+        assert!(Image::from_file(b"x", "bmp").is_err());
+        assert!(Image::from_file(&vec![0; MAX_IMAGE_BYTES + 1], "png").is_err());
     }
 
     fn request(model: Model) -> Request {

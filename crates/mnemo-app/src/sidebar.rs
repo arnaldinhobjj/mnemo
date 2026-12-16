@@ -368,9 +368,25 @@ fn dot<'a>(colour: Color) -> Element<'a, Message> {
 
 fn you(app: &App) -> Element<'_, Message> {
     let content = column![
+        section("Study plan", plan_section(app)),
+        separator(),
+        section("This week", week_section(app)),
+        separator(),
         section("Coming back", rhythm_section(app)),
         separator(),
+        section("Mnemo's character", character_section(app)),
+        separator(),
+        section("Display", display_section(app)),
+        separator(),
+        section("Reviews", stats_section(app)),
+        separator(),
+        section("Review schedule", schedule_section(app)),
+        separator(),
         section("What you know", known_section(app)),
+        button(text("Save a learning report to notes").size(12))
+            .padding([4, 10])
+            .style(ui::chip)
+            .on_press(Message::ProgressReport),
         separator(),
         section("How well you judge", judge_section(app)),
         separator(),
@@ -436,6 +452,19 @@ or more later.",
             .color(FAINT),
         );
     }
+    head = head.push(
+        button(
+            text(if app.map_open {
+                "Close the mind map"
+            } else {
+                "See them as a mind map"
+            })
+            .size(12),
+        )
+        .padding([4, 10])
+        .style(ui::chip)
+        .on_press(Message::ToggleMap),
+    );
     let mut col = column![head].spacing(14);
     // Ideas from two or more subjects: one foldable block per subject.
     let groups = app.concepts.by_subject();
@@ -610,6 +639,19 @@ fn idea_row<'a>(
     if !history.is_empty() {
         line = line.push(history_toggle(&c.name, open));
     }
+    line = line.push(
+        tooltip(
+            button(icon(&ui::DOC, 13.0, FAINT))
+                .padding(3)
+                .style(ui::icon_button)
+                .on_press(Message::IdeaPage(c.name.clone())),
+            container(text("Its page: everything on it, linked").size(12))
+                .padding([4, 8])
+                .style(ui::tooltip_box),
+            tooltip::Position::Left,
+        )
+        .gap(4),
+    );
     if c.chat.is_some() {
         line = line.push(icon(&ui::CHEVRON_RIGHT, 13.0, FAINT));
     }
@@ -705,6 +747,217 @@ fn idea_history<'a>(
 
 /// The last week: one square per day, filled on days with a review, and a line on the
 /// rhythm to aim for (`mnemo_core::rhythm`).
+/// A row of chips, the chosen one lit.
+fn choice_row<'a, T: Copy + PartialEq + 'a>(
+    label: &'a str,
+    all: &[T],
+    now: T,
+    name: fn(T) -> &'static str,
+    msg: fn(T) -> Message,
+) -> Element<'a, Message> {
+    let chips = all.iter().fold(row![].spacing(4), |r, c| {
+        let on = *c == now;
+        r.push(
+            button(text(name(*c)).size(12))
+                .padding([3, 9])
+                .style(move |t: &Theme, st| {
+                    if on {
+                        ui::pill(true)(t, st)
+                    } else {
+                        ui::chip(t, st)
+                    }
+                })
+                .on_press(msg(*c)),
+        )
+    });
+    row![text(label).size(13).color(TEXT).width(Length::Fill), chips]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// Fixed gaps or FSRS, FSRS's retention target, and how well FSRS predicts this learner.
+fn schedule_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::fsrs::{Schedule, RETENTIONS};
+    let now = app.checks.schedule;
+    let kind = |s: Schedule| if s.is_fsrs() { "FSRS" } else { "Fixed gaps" };
+    let mut col = column![choice_row(
+        "Spacing",
+        &[Schedule::Fixed, Schedule::Fsrs { retention: 0.9 }],
+        if now.is_fsrs() {
+            Schedule::Fsrs { retention: 0.9 }
+        } else {
+            Schedule::Fixed
+        },
+        kind,
+        |s| Message::Schedule(match s {
+            Schedule::Fixed => Schedule::Fixed,
+            Schedule::Fsrs { .. } => Schedule::Fsrs { retention: 0.9 },
+        }),
+    )]
+    .spacing(8);
+    if now.is_fsrs() {
+        let pct = |r: f64| match (r * 100.0).round() as u32 {
+            80 => "80%",
+            85 => "85%",
+            90 => "90%",
+            _ => "95%",
+        };
+        col = col.push(choice_row(
+            "Remember",
+            &RETENTIONS,
+            RETENTIONS
+                .iter()
+                .copied()
+                .min_by(|a, b| {
+                    (a - now.retention())
+                        .abs()
+                        .total_cmp(&(b - now.retention()).abs())
+                })
+                .unwrap_or(0.9),
+            pct,
+            |r| Message::Schedule(Schedule::Fsrs { retention: r }),
+        ));
+    }
+    let note = if now.is_fsrs() {
+        "FSRS learns how hard each card is and sets its wait so you still remember it, \
+about as often as you chose, when it comes back. Higher means more reviews. Cards keep their \
+next date; the new waits start from their next answer."
+    } else {
+        "Each card you remember waits longer: 1, 3, 7, 14, 30, 60, then 120 days. FSRS \
+is an option that sets the wait per card instead; the evidence that it helps is still thin, \
+so fixed gaps stay the default."
+    };
+    col = col.push(text(note).size(12).color(MUTED));
+    col = col.push(text(app.checks.fsrs.summary()).size(12).color(FAINT));
+    col.into()
+}
+
+/// Text size and motion.
+fn display_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::display::{Motion, TextSize};
+    let d = app.display;
+    let motion_note = match (d.motion, app.reduce_motion()) {
+        (Motion::FollowMac, true) => "The Mac asks for less motion",
+        (Motion::FollowMac, false) => "The Mac allows motion",
+        (_, true) => "Less motion",
+        (_, false) => "Full motion",
+    };
+    let what = if app.reduce_motion() {
+        ": animations wait for Play, and the palace cuts between stops instead of gliding."
+    } else {
+        ": animations play on their own, and the palace glides between stops."
+    };
+    column![
+        choice_row(
+            "Text",
+            &TextSize::ALL,
+            d.text,
+            TextSize::name,
+            Message::TextSize
+        ),
+        choice_row(
+            "Motion",
+            &Motion::ALL,
+            d.motion,
+            Motion::name,
+            Message::Motion
+        ),
+        text(format!(
+            "{motion_note}{what} ⌘+ and ⌘− change the text size."
+        ))
+        .size(12)
+        .color(MUTED),
+    ]
+    .spacing(6)
+    .into()
+}
+
+/// The voice picker's choices: the Voice input voice, or one of the voices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VoicePick {
+    Usual,
+    Own(mnemo_voice::speech::SpeechVoice),
+}
+
+impl std::fmt::Display for VoicePick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VoicePick::Usual => f.write_str("Same as Voice input"),
+            VoicePick::Own(v) => f.write_str(v.name()),
+        }
+    }
+}
+
+/// Mnemo's tone and speaking voice in the open project.
+fn character_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::character::Character;
+    let Some(project) = &app.project else {
+        return text("Open a project to pick how Mnemo sounds in it.")
+            .size(12)
+            .color(MUTED)
+            .into();
+    };
+    let now = project.meta.character;
+    let chips = Character::ALL.iter().fold(row![].spacing(4), |r, c| {
+        let on = *c == now;
+        r.push(
+            button(text(c.name()).size(12))
+                .padding([3, 9])
+                .style(move |t: &Theme, st| {
+                    if on {
+                        ui::pill(true)(t, st)
+                    } else {
+                        ui::chip(t, st)
+                    }
+                })
+                .on_press(Message::CharacterPick(*c)),
+        )
+    });
+    let voices: Vec<VoicePick> = std::iter::once(VoicePick::Usual)
+        .chain(
+            mnemo_voice::speech::SpeechVoice::ALL
+                .iter()
+                .map(|v| VoicePick::Own(*v)),
+        )
+        .collect();
+    let chosen = project
+        .meta
+        .voice
+        .as_ref()
+        .and_then(|n| serde_json::from_value(serde_json::Value::String(n.clone())).ok())
+        .map(VoicePick::Own)
+        .unwrap_or(VoicePick::Usual);
+    let voice_row = row![
+        text("Voice").size(13).color(TEXT).width(Length::Fill),
+        iced::widget::pick_list(voices, Some(chosen), |v| {
+            Message::CharacterVoice(match v {
+                VoicePick::Usual => None,
+                VoicePick::Own(v) => Some(v),
+            })
+        })
+        .text_size(12)
+        .padding([3, 8])
+        .style(ui::quiet_pick)
+        .menu_style(ui::quiet_menu),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    column![
+        chips,
+        text(now.blurb()).size(12).color(MUTED),
+        voice_row,
+        text(format!(
+            "Kept for {}; the way Mnemo teaches stays the same.",
+            project.meta.name
+        ))
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(6)
+    .into()
+}
+
 fn rhythm_section(app: &App) -> Element<'_, Message> {
     use mnemo_core::rhythm;
     let now = mnemo_core::chat_store::now_secs();
@@ -741,13 +994,468 @@ is what makes ideas last.",
                 rhythm::TARGET
             )
         } else {
-            rhythm::summary(&days)
+            rhythm::summary_for(&days, app.reminders.goal())
         })
         .size(13)
         .color(MUTED),
+        goal_controls(app),
     ]
     .spacing(6)
     .padding(iced::Padding {
+        right: 6.0,
+        ..iced::Padding::ZERO
+    })
+    .into()
+}
+
+/// The weekly practice goal (days a week, − and +) and the time of day reminders may go
+/// out from, or a way to turn reminders back on.
+fn goal_controls(app: &App) -> Element<'_, Message> {
+    use mnemo_core::reminders::TIMES;
+    let goal = app.reminders.goal();
+    let step = |label: &'static str, to: usize, ok: bool| {
+        button(text(label).size(13).align_x(Alignment::Center))
+            .width(26)
+            .padding([2, 0])
+            .style(ui::chip)
+            .on_press_maybe(ok.then_some(Message::SetGoal(to as u8)))
+    };
+    let goal_row = row![
+        text("Weekly goal").size(13).color(TEXT).width(Length::Fill),
+        step("−", goal.saturating_sub(1), goal > 1),
+        text(format!(
+            "{goal} {} a week",
+            if goal == 1 { "day" } else { "days" }
+        ))
+        .size(13)
+        .color(TEXT)
+        .width(100)
+        .align_x(Alignment::Center),
+        step("+", goal + 1, goal < mnemo_core::rhythm::DAYS),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let labels: Vec<&'static str> = TIMES.iter().map(|(l, _)| *l).collect();
+    let time_row: Element<'_, Message> = if app.reminders.enabled {
+        row![
+            text("Remind me").size(13).color(TEXT).width(Length::Fill),
+            iced::widget::pick_list(
+                labels,
+                Some(app.reminders.time_label()),
+                Message::SetReminderTime
+            )
+            .text_size(13)
+            .padding([3, 8]),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        row![
+            text("Reminders are off")
+                .size(13)
+                .color(MUTED)
+                .width(Length::Fill),
+            button(text("Turn on").size(13))
+                .padding([3, 10])
+                .style(ui::chip)
+                .on_press(Message::ToggleReminders),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    };
+    let streak_row = row![
+        text("Streak").size(13).color(TEXT).width(Length::Fill),
+        button(text(if app.reminders.streak { "On" } else { "Off" }).size(12))
+            .padding([3, 12])
+            .style({
+                let on = app.reminders.streak;
+                move |t: &Theme, st| {
+                    if on {
+                        ui::pill(true)(t, st)
+                    } else {
+                        ui::chip(t, st)
+                    }
+                }
+            })
+            .on_press(Message::StreakToggle),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let mut col = column![goal_row, time_row, streak_row].spacing(6);
+    if app.reminders.streak {
+        let now = mnemo_core::chat_store::now_secs();
+        let mut times = mnemo_core::rhythm::review_times(&app.concepts, &app.palace.palace);
+        times.extend(mnemo_core::rhythm::card_times(&app.checks));
+        // Lessons count too: anything taught or answered.
+        times.extend(
+            app.concepts
+                .by_recent()
+                .into_iter()
+                .flat_map(|c| c.seen.iter().map(|s| s.at).chain([c.first])),
+        );
+        col = col.push(
+            text(mnemo_core::rhythm::streak_words(
+                mnemo_core::rhythm::streak(&times, now),
+            ))
+            .size(12)
+            .color(MUTED),
+        );
+    }
+    if goal < mnemo_core::rhythm::TARGET {
+        col = col.push(
+            text(format!(
+                "{} days a week is what the research found works; fewer still helps.",
+                mnemo_core::rhythm::TARGET
+            ))
+            .size(12)
+            .color(FAINT),
+        );
+    }
+    col.into()
+}
+
+/// The study plan: a form for a goal and its date until there is one, then the plan's
+/// lessons by day, what is done, and the next one to start.
+fn plan_section(app: &App) -> Element<'_, Message> {
+    let now = mnemo_core::chat_store::now_secs();
+    let Some(plan) = &app.plan else {
+        let f = &app.plan_form;
+        let field = |placeholder: &'static str, value: &str, on: fn(String) -> Message| {
+            text_input(placeholder, value)
+                .on_input(on)
+                .on_submit(Message::PlanMake)
+                .size(13)
+                .padding([6, 8])
+                .style(ui::filter_input)
+        };
+        let mut col = column![
+            text(
+                "Name a goal and its day. Mnemo plans the lessons over the days left, keeps \
+the last days for reviews, and brings reviews back just before the day."
+            )
+            .size(13)
+            .color(MUTED),
+            field(
+                "Goal, for example Pass the anatomy exam",
+                &f.goal,
+                Message::PlanGoal
+            ),
+            row![
+                field("Date, like 2027-03-20", &f.date, Message::PlanDate),
+                button(text("Make a plan").size(13).color(ui::ON_ACCENT))
+                    .padding([6, 12])
+                    .style(ui::round(ui::ACCENT, !app.conversation.is_streaming()))
+                    .on_press_maybe(
+                        (!app.conversation.is_streaming()).then_some(Message::PlanMake)
+                    ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8);
+        if let Some(e) = &f.error {
+            col = col.push(text(e.as_str()).size(12).color(BAD));
+        }
+        return col.into();
+    };
+    let total = plan.steps.len().max(1);
+    let share = plan.done() as f32 / total as f32;
+    let part = |portion: f32, colour: Color| -> Option<Element<'_, Message>> {
+        let portion = (portion * 1000.0).round() as u16;
+        (portion > 0).then(|| {
+            container(Space::new().width(Length::Fill).height(6))
+                .width(Length::FillPortion(portion))
+                .style(move |_: &Theme| container::Style {
+                    background: Some(Background::Color(colour)),
+                    border: border::rounded(3),
+                    ..container::Style::default()
+                })
+                .into()
+        })
+    };
+    let bar = Row::new()
+        .push(part(share, OK))
+        .push(part(1.0 - share, BORDER))
+        .spacing(2);
+    let mut col = column![
+        row![
+            text(plan.goal.as_str())
+                .size(14)
+                .font(SEMIBOLD)
+                .color(TEXT)
+                .width(Length::Fill),
+            text(day_label(plan.deadline)).size(12).color(MUTED),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        bar,
+        text(plan.standing(now)).size(13).color(MUTED),
+    ]
+    .spacing(8);
+    if plan.can_place() {
+        // Before the first lesson: skip what the learner knows already.
+        let free = !app.conversation.is_streaming();
+        col = col.push(
+            row![
+                text("Know some of it already?")
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                button(text("Find where to start").size(12))
+                    .padding([3, 10])
+                    .style(ui::chip)
+                    .on_press_maybe(free.then_some(Message::PlanPlace)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    let next = plan.next();
+    let today = mnemo_core::plan::day_of(now);
+    for (i, s) in plan.steps.iter().enumerate() {
+        let done = s.done.is_some();
+        let tick = button(
+            text(if done { "✓" } else { " " })
+                .size(12)
+                .color(ui::ON_ACCENT)
+                .align_x(Alignment::Center),
+        )
+        .width(20)
+        .padding([1, 0])
+        .style(ui::round(if done { OK } else { BORDER }, true))
+        .on_press(Message::PlanTick(i));
+        let late = !done && s.day < today;
+        let mut about = column![
+            text(s.title.as_str())
+                .size(13)
+                .color(if done { MUTED } else { TEXT }),
+            text(match (s.ready, s.day == today) {
+                _ if s.placed => "Known already".to_string(),
+                (true, _) => "Ready check passed".to_string(),
+                (false, true) => "Today".to_string(),
+                (false, false) => day_label(s.day),
+            })
+            .size(11)
+            .color(if late {
+                BAD
+            } else if s.ready || s.placed {
+                OK
+            } else {
+                FAINT
+            }),
+        ]
+        .spacing(1)
+        .width(Length::Fill);
+        if next == Some(i) {
+            let free = !app.conversation.is_streaming();
+            about = about.push(
+                row![
+                    button(text("Start").size(12))
+                        .padding([3, 10])
+                        .style(ui::chip)
+                        .on_press_maybe(free.then_some(Message::PlanStart(i))),
+                    // Before it counts as done: a few checks without help.
+                    button(text("Ready to move on?").size(12))
+                        .padding([3, 10])
+                        .style(ui::chip)
+                        .on_press_maybe(free.then_some(Message::PlanReady(i))),
+                ]
+                .spacing(6)
+                .padding(iced::Padding {
+                    top: 4.0,
+                    ..iced::Padding::ZERO
+                }),
+            );
+        }
+        let line = row![tick, about].spacing(8).align_y(Alignment::Start);
+        col = col.push(line);
+    }
+    col = col.push(
+        button(text("Drop this plan").size(12).color(FAINT))
+            .padding(0)
+            .style(button::text)
+            .on_press(Message::PlanDrop),
+    );
+    col.into()
+}
+
+/// A day as "Fri 18 Dec".
+fn day_label(t: u64) -> String {
+    chrono::DateTime::from_timestamp(t as i64, 0)
+        .map(|d| d.format("%a %-d %b").to_string())
+        .unwrap_or_default()
+}
+
+/// The weekly recap: new ideas, ideas made solid, reviews and sittings over the last
+/// seven days, and what is due over the next seven.
+fn week_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::{rhythm, stats};
+    let now = mnemo_core::chat_store::now_secs();
+    let mut times = rhythm::review_times(&app.concepts, &app.palace.palace);
+    times.extend(rhythm::card_times(&app.checks));
+    let r = stats::week(&app.concepts, &times, &stats::deck(&app.checks, now), now);
+    let names = |label: &'static str, names: &[String]| -> Option<Element<'_, Message>> {
+        if names.is_empty() {
+            return None;
+        }
+        let mut shown = names
+            .iter()
+            .take(stats::RECAP_NAMES)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if names.len() > stats::RECAP_NAMES {
+            shown.push_str(&format!(" and {} more", names.len() - stats::RECAP_NAMES));
+        }
+        Some(
+            column![
+                text(label).size(12).font(SEMIBOLD).color(MUTED),
+                text(shown).size(13).color(TEXT),
+            ]
+            .spacing(2)
+            .into(),
+        )
+    };
+    let mut col = column![text(r.headline()).size(13).color(TEXT)].spacing(8);
+    if let Some(e) = names("New", &r.new) {
+        col = col.push(e);
+    }
+    if let Some(e) = names("Made solid", &r.solid) {
+        col = col.push(e);
+    }
+    col.push(text(r.ahead()).size(13).color(MUTED)).into()
+}
+
+/// Review stats: how much of what comes back is remembered, the cards in reviews, a
+/// 30-day forecast of reviews due, and a four-week calendar of days with a review.
+fn stats_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::{rhythm, stats};
+    let now = mnemo_core::chat_store::now_secs();
+    let s = stats::deck(&app.checks, now);
+    if s.cards == 0 && s.hard == 0 {
+        return text(
+            "Quick checks and memory cards you answer come back in reviews. How much you \
+remember, and what is coming up, shows here.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into();
+    }
+    let figure = |value: String, label: String| -> Element<'_, Message> {
+        column![
+            text(value).size(20).font(SEMIBOLD).color(TEXT),
+            text(label).size(12).color(MUTED),
+        ]
+        .spacing(2)
+        .width(Length::Fill)
+        .into()
+    };
+    let figures = row![
+        figure(
+            s.remembered_percent()
+                .map_or("–".to_string(), |p| format!("{p}%")),
+            "remembered".to_string(),
+        ),
+        figure(
+            s.cards.to_string(),
+            format!("in reviews, {} settled", s.settled),
+        ),
+        figure(s.next_week().to_string(), "due this week".to_string()),
+    ]
+    .spacing(8);
+    // The forecast: a bar per day, as high as its share of the busiest day.
+    let peak = s.peak().max(1) as f32;
+    let bar = |n: usize| -> Element<'_, Message> {
+        let h = if n == 0 {
+            1.0
+        } else {
+            4.0 + 32.0 * n as f32 / peak
+        };
+        container(
+            container(Space::new().width(Length::Fill).height(h))
+                .width(Length::Fill)
+                .style(move |_: &Theme| container::Style {
+                    background: Some(Background::Color(if n == 0 { BORDER } else { MUTED })),
+                    border: border::rounded(1),
+                    ..container::Style::default()
+                }),
+        )
+        .height(36)
+        .width(Length::Fill)
+        .align_y(iced::alignment::Vertical::Bottom)
+        .into()
+    };
+    let forecast = column![
+        text(format!(
+            "Coming up: {} in the next {} days, {} on the busiest",
+            s.forecast.iter().sum::<usize>(),
+            stats::FORECAST_DAYS,
+            s.peak()
+        ))
+        .size(12)
+        .color(MUTED),
+        row(s.forecast.iter().map(|&n| bar(n))).spacing(2),
+        row![
+            text("Today").size(11).color(FAINT).width(Length::Fill),
+            text(format!("In {} days", stats::FORECAST_DAYS - 1))
+                .size(11)
+                .color(FAINT),
+        ],
+    ]
+    .spacing(4);
+    // The calendar: four weeks of days with a review, a row a week, oldest first.
+    let mut times = rhythm::review_times(&app.concepts, &app.palace.palace);
+    times.extend(rhythm::card_times(&app.checks));
+    let days = stats::days(&times, now, stats::CALENDAR_DAYS);
+    let studied = days.iter().filter(|d| **d).count();
+    let cell = |done: bool| -> Element<'_, Message> {
+        container(Space::new().width(Length::Fill).height(10))
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: done.then_some(Background::Color(OK)),
+                border: Border {
+                    color: if done { OK } else { BORDER },
+                    width: 1.0,
+                    radius: 2.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    };
+    let calendar = column![
+        text(format!(
+            "Days with a review: {studied} of the last {}",
+            stats::CALENDAR_DAYS
+        ))
+        .size(12)
+        .color(MUTED),
+        Column::with_children(
+            days.chunks(7)
+                .map(|w| row(w.iter().map(|&d| cell(d))).spacing(3).into()),
+        )
+        .spacing(3),
+    ]
+    .spacing(4);
+    let mut col = column![
+        figures,
+        forecast,
+        calendar,
+        text(s.note()).size(13).color(MUTED)
+    ]
+    .spacing(12);
+    if s.hard > 0 {
+        col = col.push(
+            text(match s.hard {
+                1 => "1 hard card is out of reviews until it's taught another way.".to_string(),
+                n => format!("{n} hard cards are out of reviews until they're taught another way."),
+            })
+            .size(12)
+            .color(MUTED),
+        );
+    }
+    col.padding(iced::Padding {
         right: 6.0,
         ..iced::Padding::ZERO
     })

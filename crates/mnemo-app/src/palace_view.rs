@@ -285,6 +285,8 @@ pub struct PalaceView {
     /// The part the walk camera frames, and the scene (key) it belongs to.
     framed: Option<(u64, usize)>,
     pub error: Option<String>,
+    /// Less motion (You tab, Display): cut to the next stop instead of gliding.
+    pub reduce_motion: bool,
 }
 
 const YAW: f32 = 0.62;
@@ -391,6 +393,7 @@ impl PalaceView {
             glide: None,
             framed: None,
             error,
+            reduce_motion: false,
         };
         v.rebuild();
         v
@@ -629,6 +632,12 @@ impl PalaceView {
             zoom: 2.4,
         };
         self.framed = self.part_of(house, item).map(|p| (self.key, p));
+        if self.reduce_motion {
+            // A cut: the camera is at the stop at once.
+            (self.yaw, self.pitch, self.zoom) = (to.yaw, to.pitch, to.zoom);
+            self.glide = None;
+            return;
+        }
         self.glide = Some(Glide {
             from_part,
             from,
@@ -1932,6 +1941,33 @@ pub fn walk_score(remembered: usize, half: usize, total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn less_motion_cuts_to_the_stop_instead_of_gliding() {
+        let dir = std::env::temp_dir().join(format!("mnemo-cut-{}", std::process::id()));
+        let item = |title: &str| mnemo_core::palace::Item {
+            title: title.into(),
+            image: String::new(),
+            object: mnemo_core::palace::Object {
+                base: "bed".into(),
+                ..Default::default()
+            },
+            content: "c".into(),
+            created: 0,
+            chat: None,
+            first_title: String::new(),
+            recall: Default::default(),
+        };
+        for reduce in [false, true] {
+            let mut v = PalaceView::new(dir.clone());
+            v.palace.add("Engines", item("Cam"));
+            v.palace.add("Engines", item("Valve"));
+            v.reduce_motion = reduce;
+            v.start_walk("Walk".into(), vec![(0, 0), (0, 1)]);
+            assert_eq!(v.gliding(), !reduce, "reduce motion: {reduce}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn walk_scores_count_half_answers_apart() {

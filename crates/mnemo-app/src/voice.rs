@@ -38,6 +38,16 @@ pub enum Target {
     Walk,
     /// The open fill-in-the-blank check, in a lesson or a review.
     Blank,
+    /// A phrase to say aloud (a reply's `say` block): (message, block).
+    Say(usize, usize),
+}
+
+impl Target {
+    /// A box inside the scrolling chat, whose listening line shows above the composer
+    /// (and whose recording the composer's button also stops).
+    pub fn in_chat(self) -> bool {
+        matches!(self, Target::Blank | Target::Say(..))
+    }
 }
 
 /// What the microphone thread shares with the app.

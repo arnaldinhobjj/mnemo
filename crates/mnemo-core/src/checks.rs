@@ -28,6 +28,20 @@ pub const RETRY_AFTER: u64 = 60 * 60;
 /// Most checks in one review.
 pub const REVIEW_LIMIT: usize = 10;
 
+/// From this many due, the review invite says the learner is catching up after time
+/// away: the most overdue come first, [`REVIEW_LIMIT`] a review, with no pressure to
+/// clear them all at once.
+pub const CATCH_UP_AT: usize = 3 * REVIEW_LIMIT;
+
+/// A card waits this long after its sibling ([`Deck::siblings`]) was answered right: it
+/// comes back on another day, not straight after the answer that gives it away.
+pub const SIBLING_REST: u64 = 16 * 60 * 60;
+
+/// The furthest [`Deck::even_out`] moves a review, in days.
+pub const MAX_SHIFT_DAYS: u64 = 4;
+
+const DAY: u64 = crate::palace::DAY;
+
 /// How a check was answered, for its place on the review ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -48,6 +62,61 @@ impl Outcome {
             (true, false) => Outcome::Right,
         }
     }
+}
+
+/// Right answers in a row after which a multiple-choice check is asked with the answer
+/// typed (when it is short enough to type), and after which it is asked as free recall:
+/// the question alone, the answer turned over and marked by the learner.
+pub const TYPE_FROM: u32 = 2;
+pub const RECALL_FROM: u32 = 4;
+/// Longest right option that is asked typed (in words, and in characters).
+const TYPED_WORDS: usize = 3;
+const TYPED_CHARS: usize = 24;
+
+/// How the end of a question asked with its answer typed reads (`Blank::prompt`).
+pub const TYPED_GAP: &str = "Answer: ___";
+
+/// A multiple-choice question asked with its answer typed, if the right option is short.
+pub fn typed_form(q: &Quiz) -> Option<Blank> {
+    let right = q.options.get(q.answer)?;
+    let answer = right.text.trim().trim_end_matches('.').to_string();
+    if answer.is_empty()
+        || answer.split_whitespace().count() > TYPED_WORDS
+        || answer.chars().count() > TYPED_CHARS
+    {
+        return None;
+    }
+    Some(Blank {
+        prompt: format!("{} {TYPED_GAP}", q.question.trim()),
+        answers: vec![answer],
+        why: right.why.clone(),
+        task: String::new(),
+        before: Vec::new(),
+        after: Vec::new(),
+    })
+}
+
+/// A multiple-choice question asked as free recall: the question on the front, the right
+/// answer and why on the back.
+pub fn recall_form(q: &Quiz) -> Option<Flash> {
+    let right = q.options.get(q.answer)?;
+    // The option's note is written for someone who just picked it ("Right: …").
+    let why = right.why.trim();
+    let why = ["Right:", "Right.", "Right,", "Yes:", "Yes."]
+        .iter()
+        .find_map(|p| why.strip_prefix(p))
+        .unwrap_or(why)
+        .trim();
+    let back = if why.is_empty() {
+        right.text.clone()
+    } else {
+        let mut why = why.to_string();
+        if let Some(first) = why.get(..1) {
+            why = first.to_uppercase() + &why[1..];
+        }
+        format!("{}\n\n{why}", right.text)
+    };
+    Flash::new(&q.question, &back, "", None)
 }
 
 /// What a card asks. Stored as a `"quiz"`, `"blank"`, `"order"` or `"card"` key on the card,
@@ -71,15 +140,36 @@ impl Card {
         self.flagged.is_none()
     }
 
+    /// Out of reviews because it was missed again and again ([`HARD_AFTER`]).
+    pub fn is_hard(&self) -> bool {
+        self.flagged.as_deref() == Some(HARD)
+    }
+
     /// What a review asks: once a multiple-choice question has been answered right, one
     /// of its other versions if it has any ([`Quiz::fresh`]), so the answer can't come
     /// from remembering the question. The flag says whether it is such a version.
     pub fn asked(&self) -> (Check, bool) {
         match &self.check {
-            Check::Choice(q) => match q.fresh(self.recall.remembered) {
-                Some(v) => (Check::Choice(v.clone()), true),
-                None => (self.check.clone(), false),
-            },
+            Check::Choice(q) => {
+                let (q, fresh) = match q.fresh(self.recall.remembered) {
+                    Some(v) => (v, true),
+                    None => (q, false),
+                };
+                // As the idea gets stronger the same question asks for more: the answer
+                // typed instead of picked, then recalled with nothing to pick from.
+                let streak = self.recall.streak;
+                if streak >= RECALL_FROM {
+                    if let Some(f) = recall_form(q) {
+                        return (Check::Flash(f), true);
+                    }
+                }
+                if streak >= TYPE_FROM {
+                    if let Some(b) = typed_form(q) {
+                        return (Check::Blank(b), true);
+                    }
+                }
+                (Check::Choice(q.clone()), fresh)
+            }
             _ => (self.check.clone(), false),
         }
     }
@@ -99,6 +189,21 @@ impl Check {
     pub fn is_flash(&self) -> bool {
         matches!(self, Check::Flash(_))
     }
+
+    /// The right answer in words: the right option, the blank's word, the steps in order,
+    /// or the card's back.
+    pub fn answer(&self) -> String {
+        match self {
+            Check::Choice(q) => q
+                .options
+                .get(q.answer)
+                .map(|o| o.text.clone())
+                .unwrap_or_default(),
+            Check::Blank(b) => b.answers.first().cloned().unwrap_or_default(),
+            Check::Order(o) => o.steps.join(" → "),
+            Check::Flash(f) => f.back.clone(),
+        }
+    }
 }
 
 /// What is due, in words: "2 quick checks", "1 memory card", or "2 quick checks and 1
@@ -117,7 +222,7 @@ pub fn due_words(checks: usize, cards: usize) -> String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     #[serde(flatten)]
     pub check: Check,
@@ -135,12 +240,50 @@ pub struct Card {
     /// differently without the key); `None` while it is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flagged: Option<String>,
+    /// Days it was missed on (a miss counts once in [`LAPSE_GAP`], so the tries again
+    /// inside one review don't add up): at [`HARD_AFTER`] it is a hard card.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lapses: u32,
+    /// When the last counted miss was (seconds since the epoch).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub lapsed: u64,
+    /// The memory as FSRS models it, updated on every answer whichever schedule is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<crate::fsrs::Memory>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero_u64(n: &u64) -> bool {
+    *n == 0
+}
+
+/// Days a card can be missed on before it leaves reviews as a hard card, to be taught
+/// another way rather than shown again unchanged (Anki's "leech", which waits for 8).
+pub const HARD_AFTER: u32 = 4;
+
+/// Misses closer together than this count once towards [`HARD_AFTER`] (seconds).
+pub const LAPSE_GAP: u64 = 12 * 60 * 60;
+
+/// Why a hard card is out of reviews.
+pub const HARD: &str = "you missed it on 4 different days, so it needs teaching another way";
+
+/// After a hard card is re-taught, how long before it comes back in reviews (seconds): the
+/// fresh check from the new lesson comes first.
+pub const RESCUED_AFTER: u64 = 24 * 60 * 60;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Deck {
     #[serde(default)]
     pub cards: Vec<Card>,
+    /// How reviews are spaced: the fixed gaps (the default) or FSRS.
+    #[serde(default)]
+    pub schedule: crate::fsrs::Schedule,
+    /// How well FSRS has predicted the review answers so far (kept whichever is on).
+    #[serde(default)]
+    pub fsrs: crate::fsrs::Tally,
 }
 
 impl Deck {
@@ -202,6 +345,9 @@ impl Deck {
                     added: now,
                     recall: Recall::default(),
                     flagged: None,
+                    lapses: 0,
+                    lapsed: 0,
+                    memory: None,
                 });
                 self.cards.len() - 1
             }
@@ -234,6 +380,9 @@ impl Deck {
                 ..Recall::default()
             },
             flagged: None,
+            lapses: 0,
+            lapsed: 0,
+            memory: None,
         });
         Some(self.cards.len() - 1)
     }
@@ -250,8 +399,13 @@ impl Deck {
                 ..
             }) => {
                 // Who made a card doesn't change when it is reworded.
-                let mine = old.mine;
-                *old = Flash { mine, ..card };
+                // Nor does its picture: the form edits only the words.
+                let (mine, picture) = (old.mine, old.picture.take());
+                *old = Flash {
+                    mine,
+                    picture: card.picture.or(picture),
+                    ..card
+                };
                 true
             }
             _ => false,
@@ -335,51 +489,197 @@ impl Deck {
     /// The cards for a review of one pack: its `limit` most overdue cards, mixed like
     /// [`Self::due`].
     pub fn due_in_pack(&self, pack: &str, now: u64, limit: usize) -> Vec<usize> {
+        let pack = self.in_pack(pack);
         let mut due: Vec<usize> = self
-            .in_pack(pack)
+            .available(now)
             .into_iter()
-            .filter(|&i| self.cards[i].asked_in_reviews() && self.cards[i].recall.is_due(now))
+            .filter(|i| pack.contains(i))
             .collect();
-        due.sort_by_key(|&i| self.cards[i].recall.due);
         due.truncate(limit);
         self.interleave(due)
     }
 
     /// How many quick checks and how many memory cards are due.
     pub fn due_kinds(&self, now: u64) -> (usize, usize) {
-        let due = self
-            .cards
+        let due = self.available(now);
+        let cards = due
             .iter()
-            .filter(|c| c.asked_in_reviews() && c.recall.is_due(now));
-        let cards = due.clone().filter(|c| c.check.is_flash()).count();
-        (due.count() - cards, cards)
+            .filter(|&&i| self.cards[i].check.is_flash())
+            .count();
+        (due.len() - cards, cards)
     }
 
     /// Records an answer: right moves it up the ladder, right with help brings it back after
-    /// the same wait without moving up, a miss brings it back in [`RETRY_AFTER`].
-    pub fn record(&mut self, i: usize, outcome: Outcome, now: u64) {
+    /// the same wait without moving up, a miss brings it back in [`RETRY_AFTER`]. A miss on
+    /// the [`HARD_AFTER`]th different day takes the card out of reviews as a hard card;
+    /// returns true when that happens.
+    pub fn record(&mut self, i: usize, outcome: Outcome, now: u64) -> bool {
         let Some(c) = self.cards.get_mut(i) else {
-            return;
+            return false;
+        };
+        // FSRS's view, kept whichever schedule is on: its prediction is scored on a real
+        // review (a day or more after the last answer), then the memory is updated.
+        let days = if c.recall.tries == 0 {
+            0.0
+        } else {
+            now.saturating_sub(c.recall.last) as f64 / DAY as f64
+        };
+        if let (Some(m), true) = (c.memory, days >= 1.0) {
+            self.fsrs.add(
+                crate::fsrs::retrievability(days, m.stability),
+                outcome == Outcome::Right,
+            );
+        }
+        let rating = match outcome {
+            Outcome::Right => crate::fsrs::Rating::Good,
+            Outcome::Helped => crate::fsrs::Rating::Hard,
+            Outcome::Missed => crate::fsrs::Rating::Again,
+        };
+        let memory = crate::fsrs::next(c.memory, rating, days);
+        c.memory = Some(memory);
+        let fsrs_wait = match self.schedule {
+            crate::fsrs::Schedule::Fsrs { .. } => {
+                Some(crate::fsrs::wait(memory, self.schedule.retention()))
+            }
+            crate::fsrs::Schedule::Fixed => None,
         };
         match outcome {
-            Outcome::Right => c.recall.record(Grade::Remembered, now),
-            Outcome::Helped => c.recall.record(Grade::Half, now),
+            Outcome::Right => {
+                c.recall.record(Grade::Remembered, now);
+                if let Some(w) = fsrs_wait {
+                    c.recall.due = now + w;
+                }
+                self.even_out(i, now);
+            }
+            Outcome::Helped => {
+                c.recall.record(Grade::Half, now);
+                if let Some(w) = fsrs_wait {
+                    c.recall.due = now + w;
+                }
+                self.even_out(i, now);
+            }
             Outcome::Missed => {
                 c.recall.record(Grade::Missed, now);
                 c.recall.due = now + RETRY_AFTER;
+                if c.lapses == 0 || now >= c.lapsed + LAPSE_GAP {
+                    c.lapses += 1;
+                    c.lapsed = now;
+                }
+                if c.lapses >= HARD_AFTER && c.flagged.is_none() {
+                    c.flagged = Some(HARD.to_string());
+                    return true;
+                }
             }
         }
+        false
+    }
+
+    /// The hard cards: out of reviews until they are taught another way.
+    pub fn hard(&self) -> Vec<usize> {
+        (0..self.cards.len())
+            .filter(|&i| self.cards[i].is_hard())
+            .collect()
+    }
+
+    /// A hard card is being taught another way: it goes back in reviews with its misses
+    /// forgotten, from the bottom of the ladder, due in [`RESCUED_AFTER`] so the new
+    /// lesson's own check comes first. False if it is not a hard card.
+    pub fn rescue(&mut self, i: usize, now: u64) -> bool {
+        let Some(c) = self.cards.get_mut(i).filter(|c| c.is_hard()) else {
+            return false;
+        };
+        c.flagged = None;
+        c.lapses = 0;
+        c.lapsed = 0;
+        c.recall.streak = 0;
+        c.recall.due = now + RESCUED_AFTER;
+        true
     }
 
     /// The cards for a review: the `limit` most overdue, mixed so that checks on the same
     /// idea are spread apart (see `interleave`).
     pub fn due(&self, now: u64, limit: usize) -> Vec<usize> {
+        let mut due = self.available(now);
+        due.truncate(limit);
+        self.interleave(due)
+    }
+
+    /// The cards that can be asked now, most overdue first: in reviews and due, leaving
+    /// out a card whose sibling ([`Self::siblings`]) was answered right in the last
+    /// [`SIBLING_REST`] (that answer would give it away; a missed one doesn't), and a cloze
+    /// card whose sibling is already on the list (its front shows the other's answer).
+    fn available(&self, now: u64) -> Vec<usize> {
         let mut due: Vec<usize> = (0..self.cards.len())
             .filter(|&i| self.cards[i].asked_in_reviews() && self.cards[i].recall.is_due(now))
             .collect();
-        due.sort_by_key(|&i| self.cards[i].recall.due);
-        due.truncate(limit);
-        self.interleave(due)
+        due.sort_by_key(|&i| (self.cards[i].recall.due, i));
+        let rested = |i: usize| {
+            !(0..self.cards.len()).any(|k| {
+                k != i
+                    && self.cards[k].recall.last_ok
+                    && now.saturating_sub(self.cards[k].recall.last) < SIBLING_REST
+                    && self.siblings(i, k)
+            })
+        };
+        let mut out: Vec<usize> = Vec::new();
+        for i in due {
+            let cloze_shown =
+                self.cards[i].check.is_flash() && out.iter().any(|&k| self.siblings(i, k));
+            if rested(i) && !cloze_shown {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    /// Whether cards `a` and `b` ask the same thing in two ways, so one answer gives the
+    /// other away: two quick checks (choice, fill-in or ordering) on the same idea, or two
+    /// cloze cards cut from the same sentence.
+    pub fn siblings(&self, a: usize, b: usize) -> bool {
+        let (Some(x), Some(y)) = (self.cards.get(a), self.cards.get(b)) else {
+            return false;
+        };
+        if a == b {
+            return false;
+        }
+        match (&x.check, &y.check) {
+            (Check::Flash(f), Check::Flash(g)) => {
+                f.front.contains(crate::flash::GAP)
+                    && g.front.contains(crate::flash::GAP)
+                    && f.front.replacen(crate::flash::GAP, &f.back, 1)
+                        == g.front.replacen(crate::flash::GAP, &g.back, 1)
+            }
+            (Check::Flash(_), _) | (_, Check::Flash(_)) => false,
+            _ => {
+                let key = idea_key(&x.concept);
+                !key.is_empty() && key == idea_key(&y.concept)
+            }
+        }
+    }
+
+    /// After an answer moved card `i`'s next review `interval` ahead: moves it a day or
+    /// two either way (about a tenth of the interval, for waits of a week or more) to the
+    /// day with the fewest other reviews, so no day piles up. Ties keep the day closest to
+    /// the one planned.
+    fn even_out(&mut self, i: usize, now: u64) {
+        let due = self.cards[i].recall.due;
+        let interval = due.saturating_sub(now);
+        if interval < 7 * DAY {
+            return;
+        }
+        let reach = ((interval / DAY) / 10).clamp(1, MAX_SHIFT_DAYS) as i64;
+        let load = |day: u64| {
+            self.cards
+                .iter()
+                .enumerate()
+                .filter(|&(k, c)| k != i && c.asked_in_reviews() && c.recall.due / DAY == day / DAY)
+                .count()
+        };
+        let best = (-reach..=reach)
+            .map(|d| (due as i64 + d * DAY as i64) as u64)
+            .min_by_key(|&t| (load(t), t.abs_diff(due)))
+            .unwrap_or(due);
+        self.cards[i].recall.due = best;
     }
 
     /// How many different ideas the next review's cards come from.
@@ -450,11 +750,26 @@ impl Deck {
         order
     }
 
+    /// For a study plan's goal day: brings every card in reviews that would next come back
+    /// after the day before `deadline` to that day, so what was learnt is fresh on the day.
+    /// Does nothing once that day has come. Returns how many cards moved.
+    pub fn peak_by(&mut self, deadline: u64, now: u64) -> usize {
+        let eve = deadline.saturating_sub(crate::palace::DAY);
+        if eve <= now {
+            return 0;
+        }
+        let mut moved = 0;
+        for c in &mut self.cards {
+            if c.asked_in_reviews() && c.recall.due > eve {
+                c.recall.due = eve;
+                moved += 1;
+            }
+        }
+        moved
+    }
+
     pub fn due_count(&self, now: u64) -> usize {
-        self.cards
-            .iter()
-            .filter(|c| c.asked_in_reviews() && c.recall.is_due(now))
-            .count()
+        self.available(now).len()
     }
 
     /// The card asking `question` (as cards are matched: without case).
@@ -491,6 +806,42 @@ fn idea_key(concept: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn fsrs_sets_the_wait_when_chosen_and_is_scored_either_way() {
+        let now = 1_000 * DAY;
+        let mut fixed = Deck::default();
+        let a = fixed.add(quiz("A?"), None, "A", Outcome::Right, now);
+        assert_eq!(fixed.cards[a].recall.due, now + DAY, "fixed: the first gap");
+        assert!(fixed.cards[a].memory.is_some(), "FSRS follows along");
+        assert_eq!(fixed.fsrs.reviews, 0, "a first answer is not a review");
+        let later = now + 3 * DAY;
+        fixed.record(a, Outcome::Right, later);
+        assert_eq!(fixed.fsrs.reviews, 1);
+        assert_eq!(fixed.fsrs.right, 1);
+
+        let mut fsrs = Deck {
+            schedule: crate::fsrs::Schedule::Fsrs { retention: 0.9 },
+            ..Deck::default()
+        };
+        let b = fsrs.add(quiz("B?"), None, "B", Outcome::Right, now);
+        let first = fsrs.cards[b].memory.unwrap();
+        assert_eq!(
+            fsrs.cards[b].recall.due,
+            now + crate::fsrs::wait(first, 0.9),
+            "FSRS: the wait from its memory model"
+        );
+        let mut keen = Deck {
+            schedule: crate::fsrs::Schedule::Fsrs { retention: 0.95 },
+            ..Deck::default()
+        };
+        let c = keen.add(quiz("C?"), None, "C", Outcome::Right, now);
+        assert!(keen.cards[c].recall.due <= fsrs.cards[b].recall.due);
+        // A miss still comes back soon, whichever schedule.
+        fsrs.record(b, Outcome::Missed, later);
+        assert_eq!(fsrs.cards[b].recall.due, later + RETRY_AFTER);
+    }
+
     use super::*;
     use crate::palace::DAY;
     use crate::quiz::Choice;
@@ -540,11 +891,46 @@ mod tests {
         d.record(i, Outcome::Helped, 30);
         assert!(d.cards[i].asked().1);
         d.record(i, Outcome::Right, 40);
-        assert_eq!(d.cards[i].asked(), (Check::Choice(with.clone()), false));
+        // Two right in a row: the question itself again, now with its answer typed.
+        let (asked, _) = d.cards[i].asked();
+        assert_eq!(asked.question(), "Q? Answer: ___");
         // The same question asked again in a lesson without versions keeps the ones it had.
         let j = d.add(quiz("q?"), None, "Idea", Outcome::Right, 50);
         assert_eq!((i, d.cards.len()), (j, 1));
         assert!(matches!(&d.cards[i].check, Check::Choice(q) if q.variants.len() == 1));
+    }
+
+    #[test]
+    fn a_card_missed_on_four_days_becomes_hard_and_can_be_rescued() {
+        let mut d = Deck::default();
+        let i = d.add(quiz("Q?"), None, "Idea", Outcome::Right, 0);
+        // Missed three times in one review: one day of misses.
+        for k in 0..3 {
+            assert!(!d.record(i, Outcome::Missed, DAY + k * 60));
+        }
+        assert_eq!(d.cards[i].lapses, 1);
+        assert!(!d.record(i, Outcome::Missed, 2 * DAY));
+        assert!(!d.record(i, Outcome::Right, 2 * DAY + 60));
+        assert!(!d.record(i, Outcome::Missed, 3 * DAY));
+        assert!(d.hard().is_empty());
+        // The fourth day takes it out of reviews, once.
+        assert!(d.record(i, Outcome::Missed, 4 * DAY));
+        assert!(!d.record(i, Outcome::Missed, 5 * DAY));
+        assert_eq!(d.hard(), vec![i]);
+        assert!(d.due(9 * DAY, 10).is_empty());
+        assert_eq!(d.cards[i].check.answer(), "Yes");
+        // Re-taught: back in reviews a day later, its misses forgotten.
+        assert!(d.rescue(i, 6 * DAY));
+        assert!(!d.rescue(i, 6 * DAY));
+        assert!(d.hard().is_empty());
+        assert_eq!(d.cards[i].lapses, 0);
+        assert!(d.due(6 * DAY + 60, 10).is_empty());
+        assert_eq!(d.due(7 * DAY, 10), vec![i]);
+        // A reported check is not a hard card and can't be rescued.
+        let j = d.add(quiz("R?"), None, "Idea", Outcome::Right, 0);
+        d.flag(j, "you reported a mistake in it");
+        assert!(!d.cards[j].is_hard());
+        assert!(!d.rescue(j, 6 * DAY));
     }
 
     #[test]
@@ -596,6 +982,47 @@ mod tests {
         assert_eq!(d.cards[a].recall.tries, 3);
         assert_eq!(d.cards[a].chat.as_deref(), Some("chat1"));
         assert_eq!(d.cards[a].concept, "Idea A");
+    }
+
+    #[test]
+    fn a_stronger_idea_is_asked_typed_then_from_memory() {
+        let mut d = Deck::default();
+        d.add(
+            quiz("Does the cam turn at half speed?"),
+            None,
+            "Cams",
+            Outcome::Right,
+            0,
+        );
+        let card = &mut d.cards[0];
+        assert!(matches!(card.asked(), (Check::Choice(_), false)));
+        card.recall.streak = TYPE_FROM;
+        let (Check::Blank(b), true) = card.asked() else {
+            panic!("typed at {TYPE_FROM} in a row")
+        };
+        assert_eq!(b.prompt, "Does the cam turn at half speed? Answer: ___");
+        assert!(b.grade("yes").counts());
+        card.recall.streak = RECALL_FROM;
+        let (Check::Flash(f), true) = card.asked() else {
+            panic!("free recall at {RECALL_FROM} in a row")
+        };
+        assert_eq!(f.front, "Does the cam turn at half speed?");
+        assert_eq!(f.back, "Yes", "a bare \"Right.\" note is left off");
+        let Check::Choice(mut q) = quiz("Speed?") else {
+            unreachable!()
+        };
+        q.options[0].why = "Right: it turns once every two crank turns.".into();
+        assert_eq!(
+            recall_form(&q).unwrap().back,
+            "Yes\n\nIt turns once every two crank turns."
+        );
+        // A long answer is never typed: it stays a choice until free recall.
+        let Check::Choice(mut q) = quiz("Why?") else {
+            unreachable!()
+        };
+        q.options[0].text = "Because each valve opens once per cycle".into();
+        assert!(typed_form(&q).is_none());
+        assert!(recall_form(&q).is_some());
     }
 
     #[test]
@@ -766,5 +1193,98 @@ mod tests {
         assert_eq!(Deck::load(&dir), d);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(Deck::load(&dir), Deck::default());
+    }
+
+    #[test]
+    fn a_goal_day_pulls_later_reviews_in_to_its_eve() {
+        let now = 100 * DAY;
+        let mut d = Deck::default();
+        let soon = d.add(quiz("Soon?"), None, "A", Outcome::Missed, now);
+        let late = d.add(quiz("Late?"), None, "B", Outcome::Right, now);
+        d.cards[late].recall.due = now + 40 * DAY;
+        let soon_due = d.cards[soon].recall.due;
+        assert!(soon_due < now + 9 * DAY);
+        assert_eq!(d.peak_by(now + 10 * DAY, now), 1);
+        assert_eq!(d.cards[late].recall.due, now + 9 * DAY);
+        assert_eq!(d.cards[soon].recall.due, soon_due);
+        // Once the eve has come, nothing moves.
+        assert_eq!(d.peak_by(now + DAY, now + DAY), 0);
+    }
+
+    fn cloze_card(front: &str, back: &str) -> Flash {
+        Flash::new(front, back, "", None).unwrap()
+    }
+
+    #[test]
+    fn siblings_wait_for_another_day() {
+        use crate::flash::GAP;
+        let now = 100 * DAY;
+        let mut d = Deck::default();
+        // Two checks on one idea and one on another, all due.
+        let a1 = d.add(quiz("A1?"), None, "Idea A", Outcome::Missed, now);
+        let a2 = d.add(quiz("A2?"), None, "idea a", Outcome::Missed, now);
+        let b = d.add(quiz("B?"), None, "Idea B", Outcome::Missed, now);
+        let later = now + 2 * RETRY_AFTER;
+        assert!(d.siblings(a1, a2) && !d.siblings(a1, b));
+        // Missed ones come back together: relearning needs them.
+        assert_eq!(d.due_count(later), 3);
+        // A right answer on A1 holds A2 back until the next day.
+        d.record(a1, Outcome::Right, later);
+        assert_eq!(d.due(later + 60, 10), [b]);
+        assert_eq!(d.due_count(later + 60), 1);
+        assert!(d.due(later + SIBLING_REST, 10).contains(&a2));
+        // Cloze cards from one sentence: one per review, the other another day.
+        let mut e = Deck::default();
+        let s1 = e
+            .add_card(
+                cloze_card(&format!("The {GAP} turns at half speed."), "camshaft"),
+                None,
+                "",
+                now,
+                now,
+            )
+            .unwrap();
+        let s2 = e
+            .add_card(
+                cloze_card(&format!("The camshaft turns at {GAP}."), "half speed"),
+                None,
+                "",
+                now,
+                now,
+            )
+            .unwrap();
+        let other = e
+            .add_card(
+                cloze_card(&format!("A {GAP} opens once a cycle."), "valve"),
+                None,
+                "",
+                now,
+                now,
+            )
+            .unwrap();
+        assert!(e.siblings(s1, s2) && !e.siblings(s1, other));
+        assert_eq!(e.due(now, 10), [s1, other]);
+        assert_eq!(e.due_count(now), 2);
+    }
+
+    #[test]
+    fn long_waits_move_to_the_quietest_nearby_day() {
+        let now = 100 * DAY;
+        let mut d = Deck::default();
+        // Five cards already due 30 days out, none the day after.
+        for k in 0..5 {
+            let i = d.add(quiz(&format!("Q{k}?")), None, "", Outcome::Right, now);
+            d.cards[i].recall.due = now + 30 * DAY;
+        }
+        // A card one step from a 30-day wait.
+        let c = d.add(quiz("C?"), None, "C", Outcome::Right, now);
+        d.cards[c].recall.streak = 4;
+        d.record(c, Outcome::Right, now);
+        let day = (d.cards[c].recall.due - now) / DAY;
+        assert_ne!(day, 30, "moved off the busy day");
+        assert!((27..=33).contains(&day), "{day}");
+        // Short waits stay as they are.
+        let s = d.add(quiz("S?"), None, "S", Outcome::Right, now);
+        assert_eq!(d.cards[s].recall.due, now + DAY);
     }
 }

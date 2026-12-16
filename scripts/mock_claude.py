@@ -281,6 +281,29 @@ def start_block(start):
 
 COMPLETE = '\n\n```complete\n{"task": "The crank turns 600 times. How often does each intake valve open?", "steps": ["One four-stroke cycle takes two crank turns.", "So 600 crank turns are ___ cycles.", "Each intake valve opens once in every cycle, so it opens as many times as there are cycles."], "answers": ["300", "three hundred"], "why": "600 ÷ 2 = 300: one cycle for every two crank turns."}\n```'
 
+PROBLEM = '\n\n```problem\n{"task": "The crank turns 900 times. How many times does each exhaust valve open?"}\n```'
+
+
+def step_marking(last):
+    """A step check's marking: the first step that multiplies by two is wrong, 450 solves it."""
+    steps = [l for l in last.split('\n')[1:] if l.strip()]
+    for i, step in enumerate(steps):
+        if '1800' in step or '× 2' in step or '* 2' in step or 'x 2' in step or 'times 2' in step:
+            block = {"concept": "Why the camshaft turns at half speed", "first_wrong": i + 1,
+                     "why": "Each cycle takes two crank turns, so the turns are divided by two to get cycles, not multiplied.",
+                     "next": "How many cycles are 900 crank turns?", "solved": False}
+            return ("Good start: the first step holds. Look again at step %d." % (i + 1)
+                    + "\n\n```stepcheck\n" + json.dumps(block) + "\n```" + TEACH % ('steps', 'partly'))
+    if any('450' in s for s in steps):
+        block = {"concept": "Why the camshaft turns at half speed", "solved": True}
+        return ("Every step holds: **450** openings, one per cycle."
+                + "\n\n```stepcheck\n" + json.dumps(block) + "\n```" + TEACH % ('steps', 'understood'))
+    block = {"concept": "Why the camshaft turns at half speed",
+             "next": "Now: how many times does an exhaust valve open in each cycle?", "solved": False}
+    return ("So far so good." + "\n\n```stepcheck\n" + json.dumps(block) + "\n```"
+            + TEACH % ('steps', 'partly'))
+
+
 PAGES = [
     ("Four-stroke engine - an engineering reference", "https://example.org/four-stroke"),
     ("Camshaft: function and drive", "https://example.org/camshaft"),
@@ -375,6 +398,26 @@ def chat_reply(body, system=''):
             return OCTANE_RIGHT + TEACH % ('contrast', 'new')
         body = dict(body, messages=body['messages'][:-2])
         last = asked[-1] if asked else ''
+    content = body['messages'][-1]['content']
+    if isinstance(content, list) and any(x.get('type') == 'image' for x in content):
+        # A photo of a problem: say what it shows, then ask for the first step.
+        size = sum(len(x['source']['data']) for x in content if x.get('type') == 'image')
+        return (f"I can see your photo ({size} characters of {content[0]['source']['media_type']}). "
+                "It reads: *Solve 2x + 6 = 14.* Before I say anything more, what would you do "
+                "first to get x on its own?")
+    if 'how do i say' in last.lower():
+        say = {"phrase": "¿Dónde está la estación?", "meaning": "Where is the station?",
+               "sounds": "DON-day ess-TAH lah ess-tah-SYON"}
+        return ("Here it is. Say it aloud and Mnemo will mark each word.\n\n```say\n"
+                + json.dumps(say, ensure_ascii=False) + "\n```")
+    if 'parabola' in last.lower():
+        plot = {"title": "Moving a parabola up and down",
+                "functions": [{"y": "x^2 + c", "label": "y = x² + c"}, {"y": "x^2", "label": "y = x²"}],
+                "x": [-4, 4], "points": [{"x": 0, "y": "c", "label": "vertex"}],
+                "sliders": [{"name": "c", "min": -3, "max": 3, "value": 1}]}
+        return ("Adding a number to x² lifts the whole curve by that much: every point moves "
+                "up by **c**. Before you drag the slider, predict: where will the vertex be "
+                "when c = -2?\n\n```plot\n" + json.dumps(plot) + "\n```")
     if 'octane' in last.lower():
         return OCTANE_WRONG + TEACH % ('analogy', 'new')
     if last.startswith('Make me 3 more memory cards like this one'):
@@ -386,6 +429,105 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    # A ready-to-move-on check: one unaided check per reply, then the verdict.
+    ctx = context_of(body)
+    if 'ready check for the study-plan lesson' in ctx and 'is over' in ctx:
+        right = re.search(r'is over: (\d) of 3', ctx)
+        n = right.group(1) if right else '?'
+        if n == '3':
+            return "That's 3 of 3 without help: you're ready to move on to the next lesson."
+        return f"That's {n} of 3 without help. Not yet: go over why the cam turns at half speed, then try the check again later."
+    # A roleplay: in character, then notes once the learner ends it.
+    if 'The learner has ended the roleplay' in ctx:
+        return ("Nice work staying in the scene. **Went well:** you ordered without switching "
+                "to English.\n\n**To fix:**\n1. You said “Quiero un café con leche, por "
+                "favor, gracias tú.” Better: “Un café con leche, por favor.” (one thank-you is "
+                "enough, and *tú* sounds odd there).\n2. You said “¿Cuánto es costar?” Better: "
+                "“¿Cuánto es?” or “¿Cuánto cuesta?” (*costar* is conjugated).\n\n**Next:** "
+                "practise asking prices with *cuesta* and *cuestan*.")
+    if 'This chat is a roleplay' in ctx:
+        if last.startswith("let's do a roleplay"):
+            return "¡Buenos días! Bienvenido al Café Central. ¿Qué le pongo?"
+        return "Muy bien. Son dos euros con cincuenta. ¿Algo más?"
+    # A course placement: one check per plan lesson, in order, then where to start.
+    if 'placement for the study plan' in ctx and 'is over' in ctx:
+        known = re.search(r'is over: (\d+) of (\d+)', ctx)
+        n = known.group(1) if known else '?'
+        return (f"That's {n} lessons you know already, so the plan skips them. It now starts "
+                "with the first lesson you missed: shall we start it?")
+    if 'placement for the study plan' in ctx:
+        lesson = re.search(r'on the lesson "(.+?)"', ctx)
+        title = lesson.group(1) if lesson else 'this lesson'
+        if last.startswith('placement for my study plan'):
+            lead = "Let's see what you know already. First check, on " + title + "."
+        else:
+            lead = ('Right.' if '“50”' in last else 'Not quite: it turns at half speed.') + \
+                ' Next, on ' + title + '.'
+        return lead + QUIZ
+    if 'ready-to-move-on check for the study-plan lesson' in ctx:
+        if last.startswith('ready check for my study plan'):
+            lead = 'Here is your first check.'
+        else:
+            lead = 'Right.' if '“50”' in last else 'Not quite: it turns at half speed.'
+        return lead + QUIZ
+    if 'The learner added their own sources' in context_of(body) and 'overlap' in last:
+        return ("Your notes put it simply: around the top of the exhaust stroke, both valves "
+                "are open together for a few degrees [Valve timing.pdf, p. 2]. That is because "
+                "the intake valve opens just before top dead centre [Valve timing.pdf, p. 1], "
+                "while the exhaust valve hasn't quite closed." + QUIZ + TEACH % ('steps', 'new'))
+    if last.startswith('make a spoken recap of this lesson'):
+        recap = {"title": "Why the camshaft turns at half speed", "lines": [
+            {"who": "A", "text": "So, Sam, the crank turns twice in one cycle. How often does each valve open?"},
+            {"who": "B", "text": "Twice? Once per turn of the crank."},
+            {"who": "A", "text": "That's the usual slip. A valve opens once per cycle, and a cycle is two crank turns."},
+            {"who": "B", "text": "So the camshaft only needs to turn once while the crank turns twice. Half speed."},
+            {"who": "A", "text": "Exactly. The one thing to remember: one cam turn, two crank turns."}]}
+        return "Here's a short recap to listen to.\n\n```recap\n" + json.dumps(recap) + "\n```"
+    if last.startswith('i ran this in the playground'):
+        return ("It printed the squares because `map` makes a new array, calling your arrow "
+                "function once per number. Try changing `n * n` to `n * 2` and predict the "
+                "output before you run it.")
+    if 'loops in javascript' in last:
+        return ("A `for` loop repeats a block while its condition holds. Predict what this "
+                "prints, then press Run:\n\n```playground\nlet total = 0;\nfor (let i = 1; "
+                "i <= 4; i++) {\n  total += i;\n  console.log(i, total);\n}\ntotal\n```")
+    if last.startswith('plan my study:'):
+        return ("Here's how I'd split it: how the engine breathes first, then what times it, "
+                "then what keeps it running smoothly.\n\n```plan\n- The four-stroke cycle\n"
+                "- Why the camshaft turns at half speed\n- Valve timing and overlap\n"
+                "- The firing order of four cylinders\n```")
+    if last.startswith('make a study guide of this chat'):
+        return ("## Glossary\n\n- **Crankshaft**: turns the pistons' up-and-down into turning.\n"
+                "- **Camshaft**: a shaft with lobes that push the valves open.\n"
+                "- **Four-stroke cycle**: intake, compression, power, exhaust.\n\n"
+                "## Key ideas\n\n1. **The four-stroke cycle**: each cylinder breathes in, "
+                "squeezes, burns and breathes out, over two turns of the crank.\n"
+                "2. **Why the camshaft turns at half speed**: each valve opens once per cycle, "
+                "and a cycle takes two crank turns.\n\n"
+                "## Questions\n\n1. Name the four strokes in order.\n"
+                "2. Why does the camshaft turn once for every two turns of the crank?\n\n"
+                "## Answers\n\n1. Intake, compression, power, exhaust.\n"
+                "2. Each valve opens once per cycle, and a cycle takes two crank turns.")
+    if last.startswith('this looks wrong to me'):
+        return ("Good catch to question it. Checking step by step: the crank turns twice per "
+                "cycle and each valve opens once, so the camshaft turns once per cycle, at half "
+                "crank speed. That part stands; what I left out is why: each valve opens once "
+                "per cycle." + TEACH % ('steps', 'partly'))
+    if 'Guide me is on' in context_of(body) and not last.startswith(('my answer', 'filled in', 'my order', 'my steps')):
+        return ("Let's work it out together. How many times does each valve need to open in "
+                "one cycle, and how many crank turns does a cycle take? Have a go at those two "
+                "first." + TEACH % ('questions', 'new'))
+    if last.startswith('i keep missing this in my reviews'):
+        return ("Let's come at it from a different side this time, with a story instead of "
+                "the rule." + QUIZ + TEACH % ('story', 'new'))
+    if last.startswith('let me predict'):
+        return ("Before you watch, a guess: as the cam's lobe comes round to the follower, "
+                "what happens to the valve, and when does it close again?"
+                + "\n\n```animation\ncam-valve predict\n```\n" + TEACH % ('picture', 'new'))
+    if last.startswith('i think the valve'):
+        return ("You got the main thing: the lobe pushes the valve open. It closes again as the "
+                "lobe passes, pulled shut by its spring. Watch the spring in the animation above."
+                + TEACH % ('picture', 'understood'))
     # Before a lesson: the app says when a deeper lesson opens a chat. The mock asks its two
     # questions unless Engineering already has ideas recorded, then pitches the lesson.
     opens = system.split('This message opens a new chat at', 1)
@@ -402,8 +544,13 @@ def chat_reply(body, system=''):
         return BASICS + QUIZ + start_block('basics')
     if last.startswith('skip the questions'):
         return BASICS + QUIZ + start_block('basics')
-    if 'Research paper for this chat' in context_of(body) and len(body['messages']) == 1:
+    if 'Research paper for this chat (written by' in context_of(body) and len(body['messages']) == 1:
         return PAPER_LESSON + QUIZ + TEACH % ('steps', 'new')
+    if 'to work out step by step' in last:
+        return ("Here's one to work out in your own steps." + PROBLEM
+                + TEACH % ('steps', 'new'))
+    if last.startswith('my steps'):
+        return step_marking(last)
     if last.startswith('fill in') or 'blank' in last:
         return ("Let's see if you can recall it without options." + BLANK
                 + TEACH % ('questions', 'new'))

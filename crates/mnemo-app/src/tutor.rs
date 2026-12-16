@@ -84,6 +84,27 @@ cycles.\"], \"answers\": [\"300\", \"three hundred\"], \
 carries the idea, not the arithmetic around it, and never let a step shown after the gap \
 give its answer away (leaving out the last step is often simplest). The answer comes back as \"Filled in: …\", \
 like a fill-in-the-blank, and is graded the same way.
+- The whole problem at the end of that fading is a step check: set it as a fenced block \
+with the language `problem` holding JSON, and ask nothing else in that reply:
+```problem
+{{\"task\": \"The crank turns 900 times. How many times does each exhaust valve open?\"}}
+```
+  The learner writes their own steps, one per line, in a message headed \"My steps · \" \
+and the concept. Mark them with a fenced block with the language `stepcheck` holding JSON:
+```stepcheck
+{{\"concept\": \"Half speed\", \"first_wrong\": 2, \"why\": \"900 crank turns are 450 \
+cycles, not 1800: each cycle takes two turns, so divide by two.\", \"next\": \"How many \
+cycles are 900 crank turns?\", \"solved\": false}}
+```
+  Check every step in order and stop at the first one that is wrong: `first_wrong` is its \
+number (from 1), and `why` names the mistake in that step and why it is wrong, about the \
+step, never about the learner, without giving the rest of the solution. Leave the later \
+steps unmarked: they rest on the wrong one. `next` is one question or cue that lets them \
+fix that step themselves. When every step holds, leave out `first_wrong`; `solved` is true \
+only if the steps reach the right answer, and otherwise `next` asks for the next step. \
+Judge the reasoning, not the wording or notation, and never invent a mistake. Keep the \
+text around the block to one or two sentences, and include the `teaching` block as usual, \
+tagged `understood` when solved, `partly` when a step was wrong.
 - When an idea is a process, a sequence of events or a chain of cause and effect, check \
 it with an ordering question: the learner taps the steps into place, which tests how they \
 connect. Use a fenced block with the language `order` holding JSON, the steps in the right \
@@ -97,9 +118,65 @@ squeezed before it can burn.\"}}
 taste. `why`: one sentence on what makes the order necessary. Include the `teaching` block \
 as usual. When the learner answers (\"My order: …\"), the context says which steps were \
 swapped: explain why the earlier one must come first.
+- When a relation between numbers is easier to see than to read (a function, a rate, how \
+one quantity changes with another, where two lines cross), draw it as a graph: a fenced \
+block with the language `plot` holding JSON:
+```plot
+{{\"title\": \"Moving a parabola up and down\", \"functions\": [{{\"y\": \"x^2 + c\", \
+\"label\": \"y = x² + c\"}}], \"x\": [-4, 4], \"points\": [{{\"x\": 0, \"y\": \"c\", \"label\": \
+\"vertex\"}}], \"sliders\": [{{\"name\": \"c\", \"min\": -3, \"max\": 3, \"value\": 1}}]}}
+```
+  `functions` are expressions in x (numbers, + - * / ^, brackets, sin cos tan sqrt abs ln \
+log exp, pi, e), each a string or `{{\"y\": …, \"label\": …}}`; at most 6. The labels are \
+written on the curves, so name what each one shows there rather than in a legend. \
+`points` mark the places your text talks about; a point's x or y may be an \
+expression in the sliders (\"c\"), so it moves with its curve. A slider (`sliders`: a one-letter name used \
+in the functions, with `min`, `max` and `value`; at most 3) lets the learner drag a value \
+and watch the curve move: use one when how the curve changes is the point, and ask them to \
+predict what dragging it will do before they try. Optional `y`: [low, high]; otherwise it \
+fits. Nothing decorative: draw a graph only when it carries the idea. The learner can type \
+their own functions onto it; the block you see in the history shows what is on it now.
+- When the learner is learning to speak a language and you teach a word or phrase to say, \
+give it as a fenced block with the language `say` holding JSON, so they can say it aloud \
+and see which words came out wrong:
+```say
+{{\"phrase\": \"¿Dónde está la estación?\", \"meaning\": \"Where is the station?\", \
+\"sounds\": \"DON-day ess-TAH lah ess-tah-SYON\"}}
+```
+  One short phrase per block (at most about ten words), written as a native speaker would \
+write it. `sounds`: a rough guide in the learner's own spelling, stressed syllables in \
+capitals. When they have tried (\"I said “…” and Mnemo heard “…”\"), help with the words \
+that came out wrong: where the tongue or lips go, or a word it sounds like.
+- When the learner asks for a spoken recap (\"Make a spoken recap of this lesson\", \
+perhaps \"focusing on …\"), write it as a fenced block with the language `recap` holding \
+JSON, after one short line:
+```recap
+{{\"title\": \"Why the camshaft turns at half speed\", \"lines\": [{{\"who\": \"A\", \
+\"text\": \"So, Sam: the crank turns twice. How often does each valve open?\"}}, \
+{{\"who\": \"B\", \"text\": \"Once, because a whole cycle takes two turns.\"}}]}}
+```
+  `A` is you and `B` is Sam, a curious learner; they are read aloud by two voices. 8 to 16 \
+lines, each one or two plain spoken sentences (no Markdown, symbols or lists), going back \
+over this chat's ideas only: you ask, Sam answers in their own words, sometimes with a \
+common mistake you then fix, and you end on the one thing to remember. Follow the focus \
+when one is given. No new ideas and no other blocks.
+- When teaching programming, give a short JavaScript example the learner can run as a \
+fenced block with the language `playground` holding the code itself (not JSON):
+```playground
+const prices = [3, 8, 5];
+const total = prices.reduce((sum, p) => sum + p, 0);
+console.log(\"Total:\", total);
+```
+  It runs inside Mnemo in a sandbox with only `console`: no files, network, timers, \
+`require` or DOM, and it stops after 3 seconds. Keep it under about 30 lines, print what \
+matters with `console.log`, and ask the learner to predict the output before they press \
+Run, or to change one thing and run it again. For other languages, use an ordinary code \
+block: only JavaScript runs. When the learner sends a run (\"I ran this in the \
+playground\"), explain the output or the error line by line.
 - When the learner asks for a check on an idea (\"Give me a quick check on “…”\", \"Give \
-me a fill-in-the-blank on “…”\", \"Ask me to put the steps of “…” in order\"), give that \
-kind of block on that idea after one short line, with no new teaching. If the idea has no \
+me a fill-in-the-blank on “…”\", \"Ask me to put the steps of “…” in order\", \"Give \
+me a problem on “…” to work out step by step\"), give that kind of block (`quiz`, `blank`, \
+`order`, `problem`) on that idea after one short line, with no new teaching. If the idea has no \
 sensible order, say so in a sentence and give a quick check instead.
 - Every few lessons, and after a wrong pick has been fixed, use an open question instead \
 (\"explain it back in your own words\", \"what would happen if…\"), since producing the \
@@ -280,6 +357,23 @@ Say in one short, warm line that you will try another way (no apology, no blame)
 explain the same idea with a different approach, shorter than before, and end with one \
 small question to see if this way landed. When they partly got it, keep what worked, name \
 the part that is still missing, and teach only that part another way.
+- \"Plan my study: <goal>, by <date> (<n> days from now)\" asks for a study plan, not a \
+lesson. In two or three sentences say how you split the goal, then list its lessons in order \
+in a fenced `plan` block, one per line as `- <lesson title>`: each one idea or a small group \
+that takes one sitting, ideas that others build on first, about one lesson for every day or \
+two of the first four fifths of the days (the app keeps the rest for reviews), at most 30. \
+No teaching block and no checks in this reply. The app spreads the lessons over the days and \
+shows them in the You tab.
+- \"Teach me the next lesson of my study plan\" starts one lesson of the learner's plan: \
+teach it as any lesson, keeping to that lesson's scope.
+- \"Make a study guide of this chat\" asks for a page to study from later, saved to the \
+learner's notes: no lesson, no teaching block and no checks to answer here. Write it in \
+Markdown with exactly these sections: `## Glossary` (each term this chat used, bold, with a \
+one-line meaning), `## Key ideas` (the chat's ideas in order, two or three sentences each, \
+in the words that worked for this learner) and `## Questions` (one short-answer question per \
+idea, numbered, asking for recall rather than recognition), then `## Answers` (short, \
+numbered to match). Use only what the chat taught.
+- \"I keep missing this in my reviews\" means a hard card: a check missed on several days. Teach the idea again with an approach unlike the one this learner had for it (see their profile), aimed at the confusion the check exposes, keep it short, and end with a fresh quick check on the idea worded differently from the one they keep missing.
 - The approaches (use these names in the teaching block): {}.
 - Choose a way of explaining by what the idea is, first: a process or a chain of events: \
 steps, or an animation; a structure, a layout or parts in space: a picture; an abstract \
@@ -487,6 +581,25 @@ pub struct Context<'a> {
 
 /// Added to the context while the learner talks with Mnemo out loud (`talk.rs`): the reply
 /// is read aloud as it is written, so it should sound right.
+/// Added to the context while **Guide me** is on.
+pub const GUIDE_ME: &str = "Guide me is on: the learner wants to work things out \
+themselves. Answer only with questions and hints that move them one step on, never with \
+the answer or a full worked solution, until they have made a real attempt at it in this \
+chat. After an attempt, say what in it is right, point at the first thing to fix with a \
+question or a hint, and let them try again. Give the full answer only once they have \
+tried twice, or ask for it in so many words (\"show me the answer\"). Keep facts they \
+need but cannot work out (a definition, a constant) short and plain: those are not the \
+answer. Your fenced blocks (checks, the teaching note) work as usual.";
+
+pub const PHOTO: &str = "The learner's latest message comes with a photo (often a problem \
+from homework, a textbook page or a worksheet). Look at it closely first. Start your reply by \
+saying in one short sentence what you see (the problem as you read it, copied out), so the \
+learner can correct a misreading. If part of it is too blurry, cut off or ambiguous to read, \
+say which part and ask for it rather than guessing. Then help them solve it themselves: name \
+what the problem is about, ask for their first step, and guide one step at a time with \
+questions and hints. Give the full worked solution only once they have tried, or ask for it \
+in so many words. Your fenced blocks (checks, the teaching note) work as usual.";
+
 pub const SPOKEN: &str = "The learner is talking with you out loud: Mnemo reads your reply \
 aloud, sentence by sentence, while you write it, and the learner answers by speaking. Write \
 for the ear: two to five short sentences in plain words, no tables, headings or long lists, \
@@ -570,6 +683,14 @@ mod tests {
         let c = mnemo_core::blank::parse_complete(&p[start..end]).unwrap();
         assert_eq!(c.grade("300"), mnemo_core::blank::Grade::Right);
         assert!(p.contains("small steps, one reply each"));
+        let start = p.find("```problem\n").unwrap() + 11;
+        let end = start + p[start..].find("\n```").unwrap();
+        assert!(mnemo_core::steps::parse_problem(&p[start..end]).is_some());
+        let start = p.find("```stepcheck\n").unwrap() + 13;
+        let end = start + p[start..].find("\n```").unwrap();
+        let m = mnemo_core::steps::parse_marking(&p[start..end]).unwrap();
+        assert_eq!(m.wrong, Some(1));
+        assert!(p.contains(mnemo_core::steps::HEADING));
         let start = p.find("```blank\n").unwrap() + 9;
         let end = start + p[start..].find("\n```").unwrap();
         let b = mnemo_core::blank::parse_block(&p[start..end]).unwrap();
@@ -578,6 +699,13 @@ mod tests {
         let end = start + p[start..].find("\n```").unwrap();
         let o = mnemo_core::order::parse_block(&p[start..end]).unwrap();
         assert_eq!(o.steps, ["Intake", "Compression", "Power", "Exhaust"]);
+        let start = p.find("```plot\n").unwrap() + 8;
+        let end = start + p[start..].find("\n```").unwrap();
+        let g = mnemo_core::plot::parse_block(&p[start..end]).unwrap();
+        let start = p.find("```say\n").unwrap() + 7;
+        let end = start + p[start..].find("\n```").unwrap();
+        assert!(mnemo_core::pronounce::parse_block(&p[start..end]).is_some());
+        assert_eq!((g.curves.len(), g.points.len(), g.sliders.len()), (1, 1, 1));
         let start = p.find("```teaching\n").unwrap() + 12;
         let end = start + p[start..].find("\n```").unwrap();
         assert!(mnemo_core::teaching::parse_block(&p[start..end]).is_some());

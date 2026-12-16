@@ -1,27 +1,49 @@
 //! Orchestrator crate: sessions, lesson engine, event bus. (Stub for Milestone 0.)
 
 pub mod activity;
+pub mod anki;
 pub mod blank;
+pub mod character;
 pub mod chat;
 pub mod chat_store;
 pub mod checks;
+pub mod daily;
 pub mod diagnosis;
+pub mod display;
 pub mod feedback;
 pub mod flash;
+pub mod focus;
+pub mod fsrs;
+pub mod idea_map;
+pub mod ideas;
 pub mod mastery;
+pub mod matching;
 pub mod order;
 pub mod palace;
 pub mod paper;
+pub mod plan;
+pub mod playground;
+pub mod plot;
 pub mod practice;
 pub mod project;
+pub mod pronounce;
 pub mod quiz;
 pub mod recall;
+pub mod recap;
 pub mod reminders;
 pub mod rhythm;
+pub mod roleplay;
+pub mod search;
+pub mod share;
+pub mod sources;
+pub mod spend;
+pub mod stats;
+pub mod steps;
 pub mod store;
 pub mod teaching;
 pub mod team;
 pub mod video;
+pub mod welcome;
 
 use serde::{Deserialize, Serialize};
 

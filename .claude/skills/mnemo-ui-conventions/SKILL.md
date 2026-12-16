@@ -52,7 +52,11 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 5. **Every new message goes through `Message` in `main.rs`**, handled in `update`. Views are
    functions `fn view(app: &App) -> Element<'_, Message>` in their own module. Subscriptions
    (`iced::time::every`, `iced::window::frames()`) run only while needed.
-6. **Check every change in the running app** (`headless-app-verification` skill) and run
+6. **Respect Display (You tab).** Text size is the window's `scale_factor`, so fixed sizes
+   must still fit at 1.3×. Anything that moves on its own (a loop, a camera glide, a
+   transition) checks `app.reduce_motion()` and, when it is on, waits for Play or cuts
+   straight to the end state.
+7. **Check every change in the running app** (`headless-app-verification` skill) and run
    `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings) and
    `cargo test --workspace`.
 
@@ -134,6 +138,10 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
   `align_x: text::Alignment`, `align_y: alignment::Vertical`, `size: Pixels`.
 - `LineDash` borrows its segments: use a `&'static [f32]` such as `&[4.0, 4.0]`.
 - iced's wgpu device allows only two bind groups per pipeline (see `3d-model-quality`).
+- `text` and `markdown` can't be selected or copied. To let the learner pick words, show
+  the same text in a read-only `text_editor` (perform only actions where
+  `!action.is_edit()`) and read `Content::selection()`, as **Select text** under a reply
+  does (`chat::select_panel`).
 - Hover-only controls: wrap the element in `mouse_area(...).on_enter(..).on_exit(..)` and
   keep a `Space` of the same height when hidden, so the layout doesn't jump.
 - Keys that act on what is shown (answer keys): the composer's `text_editor` captures
