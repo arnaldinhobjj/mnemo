@@ -510,6 +510,16 @@ pub struct Context<'a> {
 
 /// Added to the context while the learner talks with Mnemo out loud (`talk.rs`): the reply
 /// is read aloud as it is written, so it should sound right.
+/// Added to the context while **Guide me** is on.
+pub const GUIDE_ME: &str = "Guide me is on: the learner wants to work things out \
+themselves. Answer only with questions and hints that move them one step on, never with \
+the answer or a full worked solution, until they have made a real attempt at it in this \
+chat. After an attempt, say what in it is right, point at the first thing to fix with a \
+question or a hint, and let them try again. Give the full answer only once they have \
+tried twice, or ask for it in so many words (\"show me the answer\"). Keep facts they \
+need but cannot work out (a definition, a constant) short and plain: those are not the \
+answer. Your fenced blocks (checks, the teaching note) work as usual.";
+
 pub const SPOKEN: &str = "The learner is talking with you out loud: Mnemo reads your reply \
 aloud, sentence by sentence, while you write it, and the learner answers by speaking. Write \
 for the ear: two to five short sentences in plain words, no tables, headings or long lists, \

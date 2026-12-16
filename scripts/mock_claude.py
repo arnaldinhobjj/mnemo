@@ -409,6 +409,10 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    if 'Guide me is on' in context_of(body) and not last.startswith(('my answer', 'filled in', 'my order', 'my steps')):
+        return ("Let's work it out together. How many times does each valve need to open in "
+                "one cycle, and how many crank turns does a cycle take? Have a go at those two "
+                "first." + TEACH % ('questions', 'new'))
     if last.startswith('i keep missing this in my reviews'):
         return ("Let's come at it from a different side this time, with a story instead of "
                 "the rule." + QUIZ + TEACH % ('story', 'new'))

@@ -415,6 +415,8 @@ pub enum Message {
     LinkClicked(markdown::Uri),
     /// Research first: turn it on or off for the next new chat.
     ResearchToggle,
+    /// Guide me: Mnemo answers with questions and hints until the learner has tried.
+    GuideToggle,
     /// Stop the research under way.
     ResearchCancel,
     /// Research the same question again after it failed or did not pass.
@@ -707,6 +709,8 @@ pub struct App {
     /// paper; the run under way; every paper kept (`~/Mnemo/Papers`); the open chat's
     /// paper, and whether it is shown.
     pub research_first: bool,
+    /// Guide me is on (see `tutor::GUIDE_ME`); it can be turned off mid-chat.
+    pub guide_me: bool,
     pub research: Option<Research>,
     pub papers: mnemo_core::paper::Papers,
     pub paper: Option<String>,
@@ -1473,6 +1477,7 @@ impl App {
             reply_thinking: None,
             stream: None,
             research_first: false,
+            guide_me: false,
             research: None,
             papers: Default::default(),
             paper: None,
@@ -3532,6 +3537,18 @@ impl App {
                 self.follow_reply();
             }
             Message::ResearchToggle => self.research_first = !self.research_first,
+            Message::GuideToggle => {
+                self.guide_me = !self.guide_me;
+                self.activity.record(
+                    ActivityKind::Brain,
+                    if self.guide_me {
+                        "Guide me on: questions and hints first".to_string()
+                    } else {
+                        "Guide me off".to_string()
+                    },
+                    Vec::new(),
+                );
+            }
             Message::ResearchCancel => self.stop_research("Cancelled by the user"),
             Message::ResearchRetry => {
                 if let Some(r) = self.research.take() {
@@ -4145,6 +4162,12 @@ check it again later without help.",
                             mnemo_core::teaching::context_with(&notes, &self.learner, &past)
                         },
                         self.concepts.context(mnemo_core::chat_store::now_secs()),
+                        // Guide me: questions and hints until the learner has tried.
+                        if self.guide_me {
+                            tutor::GUIDE_ME.to_string()
+                        } else {
+                            String::new()
+                        },
                         // Talking out loud: replies written for the ear.
                         if self.talk.is_some() {
                             tutor::SPOKEN.to_string()

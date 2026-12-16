@@ -4944,9 +4944,9 @@ fn composer(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-/// Below 520 px the composer's controls don't fit on one line (the depth, Research first
-/// and model lists take about 370 px, the round buttons 120 more).
-const NARROW_CONTROLS: f32 = 520.0;
+/// Below 620 px the composer's controls don't fit on one line (the depth, Research first,
+/// Guide me and model lists take about 470 px, the round buttons 120 more).
+const NARROW_CONTROLS: f32 = 620.0;
 
 /// The composer's controls: how deep, Research first, the model, the microphone, the wave
 /// (talk) and Send / Stop. `narrow` puts them on two lines.
@@ -5004,7 +5004,7 @@ fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
     );
     if narrow {
         return column![
-            row![depth, research_toggle(app)]
+            row![depth, research_toggle(app), guide_toggle(app)]
                 .spacing(6)
                 .align_y(Alignment::Center),
             row![
@@ -5023,6 +5023,7 @@ fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
     row![
         depth,
         research_toggle(app),
+        guide_toggle(app),
         Space::new().width(Length::Fill),
         model,
         voice.0,
@@ -5153,6 +5154,39 @@ fn queued_text<'a>(shown: String) -> Element<'a, Message> {
         .into()
     })
     .height(Length::Shrink)
+    .into()
+}
+
+/// **Guide me**: with it on, Mnemo answers with questions and hints until the learner has
+/// tried (`tutor::GUIDE_ME`). It can be switched at any point of a chat.
+fn guide_toggle(app: &App) -> Element<'_, Message> {
+    let on = app.guide_me;
+    let pill = button(
+        row![
+            icon(&ui::BULB, 13.0, if on { ui::ON_ACCENT } else { MUTED }),
+            text("Guide me").size(12).wrapping(text::Wrapping::None),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 10])
+    .style(ui::pill(on))
+    .on_press(Message::GuideToggle);
+    tooltip(
+        pill,
+        container(
+            text(
+                "Mnemo answers with questions and hints until you've had a go, and gives \
+the full answer once you've tried twice or ask for it.",
+            )
+            .size(12),
+        )
+        .padding([4, 8])
+        .max_width(300)
+        .style(ui::tooltip_box),
+        tooltip::Position::Top,
+    )
+    .gap(4)
     .into()
 }
 
