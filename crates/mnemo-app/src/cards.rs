@@ -328,6 +328,23 @@ fn form(app: &App) -> Element<'_, Message> {
         line("Back: the answer", &f.back, FormMsg::Back),
     ]
     .spacing(8);
+    // Cloze: a sentence with [bracketed] phrases and no back makes one card per phrase.
+    let cloze = if f.editing.is_none() && f.back.trim().is_empty() {
+        mnemo_core::flash::cloze(&f.front).len()
+    } else {
+        0
+    };
+    col = col.push(
+        text(match cloze {
+            0 => "Or write a sentence with [brackets] round the words to hide, and leave the \
+back empty: one card per bracket."
+                .to_string(),
+            1 => "1 cloze card: the bracketed words are hidden on its front.".to_string(),
+            n => format!("{n} cloze cards: each hides one bracketed phrase."),
+        })
+        .size(12)
+        .color(ui::FAINT),
+    );
     if has_objects {
         col = col.push(
             row![
@@ -391,10 +408,11 @@ fn form(app: &App) -> Element<'_, Message> {
         col = col.push(text(e.clone()).size(12).color(ui::BAD));
     }
     let mut actions = row![button(
-        text(if f.editing.is_some() {
-            "Save"
-        } else {
-            "Add card"
+        text(match (f.editing.is_some(), cloze) {
+            (true, _) => "Save".to_string(),
+            (false, 0) => "Add card".to_string(),
+            (false, 1) => "Add 1 cloze card".to_string(),
+            (false, n) => format!("Add {n} cloze cards"),
         })
         .size(14)
         .color(ui::ON_ACCENT)

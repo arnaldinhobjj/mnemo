@@ -65,6 +65,47 @@ pub fn more_like(card: &Flash) -> String {
     )
 }
 
+/// What stands in for the hidden phrase on a cloze card's front.
+pub const GAP: &str = "[…]";
+
+/// Cloze cards from one sentence: each phrase in square brackets becomes a card whose
+/// front is the sentence with that phrase hidden (the others shown, brackets taken off)
+/// and whose back is the phrase. Empty when the sentence has no bracketed phrase. At most
+/// [`MAX_PER_REPLY`] cards.
+pub fn cloze(sentence: &str) -> Vec<(String, String)> {
+    // Split into plain text and bracketed phrases, in order.
+    let mut parts: Vec<(bool, String)> = Vec::new();
+    let mut rest = sentence.trim();
+    while let Some(open) = rest.find('[') {
+        let Some(close) = rest[open..].find(']').map(|c| open + c) else {
+            break;
+        };
+        let phrase = rest[open + 1..close].trim();
+        parts.push((false, rest[..open].to_string()));
+        if phrase.is_empty() || phrase == "…" {
+            parts.push((false, rest[open..=close].to_string()));
+        } else {
+            parts.push((true, phrase.to_string()));
+        }
+        rest = &rest[close + 1..];
+    }
+    parts.push((false, rest.to_string()));
+    let hidden: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].0).collect();
+    hidden
+        .iter()
+        .take(MAX_PER_REPLY)
+        .map(|&h| {
+            let front: String = parts
+                .iter()
+                .enumerate()
+                .map(|(i, (_, t))| if i == h { GAP } else { t.as_str() })
+                .collect();
+            let front = front.split_whitespace().collect::<Vec<_>>().join(" ");
+            (front, parts[h].1.clone())
+        })
+        .collect()
+}
+
 /// A pack's name as kept: on one line with single spaces.
 pub fn pack_name(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -329,5 +370,25 @@ mod tests {
             serde_json::from_str::<Flash>(r#"{"front":"Q","back":"A"}"#).unwrap(),
             plain
         );
+    }
+
+    #[test]
+    fn a_sentence_with_brackets_makes_one_cloze_card_per_phrase() {
+        let cards = cloze("The camshaft turns at [half] speed, because each [valve] opens once.");
+        assert_eq!(
+            cards,
+            vec![
+                (
+                    "The camshaft turns at […] speed, because each valve opens once.".to_string(),
+                    "half".to_string()
+                ),
+                (
+                    "The camshaft turns at half speed, because each […] opens once.".to_string(),
+                    "valve".to_string()
+                ),
+            ]
+        );
+        assert!(cloze("No brackets here.").is_empty());
+        assert!(cloze("An empty [] gap and an [unclosed one").is_empty());
     }
 }

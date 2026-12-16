@@ -5870,6 +5870,47 @@ given to the tutor.",
                     .clone()
                     .or_else(|| self.card_pack.clone())
                     .unwrap_or_default();
+                // A sentence with [bracketed] phrases and no back: one cloze card per phrase.
+                let cloze = mnemo_core::flash::cloze(&form.front);
+                if form.editing.is_none() && form.back.trim().is_empty() && !cloze.is_empty() {
+                    let pack = self
+                        .checks
+                        .packs()
+                        .into_iter()
+                        .find(|p| mnemo_core::flash::same_pack(p, &pack))
+                        .unwrap_or(pack);
+                    let now = chat_store::now_secs();
+                    let (hint, place) = (form.hint.clone(), form.place.clone());
+                    let mut made = Vec::new();
+                    for (front, back) in cloze {
+                        let Some(card) =
+                            mnemo_core::flash::Flash::new(&front, &back, &hint, place.clone())
+                        else {
+                            continue;
+                        };
+                        let card = card.in_pack(&pack).by_me();
+                        if self.checks.add_card(card, None, "", now, now).is_some() {
+                            made.push(front);
+                        }
+                    }
+                    if made.is_empty() {
+                        self.card_form.error =
+                            Some("Cards with those fronts are already in your deck.".to_string());
+                        return;
+                    }
+                    self.card_form = Default::default();
+                    self.save_checks();
+                    self.activity.record(
+                        ActivityKind::Brain,
+                        format!(
+                            "Made {} cloze card{}",
+                            made.len(),
+                            if made.len() == 1 { "" } else { "s" }
+                        ),
+                        made,
+                    );
+                    return;
+                }
                 let Some(card) = mnemo_core::flash::Flash::new(
                     &form.front,
                     &form.back,
