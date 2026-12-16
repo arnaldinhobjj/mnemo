@@ -473,6 +473,8 @@ pub enum Message {
     PlanTick(usize),
     /// Starts lesson `.0` of the plan in a new chat.
     PlanStart(usize),
+    /// Starts the ready-to-move-on check for plan lesson `.0`.
+    PlanReady(usize),
     /// Drops the plan.
     PlanDrop,
     /// Rate reply `.0`: helpful (`true`) or not; the same rating again takes it back.
@@ -806,6 +808,8 @@ pub struct App {
     spending: mnemo_core::spend::Spending,
     /// The study plan with a goal date, if the learner made one.
     plan: Option<mnemo_core::plan::Plan>,
+    /// The ready-to-move-on check running in this chat, if any.
+    ready_check: Option<mnemo_core::plan::ReadyCheck>,
     /// Text size and motion (You tab, Display).
     display: mnemo_core::display::Display,
     /// The Mac's own Reduce motion setting, read at start.
@@ -1656,6 +1660,7 @@ impl App {
             video_settings: VideoSettings::default(),
             spending: Default::default(),
             plan: None,
+            ready_check: None,
             display: Default::default(),
             mac_reduces_motion: mac_reduces_motion(),
             plan_form: PlanForm::default(),
@@ -3871,6 +3876,7 @@ impl App {
                 }
             }
             Message::ChatNew => {
+                self.ready_check = None;
                 self.end_stream(true);
                 self.stop_research("Left for a new chat");
                 self.set_paper(None);
@@ -4158,6 +4164,20 @@ impl App {
                     self.apply(Message::ChatSuggest(ask));
                 }
             }
+            Message::PlanReady(i) => {
+                let Some((ask, title)) = self
+                    .plan
+                    .as_ref()
+                    .and_then(|p| Some((p.ready_request(i)?, p.steps.get(i)?.title.clone())))
+                else {
+                    return;
+                };
+                if !self.conversation.messages.is_empty() {
+                    self.apply(Message::ChatNew);
+                }
+                self.ready_check = Some(mnemo_core::plan::ReadyCheck::new(i, &title));
+                self.apply(Message::ChatSuggest(ask));
+            }
             Message::PlanDrop => {
                 if let Err(e) = mnemo_core::plan::Plan::remove(&learner_dir(&self.projects_dir)) {
                     self.plan_form.error = Some(format!("Couldn't drop the plan: {e}"));
@@ -4353,6 +4373,7 @@ way from before, then check it again in a new form.",
                 q.question
             );
             self.keep_quiz(q, false, false, None);
+            self.record_ready(false);
             return note;
         }
         let Some(k) = q.chosen(question) else {
@@ -4415,7 +4436,48 @@ right answer shows less than an unaided one: check it again later without help."
             vec![q.question.clone(), format!("Picked: {}", q.options[k].text)],
         );
         self.keep_quiz(q, right, ruled > 0, sure);
+        // A ready check counts only unaided answers: no hint, not a guess.
+        let unaided = right && ruled == 0 && sure != Some(Sure::Guessing);
+        self.record_ready(unaided);
         quiz_note
+    }
+
+    /// Counts an answer of the ready check running in this chat, and ticks its plan lesson
+    /// once every answer was right without help.
+    fn record_ready(&mut self, unaided: bool) {
+        let Some(rc) = &mut self.ready_check else {
+            return;
+        };
+        let Some(passed) = rc.record(unaided) else {
+            return;
+        };
+        let (step, title, right) = (rc.step, rc.title.clone(), rc.right);
+        let words = format!(
+            "{right} of {} right without help",
+            mnemo_core::plan::READY_QUESTIONS
+        );
+        if passed {
+            let now = chat_store::now_secs();
+            if let Some(p) = &mut self.plan {
+                p.pass(step, now);
+            }
+            self.save_plan();
+        }
+        self.activity.record(
+            ActivityKind::Brain,
+            format!(
+                "Ready check {}: {title}",
+                if passed { "passed" } else { "not yet" }
+            ),
+            vec![
+                words,
+                if passed {
+                    "The plan lesson is done".to_string()
+                } else {
+                    "The plan lesson stays open; try again after another look".to_string()
+                },
+            ],
+        );
     }
 
     /// Keeps an answered lesson quick check: in the review deck (pointing back to this
@@ -4806,6 +4868,11 @@ check it again later without help.",
                     selected: selected.map(|p| (p.name.as_str(), p.description.as_str())),
                     project: self.project.as_ref().map(|p| p.meta.name.as_str()),
                     teaching: [
+                        // A ready-to-move-on check: one unaided check at a time.
+                        self.ready_check
+                            .as_ref()
+                            .map(|r| r.context())
+                            .unwrap_or_default(),
                         // The tone picked for this project (You tab, Mnemo's character).
                         self.project
                             .as_ref()
@@ -7310,6 +7377,7 @@ pick that file; the cards go into the deck “{pack}”.",
 
     /// Replaces the open chat with a saved one.
     fn open_chat(&mut self, id: &str) {
+        self.ready_check = None;
         self.end_stream(true);
         self.stop_research("Left for another chat");
         self.outbox.clear();

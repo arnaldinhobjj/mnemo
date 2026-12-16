@@ -33,6 +33,85 @@ pub struct Step {
     /// When the learner marked it done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done: Option<u64>,
+    /// It was marked done by passing a ready check ([`ReadyCheck`]), not by hand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
+}
+
+/// Quick checks in a ready-to-move-on check.
+pub const READY_QUESTIONS: u32 = 3;
+
+/// A ready-to-move-on check (to-do item 6): before a plan lesson counts as done, a few
+/// quick checks mixing its ideas, answered without the tutor's help. Proof of learning is
+/// a test taken without help, so only an unaided right answer (no hint, not a guess)
+/// counts; every one must be right for the lesson to pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadyCheck {
+    /// The plan lesson it is for.
+    pub step: usize,
+    pub title: String,
+    pub asked: u32,
+    pub right: u32,
+}
+
+impl ReadyCheck {
+    pub fn new(step: usize, title: &str) -> ReadyCheck {
+        ReadyCheck {
+            step,
+            title: title.to_string(),
+            asked: 0,
+            right: 0,
+        }
+    }
+
+    /// Counts an answered check; `Some(passed)` once the last one is in.
+    pub fn record(&mut self, right_unaided: bool) -> Option<bool> {
+        if self.over() {
+            return None;
+        }
+        self.asked += 1;
+        if right_unaided {
+            self.right += 1;
+        }
+        self.over().then(|| self.passed())
+    }
+
+    pub fn over(&self) -> bool {
+        self.asked >= READY_QUESTIONS
+    }
+
+    pub fn passed(&self) -> bool {
+        self.over() && self.right == READY_QUESTIONS
+    }
+
+    /// The tutor's instructions while the check runs.
+    pub fn context(&self) -> String {
+        if self.over() {
+            return format!(
+                "The ready check for the study-plan lesson \"{}\" is over: {} of {} right \
+without help. {} Say so in one or two sentences; teach nothing new and ask no more checks.",
+                self.title,
+                self.right,
+                READY_QUESTIONS,
+                if self.passed() {
+                    "The lesson counts as done: the learner can move on."
+                } else {
+                    "Not yet: name the idea that needs another look and suggest going over it \
+again before trying the check later."
+                }
+            );
+        }
+        format!(
+            "This chat is a ready-to-move-on check for the study-plan lesson \"{}\": quick \
+check {} of {}. Ask exactly one quick check (a quiz block) on the lesson's ideas, mixing \
+them and different from any asked before in this chat. No teaching, worked example or hint \
+before it: it shows what the learner can do unaided. After an answer, give one or two \
+sentences of feedback on it, then the next check.",
+            self.title,
+            self.asked + 1,
+            READY_QUESTIONS
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +260,7 @@ pub fn lay_out(titles: &[String], now: u64, deadline: u64) -> Vec<Step> {
             title: t.clone(),
             day: today + (i as u64 * learn / n) * DAY,
             done: None,
+            ready: false,
         })
         .collect()
 }
@@ -248,7 +328,26 @@ impl Plan {
                 Some(_) => None,
                 None => Some(now),
             };
+            s.ready = false;
         }
+    }
+
+    /// Lesson `i` passed its ready check: done.
+    pub fn pass(&mut self, i: usize, now: u64) {
+        if let Some(s) = self.steps.get_mut(i) {
+            s.done = Some(now);
+            s.ready = true;
+        }
+    }
+
+    /// What to send to start lesson `i`'s ready check.
+    pub fn ready_request(&self, i: usize) -> Option<String> {
+        let s = self.steps.get(i)?;
+        Some(format!(
+            "Ready check for my study plan (“{}”): {}. Ask me {READY_QUESTIONS} quick checks \
+that mix its ideas, one at a time, without teaching first.",
+            self.goal, s.title
+        ))
     }
 
     /// One line on where the plan stands.
@@ -288,6 +387,38 @@ catches up."
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ready_check_needs_every_answer_right_unaided() {
+        let mut c = ReadyCheck::new(1, "Valve timing");
+        assert!(c.context().contains("quick check 1 of 3"));
+        assert_eq!(c.record(true), None);
+        assert_eq!(c.record(true), None);
+        assert!(c.context().contains("quick check 3 of 3"));
+        assert_eq!(c.record(true), Some(true));
+        assert!(c.context().contains("counts as done"));
+        assert_eq!(c.record(true), None, "nothing after the last");
+        let mut c = ReadyCheck::new(1, "Valve timing");
+        c.record(true);
+        c.record(false);
+        assert_eq!(c.record(true), Some(false));
+        assert!(c.context().contains("2 of 3 right") && c.context().contains("Not yet"));
+        let mut plan = Plan::new(
+            "Engines",
+            "2027-01-10",
+            parse_date("2027-01-10").unwrap(),
+            &["Strokes".to_string(), "Valve timing".to_string()],
+            parse_date("2027-01-01").unwrap(),
+        );
+        plan.pass(1, 5);
+        assert!(plan.steps[1].ready && plan.steps[1].done == Some(5));
+        assert!(plan
+            .ready_request(0)
+            .unwrap()
+            .contains("Ready check for my study plan"));
+        plan.toggle(1, 6);
+        assert!(!plan.steps[1].ready && plan.steps[1].done.is_none());
+    }
 
     #[test]
     fn dates_read_and_write_both_ways() {

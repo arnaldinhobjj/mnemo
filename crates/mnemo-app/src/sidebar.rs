@@ -1124,35 +1124,48 @@ the last days for reviews, and brings reviews back just before the day."
         .style(ui::round(if done { OK } else { BORDER }, true))
         .on_press(Message::PlanTick(i));
         let late = !done && s.day < today;
-        let mut line = row![
-            tick,
-            column![
-                text(s.title.as_str())
-                    .size(13)
-                    .color(if done { MUTED } else { TEXT }),
-                text(if s.day == today {
-                    "Today".to_string()
-                } else {
-                    day_label(s.day)
-                })
-                .size(11)
-                .color(if late { BAD } else { FAINT }),
-            ]
-            .spacing(1)
-            .width(Length::Fill),
+        let mut about = column![
+            text(s.title.as_str())
+                .size(13)
+                .color(if done { MUTED } else { TEXT }),
+            text(match (s.ready, s.day == today) {
+                (true, _) => "Ready check passed".to_string(),
+                (false, true) => "Today".to_string(),
+                (false, false) => day_label(s.day),
+            })
+            .size(11)
+            .color(if late {
+                BAD
+            } else if s.ready {
+                OK
+            } else {
+                FAINT
+            }),
         ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+        .spacing(1)
+        .width(Length::Fill);
         if next == Some(i) {
-            line = line.push(
-                button(text("Start").size(12))
-                    .padding([3, 10])
-                    .style(ui::chip)
-                    .on_press_maybe(
-                        (!app.conversation.is_streaming()).then_some(Message::PlanStart(i)),
-                    ),
+            let free = !app.conversation.is_streaming();
+            about = about.push(
+                row![
+                    button(text("Start").size(12))
+                        .padding([3, 10])
+                        .style(ui::chip)
+                        .on_press_maybe(free.then_some(Message::PlanStart(i))),
+                    // Before it counts as done: a few checks without help.
+                    button(text("Ready to move on?").size(12))
+                        .padding([3, 10])
+                        .style(ui::chip)
+                        .on_press_maybe(free.then_some(Message::PlanReady(i))),
+                ]
+                .spacing(6)
+                .padding(iced::Padding {
+                    top: 4.0,
+                    ..iced::Padding::ZERO
+                }),
             );
         }
+        let line = row![tick, about].spacing(8).align_y(Alignment::Start);
         col = col.push(line);
     }
     col = col.push(

@@ -409,6 +409,20 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    # A ready-to-move-on check: one unaided check per reply, then the verdict.
+    ctx = context_of(body)
+    if 'ready check for the study-plan lesson' in ctx and 'is over' in ctx:
+        right = re.search(r'is over: (\d) of 3', ctx)
+        n = right.group(1) if right else '?'
+        if n == '3':
+            return "That's 3 of 3 without help: you're ready to move on to the next lesson."
+        return f"That's {n} of 3 without help. Not yet: go over why the cam turns at half speed, then try the check again later."
+    if 'ready-to-move-on check for the study-plan lesson' in ctx:
+        if last.startswith('ready check for my study plan'):
+            lead = 'Here is your first check.'
+        else:
+            lead = 'Right.' if '“50”' in last else 'Not quite: it turns at half speed.'
+        return lead + QUIZ
     if 'The learner added their own sources' in context_of(body) and 'overlap' in last:
         return ("Your notes put it simply: around the top of the exhaust stroke, both valves "
                 "are open together for a few degrees [Valve timing.pdf, p. 2]. That is because "
