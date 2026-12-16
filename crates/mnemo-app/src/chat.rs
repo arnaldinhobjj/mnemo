@@ -5184,9 +5184,14 @@ fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
     );
     if narrow {
         return column![
-            row![depth, research_toggle(app), guide_toggle(app)]
-                .spacing(6)
-                .align_y(Alignment::Center),
+            row![
+                depth,
+                research_toggle(app),
+                guide_toggle(app),
+                sources_toggle(app)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
             row![
                 model,
                 Space::new().width(Length::Fill),
@@ -5204,6 +5209,7 @@ fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
         depth,
         research_toggle(app),
         guide_toggle(app),
+        sources_toggle(app),
         Space::new().width(Length::Fill),
         model,
         voice.0,
@@ -5339,6 +5345,45 @@ fn queued_text<'a>(shown: String) -> Element<'a, Message> {
 
 /// **Guide me**: with it on, Mnemo answers with questions and hints until the learner has
 /// tried (`tutor::GUIDE_ME`). It can be switched at any point of a chat.
+/// Teach from my sources, on or off: shown once the project's `sources/` holds a file
+/// Mnemo can read.
+fn sources_toggle(app: &App) -> Element<'_, Message> {
+    if app.source_count == 0 {
+        return Space::new().width(0).into();
+    }
+    let on = app.use_sources;
+    let pill = button(
+        row![
+            icon(&ui::DOC, 13.0, if on { ui::ON_ACCENT } else { MUTED }),
+            text(format!("Sources {}", app.source_count))
+                .size(12)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 10])
+    .style(ui::pill(on))
+    .on_press(Message::SourcesToggle);
+    tooltip(
+        pill,
+        container(
+            text(
+                "Mnemo teaches from the files in this project's sources folder and cites \
+the page or section each point comes from. Drop a PDF, notes or a saved web page on the \
+window to add one.",
+            )
+            .size(12),
+        )
+        .padding([4, 8])
+        .max_width(300)
+        .style(ui::tooltip_box),
+        tooltip::Position::Top,
+    )
+    .gap(4)
+    .into()
+}
+
 fn guide_toggle(app: &App) -> Element<'_, Message> {
     let on = app.guide_me;
     let pill = button(

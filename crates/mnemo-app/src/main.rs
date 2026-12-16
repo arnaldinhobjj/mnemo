@@ -178,6 +178,10 @@ pub enum Message {
     DueTick,
     /// Mnemo's window came to the front (true) or went behind another (false).
     WindowFocus(bool),
+    /// A file dropped on the window: kept as a source of the open project.
+    FileDropped(std::path::PathBuf),
+    /// Turns teaching from the project's sources on or off.
+    SourcesToggle,
     /// Turn review reminders on or off.
     ToggleReminders,
     /// The weekly practice goal: days a week with a review (1 to 7).
@@ -727,6 +731,10 @@ pub struct App {
     pub research_first: bool,
     /// Guide me is on (see `tutor::GUIDE_ME`); it can be turned off mid-chat.
     pub guide_me: bool,
+    /// Teach from my sources: the project's `sources/` files go with each question.
+    pub use_sources: bool,
+    /// How many readable files the open project's `sources/` holds.
+    pub source_count: usize,
     pub research: Option<Research>,
     pub papers: mnemo_core::paper::Papers,
     pub paper: Option<String>,
@@ -1531,6 +1539,8 @@ impl App {
             stream: None,
             research_first: false,
             guide_me: false,
+            use_sources: true,
+            source_count: 0,
             research: None,
             papers: Default::default(),
             paper: None,
@@ -1680,6 +1690,9 @@ impl App {
         // Whether Mnemo is in front, for review reminders.
         let focus = iced::event::listen_with(|event, _, _| match event {
             iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocus(true)),
+            iced::Event::Window(iced::window::Event::FileDropped(p)) => {
+                Some(Message::FileDropped(p))
+            }
             iced::Event::Window(iced::window::Event::Unfocused) => {
                 Some(Message::WindowFocus(false))
             }
@@ -2365,6 +2378,10 @@ impl App {
 
     fn refresh_tree(&mut self) {
         self.tree = self.project.as_ref().map(Project::tree).unwrap_or_default();
+        self.source_count = self
+            .project
+            .as_ref()
+            .map_or(0, |p| mnemo_core::sources::files(&p.root).len());
         self.projects = Project::list(&self.projects_dir);
         self.outputs.retain(|p| p.exists());
     }
@@ -2740,6 +2757,19 @@ impl App {
             Message::PalaceFrame(now) => self.palace.frame(now),
             Message::DueTick => self.remind_if_due(),
             Message::WindowFocus(f) => self.focused = f,
+            Message::FileDropped(p) => self.add_source(&p),
+            Message::SourcesToggle => {
+                self.use_sources = !self.use_sources;
+                self.activity.record(
+                    ActivityKind::Brain,
+                    if self.use_sources {
+                        "Teaching from your sources".to_string()
+                    } else {
+                        "Not teaching from your sources".to_string()
+                    },
+                    Vec::new(),
+                );
+            }
             Message::ToggleReminders => {
                 self.reminders.enabled = !self.reminders.enabled;
                 self.save_reminders();
@@ -4383,6 +4413,13 @@ check it again later without help.",
                         } else {
                             String::new()
                         },
+                        // Teach from my sources: the project's own files, to cite.
+                        match (&self.project, self.use_sources && self.source_count > 0) {
+                            (Some(p), true) => {
+                                mnemo_core::sources::context(&mnemo_core::sources::load(&p.root))
+                            }
+                            _ => String::new(),
+                        },
                         // The reviewed paper this chat teaches from, when there is one.
                         self.paper
                             .as_deref()
@@ -5363,6 +5400,45 @@ given to the tutor.",
                 "Added to notes/highlights.md.".to_string()
             }
             Err(e) => format!("Couldn't add it to notes: {e}"),
+        }
+    }
+
+    /// Keeps a file dropped on the window as a source of the open project.
+    fn add_source(&mut self, from: &std::path::Path) {
+        let name = from
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else {
+            let id = self.activity.start(ActivityKind::File, "Add a source");
+            self.activity
+                .fail(id, "Open a project to add sources to it.");
+            return;
+        };
+        match mnemo_core::sources::add(&root, from) {
+            Ok(to) => {
+                let kept = to
+                    .strip_prefix(&root)
+                    .unwrap_or(&to)
+                    .to_string_lossy()
+                    .into_owned();
+                self.activity.record(
+                    ActivityKind::File,
+                    format!("Added a source: {name}"),
+                    vec![
+                        kept,
+                        "Mnemo teaches from it and cites its pages".to_string(),
+                    ],
+                );
+                self.expanded.insert(root.join(mnemo_core::sources::FOLDER));
+                self.refresh_tree();
+            }
+            Err(e) => {
+                let id = self
+                    .activity
+                    .start(ActivityKind::File, format!("Add {name}"));
+                self.activity.fail(id, e.to_string());
+            }
         }
     }
 

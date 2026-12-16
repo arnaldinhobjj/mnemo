@@ -409,6 +409,11 @@ def chat_reply(body, system=''):
         return ("Here are three more in the same vein.\n\n```cards\n" + json.dumps(cards)
                 + "\n```")
     last = last.lower()
+    if 'The learner added their own sources' in context_of(body) and 'overlap' in last:
+        return ("Your notes put it simply: around the top of the exhaust stroke, both valves "
+                "are open together for a few degrees [Valve timing.pdf, p. 2]. That is because "
+                "the intake valve opens just before top dead centre [Valve timing.pdf, p. 1], "
+                "while the exhaust valve hasn't quite closed." + QUIZ + TEACH % ('steps', 'new'))
     if last.startswith('plan my study:'):
         return ("Here's how I'd split it: how the engine breathes first, then what times it, "
                 "then what keeps it running smoothly.\n\n```plan\n- The four-stroke cycle\n"

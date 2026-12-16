@@ -20,7 +20,8 @@ read its two tables before adding or changing a way Mnemo teaches).
   same review deck (the Cards panel and the card's faces are `mnemo-app`'s `cards.rs`);
   `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
   `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats;
-  `spend.rs`: the monthly limit for Claude; `plan.rs`: the study plan with a goal date).
+  `spend.rs`: the monthly limit for Claude; `plan.rs`: the study plan with a goal date; `sources.rs`: teaching from the project's
+  `sources/` files, with citations).
   `paper.rs`: research papers (Research first: a research agent writes a cited paper, a
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
   `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on
