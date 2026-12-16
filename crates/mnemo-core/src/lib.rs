@@ -18,6 +18,7 @@ pub mod quiz;
 pub mod recall;
 pub mod reminders;
 pub mod rhythm;
+pub mod steps;
 pub mod store;
 pub mod teaching;
 pub mod team;

@@ -22,6 +22,7 @@ use mnemo_core::order::{self, Order};
 use mnemo_core::palace::{self, Lesson};
 use mnemo_core::quiz::{self, Quiz};
 use mnemo_core::recall::{self, Recall};
+use mnemo_core::steps::{self, Marking, Problem};
 use mnemo_core::teaching::{self, Approach, Note};
 use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
@@ -55,6 +56,10 @@ pub enum ReplyBlock {
     Cards(mnemo_core::flash::Set),
     /// The questions asked before a lesson, to find out what the learner already knows.
     Diagnose(Diagnosis),
+    /// A problem to work out in the learner's own steps (step check).
+    Problem(Problem),
+    /// How the learner's steps went: the first wrong one and why.
+    Marking(Marking),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -151,7 +156,7 @@ fn rest_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                                         diagnosis::parse_block,
                                         ReplyBlock::Diagnose,
                                         out,
-                                        &plain_blocks,
+                                        &step_blocks,
                                     )
                                 },
                             )
@@ -180,6 +185,27 @@ fn fenced<T>(
     }
 }
 
+/// Step check problems and their markings, then animations and Markdown.
+fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    fenced(
+        text,
+        PROBLEM_FENCE,
+        steps::parse_problem,
+        ReplyBlock::Problem,
+        out,
+        &|t, out| {
+            fenced(
+                t,
+                STEPCHECK_FENCE,
+                steps::parse_marking,
+                ReplyBlock::Marking,
+                out,
+                &plain_blocks,
+            )
+        },
+    );
+}
+
 /// Animations and Markdown.
 fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
     out.extend(animations::split(text).into_iter().map(|seg| match seg {
@@ -200,6 +226,39 @@ const BLANK_FENCE: &str = "```blank";
 const COMPLETE_FENCE: &str = "```complete";
 const ORDER_FENCE: &str = "```order";
 const CARDS_FENCE: &str = "```cards";
+const PROBLEM_FENCE: &str = "```problem";
+const STEPCHECK_FENCE: &str = "```stepcheck";
+
+/// The last step check problem a reply sets, if any.
+pub fn problem_of(reply: &str) -> Option<Problem> {
+    split_fence(reply, PROBLEM_FENCE, steps::parse_problem)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
+}
+
+/// The marking of the learner's steps in a reply, if any.
+pub fn marking_of(reply: &str) -> Option<Marking> {
+    split_fence(reply, STEPCHECK_FENCE, steps::parse_marking)
+        .into_iter()
+        .filter_map(Result::err)
+        .next_back()
+}
+
+/// How many times the learner has sent steps on the latest problem in the chat: the
+/// steps messages after the last reply that set one.
+pub fn step_tries(messages: &[ChatMessage]) -> usize {
+    let set = messages
+        .iter()
+        .rposition(|m| m.speaker == Speaker::Mnemo && problem_of(&m.text).is_some());
+    let Some(set) = set else {
+        return 0;
+    };
+    messages[set + 1..]
+        .iter()
+        .filter(|m| m.speaker == Speaker::User && steps::read(&m.text).is_some())
+        .count()
+}
 
 /// The memory cards a finished reply made, to keep.
 pub fn card_sets(reply: &str) -> Vec<mnemo_core::flash::Set> {
@@ -391,6 +450,7 @@ fn check_answer(text: &str) -> bool {
         mnemo_core::quiz::ANSWER_PREFIX,
         mnemo_core::blank::ANSWER_PREFIX,
         mnemo_core::order::ANSWER_PREFIX,
+        steps::HEADING,
     ]
     .iter()
     .any(|p| text.starts_with(p))
@@ -2715,6 +2775,180 @@ fn feedback_card(f: &Feedback) -> Element<'_, Message> {
         .into()
 }
 
+/// A step check problem: the task, then **Write my steps** while it waits for them, which
+/// puts the composer in steps mode (one step per line).
+fn problem_card<'a>(app: &'a App, msg: usize, p: &'a Problem) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let answered = messages
+        .get(msg + 1)
+        .is_some_and(|m| m.speaker == Speaker::User && steps::read(&m.text).is_some());
+    let open = !answered
+        && msg + 1 == messages.len()
+        && !messages[msg].streaming
+        && !messages[msg].stopped;
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![
+        row![
+            icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
+            text("Work it out step by step").size(13).font(semibold),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(p.task.clone()).size(15).color(TEXT),
+    ]
+    .spacing(10);
+    if open {
+        if app.steps_for.is_some() {
+            col = col.push(
+                text("Write your steps below, one per line. I'll mark the first one that goes wrong.")
+                    .size(12)
+                    .color(MUTED),
+            );
+        } else {
+            let concept = teaching_note(&messages[msg].text)
+                .map(|n| n.concept)
+                .unwrap_or_else(|| "this problem".to_string());
+            col = col.push(
+                button(text("Write my steps").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::StepsStart(concept)),
+            );
+        }
+    } else if !answered && !messages[msg].streaming {
+        col = col.push(text("Not answered").size(12).color(FAINT));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
+/// How the learner's steps went: each step with a tick up to the first wrong one, that one
+/// crossed with why, later ones left unmarked, then what to do next and a way to do it.
+fn marking_card<'a>(app: &'a App, msg: usize, m: &'a Marking) -> Element<'a, Message> {
+    let messages = &app.conversation.messages;
+    let asked = msg
+        .checked_sub(1)
+        .and_then(|i| messages.get(i))
+        .filter(|u| u.speaker == Speaker::User)
+        .and_then(|u| steps::read(&u.text));
+    let (asked_concept, written) = asked.unwrap_or_default();
+    let concept = if m.concept.is_empty() {
+        asked_concept.to_string()
+    } else {
+        m.concept.clone()
+    };
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let (badge, colour) = match m.outcome() {
+        steps::Outcome::Solved => ("Solved".to_string(), ui::OK),
+        steps::Outcome::WrongAt(i) => (format!("Step {} needs a fix", i + 1), ui::BAD),
+        steps::Outcome::Unfinished => ("On track so far".to_string(), ui::BUSY),
+    };
+    let mut col = column![row![
+        icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
+        text("Your steps")
+            .size(13)
+            .font(semibold)
+            .width(Length::Fill),
+        container(text(badge).size(12).color(colour))
+            .padding([2, 8])
+            .style(move |_: &Theme| container::Style {
+                background: Some(Background::Color(Color { a: 0.12, ..colour })),
+                border: Border {
+                    radius: 9.0.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            }),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(8);
+    for (i, step) in written.iter().enumerate() {
+        let (mark, tint, words): (Element<'a, Message>, Color, Color) = match m.wrong {
+            Some(w) if i == w => (icon(&ui::CLOSE, 14.0, ui::BAD), ui::BAD, TEXT),
+            Some(w) if i > w => (text("·").size(14).color(FAINT).into(), FAINT, FAINT),
+            _ => (icon(&ui::CHECK, 14.0, ui::OK), MUTED, TEXT),
+        };
+        col = col.push(
+            row![
+                text(format!("{}.", i + 1)).size(13).color(tint).width(20),
+                mark,
+                text(step.clone()).size(14).color(words).width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Start),
+        );
+        if m.wrong == Some(i) && !m.why.is_empty() {
+            col = col.push(
+                container(text(m.why.clone()).size(13).color(TEXT)).padding(Padding {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: 2.0,
+                    left: 50.0,
+                }),
+            );
+        }
+    }
+    if let Some(w) = m.wrong.filter(|&w| w + 1 < written.len()) {
+        col = col.push(
+            text(format!(
+                "Steps after {} aren't marked yet: they rest on it.",
+                w + 1
+            ))
+            .size(12)
+            .color(FAINT),
+        );
+    }
+    if m.wrong.is_some() && written.is_empty() && !m.why.is_empty() {
+        col = col.push(text(m.why.clone()).size(13).color(TEXT));
+    }
+    if !m.next.is_empty() && !m.solved {
+        col = col.push(
+            row![
+                icon(&ui::BULB, 13.0, ui::BUSY),
+                text(m.next.clone())
+                    .size(13)
+                    .color(MUTED)
+                    .width(Length::Fill),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Start),
+        );
+    }
+    let latest = msg + 1 == messages.len() && !messages[msg].streaming && !messages[msg].stopped;
+    if latest && !m.solved && app.steps_for.is_none() && !written.is_empty() {
+        let (label, kept) = match m.outcome() {
+            steps::Outcome::WrongAt(w) => {
+                (format!("Fix step {}", w + 1), steps::fix_text(&written, w))
+            }
+            _ => (
+                "Add the next step".to_string(),
+                steps::fix_text(&written, written.len()),
+            ),
+        };
+        col = col.push(
+            button(text(label).size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::StepsFix(concept, kept)),
+        );
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// A wrap-up's grading: one row per idea with its level and a short note.
 fn recall_card(r: &Recall) -> Element<'_, Message> {
     let semibold = Font {
@@ -2829,7 +3063,9 @@ pub fn teach_back_offer(app: &App) -> Option<String> {
         || blank_of(&reply.text).is_some()
         || order_of(&reply.text).is_some()
         || feedback_of(&reply.text).is_some()
-        || recall_of(&reply.text).is_some();
+        || recall_of(&reply.text).is_some()
+        || problem_of(&reply.text).is_some()
+        || marking_of(&reply.text).is_some_and(|m| !m.solved);
     let same = |c: &str| c.trim().eq_ignore_ascii_case(concept.trim());
     let taught_here = messages.iter().any(|m| {
         m.speaker == Speaker::User && feedback::read(&m.text).is_some_and(|(c, _)| same(c))
@@ -2909,7 +3145,10 @@ fn another_way(app: &App) -> Element<'_, Message> {
     // options are the way to answer it), nor once the answer has been shown.
     let step = hint_step(&app.conversation.messages);
     let open_quiz = app.conversation.messages.last().is_some_and(|m| {
-        quiz_of(&m.text).is_some() || blank_of(&m.text).is_some() || order_of(&m.text).is_some()
+        quiz_of(&m.text).is_some()
+            || blank_of(&m.text).is_some()
+            || order_of(&m.text).is_some()
+            || problem_of(&m.text).is_some()
     });
     let hint = (!open_quiz && step < HINTS.len()).then(|| {
         button(
@@ -3170,6 +3409,8 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Recall(r) => recall_card(r),
                             ReplyBlock::Cards(set) => crate::cards::reply_card(app, set),
                             ReplyBlock::Diagnose(d) => diagnose_card(app, i, d),
+                            ReplyBlock::Problem(p) => problem_card(app, i, p),
+                            ReplyBlock::Marking(m) => marking_card(app, i, m),
                         });
                     }
                 }
@@ -4116,11 +4357,18 @@ fn composer(app: &App) -> Element<'_, Message> {
         .placeholder(match &app.teach_back {
             Some(concept) => format!("Explain “{concept}” in your own words, as if to a friend…"),
             None if app.attempting => "Your best try, however rough…".to_string(),
+            None if app.steps_for.is_some() => {
+                "One step per line (Shift+Enter for the next line)…".to_string()
+            }
             None => "Ask Mnemo anything…".to_string(),
         })
         .on_action(Message::ChatAction)
         .key_binding({
-            let live = if app.composer.is_empty() && app.teach_back.is_none() && !app.attempting {
+            let live = if app.composer.is_empty()
+                && app.teach_back.is_none()
+                && !app.attempting
+                && app.steps_for.is_none()
+            {
                 app.live_answer_keys()
             } else {
                 (0, false)
@@ -4169,6 +4417,23 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    if let Some(concept) = &app.steps_for {
+        above = above.push(
+            row![
+                icon(&ui::PENCIL, 13.0, ui::ACCENT_INK),
+                text(format!("Your steps · {concept}"))
+                    .size(12)
+                    .color(MUTED)
+                    .width(Length::Fill),
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::StepsCancel),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
     if app.attempting {
         above = above.push(
             row![
@@ -4202,6 +4467,7 @@ fn composer(app: &App) -> Element<'_, Message> {
     let menu = slash_menu(app);
     let gap = if app.teach_back.is_some()
         || app.attempting
+        || app.steps_for.is_some()
         || menu.is_some()
         || has_queue
         || voice.is_some()
@@ -4366,6 +4632,7 @@ fn queue_list(app: &App) -> Option<Element<'_, Message>> {
         let shown: String = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mode = match (&q.teach_back, q.attempting) {
             (Some(c), _) => Some(format!("Teaching it back · {c}")),
+            (None, _) if q.steps_for.is_some() => Some("Your steps".to_string()),
             (None, true) => Some("Your try".to_string()),
             _ => None,
         };
@@ -4946,6 +5213,8 @@ come back tomorrow; the other a little later each time."
             .map(|b| match b {
                 ReplyBlock::Markdown(_) => "md",
                 ReplyBlock::Diagnose(_) => "diagnose",
+                ReplyBlock::Problem(_) => "problem",
+                ReplyBlock::Marking(_) => "marking",
                 ReplyBlock::Teaching(_) => "teaching",
                 _ => "other",
             })
@@ -5236,6 +5505,8 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Recall(_) => "recall",
                 ReplyBlock::Cards(_) => "cards",
                 ReplyBlock::Diagnose(_) => "diagnose",
+                ReplyBlock::Problem(_) => "problem",
+                ReplyBlock::Marking(_) => "marking",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -5273,6 +5544,8 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Recall(_) => "recall",
                 ReplyBlock::Cards(_) => "cards",
                 ReplyBlock::Diagnose(_) => "diagnose",
+                ReplyBlock::Problem(_) => "problem",
+                ReplyBlock::Marking(_) => "marking",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

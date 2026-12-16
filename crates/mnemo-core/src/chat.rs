@@ -43,6 +43,7 @@ pub fn headed(text: &str) -> bool {
         || crate::recall::read(text).is_some()
         || crate::practice::read(text).is_some()
         || crate::diagnosis::is_answer(text)
+        || crate::steps::read(text).is_some()
 }
 
 impl Conversation {

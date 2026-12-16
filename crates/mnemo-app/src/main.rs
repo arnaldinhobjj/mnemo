@@ -224,6 +224,11 @@ pub enum Message {
     /// Explain this concept back in your own words (the composer's teach-back mode).
     TeachBack(String),
     TeachBackCancel,
+    /// Puts the composer in step check mode for the problem on this concept.
+    StepsStart(String),
+    /// Step check mode again, with the steps that held already in the composer.
+    StepsFix(String, String),
+    StepsCancel,
     /// "Show me": the learner's best try first (the composer's attempt mode), then the
     /// worked answer against it.
     AttemptFirst,
@@ -701,6 +706,8 @@ pub struct App {
     pub teach_back: Option<String>,
     /// Whether the composer is waiting for the learner's try before the worked answer.
     pub attempting: bool,
+    /// The concept of the problem whose steps the learner is writing (step check mode).
+    pub steps_for: Option<String>,
     /// Messages written while the tutor was answering, sent in turn.
     pub outbox: Outbox,
     /// How sure the learner said they are about the open quick check.
@@ -819,6 +826,8 @@ pub struct Queued {
     pub teach_back: Option<String>,
     /// Whether it is the learner's try before the worked answer.
     pub attempting: bool,
+    /// The concept of the problem, when it gives the learner's steps.
+    pub steps_for: Option<String>,
 }
 
 /// Messages waiting to go to the tutor, sent one by one, each when the reply before it
@@ -1390,6 +1399,7 @@ impl App {
             learner: Default::default(),
             teach_back: None,
             attempting: false,
+            steps_for: None,
             outbox: Outbox::default(),
             quiz_sure: None,
             quiz_ruled: Vec::new(),
@@ -1983,6 +1993,7 @@ impl App {
             text,
             teach_back: self.teach_back.take(),
             attempting,
+            steps_for: self.steps_for.take(),
         })
     }
 
@@ -2005,10 +2016,11 @@ impl App {
     }
 
     fn send_queued(&mut self, q: Queued) {
-        let question = match &q.teach_back {
-            Some(concept) => mnemo_core::feedback::message(concept, &q.text),
-            None if q.attempting => chat::attempt_message(&q.text),
-            None => q.text,
+        let question = match (&q.teach_back, &q.steps_for) {
+            (Some(concept), _) => mnemo_core::feedback::message(concept, &q.text),
+            (None, Some(concept)) => mnemo_core::steps::message(concept, &q.text),
+            (None, None) if q.attempting => chat::attempt_message(&q.text),
+            (None, None) => q.text,
         };
         self.begin(question);
     }
@@ -2443,6 +2455,8 @@ impl App {
             Message::ChatNew
                 | Message::OpenChat(_)
                 | Message::TeachBack(_)
+                | Message::StepsStart(_)
+                | Message::StepsFix(..)
                 | Message::AttemptFirst
                 | Message::QueueEdit(_)
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
@@ -2772,6 +2786,7 @@ impl App {
                 self.slash_sel = 0;
                 self.teach_back = None;
                 self.attempting = false;
+                self.steps_for = None;
                 self.apply(*m);
             }
             Message::ChatSubmit => {
@@ -2784,11 +2799,27 @@ impl App {
             }
             Message::TeachBack(concept) => {
                 self.attempting = false;
+                self.steps_for = None;
                 self.teach_back = Some(concept);
             }
+            Message::StepsStart(concept) => {
+                self.teach_back = None;
+                self.attempting = false;
+                self.steps_for = Some(concept);
+            }
+            Message::StepsFix(concept, kept) => {
+                self.teach_back = None;
+                self.attempting = false;
+                self.steps_for = Some(concept);
+                self.composer = text_editor::Content::with_text(&kept);
+                self.composer
+                    .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+            }
+            Message::StepsCancel => self.steps_for = None,
             Message::TeachBackCancel => self.teach_back = None,
             Message::AttemptFirst => {
                 self.teach_back = None;
+                self.steps_for = None;
                 self.attempting = true;
             }
             Message::AttemptCancel => self.attempting = false,
@@ -3035,6 +3066,7 @@ impl App {
                         .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
                     self.teach_back = q.teach_back;
                     self.attempting = q.attempting;
+                    self.steps_for = q.steps_for;
                 }
             }
             Message::QueueSendNext => self.send_next_queued(),
@@ -3147,6 +3179,7 @@ impl App {
                 self.editing = None;
                 self.teach_back = None;
                 self.attempting = false;
+                self.steps_for = None;
                 self.conversation = Conversation::default();
                 self.outbox.clear();
                 self.chat_blocks.clear();
@@ -3827,6 +3860,7 @@ check it again later without help.",
         }
         self.teach_back = None;
         self.attempting = false;
+        self.steps_for = None;
         self.leave_review();
         self.quiz_sure = None;
         self.quiz_ruled.clear();
@@ -4746,6 +4780,7 @@ given to the tutor.",
             self.learn_from_reply();
             self.record_feedback();
             self.record_recall();
+            self.record_steps();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
@@ -5648,6 +5683,77 @@ given to the tutor.",
         );
     }
 
+    /// Records how a step check went (the finished reply's ```` ```stepcheck ```` block):
+    /// an Activity line, and a check for its idea on the first marking of a problem (right
+    /// when solved, not right when a step was wrong) and on a solve after fixes (helped: the
+    /// mistake and why were on screen). A step check under its lesson is in sight, as a
+    /// quick check there is, so it lands the idea but is never proof of learning.
+    fn record_steps(&mut self) {
+        use mnemo_core::steps::Outcome;
+        let messages = &self.conversation.messages;
+        let Some(marking) = messages
+            .last()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .and_then(|m| chat::marking_of(&m.text))
+        else {
+            return;
+        };
+        let Some((asked, steps)) = messages
+            .len()
+            .checked_sub(2)
+            .and_then(|i| messages.get(i))
+            .filter(|m| m.speaker == Speaker::User)
+            .and_then(|m| mnemo_core::steps::read(&m.text))
+        else {
+            return;
+        };
+        let name = if marking.concept.is_empty() {
+            asked.to_string()
+        } else {
+            marking.concept.clone()
+        };
+        let fixing = chat::step_tries(messages) > 1;
+        let under = messages.len().saturating_sub(3);
+        let in_sight = !chat::asks_only(messages, under);
+        let (title, right) = match marking.outcome() {
+            Outcome::Solved => (format!("Step check on “{name}”: solved"), Some(true)),
+            Outcome::WrongAt(i) => (
+                format!("Step check on “{name}”: step {} needs a fix", i + 1),
+                (!fixing).then_some(false),
+            ),
+            Outcome::Unfinished => (format!("Step check on “{name}”: on track so far"), None),
+        };
+        let mut lines = vec![format!(
+            "{} step{} written",
+            steps.len(),
+            if steps.len() == 1 { "" } else { "s" }
+        )];
+        if !marking.why.is_empty() {
+            lines.push(format!("Why: {}", marking.why));
+        }
+        if !marking.next.is_empty() {
+            lines.push(format!("Next: {}", marking.next));
+        }
+        self.activity.record(ActivityKind::Brain, title, lines);
+        let Some(right) = right else {
+            return;
+        };
+        if in_sight {
+            self.concepts
+                .explained(&name, mnemo_core::chat_store::now_secs());
+        }
+        self.record_concept(
+            &name,
+            self.chat_id.clone(),
+            Some(mnemo_core::mastery::Evidence::Check {
+                right,
+                guessed: false,
+                helped: right && fixing,
+                sure: false,
+            }),
+        );
+    }
+
     /// Counts, in the learner profile, how the previous way of explaining went, now that
     /// the finished reply says how the learner took it, and in what the learner knows how
     /// they took the concept; and notes a change of approach in Activity.
@@ -5872,6 +5978,7 @@ given to the tutor.",
         self.outbox.clear();
         self.teach_back = None;
         self.attempting = false;
+        self.steps_for = None;
         self.history_open = false;
         self.cards_open = false;
         self.confirm_delete = None;
@@ -6587,6 +6694,7 @@ mod outbox_tests {
             text: text.into(),
             teach_back: None,
             attempting: false,
+            steps_for: None,
         }
     }
 

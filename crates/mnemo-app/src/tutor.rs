@@ -84,6 +84,27 @@ cycles.\"], \"answers\": [\"300\", \"three hundred\"], \
 carries the idea, not the arithmetic around it, and never let a step shown after the gap \
 give its answer away (leaving out the last step is often simplest). The answer comes back as \"Filled in: …\", \
 like a fill-in-the-blank, and is graded the same way.
+- The whole problem at the end of that fading is a step check: set it as a fenced block \
+with the language `problem` holding JSON, and ask nothing else in that reply:
+```problem
+{{\"task\": \"The crank turns 900 times. How many times does each exhaust valve open?\"}}
+```
+  The learner writes their own steps, one per line, in a message headed \"My steps · \" \
+and the concept. Mark them with a fenced block with the language `stepcheck` holding JSON:
+```stepcheck
+{{\"concept\": \"Half speed\", \"first_wrong\": 2, \"why\": \"900 crank turns are 450 \
+cycles, not 1800: each cycle takes two turns, so divide by two.\", \"next\": \"How many \
+cycles are 900 crank turns?\", \"solved\": false}}
+```
+  Check every step in order and stop at the first one that is wrong: `first_wrong` is its \
+number (from 1), and `why` names the mistake in that step and why it is wrong, about the \
+step, never about the learner, without giving the rest of the solution. Leave the later \
+steps unmarked: they rest on the wrong one. `next` is one question or cue that lets them \
+fix that step themselves. When every step holds, leave out `first_wrong`; `solved` is true \
+only if the steps reach the right answer, and otherwise `next` asks for the next step. \
+Judge the reasoning, not the wording or notation, and never invent a mistake. Keep the \
+text around the block to one or two sentences, and include the `teaching` block as usual, \
+tagged `understood` when solved, `partly` when a step was wrong.
 - When an idea is a process, a sequence of events or a chain of cause and effect, check \
 it with an ordering question: the learner taps the steps into place, which tests how they \
 connect. Use a fenced block with the language `order` holding JSON, the steps in the right \
@@ -98,8 +119,9 @@ taste. `why`: one sentence on what makes the order necessary. Include the `teach
 as usual. When the learner answers (\"My order: …\"), the context says which steps were \
 swapped: explain why the earlier one must come first.
 - When the learner asks for a check on an idea (\"Give me a quick check on “…”\", \"Give \
-me a fill-in-the-blank on “…”\", \"Ask me to put the steps of “…” in order\"), give that \
-kind of block on that idea after one short line, with no new teaching. If the idea has no \
+me a fill-in-the-blank on “…”\", \"Ask me to put the steps of “…” in order\", \"Give \
+me a problem on “…” to work out step by step\"), give that kind of block (`quiz`, `blank`, \
+`order`, `problem`) on that idea after one short line, with no new teaching. If the idea has no \
 sensible order, say so in a sentence and give a quick check instead.
 - Every few lessons, and after a wrong pick has been fixed, use an open question instead \
 (\"explain it back in your own words\", \"what would happen if…\"), since producing the \
@@ -570,6 +592,14 @@ mod tests {
         let c = mnemo_core::blank::parse_complete(&p[start..end]).unwrap();
         assert_eq!(c.grade("300"), mnemo_core::blank::Grade::Right);
         assert!(p.contains("small steps, one reply each"));
+        let start = p.find("```problem\n").unwrap() + 11;
+        let end = start + p[start..].find("\n```").unwrap();
+        assert!(mnemo_core::steps::parse_problem(&p[start..end]).is_some());
+        let start = p.find("```stepcheck\n").unwrap() + 13;
+        let end = start + p[start..].find("\n```").unwrap();
+        let m = mnemo_core::steps::parse_marking(&p[start..end]).unwrap();
+        assert_eq!(m.wrong, Some(1));
+        assert!(p.contains(mnemo_core::steps::HEADING));
         let start = p.find("```blank\n").unwrap() + 9;
         let end = start + p[start..].find("\n```").unwrap();
         let b = mnemo_core::blank::parse_block(&p[start..end]).unwrap();

@@ -89,7 +89,8 @@ evidence, most use, least new machinery.
 
 ### Teaching and tutoring
 
-- [ ] **1. ★ Step check** (Khanmigo, step-based tutors): for a worked problem the learner types their steps; Mnemo marks the first wrong step and says why, not just the final answer. Evidence: step-level feedback 0.76 against answer-only 0.31.
+- [x] **1. ★ Step check** (Khanmigo, step-based tutors): for a worked problem the learner types their steps; Mnemo marks the first wrong step and says why, not just the final answer. Evidence: step-level feedback 0.76 against answer-only 0.31. Built (`mnemo_core::steps`, the ```` ```problem ```` and ```` ```stepcheck ```` blocks, **Write my steps** / **Fix step N**, `/problem`); mock-tested only.
+- [ ] Step check, next: bring solved problems back in reviews (marking needs Claude, so a review would have to ask before showing it, which reviews avoid today); show the "My steps" heading as a small label in the bubble like a teach-back; check with a real Claude key how often it finds the right first wrong step.
 - [ ] **2. ★ Explain my answer** (Duolingo, free for all since Jan 2026): after any quick check, one click explains why the picked option is right or wrong, about the task and with no praise. Evidence: elaborated feedback 0.49 against right/wrong 0.05.
 - [ ] **3. Guide-me mode** (ChatGPT Study mode, Khanmigo): a composer switch that makes Mnemo answer only with questions and hints until the learner has tried, and that can be turned off mid-chat. Evidence: answers withheld until an attempt (medium).
 - [ ] **4. ★ Study plan with a goal date** (Gemini Guided Learning, RemNote exam scheduler): the learner names a goal ("pass the anatomy exam, 20 March"); Mnemo lays out lessons over the days, shows progress and spaces reviews to peak on that date.

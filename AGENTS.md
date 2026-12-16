@@ -163,6 +163,14 @@ Functions in code meant to be reused:
   checks graded in the app; `App::record_blank` (called from `ask`) tells Claude how it
   went, logs it and records `Evidence::Check` for the concept; `App::blank_draft` holds
   the typed answer (`Message::{BlankInput, BlankSubmit}`).
+- `mnemo_core::steps` (`parse_problem`, `parse_marking`, `Problem`, `Marking`, `Outcome`,
+  `HEADING`, `message`, `read`, `lines`, `fix_text`) and `chat::{problem_of, marking_of,
+  step_tries, problem_card, marking_card}`: **Step check**. Claude sets a ```` ```problem ````,
+  **Write my steps** puts the composer in steps mode (`App::steps_for`,
+  `Message::{StepsStart, StepsFix, StepsCancel}`), the steps go as a "My steps · concept"
+  message, and Claude marks the first wrong step with a ```` ```stepcheck ```` block.
+  `App::record_steps` logs it and records `Evidence::Check` on the first marking and on a
+  solve after fixes (`helped`). Not in reviews: marking needs Claude. `/problem` asks for one.
 - `mnemo_core::order` (`parse_block`, `Order::{shuffled, seed, answer_message, read,
   in_place, is_right, mix_up}`, `ANSWER_PREFIX`) and `chat::{order_of, order_card,
   order_input, order_outcome}`: **Put in order** checks; `App::order_draft` holds the

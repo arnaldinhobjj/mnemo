@@ -281,6 +281,29 @@ def start_block(start):
 
 COMPLETE = '\n\n```complete\n{"task": "The crank turns 600 times. How often does each intake valve open?", "steps": ["One four-stroke cycle takes two crank turns.", "So 600 crank turns are ___ cycles.", "Each intake valve opens once in every cycle, so it opens as many times as there are cycles."], "answers": ["300", "three hundred"], "why": "600 ÷ 2 = 300: one cycle for every two crank turns."}\n```'
 
+PROBLEM = '\n\n```problem\n{"task": "The crank turns 900 times. How many times does each exhaust valve open?"}\n```'
+
+
+def step_marking(last):
+    """A step check's marking: the first step that multiplies by two is wrong, 450 solves it."""
+    steps = [l for l in last.split('\n')[1:] if l.strip()]
+    for i, step in enumerate(steps):
+        if '1800' in step or '× 2' in step or '* 2' in step or 'x 2' in step or 'times 2' in step:
+            block = {"concept": "Why the camshaft turns at half speed", "first_wrong": i + 1,
+                     "why": "Each cycle takes two crank turns, so the turns are divided by two to get cycles, not multiplied.",
+                     "next": "How many cycles are 900 crank turns?", "solved": False}
+            return ("Good start: the first step holds. Look again at step %d." % (i + 1)
+                    + "\n\n```stepcheck\n" + json.dumps(block) + "\n```" + TEACH % ('steps', 'partly'))
+    if any('450' in s for s in steps):
+        block = {"concept": "Why the camshaft turns at half speed", "solved": True}
+        return ("Every step holds: **450** openings, one per cycle."
+                + "\n\n```stepcheck\n" + json.dumps(block) + "\n```" + TEACH % ('steps', 'understood'))
+    block = {"concept": "Why the camshaft turns at half speed",
+             "next": "Now: how many times does an exhaust valve open in each cycle?", "solved": False}
+    return ("So far so good." + "\n\n```stepcheck\n" + json.dumps(block) + "\n```"
+            + TEACH % ('steps', 'partly'))
+
+
 PAGES = [
     ("Four-stroke engine - an engineering reference", "https://example.org/four-stroke"),
     ("Camshaft: function and drive", "https://example.org/camshaft"),
@@ -404,6 +427,11 @@ def chat_reply(body, system=''):
         return BASICS + QUIZ + start_block('basics')
     if 'Research paper for this chat' in context_of(body) and len(body['messages']) == 1:
         return PAPER_LESSON + QUIZ + TEACH % ('steps', 'new')
+    if 'to work out step by step' in last:
+        return ("Here's one to work out in your own steps." + PROBLEM
+                + TEACH % ('steps', 'new'))
+    if last.startswith('my steps'):
+        return step_marking(last)
     if last.startswith('fill in') or 'blank' in last:
         return ("Let's see if you can recall it without options." + BLANK
                 + TEACH % ('questions', 'new'))
