@@ -144,7 +144,7 @@ evidence, most use, least new machinery.
 
 - [ ] **41. Search everything** (Notion, ChatGPT chat search): Cmd-K across chats, notes, cards, papers and palace objects.
 - [ ] **42. Linked notes** (RemNote, Obsidian backlinks): ideas, notes and cards link to each other, and each idea's page lists everything about it.
-- [ ] **43. Today's learning note** (RemNote daily docs): an automatic note per day of what was studied, with links back to the chats.
+- [x] **43. Today's learning note** (RemNote daily docs): an automatic note per day of what was studied, with links back to the chats. Built 2026-12-16 (`mnemo_core::daily`): `notes/daily/YYYY-MM-DD.md` in the open project is rewritten after each lesson reply and each answer saved: the day's ideas by chat with their status, links that reopen each chat (`mnemo://chat/<id>`), and the day's reviews with the ones to look at again. Markdown files now open formatted in their tab, so the links work in Mnemo. Dates are UTC days, like the rest of the review data.
 - [ ] **44. Explain with Mnemo from any app** (macOS Services, Readwise-style capture): select text anywhere on the Mac and send it to Mnemo to explain or turn into a card. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.
 
 ### App quality

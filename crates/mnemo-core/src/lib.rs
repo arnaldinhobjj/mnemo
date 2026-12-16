@@ -5,6 +5,7 @@ pub mod blank;
 pub mod chat;
 pub mod chat_store;
 pub mod checks;
+pub mod daily;
 pub mod diagnosis;
 pub mod feedback;
 pub mod flash;

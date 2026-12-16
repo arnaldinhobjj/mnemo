@@ -3797,7 +3797,7 @@ fn another_way(app: &App) -> Element<'_, Message> {
 
 /// Shows replies' Markdown with code blocks on a white card in ink colours (iced's own
 /// code blocks are dark).
-struct PaperCode;
+pub struct PaperCode;
 
 impl<'a> markdown::Viewer<'a, Message> for PaperCode {
     fn on_link_click(url: markdown::Uri) -> Message {

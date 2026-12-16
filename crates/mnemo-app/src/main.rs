@@ -580,6 +580,11 @@ pub enum OpenedFile {
         path: PathBuf,
         handle: image::Handle,
     },
+    /// A Markdown note, shown formatted (links to chats reopen them).
+    Markdown {
+        path: PathBuf,
+        content: Box<markdown::Content>,
+    },
     /// Video, audio, PDF and unknown files: shown as a card with "Open in default app".
     Other {
         path: PathBuf,
@@ -593,6 +598,7 @@ impl OpenedFile {
         match self {
             OpenedFile::Text { path, .. }
             | OpenedFile::Image { path, .. }
+            | OpenedFile::Markdown { path, .. }
             | OpenedFile::Other { path, .. } => path,
         }
     }
@@ -2610,6 +2616,27 @@ impl App {
                 }
                 Err(e) => self.activity.fail(id, e),
             },
+            FileKind::Text
+                if path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("md")) =>
+            {
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        let body =
+                            String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_TEXT_BYTES)]);
+                        self.activity
+                            .note(id, format!("Markdown, {}", format_size(size)));
+                        self.push_tab(OpenedFile::Markdown {
+                            content: Box::new(markdown::Content::parse(&body)),
+                            path,
+                        });
+                        self.activity.finish(id);
+                    }
+                    Err(e) => self.activity.fail(id, e.to_string()),
+                }
+            }
             FileKind::Text => match std::fs::read(&path) {
                 Ok(bytes) => {
                     let body = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_TEXT_BYTES)]);
@@ -3881,7 +3908,15 @@ impl App {
                 };
             }
             Message::LinkClicked(uri) => {
-                // Only web links; anything else in a reply is ignored.
+                // A daily note's link back to a chat reopens it.
+                if let Some(id) = mnemo_core::daily::read_chat_link(uri.as_str()) {
+                    let id = id.to_string();
+                    self.leave_review();
+                    self.chat_open = true;
+                    self.open_chat(&id);
+                    return;
+                }
+                // Otherwise only web links; anything else in a reply is ignored.
                 if uri.starts_with("http://") || uri.starts_with("https://") {
                     let opener = if cfg!(target_os = "macos") {
                         "open"
@@ -5308,6 +5343,7 @@ given to the tutor.",
             self.record_steps();
             self.keep_study_guide();
             self.keep_plan();
+            self.write_daily_note();
         }
         self.activity.finish(stream.activity);
         self.save_chat();
@@ -5509,6 +5545,27 @@ given to the tutor.",
                 self.activity.finish(id);
                 self.focus_session = None;
             }
+        }
+    }
+
+    /// Brings today's learning note in the open project up to date (`notes/daily/`).
+    fn write_daily_note(&mut self) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else {
+            return;
+        };
+        let chats = self.chats_dir.clone();
+        let title = |id: &str| chat_store::load(&chats, id).ok().map(|c| c.title());
+        if let Err(e) = mnemo_core::daily::write(
+            &root,
+            &self.concepts,
+            &self.checks,
+            chat_store::now_secs(),
+            &title,
+        ) {
+            let id = self
+                .activity
+                .start(ActivityKind::File, "Update today's learning note");
+            self.activity.fail(id, e.to_string());
         }
     }
 
@@ -6345,6 +6402,7 @@ given to the tutor.",
             self.checks
                 .peak_by(p.deadline, mnemo_core::chat_store::now_secs());
         }
+        self.write_daily_note();
         if let Err(e) = self.checks.save(&learner_dir(&self.projects_dir)) {
             let id = self
                 .activity
@@ -7186,6 +7244,19 @@ given to the tutor.",
                     .height(Length::Fill)
                     .into()
             }
+            OpenedFile::Markdown { content, .. } => scrollable(
+                container(
+                    container(markdown::view_with(
+                        content.items(),
+                        chat::markdown_settings(),
+                        &chat::PaperCode,
+                    ))
+                    .max_width(chat::READING_WIDTH),
+                )
+                .padding([12, 16])
+                .width(Length::Fill),
+            )
+            .into(),
             OpenedFile::Image { handle, .. } => {
                 container(image(handle.clone()).content_fit(iced::ContentFit::Contain))
                     .padding(16)
