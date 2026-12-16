@@ -3373,7 +3373,11 @@ make memory cards and it comes back just before you'd forget it."
             (!app.conversation.is_streaming())
                 .then(|| Message::ChatSuggest(slash::STUDY_GUIDE.to_string())),
         );
-    col = col.push(row![action, guide].spacing(8));
+    let handout = button(text("Handout").size(13))
+        .padding([6, 12])
+        .style(ui::chip)
+        .on_press_maybe((!app.conversation.is_streaming()).then_some(Message::Handout));
+    col = col.push(row![action, guide, handout].spacing(8));
     container(col)
         .padding(12)
         .width(Length::Fill)

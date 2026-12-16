@@ -15,6 +15,7 @@ mod chat;
 mod editor;
 mod engine_captions;
 mod engine_run;
+mod handout;
 mod palace_view;
 mod shortcuts;
 mod sidebar;
@@ -316,6 +317,10 @@ pub enum Message {
     CardPack(Option<String>),
     /// Saves a pack as one file to send to someone.
     SharePack(String),
+    /// Saves the open chat as a lesson handout in the project's notes.
+    Handout,
+    /// Saves a report of what the learner studied and knows in the project's notes.
+    ProgressReport,
     /// Reviews the due cards of one pack.
     ReviewPack(String),
     /// Asks Mnemo for more cards like the learner's own card at this deck index, in a
@@ -3376,6 +3381,21 @@ impl App {
                 self.card_form = Default::default();
             }
             Message::SharePack(pack) => self.share_pack(&pack),
+            Message::Handout => {
+                let title = self.conversation.title();
+                let text = handout::lesson(&title, &self.conversation.messages);
+                let name = format!("handouts/{}", handout::file_name(&title));
+                self.save_note(&name, &text, format!("Saved a handout of “{title}”"));
+            }
+            Message::ProgressReport => {
+                let now = chat_store::now_secs();
+                let text = handout::progress(&self.concepts, &self.checks, now);
+                let name = format!(
+                    "reports/learning-report-{}.md",
+                    mnemo_core::plan::date_words(now)
+                );
+                self.save_note(&name, &text, "Saved a learning report".to_string());
+            }
             Message::CardPack(pack) => {
                 self.card_pack = pack;
                 self.card_form = Default::default();
@@ -5642,6 +5662,38 @@ given to the tutor.",
                 .activity
                 .start(ActivityKind::File, "Update today's learning note");
             self.activity.fail(id, e.to_string());
+        }
+    }
+
+    /// Writes `text` to `notes/<name>` in the open project, opens it in a tab and logs it.
+    fn save_note(&mut self, name: &str, text: &str, what: String) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else {
+            let id = self.activity.start(ActivityKind::File, what);
+            self.activity.fail(id, "Open a project to keep notes in.");
+            return;
+        };
+        let path = root.join("notes").join(name);
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, text));
+        match written {
+            Ok(()) => {
+                self.activity
+                    .record(ActivityKind::File, what, vec![format!("notes/{name}")]);
+                self.refresh_tree();
+                // Reopen it fresh if an older copy is open.
+                if let Some(i) = self.opened.iter().position(|f| f.path() == path) {
+                    self.opened.remove(i);
+                    self.active = None;
+                }
+                self.workspace_open = true;
+                self.open_file(path);
+            }
+            Err(e) => {
+                let id = self.activity.start(ActivityKind::File, what);
+                self.activity.fail(id, e.to_string());
+            }
         }
     }
 

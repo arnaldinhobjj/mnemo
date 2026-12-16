@@ -273,6 +273,28 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "handout".into(),
+                label: "Save this lesson as a handout in notes".into(),
+                run: if ctx.ideas.is_empty() {
+                    Err(LESSON)
+                } else if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::Handout)
+                },
+            },
+            &["export", "print", "pdf"],
+        ),
+        (
+            Entry {
+                name: "report".into(),
+                label: "A report of what you've learnt, saved in notes".into(),
+                run: Ok(Message::ProgressReport),
+            },
+            &["progress", "parent", "record"],
+        ),
+        (
+            Entry {
                 name: "review".into(),
                 label: match ctx.due {
                     0 => "Review your due quick checks and memory cards".to_string(),
@@ -443,8 +465,8 @@ mod tests {
         assert_eq!(
             names(&all[..n]),
             [
-                "hint", "another", "teach", "quiz", "blank", "order", "problem", "guide", "cards",
-                "research", "new"
+                "hint", "another", "teach", "quiz", "blank", "order", "problem", "guide",
+                "handout", "report", "cards", "research", "new"
             ]
         );
         assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);

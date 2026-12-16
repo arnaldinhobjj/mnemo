@@ -377,6 +377,10 @@ fn you(app: &App) -> Element<'_, Message> {
         section("Reviews", stats_section(app)),
         separator(),
         section("What you know", known_section(app)),
+        button(text("Save a learning report to notes").size(12))
+            .padding([4, 10])
+            .style(ui::chip)
+            .on_press(Message::ProgressReport),
         separator(),
         section("How well you judge", judge_section(app)),
         separator(),

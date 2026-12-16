@@ -111,7 +111,10 @@ evidence, most use, least new machinery.
 - [x] **16. Study guide** (NotebookLM): one click turns a lesson or source into a glossary, key ideas and short-answer questions, saved to the project's `notes/`. Built 2026-12-16 for lessons: `/guide` or the lesson summary's **Study guide** button asks for it (`slash::STUDY_GUIDE`, a tutor prompt rule fixes its four sections) and the reply is saved as `notes/study-guide-<chat title>.md`. Sources come with item 15.
 - [ ] **17. Mind map** (NotebookLM): a zoomable map of a topic's ideas; click a branch to ask about it, coloured by what the learner knows. Overlaps "What you know: a map view of the `builds_on` links".
 - [ ] **18. Spoken recap** (NotebookLM Audio Overviews): a short two-voice recap of a lesson made with the local Supertonic voices, so it costs nothing and plays offline; the learner can say what to focus on.
-- [ ] **19. Lesson handout** (NotebookLM, Khanmigo): export a lesson with its pictures, checks and cards as PDF or Markdown.
+- [x] **19. Lesson handout** (NotebookLM, Khanmigo): export a lesson with its pictures, checks and cards as PDF or Markdown.
+  Built 2026-12-16: `/handout` (or the lesson summary's **Handout** button) saves the chat as Markdown in
+  `notes/handouts/` with the checks as lists and their answers at the end, and opens it. For a PDF, print
+  the note from the Mac's print dialog; a built-in PDF writer is a question in the workbook.
 
 ### Memory cards and reviews
 
@@ -138,7 +141,9 @@ evidence, most use, least new machinery.
 - [x] **37. Learning path view** (Duolingo path, Brilliant courses): a plan's lessons shown as a path with the current step, done steps and what unlocks next. Built 2026-12-16 with item 4: the You tab's Study plan lists the plan's lessons in order, done ones ticked and greyed, late ones' days in red, and **Start** on the current one.
 - [x] **38. Focus session** (study timer apps): a 25-minute session with a break, notifications held, and the session logged in Activity. Built 2026-12-16 (`mnemo_core::focus`): **Focus 25 min** in the footer starts 25 minutes of study then a 5-minute break, with a countdown in its place (click to stop), a notification when the break starts, review reminders held until it's over, and the session in Activity.
 - [ ] **39. Reviews from the menu bar** (Anki-style widgets, RemNote mobile): a menu bar item with the due count that opens a two-minute review. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.
-- [ ] **40. Progress report to share** (Khanmigo teacher and parent views): a PDF of what was studied and known, for a teacher, parent or the learner's own records.
+- [x] **40. Progress report to share** (Khanmigo teacher and parent views): a PDF of what was studied and known, for a teacher, parent or the learner's own records.
+  Built 2026-12-16: `/report` (or the You tab's button) saves `notes/reports/learning-report-<date>.md`: what
+  is known by subject, how solid each idea is, and review stats. Markdown, like item 19.
 
 ### Notes and finding things
 
