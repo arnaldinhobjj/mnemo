@@ -338,6 +338,8 @@ pub enum Message {
     AnkiExport(String),
     /// Saves the open chat as a lesson handout in the project's notes.
     Handout,
+    /// Takes the attached photo off the next message.
+    PhotoClear,
     /// Saves a report of what the learner studied and knows in the project's notes.
     ProgressReport,
     /// Reviews the due cards of one pack.
@@ -789,6 +791,8 @@ pub struct App {
     /// paper; the run under way; every paper kept (`~/Mnemo/Papers`); the open chat's
     /// paper, and whether it is shown.
     pub research_first: bool,
+    /// A photo of a problem waiting to go with the next message (dropped on the window).
+    pub photo: Option<PathBuf>,
     /// Guide me is on (see `tutor::GUIDE_ME`); it can be turned off mid-chat.
     pub guide_me: bool,
     /// Teach from my sources: the project's `sources/` files go with each question.
@@ -903,6 +907,8 @@ struct Args {
     project: Option<PathBuf>,
     projects_dir: Option<PathBuf>,
     model: Option<PathBuf>,
+    /// A file to take as if it were dropped on the window once the app is open.
+    drop: Option<PathBuf>,
 }
 
 fn parse_args() -> Args {
@@ -910,16 +916,51 @@ fn parse_args() -> Args {
         project: None,
         projects_dir: None,
         model: None,
+        drop: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--project" => args.project = it.next().map(PathBuf::from),
             "--projects-dir" => args.projects_dir = it.next().map(PathBuf::from),
+            "--drop" => args.drop = it.next().map(PathBuf::from),
             _ => args.model = Some(PathBuf::from(a)),
         }
     }
     args
+}
+
+/// What a photo sent without words asks.
+const PHOTO_ONLY: &str = "Can you help me with the problem in this photo?";
+
+/// The pictures a message carries, read from disk; one that is gone or too big is left out.
+fn load_images(paths: &[String]) -> Vec<anthropic::Image> {
+    paths
+        .iter()
+        .filter_map(|p| {
+            let path = Path::new(p);
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default();
+            let bytes = std::fs::read(path).ok()?;
+            anthropic::Image::from_file(&bytes, ext).ok()
+        })
+        .collect()
+}
+
+/// `name` in `dir`, or "name 2", "name 3"… when a file there already has it.
+fn unused_name(dir: &Path, name: &str) -> PathBuf {
+    let path = Path::new(name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("photo");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
+    let mut to = dir.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while to.exists() {
+        to = dir.join(format!("{stem} {n}.{ext}"));
+        n += 1;
+    }
+    to
 }
 
 /// The user's saved library parts: next to the projects folder, shared by all projects.
@@ -1663,6 +1704,7 @@ impl App {
             reply_thinking: None,
             stream: None,
             research_first: false,
+            photo: None,
             guide_me: false,
             use_sources: true,
             source_count: 0,
@@ -1777,6 +1819,9 @@ impl App {
                     app.activity.fail(id, e.to_string());
                 }
             }
+        }
+        if let Some(file) = args.drop {
+            app.file_dropped(file);
         }
         app
     }
@@ -2425,9 +2470,11 @@ impl App {
 
     /// What the composer holds, with its mode, taking it out (and leaving the mode).
     fn take_composer(&mut self) -> Option<Queued> {
-        let text = self.composer.text().trim().to_string();
+        let mut text = self.composer.text().trim().to_string();
         if text.is_empty() {
-            return None;
+            // A photo on its own is a problem to work through.
+            self.photo.as_ref()?;
+            text = PHOTO_ONLY.to_string();
         }
         self.composer = text_editor::Content::new();
         let attempting = std::mem::take(&mut self.attempting);
@@ -3062,15 +3109,8 @@ impl App {
             Message::PalaceFrame(now) => self.palace.frame(now),
             Message::DueTick => self.remind_if_due(),
             Message::WindowFocus(f) => self.focused = f,
-            Message::FileDropped(p)
-                if p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case(mnemo_core::share::EXTENSION)) =>
-            {
-                self.open_pack(&p)
-            }
-            Message::FileDropped(p) if is_anki_file(&p) => self.open_pack(&p),
-            Message::FileDropped(p) => self.add_source(&p),
+            Message::FileDropped(p) => self.file_dropped(p),
+            Message::PhotoClear => self.photo = None,
             Message::ShortcutsToggle => {
                 if self.search_all.is_some() {
                     // Esc closes the search first.
@@ -4909,6 +4949,13 @@ check it again later without help.",
                 !self.concepts.concepts.is_empty(),
             );
         }
+        // A photo dropped on the window goes with this message.
+        let photos: Vec<String> = self
+            .photo
+            .take()
+            .map(|p| p.to_string_lossy().into_owned())
+            .into_iter()
+            .collect();
         let selected = self.selected.map(|i| &self.scene.parts[i]);
         let selected_name = selected.map(|p| p.name.clone());
 
@@ -4955,12 +5002,18 @@ check it again later without help.",
                         Speaker::User => m.text.clone(),
                         Speaker::Mnemo => chat::model_text(&m.text).to_string(),
                     },
+                    images: load_images(&m.images),
                 })
                 .collect();
             turns.push(anthropic::Turn {
                 role: anthropic::Role::User,
                 text: question.clone(),
+                images: load_images(&photos),
             });
+            if !photos.is_empty() && matches!(seat.backend, mnemo_llm::Backend::Local(_)) {
+                self.activity
+                    .note(id, "This AI can't see pictures: only the text is sent");
+            }
             let request = anthropic::Request {
                 model: seat.model,
                 system: tutor::system_prompt(),
@@ -4996,6 +5049,12 @@ check it again later without help.",
                             tutor::GUIDE_ME.to_string()
                         } else {
                             String::new()
+                        },
+                        // A photo of a problem: say what's in it, then guide.
+                        if photos.is_empty() {
+                            String::new()
+                        } else {
+                            tutor::PHOTO.to_string()
                         },
                         // Talking out loud: replies written for the ear.
                         if self.talk.is_some() {
@@ -5090,7 +5149,7 @@ check it again later without help.",
         };
 
         // User messages show as plain bubbles, so they need no blocks.
-        self.conversation.push_user(question);
+        self.conversation.push_user_with(question, photos);
         self.chat_blocks.push(Vec::new());
         self.conversation.start_reply();
         self.chat_blocks.push(Vec::new());
@@ -6206,6 +6265,68 @@ pick that file; the cards go into the deck “{pack}”.",
     }
 
     /// Keeps a file dropped on the window as a source of the open project.
+    /// A file dropped on the window: a card pack or Anki notes open as cards, a picture
+    /// goes with the next message, anything else becomes one of the project's sources.
+    fn file_dropped(&mut self, p: PathBuf) {
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if ext.eq_ignore_ascii_case(mnemo_core::share::EXTENSION) || is_anki_file(&p) {
+            self.open_pack(&p)
+        } else if anthropic::Image::media_type(&ext).is_some() {
+            self.attach_photo(&p)
+        } else {
+            self.add_source(&p)
+        }
+    }
+
+    /// Attaches a photo to the next message, kept in the project's `photos` folder.
+    fn attach_photo(&mut self, from: &std::path::Path) {
+        let name = from
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let ext = from
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default();
+        let checked = std::fs::read(from)
+            .map_err(|e| format!("Couldn't read it: {e}"))
+            .and_then(|bytes| anthropic::Image::from_file(&bytes, ext));
+        if let Err(e) = checked {
+            let id = self
+                .activity
+                .start(ActivityKind::File, format!("Attach a photo: {name}"));
+            self.activity.fail(id, e);
+            return;
+        }
+        // A copy in the project, so the chat still shows it if the original moves.
+        let kept = match self.project.as_ref().map(|p| p.root.join("photos")) {
+            Some(dir) => {
+                let to = unused_name(&dir, &name);
+                match std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(from, &to)) {
+                    Ok(_) => to,
+                    Err(_) => from.to_path_buf(),
+                }
+            }
+            None => from.to_path_buf(),
+        };
+        self.activity.record(
+            ActivityKind::File,
+            format!("Attached a photo: {name}"),
+            vec![
+                format!("Kept at {}", kept.display()),
+                "It goes with your next message".to_string(),
+            ],
+        );
+        self.photo = Some(kept);
+        if self.project.is_some() {
+            self.refresh_tree();
+        }
+    }
+
     fn add_source(&mut self, from: &std::path::Path) {
         let name = from
             .file_name()
@@ -7563,6 +7684,10 @@ pick that file; the cards go into the deck “{pack}”.",
             return;
         }
         self.end_stream(true);
+        // An edited message keeps the photo it was sent with.
+        if let Some(p) = self.conversation.messages[i].images.first() {
+            self.photo = Some(PathBuf::from(p));
+        }
         let dropped = self.conversation.messages.len() - i;
         self.activity.record(
             ActivityKind::Thinking,
@@ -8073,6 +8198,29 @@ mod code_colour_tests {
             Some(ui::CODE_STRING)
         );
         assert_eq!(colour_of("42"), Some(ui::CODE_NUMBER));
+    }
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::*;
+
+    #[test]
+    fn a_photo_gets_a_free_name_and_loads_for_claude() {
+        let dir = std::env::temp_dir().join(format!("mnemo-photo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = unused_name(&dir, "q3.png");
+        assert_eq!(first, dir.join("q3.png"));
+        std::fs::write(&first, b"\x89PNG").unwrap();
+        assert_eq!(unused_name(&dir, "q3.png"), dir.join("q3 2.png"));
+        let paths = vec![
+            first.to_string_lossy().into_owned(),
+            dir.join("gone.png").to_string_lossy().into_owned(),
+        ];
+        let images = load_images(&paths);
+        assert_eq!(images.len(), 1, "a missing file is left out");
+        assert_eq!(images[0].media_type, "image/png");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

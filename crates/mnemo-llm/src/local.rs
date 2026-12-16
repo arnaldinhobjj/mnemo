@@ -576,14 +576,8 @@ mod tests {
             system: "You are a tutor.".into(),
             context: "On screen: an engine.".into(),
             turns: vec![
-                Turn {
-                    role: Role::Assistant,
-                    text: "Hello!".into(),
-                },
-                Turn {
-                    role: Role::User,
-                    text: "What is a cam?".into(),
-                },
+                Turn::new(Role::Assistant, "Hello!"),
+                Turn::new(Role::User, "What is a cam?"),
             ],
             effort: Effort::Low,
             max_tokens,

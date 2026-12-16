@@ -70,10 +70,7 @@ pub fn request(check: &Check) -> Option<Request> {
         model: Model::Haiku,
         system: system_prompt(),
         context: String::new(),
-        turns: vec![Turn {
-            role: Role::User,
-            text,
-        }],
+        turns: vec![Turn::new(Role::User, text)],
         effort: Effort::Low,
         max_tokens: 200,
         web_search: None,

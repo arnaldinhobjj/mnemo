@@ -237,6 +237,7 @@ mod tests {
             stopped: false,
             team: None,
             rating: None,
+            images: Vec::new(),
         }
     }
 

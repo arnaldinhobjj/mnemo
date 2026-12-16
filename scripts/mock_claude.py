@@ -398,6 +398,13 @@ def chat_reply(body, system=''):
             return OCTANE_RIGHT + TEACH % ('contrast', 'new')
         body = dict(body, messages=body['messages'][:-2])
         last = asked[-1] if asked else ''
+    content = body['messages'][-1]['content']
+    if isinstance(content, list) and any(x.get('type') == 'image' for x in content):
+        # A photo of a problem: say what it shows, then ask for the first step.
+        size = sum(len(x['source']['data']) for x in content if x.get('type') == 'image')
+        return (f"I can see your photo ({size} characters of {content[0]['source']['media_type']}). "
+                "It reads: *Solve 2x + 6 = 14.* Before I say anything more, what would you do "
+                "first to get x on its own?")
     if 'octane' in last.lower():
         return OCTANE_WRONG + TEACH % ('analogy', 'new')
     if last.startswith('Make me 3 more memory cards like this one'):

@@ -118,7 +118,7 @@ without a source.\", \"fix\": \"Cite the page that gives it, or remove the numbe
 }
 
 fn turn(role: Role, text: String) -> Turn {
-    Turn { role, text }
+    Turn::new(role, text)
 }
 
 /// What the researcher is asked first.

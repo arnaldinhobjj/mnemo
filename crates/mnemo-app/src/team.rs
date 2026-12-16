@@ -182,10 +182,7 @@ fn orchestrator_request(model: Model, max_tokens: u32, ask: String) -> Request {
         model,
         system: orchestrator_prompt(),
         context: String::new(),
-        turns: vec![Turn {
-            role: Role::User,
-            text: ask,
-        }],
+        turns: vec![Turn::new(Role::User, ask)],
         effort: Effort::Low,
         max_tokens,
         web_search: None,
@@ -439,14 +436,8 @@ pub fn run(seats: &Seats, request: &Request, cancel: &AtomicBool, report: &impl 
             to: by,
         });
         turns = request.turns.clone();
-        turns.push(Turn {
-            role: Role::Assistant,
-            text: draft,
-        });
-        turns.push(Turn {
-            role: Role::User,
-            text: redo_note(&check.issues),
-        });
+        turns.push(Turn::new(Role::Assistant, draft));
+        turns.push(Turn::new(Role::User, redo_note(&check.issues)));
     }
 }
 
@@ -463,18 +454,9 @@ mod tests {
             system: "You are Mnemo, a patient tutor.".into(),
             context: "Depth chosen by the learner: Overview.".into(),
             turns: vec![
-                Turn {
-                    role: Role::User,
-                    text: "How does a cam work?".into(),
-                },
-                Turn {
-                    role: Role::Assistant,
-                    text: "A cam is a bump on a shaft.".into(),
-                },
-                Turn {
-                    role: Role::User,
-                    text: "Test me on that".into(),
-                },
+                Turn::new(Role::User, "How does a cam work?"),
+                Turn::new(Role::Assistant, "A cam is a bump on a shaft."),
+                Turn::new(Role::User, "Test me on that"),
             ],
             effort: Effort::Medium,
             max_tokens: 64_000,

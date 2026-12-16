@@ -30,6 +30,11 @@ source scripts/headless.sh
 mnemo_start --projects-dir /tmp/mnemo-check/Projects
 ```
 
+xdotool can't drag a file onto the window. To check what a dropped file does (a photo for
+the next message, a card pack, Anki notes, a new source), start with `--drop <file>`: the
+app takes it as if it were dropped once it is open. The mock answers a message carrying a
+picture with "I can see your photo…".
+
 ## The functions
 
 | Function | Does |

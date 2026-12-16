@@ -4041,6 +4041,16 @@ fn messages(app: &App) -> Element<'_, Message> {
                     .into(),
                     None => text(m.text.clone()).size(15).into(),
                 };
+                // A photo sent with the message shows above its text.
+                let body: Element<'_, Message> = if m.images.is_empty() {
+                    body
+                } else {
+                    let mut with = Column::new().spacing(8);
+                    for p in &m.images {
+                        with = with.push(photo_thumb(p, 220.0));
+                    }
+                    with.push(body).into()
+                };
                 let bubble = row![
                     Space::new().width(Length::Fill),
                     container(body)
@@ -5243,6 +5253,29 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    if let Some(photo) = &app.photo {
+        let name = photo
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        above = above.push(
+            row![
+                photo_thumb(&photo.to_string_lossy(), 56.0),
+                column![
+                    text("Photo for your next message").size(12).color(MUTED),
+                    text(name).size(12).color(FAINT),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::PhotoClear),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    }
     let voice = voice_ui::talk_banner(app)
         .or_else(|| voice_ui::banner(app, mnemo_app::voice::Target::Composer));
     let queue = queue_list(app);
@@ -5252,6 +5285,7 @@ fn composer(app: &App) -> Element<'_, Message> {
     }
     let menu = slash_menu(app);
     let gap = if app.teach_back.is_some()
+        || app.photo.is_some()
         || app.attempting
         || app.steps_for.is_some()
         || menu.is_some()
@@ -5290,6 +5324,19 @@ fn composer(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// A picture from a file, scaled to fit `size` square (a photo sent with a message).
+fn photo_thumb(path: &str, size: f32) -> Element<'static, Message> {
+    if std::path::Path::new(path).exists() {
+        iced::widget::image(iced::widget::image::Handle::from_path(path))
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size * 0.75))
+            .content_fit(iced::ContentFit::Contain)
+            .into()
+    } else {
+        text("Photo no longer on disk").size(12).color(FAINT).into()
+    }
+}
+
 /// Below 620 px the composer's controls don't fit on one line (the depth, Research first,
 /// Guide me and model lists take about 470 px, the round buttons 120 more).
 const NARROW_CONTROLS: f32 = 620.0;
@@ -5298,7 +5345,7 @@ const NARROW_CONTROLS: f32 = 620.0;
 /// (talk) and Send / Stop. `narrow` puts them on two lines.
 fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
     let streaming = app.conversation.is_streaming();
-    let typed = !app.composer.text().trim().is_empty();
+    let typed = !app.composer.text().trim().is_empty() || app.photo.is_some();
     let send = button(icon(&ui::ARROW_UP, 16.0, ui::ON_ACCENT))
         .padding(8)
         .style(ui::round(ui::ACCENT, typed))

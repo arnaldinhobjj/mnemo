@@ -536,6 +536,15 @@ tried twice, or ask for it in so many words (\"show me the answer\"). Keep facts
 need but cannot work out (a definition, a constant) short and plain: those are not the \
 answer. Your fenced blocks (checks, the teaching note) work as usual.";
 
+pub const PHOTO: &str = "The learner's latest message comes with a photo (often a problem \
+from homework, a textbook page or a worksheet). Look at it closely first. Start your reply by \
+saying in one short sentence what you see (the problem as you read it, copied out), so the \
+learner can correct a misreading. If part of it is too blurry, cut off or ambiguous to read, \
+say which part and ask for it rather than guessing. Then help them solve it themselves: name \
+what the problem is about, ask for their first step, and guide one step at a time with \
+questions and hints. Give the full worked solution only once they have tried, or ask for it \
+in so many words. Your fenced blocks (checks, the teaching note) work as usual.";
+
 pub const SPOKEN: &str = "The learner is talking with you out loud: Mnemo reads your reply \
 aloud, sentence by sentence, while you write it, and the learner answers by speaking. Write \
 for the ear: two to five short sentences in plain words, no tables, headings or long lists, \

@@ -27,7 +27,7 @@ read its two tables before adding or changing a way Mnemo teaches).
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
   `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on
   the user's key.
-  `mnemo-llm`: Claude (Messages API over SSE), a local AI (`local.rs`: any OpenAI-compatible
+  `mnemo-llm`: Claude (Messages API over SSE, with pictures on a turn: `anthropic::Image`), a local AI (`local.rs`: any OpenAI-compatible
   server such as Ollama or LM Studio; `Backend` is either one), Gemini's video model
   (Interactions API), and the per-provider API key store. `mnemo-brain`: stub.
   The AI team: `mnemo_core::team` (the specialists, reading the orchestrator's `route` and
