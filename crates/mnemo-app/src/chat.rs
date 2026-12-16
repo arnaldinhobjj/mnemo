@@ -1243,6 +1243,20 @@ fn footer(app: &App) -> Element<'_, Message> {
             "Voice input",
             Message::Voice(VoiceMsg::ToggleSettings),
         ))
+        .push(note("·".into()))
+        .push(
+            button(
+                text(mnemo_core::focus::label(
+                    app.focus_started(),
+                    mnemo_core::chat_store::now_secs(),
+                ))
+                .size(11)
+                .color(ui::ACCENT_INK),
+            )
+            .padding([0, 2])
+            .style(ui::icon_button)
+            .on_press(Message::FocusToggle),
+        )
         .spacing(4)
         .align_y(Alignment::Center)
         .wrap()

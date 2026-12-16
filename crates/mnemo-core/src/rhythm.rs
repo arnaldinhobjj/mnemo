@@ -105,6 +105,48 @@ this week makes {goal}.{when}"
     }
 }
 
+/// Rest days a streak allows in a row: a gap of up to this many days without study keeps
+/// it going, so a missed day never resets it.
+pub const REST_DAYS: u64 = 2;
+
+/// The gentle streak: days with study (a lesson or a review) in the current run, where a
+/// run ends only after more than [`REST_DAYS`] days in a row without any. 0 when the last
+/// study was longer ago than that. Days are 24-hour windows counted back from `now`.
+pub fn streak(times: &[u64], now: u64) -> usize {
+    let mut back: Vec<u64> = times
+        .iter()
+        .filter(|&&t| t <= now)
+        .map(|&t| (now - t) / DAY)
+        .collect();
+    back.sort_unstable();
+    back.dedup();
+    let Some(&first) = back.first() else {
+        return 0;
+    };
+    if first > REST_DAYS {
+        return 0;
+    }
+    let mut n = 1;
+    for w in back.windows(2) {
+        if w[1] - w[0] > REST_DAYS + 1 {
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
+/// The streak in words, for the You tab.
+pub fn streak_words(days: usize) -> String {
+    match days {
+        0 => "No streak yet: a lesson or a review starts one. Up to two rest days in a row \
+never break it."
+            .to_string(),
+        1 => "1 study day so far. Up to two rest days in a row never break it.".to_string(),
+        n => format!("{n} study days in this run, rest days allowed."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +223,20 @@ Today could be one."
         assert!(summary_for(&[false; DAYS], 1).contains("on 1 day a week"));
         // Older than a week, or in the future: not counted.
         assert_eq!(week(&[1, 10 * DAY + 5], 10 * DAY), [false; DAYS]);
+    }
+
+    #[test]
+    fn a_streak_allows_rest_days() {
+        let now = 100 * DAY;
+        assert_eq!(streak(&[], now), 0);
+        // Today, yesterday, then two rest days, then three days: one run of five.
+        let t = |d: u64| now - d * DAY - 60;
+        assert_eq!(streak(&[t(0), t(1), t(4), t(5), t(6)], now), 5);
+        // Three rest days in a row end the run.
+        assert_eq!(streak(&[t(0), t(4), t(5)], now), 1);
+        // Two lessons on one day count once; a run that ended three days ago is over.
+        assert_eq!(streak(&[t(1), t(1) + 30], now), 1);
+        assert_eq!(streak(&[t(3), t(4)], now), 0);
+        assert!(streak_words(5).starts_with("5 study days"));
     }
 }

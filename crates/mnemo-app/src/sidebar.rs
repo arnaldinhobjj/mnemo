@@ -818,7 +818,44 @@ fn goal_controls(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center)
         .into()
     };
-    let mut col = column![goal_row, time_row].spacing(6);
+    let streak_row = row![
+        text("Streak").size(13).color(TEXT).width(Length::Fill),
+        button(text(if app.reminders.streak { "On" } else { "Off" }).size(12))
+            .padding([3, 12])
+            .style({
+                let on = app.reminders.streak;
+                move |t: &Theme, st| {
+                    if on {
+                        ui::pill(true)(t, st)
+                    } else {
+                        ui::chip(t, st)
+                    }
+                }
+            })
+            .on_press(Message::StreakToggle),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let mut col = column![goal_row, time_row, streak_row].spacing(6);
+    if app.reminders.streak {
+        let now = mnemo_core::chat_store::now_secs();
+        let mut times = mnemo_core::rhythm::review_times(&app.concepts, &app.palace.palace);
+        times.extend(mnemo_core::rhythm::card_times(&app.checks));
+        // Lessons count too: anything taught or answered.
+        times.extend(
+            app.concepts
+                .by_recent()
+                .into_iter()
+                .flat_map(|c| c.seen.iter().map(|s| s.at).chain([c.first])),
+        );
+        col = col.push(
+            text(mnemo_core::rhythm::streak_words(
+                mnemo_core::rhythm::streak(&times, now),
+            ))
+            .size(12)
+            .color(MUTED),
+        );
+    }
     if goal < mnemo_core::rhythm::TARGET {
         col = col.push(
             text(format!(

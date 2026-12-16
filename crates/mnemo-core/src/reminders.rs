@@ -28,6 +28,9 @@ pub struct Reminders {
     /// `None` for any time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hour: Option<u8>,
+    /// Show the gentle streak in the You tab (off unless the learner turns it on).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub streak: bool,
 }
 
 fn on() -> bool {
@@ -55,6 +58,7 @@ impl Default for Reminders {
             last_sent: 0,
             goal: default_goal(),
             hour: None,
+            streak: false,
         }
     }
 }
@@ -199,6 +203,7 @@ mod tests {
             last_sent: 42,
             goal: 5,
             hour: Some(8),
+            streak: true,
         };
         r.save(&dir).unwrap();
         assert_eq!(Reminders::load(&dir), r);

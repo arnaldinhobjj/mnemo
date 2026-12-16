@@ -185,12 +185,18 @@ pub enum Message {
     SourcesToggle,
     /// Shows or hides the keyboard shortcut sheet (⌘/).
     ShortcutsToggle,
+    /// Starts a focus session, or stops the one running.
+    FocusToggle,
+    /// A second of a focus session.
+    FocusTick,
     /// Opens the slash-command menu in the composer, to run a command by name (⌘⇧P).
     PaletteOpen,
     /// Turn review reminders on or off.
     ToggleReminders,
     /// The weekly practice goal: days a week with a review (1 to 7).
     SetGoal(u8),
+    /// Shows or hides the gentle streak in the You tab.
+    StreakToggle,
     /// The time of day reminders may go out from (a label of `reminders::TIMES`).
     SetReminderTime(&'static str),
     AnimToggle(usize, usize),
@@ -742,6 +748,8 @@ pub struct App {
     pub source_count: usize,
     /// The keyboard shortcut sheet (⌘/) is open.
     shortcuts_open: bool,
+    /// A focus session: when it started, its Activity entry, and whether its break began.
+    focus_session: Option<(u64, u64, bool)>,
     pub research: Option<Research>,
     pub papers: mnemo_core::paper::Papers,
     pub paper: Option<String>,
@@ -1549,6 +1557,7 @@ impl App {
             use_sources: true,
             source_count: 0,
             shortcuts_open: false,
+            focus_session: None,
             research: None,
             papers: Default::default(),
             paper: None,
@@ -1769,8 +1778,14 @@ impl App {
         } else {
             Subscription::none()
         };
+        let focus_clock = if self.focus_session.is_some() {
+            iced::time::every(Duration::from_secs(1)).map(|_| Message::FocusTick)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             shortcuts::listen(self.shortcuts_open),
+            focus_clock,
             voice,
             tick,
             stream,
@@ -2278,6 +2293,11 @@ impl App {
         }
     }
 
+    /// When the focus session under way started.
+    pub fn focus_started(&self) -> Option<u64> {
+        self.focus_session.map(|(s, _, _)| s)
+    }
+
     /// Review reminders are switched on (the palace's bell).
     pub fn reminders_on(&self) -> bool {
         self.reminders.enabled
@@ -2288,6 +2308,10 @@ impl App {
     /// in Activity.
     fn remind_if_due(&mut self) {
         let now = chat_store::now_secs();
+        // Nothing pulls the learner away during a focus session.
+        if self.focus_session.is_some() {
+            return;
+        }
         let (objects, (checks, cards)) = (self.palace.due_now(), self.checks.due_kinds(now));
         if !self
             .reminders
@@ -2768,6 +2792,35 @@ impl App {
             Message::WindowFocus(f) => self.focused = f,
             Message::FileDropped(p) => self.add_source(&p),
             Message::ShortcutsToggle => self.shortcuts_open = !self.shortcuts_open,
+            Message::FocusToggle => {
+                let now = chat_store::now_secs();
+                match self.focus_session.take() {
+                    Some((started, id, _)) => {
+                        self.activity.note(
+                            id,
+                            format!(
+                                "Stopped after {} min",
+                                now.saturating_sub(started).div_ceil(60)
+                            ),
+                        );
+                        self.activity.finish(id);
+                    }
+                    None => {
+                        let id = self.activity.start(
+                            ActivityKind::Brain,
+                            format!(
+                                "Focus session: {} min, then a {}-minute break",
+                                mnemo_core::focus::WORK / 60,
+                                mnemo_core::focus::BREAK / 60
+                            ),
+                        );
+                        self.activity
+                            .note(id, "Review reminders wait until it's over");
+                        self.focus_session = Some((now, id, false));
+                    }
+                }
+            }
+            Message::FocusTick => self.focus_tick(),
             Message::PaletteOpen => {
                 self.shortcuts_open = false;
                 self.chat_open = true;
@@ -2791,6 +2844,10 @@ impl App {
             }
             Message::ToggleReminders => {
                 self.reminders.enabled = !self.reminders.enabled;
+                self.save_reminders();
+            }
+            Message::StreakToggle => {
+                self.reminders.streak = !self.reminders.streak;
                 self.save_reminders();
             }
             Message::SetGoal(days) => {
@@ -5419,6 +5476,39 @@ given to the tutor.",
                 "Added to notes/highlights.md.".to_string()
             }
             Err(e) => format!("Couldn't add it to notes: {e}"),
+        }
+    }
+
+    /// Moves a focus session along: notes the break when it begins (with a notification,
+    /// since the learner may be in another app) and closes the session when it is over.
+    fn focus_tick(&mut self) {
+        use mnemo_core::focus::{phase, Phase, BREAK, WORK};
+        let Some((started, id, on_break)) = self.focus_session else {
+            return;
+        };
+        match phase(started, chat_store::now_secs()) {
+            Phase::Work(_) => {}
+            Phase::Break(_) if !on_break => {
+                self.activity.note(
+                    id,
+                    format!("{} minutes of focus done; break started", WORK / 60),
+                );
+                let _ = notify::send(
+                    "Time for a break",
+                    &format!(
+                        "{} minutes of focus done. Back in {}.",
+                        WORK / 60,
+                        BREAK / 60
+                    ),
+                );
+                self.focus_session = Some((started, id, true));
+            }
+            Phase::Break(_) => {}
+            Phase::Done => {
+                self.activity.note(id, "Break over");
+                self.activity.finish(id);
+                self.focus_session = None;
+            }
         }
     }
 
