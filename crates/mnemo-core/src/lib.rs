@@ -23,6 +23,7 @@ pub mod plan;
 pub mod plot;
 pub mod practice;
 pub mod project;
+pub mod pronounce;
 pub mod quiz;
 pub mod recall;
 pub mod reminders;

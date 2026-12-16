@@ -405,6 +405,11 @@ def chat_reply(body, system=''):
         return (f"I can see your photo ({size} characters of {content[0]['source']['media_type']}). "
                 "It reads: *Solve 2x + 6 = 14.* Before I say anything more, what would you do "
                 "first to get x on its own?")
+    if 'how do i say' in last.lower():
+        say = {"phrase": "¿Dónde está la estación?", "meaning": "Where is the station?",
+               "sounds": "DON-day ess-TAH lah ess-tah-SYON"}
+        return ("Here it is. Say it aloud and Mnemo will mark each word.\n\n```say\n"
+                + json.dumps(say, ensure_ascii=False) + "\n```")
     if 'parabola' in last.lower():
         plot = {"title": "Moving a parabola up and down",
                 "functions": [{"y": "x^2 + c", "label": "y = x² + c"}, {"y": "x^2", "label": "y = x²"}],

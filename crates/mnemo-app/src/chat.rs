@@ -66,6 +66,8 @@ pub enum ReplyBlock {
     Plan(Vec<String>),
     /// A graph: curves, points and sliders (also the learner's own graphing calculator).
     Plot(mnemo_core::plot::Plot),
+    /// A phrase to say aloud, checked word by word.
+    Say(mnemo_core::pronounce::Say),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -220,7 +222,16 @@ fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                                 mnemo_core::plot::parse_block,
                                 ReplyBlock::Plot,
                                 out,
-                                &plain_blocks,
+                                &|t, out| {
+                                    fenced(
+                                        t,
+                                        SAY_FENCE,
+                                        mnemo_core::pronounce::parse_block,
+                                        ReplyBlock::Say,
+                                        out,
+                                        &plain_blocks,
+                                    )
+                                },
                             )
                         },
                     )
@@ -255,6 +266,7 @@ const PROBLEM_FENCE: &str = "```problem";
 const STEPCHECK_FENCE: &str = "```stepcheck";
 const PLAN_FENCE: &str = "```plan";
 pub const PLOT_FENCE: &str = "```plot";
+const SAY_FENCE: &str = "```say";
 
 /// `reply` with the JSON of its `n`th readable `plot` block (from 0) replaced by `json`.
 pub fn replace_plot(reply: &str, n: usize, json: &str) -> Option<String> {
@@ -4183,6 +4195,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Plot(p) => {
                                 crate::graph::card(p, app.plots.get(&(i, b)), i, b)
                             }
+                            ReplyBlock::Say(say) => say_card(app, say, i, b),
                         });
                     }
                 }
@@ -5366,6 +5379,96 @@ fn composer(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// A phrase to say aloud: the phrase, what it means and how it sounds, a microphone, and
+/// after a try each word marked (right, close, wrong or not heard).
+fn say_card<'a>(
+    app: &'a App,
+    say: &'a mnemo_core::pronounce::Say,
+    msg: usize,
+    block: usize,
+) -> Element<'a, Message> {
+    use mnemo_core::pronounce::Mark;
+    let mut col = column![row![
+        column![text(say.phrase.clone()).size(18).font(Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        }),]
+        .extend(
+            (!say.meaning.is_empty())
+                .then(|| text(say.meaning.clone()).size(13).color(MUTED).into())
+        )
+        .extend((!say.sounds.is_empty()).then(|| {
+            text(format!("Sounds like: {}", say.sounds))
+                .size(12)
+                .color(FAINT)
+                .into()
+        }))
+        .spacing(3)
+        .width(Length::Fill),
+        voice_ui::mic_button(app, mnemo_app::voice::Target::Say(msg, block)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)]
+    .spacing(10);
+    match app.says.get(&(msg, block)) {
+        Some(a) => {
+            let mut words = row![].spacing(6);
+            for w in &a.words {
+                let (colour, under) = match w.mark {
+                    Mark::Right => (ui::OK, None),
+                    Mark::Close => (ui::BUSY, w.heard.clone()),
+                    Mark::Wrong => (ui::BAD, w.heard.clone()),
+                    Mark::Missed => (ui::BAD, Some("not heard".to_string())),
+                };
+                words = words.push(
+                    column![text(w.word.clone()).size(16).color(colour)]
+                        .extend(under.map(|h| text(h).size(11).color(FAINT).into()))
+                        .spacing(1),
+                );
+            }
+            col = col.push(row![words].wrap());
+            col = col.push(
+                row![text(a.summary()).size(13).color(TEXT).width(Length::Fill)]
+                    .extend((!a.perfect()).then(|| {
+                        button(text("Help me with these").size(12))
+                            .padding([3, 10])
+                            .style(ui::chip)
+                            .on_press_maybe(
+                                (!app.conversation.is_streaming())
+                                    .then(|| Message::ChatSuggest(a.help_request(&say.phrase))),
+                            )
+                            .into()
+                    }))
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+            );
+            col = col.push(
+                text(format!(
+                    "Heard: “{}”. Say it again with the microphone to try once more.",
+                    a.heard
+                ))
+                .size(12)
+                .color(FAINT),
+            );
+        }
+        None => {
+            col = col.push(
+                text(
+                    "Press the microphone, say it, then press stop. Whisper writes down what \
+it heard on this computer and Mnemo marks each word. It hears words, not accents.",
+                )
+                .size(12)
+                .color(FAINT),
+            );
+        }
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// A picture from a file, scaled to fit `size` square (a photo sent with a message).
 fn photo_thumb(path: &str, size: f32) -> Element<'static, Message> {
     if std::path::Path::new(path).exists() {
@@ -6510,6 +6613,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Marking(_) => "marking",
                 ReplyBlock::Plan(_) => "plan",
                 ReplyBlock::Plot(_) => "plot",
+                ReplyBlock::Say(_) => "say",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -6552,6 +6656,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Marking(_) => "marking",
                 ReplyBlock::Plan(_) => "plan",
                 ReplyBlock::Plot(_) => "plot",
+                ReplyBlock::Say(_) => "say",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

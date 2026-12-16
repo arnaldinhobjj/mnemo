@@ -761,6 +761,8 @@ pub struct App {
     anim_clocks: HashMap<(usize, usize), chat::AnimClock>,
     /// Each graph's sliders and typed function, by (message, block).
     pub plots: HashMap<(usize, usize), graph::State>,
+    /// The latest try at each phrase to say aloud, by (message, block).
+    pub says: HashMap<(usize, usize), mnemo_core::pronounce::Attempt>,
     /// Predict-first animations the learner chose to watch without predicting.
     pub revealed: std::collections::HashSet<(usize, usize)>,
     anim_last: Option<iced::time::Instant>,
@@ -1697,6 +1699,7 @@ impl App {
             chat_blocks: Vec::new(),
             anim_clocks: HashMap::new(),
             plots: HashMap::new(),
+            says: HashMap::new(),
             revealed: Default::default(),
             anim_last: None,
             composer: text_editor::Content::new(),
@@ -2439,6 +2442,25 @@ impl App {
                 let answer = joined(typed);
                 self.palace.set_walk_answer(answer);
                 self.focus_after = Some(palace_view::WALK_INPUT);
+            }
+            voice::Target::Say(m, b) => {
+                let Some(chat::ReplyBlock::Say(say)) =
+                    self.chat_blocks.get(m).and_then(|bs| bs.get(b))
+                else {
+                    return;
+                };
+                let say = say.clone();
+                let attempt = mnemo_core::pronounce::compare(&say.phrase, said);
+                self.activity.record(
+                    ActivityKind::Voice,
+                    format!("Said “{}” aloud", say.phrase),
+                    vec![
+                        format!("Whisper heard “{}”", attempt.heard),
+                        attempt.summary(),
+                    ],
+                );
+                self.says.insert((m, b), attempt);
+                return;
             }
             voice::Target::Blank => {
                 // Only a single word or short phrase fits a gap.
@@ -4084,6 +4106,7 @@ impl App {
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
                 self.plots.clear();
+                self.says.clear();
                 self.revealed.clear();
                 self.selecting = None;
                 self.video_connect = None;
@@ -7779,6 +7802,7 @@ pick that file; the cards go into the deck “{pack}”.",
                 self.chat_created = saved.created;
                 self.anim_clocks.clear();
                 self.plots.clear();
+                self.says.clear();
                 self.revealed.clear();
                 self.selecting = None;
                 self.video_connect = None;
@@ -7845,6 +7869,7 @@ pick that file; the cards go into the deck “{pack}”.",
         self.chat_blocks.truncate(i);
         self.anim_clocks.retain(|(m, _), _| *m < i);
         self.plots.retain(|(m, _), _| *m < i);
+        self.says.retain(|(m, _), _| *m < i);
         self.revealed.retain(|(m, _)| *m < i);
         self.hovered_message = None;
         self.ask(text);
@@ -7872,7 +7897,11 @@ pick that file; the cards go into the deck “{pack}”.",
                     self.chat_blocks.clear();
                     self.anim_clocks.clear();
                     self.plots.clear();
+                    self.says.clear();
+                    self.says.clear();
                     self.plots.clear();
+                    self.says.clear();
+                    self.says.clear();
                     self.revealed.clear();
                     self.selecting = None;
                     self.video_connect = None;

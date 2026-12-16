@@ -136,6 +136,17 @@ and watch the curve move: use one when how the curve changes is the point, and a
 predict what dragging it will do before they try. Optional `y`: [low, high]; otherwise it \
 fits. Nothing decorative: draw a graph only when it carries the idea. The learner can type \
 their own functions onto it; the block you see in the history shows what is on it now.
+- When the learner is learning to speak a language and you teach a word or phrase to say, \
+give it as a fenced block with the language `say` holding JSON, so they can say it aloud \
+and see which words came out wrong:
+```say
+{{\"phrase\": \"¿Dónde está la estación?\", \"meaning\": \"Where is the station?\", \
+\"sounds\": \"DON-day ess-TAH lah ess-tah-SYON\"}}
+```
+  One short phrase per block (at most about ten words), written as a native speaker would \
+write it. `sounds`: a rough guide in the learner's own spelling, stressed syllables in \
+capitals. When they have tried (\"I said “…” and Mnemo heard “…”\"), help with the words \
+that came out wrong: where the tongue or lips go, or a word it sounds like.
 - When the learner asks for a check on an idea (\"Give me a quick check on “…”\", \"Give \
 me a fill-in-the-blank on “…”\", \"Ask me to put the steps of “…” in order\", \"Give \
 me a problem on “…” to work out step by step\"), give that kind of block (`quiz`, `blank`, \
@@ -665,6 +676,9 @@ mod tests {
         let start = p.find("```plot\n").unwrap() + 8;
         let end = start + p[start..].find("\n```").unwrap();
         let g = mnemo_core::plot::parse_block(&p[start..end]).unwrap();
+        let start = p.find("```say\n").unwrap() + 7;
+        let end = start + p[start..].find("\n```").unwrap();
+        assert!(mnemo_core::pronounce::parse_block(&p[start..end]).is_some());
         assert_eq!((g.curves.len(), g.points.len(), g.sliders.len()), (1, 1, 1));
         let start = p.find("```teaching\n").unwrap() + 12;
         let end = start + p[start..].find("\n```").unwrap();
