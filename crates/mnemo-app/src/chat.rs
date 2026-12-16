@@ -829,7 +829,8 @@ pub enum AnswerKey {
 /// with a lone digit.
 pub fn answer_key(key: &keyboard::Key, letters: bool) -> Option<AnswerKey> {
     match key {
-        keyboard::Key::Named(key::Named::Enter) => Some(AnswerKey::Next),
+        // Space too, as in Anki; a message never starts with one.
+        keyboard::Key::Named(key::Named::Enter | key::Named::Space) => Some(AnswerKey::Next),
         keyboard::Key::Named(key::Named::Escape) if letters => Some(AnswerKey::Close),
         keyboard::Key::Character(c) => {
             let mut chars = c.chars();
@@ -2498,7 +2499,13 @@ fn due_invite(app: &App, due: usize) -> Element<'_, Message> {
                 })
                 .size(14)
                 .color(TEXT),
-                text(if ideas > 1 {
+                text(if due >= mnemo_core::checks::CATCH_UP_AT {
+                    format!(
+                        "A pile from time away: the ones nearest to slipping come first, {} \
+at a time. A review or two a day clears it; there's no need to do it all at once.",
+                        mnemo_core::checks::REVIEW_LIMIT
+                    )
+                } else if ideas > 1 {
                     format!("{ideas} ideas, mixed together. A minute now keeps them for months.")
                 } else if app.checks.due_kinds(mnemo_core::chat_store::now_secs()).1 > 0 {
                     format!(
@@ -5884,6 +5891,10 @@ come back tomorrow; the other a little later each time."
         assert_eq!(answer_key(&ch("5"), true), Some(AnswerKey::Pick(4)));
         assert_eq!(answer_key(&ch("6"), true), None);
         assert_eq!(answer_key(&ch("0"), true), None);
+        assert_eq!(
+            answer_key(&Key::Named(Named::Space), false),
+            Some(AnswerKey::Next)
+        );
         // Letters only when nothing has focus: in the composer they start a message.
         assert_eq!(answer_key(&ch("c"), true), Some(AnswerKey::Pick(2)));
         assert_eq!(answer_key(&ch("C"), true), Some(AnswerKey::Pick(2)));

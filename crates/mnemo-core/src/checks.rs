@@ -28,6 +28,20 @@ pub const RETRY_AFTER: u64 = 60 * 60;
 /// Most checks in one review.
 pub const REVIEW_LIMIT: usize = 10;
 
+/// From this many due, the review invite says the learner is catching up after time
+/// away: the most overdue come first, [`REVIEW_LIMIT`] a review, with no pressure to
+/// clear them all at once.
+pub const CATCH_UP_AT: usize = 3 * REVIEW_LIMIT;
+
+/// A card waits this long after its sibling ([`Deck::siblings`]) was answered right: it
+/// comes back on another day, not straight after the answer that gives it away.
+pub const SIBLING_REST: u64 = 16 * 60 * 60;
+
+/// The furthest [`Deck::even_out`] moves a review, in days.
+pub const MAX_SHIFT_DAYS: u64 = 4;
+
+const DAY: u64 = crate::palace::DAY;
+
 /// How a check was answered, for its place on the review ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -388,24 +402,24 @@ impl Deck {
     /// The cards for a review of one pack: its `limit` most overdue cards, mixed like
     /// [`Self::due`].
     pub fn due_in_pack(&self, pack: &str, now: u64, limit: usize) -> Vec<usize> {
+        let pack = self.in_pack(pack);
         let mut due: Vec<usize> = self
-            .in_pack(pack)
+            .available(now)
             .into_iter()
-            .filter(|&i| self.cards[i].asked_in_reviews() && self.cards[i].recall.is_due(now))
+            .filter(|i| pack.contains(i))
             .collect();
-        due.sort_by_key(|&i| self.cards[i].recall.due);
         due.truncate(limit);
         self.interleave(due)
     }
 
     /// How many quick checks and how many memory cards are due.
     pub fn due_kinds(&self, now: u64) -> (usize, usize) {
-        let due = self
-            .cards
+        let due = self.available(now);
+        let cards = due
             .iter()
-            .filter(|c| c.asked_in_reviews() && c.recall.is_due(now));
-        let cards = due.clone().filter(|c| c.check.is_flash()).count();
-        (due.count() - cards, cards)
+            .filter(|&&i| self.cards[i].check.is_flash())
+            .count();
+        (due.len() - cards, cards)
     }
 
     /// Records an answer: right moves it up the ladder, right with help brings it back after
@@ -417,8 +431,14 @@ impl Deck {
             return false;
         };
         match outcome {
-            Outcome::Right => c.recall.record(Grade::Remembered, now),
-            Outcome::Helped => c.recall.record(Grade::Half, now),
+            Outcome::Right => {
+                c.recall.record(Grade::Remembered, now);
+                self.even_out(i, now);
+            }
+            Outcome::Helped => {
+                c.recall.record(Grade::Half, now);
+                self.even_out(i, now);
+            }
             Outcome::Missed => {
                 c.recall.record(Grade::Missed, now);
                 c.recall.due = now + RETRY_AFTER;
@@ -460,12 +480,87 @@ impl Deck {
     /// The cards for a review: the `limit` most overdue, mixed so that checks on the same
     /// idea are spread apart (see `interleave`).
     pub fn due(&self, now: u64, limit: usize) -> Vec<usize> {
+        let mut due = self.available(now);
+        due.truncate(limit);
+        self.interleave(due)
+    }
+
+    /// The cards that can be asked now, most overdue first: in reviews and due, leaving
+    /// out a card whose sibling ([`Self::siblings`]) was answered right in the last
+    /// [`SIBLING_REST`] (that answer would give it away; a missed one doesn't), and a cloze
+    /// card whose sibling is already on the list (its front shows the other's answer).
+    fn available(&self, now: u64) -> Vec<usize> {
         let mut due: Vec<usize> = (0..self.cards.len())
             .filter(|&i| self.cards[i].asked_in_reviews() && self.cards[i].recall.is_due(now))
             .collect();
-        due.sort_by_key(|&i| self.cards[i].recall.due);
-        due.truncate(limit);
-        self.interleave(due)
+        due.sort_by_key(|&i| (self.cards[i].recall.due, i));
+        let rested = |i: usize| {
+            !(0..self.cards.len()).any(|k| {
+                k != i
+                    && self.cards[k].recall.last_ok
+                    && now.saturating_sub(self.cards[k].recall.last) < SIBLING_REST
+                    && self.siblings(i, k)
+            })
+        };
+        let mut out: Vec<usize> = Vec::new();
+        for i in due {
+            let cloze_shown =
+                self.cards[i].check.is_flash() && out.iter().any(|&k| self.siblings(i, k));
+            if rested(i) && !cloze_shown {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    /// Whether cards `a` and `b` ask the same thing in two ways, so one answer gives the
+    /// other away: two quick checks (choice, fill-in or ordering) on the same idea, or two
+    /// cloze cards cut from the same sentence.
+    pub fn siblings(&self, a: usize, b: usize) -> bool {
+        let (Some(x), Some(y)) = (self.cards.get(a), self.cards.get(b)) else {
+            return false;
+        };
+        if a == b {
+            return false;
+        }
+        match (&x.check, &y.check) {
+            (Check::Flash(f), Check::Flash(g)) => {
+                f.front.contains(crate::flash::GAP)
+                    && g.front.contains(crate::flash::GAP)
+                    && f.front.replacen(crate::flash::GAP, &f.back, 1)
+                        == g.front.replacen(crate::flash::GAP, &g.back, 1)
+            }
+            (Check::Flash(_), _) | (_, Check::Flash(_)) => false,
+            _ => {
+                let key = idea_key(&x.concept);
+                !key.is_empty() && key == idea_key(&y.concept)
+            }
+        }
+    }
+
+    /// After an answer moved card `i`'s next review `interval` ahead: moves it a day or
+    /// two either way (about a tenth of the interval, for waits of a week or more) to the
+    /// day with the fewest other reviews, so no day piles up. Ties keep the day closest to
+    /// the one planned.
+    fn even_out(&mut self, i: usize, now: u64) {
+        let due = self.cards[i].recall.due;
+        let interval = due.saturating_sub(now);
+        if interval < 7 * DAY {
+            return;
+        }
+        let reach = ((interval / DAY) / 10).clamp(1, MAX_SHIFT_DAYS) as i64;
+        let load = |day: u64| {
+            self.cards
+                .iter()
+                .enumerate()
+                .filter(|&(k, c)| k != i && c.asked_in_reviews() && c.recall.due / DAY == day / DAY)
+                .count()
+        };
+        let best = (-reach..=reach)
+            .map(|d| (due as i64 + d * DAY as i64) as u64)
+            .min_by_key(|&t| (load(t), t.abs_diff(due)))
+            .unwrap_or(due);
+        self.cards[i].recall.due = best;
     }
 
     /// How many different ideas the next review's cards come from.
@@ -555,10 +650,7 @@ impl Deck {
     }
 
     pub fn due_count(&self, now: u64) -> usize {
-        self.cards
-            .iter()
-            .filter(|c| c.asked_in_reviews() && c.recall.is_due(now))
-            .count()
+        self.available(now).len()
     }
 
     /// The card asking `question` (as cards are matched: without case).
@@ -919,5 +1011,82 @@ mod tests {
         assert_eq!(d.cards[soon].recall.due, soon_due);
         // Once the eve has come, nothing moves.
         assert_eq!(d.peak_by(now + DAY, now + DAY), 0);
+    }
+
+    fn cloze_card(front: &str, back: &str) -> Flash {
+        Flash::new(front, back, "", None).unwrap()
+    }
+
+    #[test]
+    fn siblings_wait_for_another_day() {
+        use crate::flash::GAP;
+        let now = 100 * DAY;
+        let mut d = Deck::default();
+        // Two checks on one idea and one on another, all due.
+        let a1 = d.add(quiz("A1?"), None, "Idea A", Outcome::Missed, now);
+        let a2 = d.add(quiz("A2?"), None, "idea a", Outcome::Missed, now);
+        let b = d.add(quiz("B?"), None, "Idea B", Outcome::Missed, now);
+        let later = now + 2 * RETRY_AFTER;
+        assert!(d.siblings(a1, a2) && !d.siblings(a1, b));
+        // Missed ones come back together: relearning needs them.
+        assert_eq!(d.due_count(later), 3);
+        // A right answer on A1 holds A2 back until the next day.
+        d.record(a1, Outcome::Right, later);
+        assert_eq!(d.due(later + 60, 10), [b]);
+        assert_eq!(d.due_count(later + 60), 1);
+        assert!(d.due(later + SIBLING_REST, 10).contains(&a2));
+        // Cloze cards from one sentence: one per review, the other another day.
+        let mut e = Deck::default();
+        let s1 = e
+            .add_card(
+                cloze_card(&format!("The {GAP} turns at half speed."), "camshaft"),
+                None,
+                "",
+                now,
+                now,
+            )
+            .unwrap();
+        let s2 = e
+            .add_card(
+                cloze_card(&format!("The camshaft turns at {GAP}."), "half speed"),
+                None,
+                "",
+                now,
+                now,
+            )
+            .unwrap();
+        let other = e
+            .add_card(
+                cloze_card(&format!("A {GAP} opens once a cycle."), "valve"),
+                None,
+                "",
+                now,
+                now,
+            )
+            .unwrap();
+        assert!(e.siblings(s1, s2) && !e.siblings(s1, other));
+        assert_eq!(e.due(now, 10), [s1, other]);
+        assert_eq!(e.due_count(now), 2);
+    }
+
+    #[test]
+    fn long_waits_move_to_the_quietest_nearby_day() {
+        let now = 100 * DAY;
+        let mut d = Deck::default();
+        // Five cards already due 30 days out, none the day after.
+        for k in 0..5 {
+            let i = d.add(quiz(&format!("Q{k}?")), None, "", Outcome::Right, now);
+            d.cards[i].recall.due = now + 30 * DAY;
+        }
+        // A card one step from a 30-day wait.
+        let c = d.add(quiz("C?"), None, "C", Outcome::Right, now);
+        d.cards[c].recall.streak = 4;
+        d.record(c, Outcome::Right, now);
+        let day = (d.cards[c].recall.due - now) / DAY;
+        assert_ne!(day, 30, "moved off the busy day");
+        assert!((27..=33).contains(&day), "{day}");
+        // Short waits stay as they are.
+        let s = d.add(quiz("S?"), None, "S", Outcome::Right, now);
+        assert_eq!(d.cards[s].recall.due, now + DAY);
     }
 }

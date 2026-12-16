@@ -16,6 +16,7 @@ mod editor;
 mod engine_captions;
 mod engine_run;
 mod palace_view;
+mod shortcuts;
 mod sidebar;
 mod slash;
 mod tutor;
@@ -182,6 +183,10 @@ pub enum Message {
     FileDropped(std::path::PathBuf),
     /// Turns teaching from the project's sources on or off.
     SourcesToggle,
+    /// Shows or hides the keyboard shortcut sheet (⌘/).
+    ShortcutsToggle,
+    /// Opens the slash-command menu in the composer, to run a command by name (⌘⇧P).
+    PaletteOpen,
     /// Turn review reminders on or off.
     ToggleReminders,
     /// The weekly practice goal: days a week with a review (1 to 7).
@@ -735,6 +740,8 @@ pub struct App {
     pub use_sources: bool,
     /// How many readable files the open project's `sources/` holds.
     pub source_count: usize,
+    /// The keyboard shortcut sheet (⌘/) is open.
+    shortcuts_open: bool,
     pub research: Option<Research>,
     pub papers: mnemo_core::paper::Papers,
     pub paper: Option<String>,
@@ -1541,6 +1548,7 @@ impl App {
             guide_me: false,
             use_sources: true,
             source_count: 0,
+            shortcuts_open: false,
             research: None,
             papers: Default::default(),
             paper: None,
@@ -1762,6 +1770,7 @@ impl App {
             Subscription::none()
         };
         Subscription::batch([
+            shortcuts::listen(self.shortcuts_open),
             voice,
             tick,
             stream,
@@ -2758,6 +2767,16 @@ impl App {
             Message::DueTick => self.remind_if_due(),
             Message::WindowFocus(f) => self.focused = f,
             Message::FileDropped(p) => self.add_source(&p),
+            Message::ShortcutsToggle => self.shortcuts_open = !self.shortcuts_open,
+            Message::PaletteOpen => {
+                self.shortcuts_open = false;
+                self.chat_open = true;
+                self.composer = text_editor::Content::with_text("/");
+                self.composer
+                    .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                self.slash_sel = 0;
+                self.focus_after = Some(chat::COMPOSER);
+            }
             Message::SourcesToggle => {
                 self.use_sources = !self.use_sources;
                 self.activity.record(
@@ -6880,6 +6899,9 @@ given to the tutor.",
             layout = layout
                 .push(ui::line(Length::Fixed(1.0), Length::Fill, ui::BORDER))
                 .push(sidebar::view(self));
+        }
+        if self.shortcuts_open {
+            return iced::widget::stack![layout, shortcuts::sheet()].into();
         }
         layout.into()
     }

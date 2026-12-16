@@ -587,7 +587,7 @@ pub fn face<'a>(app: &'a App, r: &'a Review, card: &'a Card, f: &'a Flash) -> Co
         return col.push(
             actions
                 .push(Space::new().width(Length::Fill))
-                .push(text("Enter").size(11).color(FAINT)),
+                .push(text("Space or Enter").size(11).color(FAINT)),
         );
     }
     col = col
