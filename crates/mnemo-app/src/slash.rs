@@ -307,6 +307,18 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "roleplay".into(),
+                label: "Practise talking with a character, then get notes".into(),
+                run: if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::RoleplaySetup)
+                },
+            },
+            &["role", "character", "conversation", "speaking"],
+        ),
+        (
+            Entry {
                 name: "report".into(),
                 label: "A report of what you've learnt, saved in notes".into(),
                 run: Ok(Message::ProgressReport),
@@ -486,7 +498,7 @@ mod tests {
             names(&all[..n]),
             [
                 "hint", "another", "teach", "quiz", "blank", "order", "problem", "guide",
-                "handout", "graph", "map", "report", "cards", "research", "new"
+                "handout", "graph", "map", "roleplay", "report", "cards", "research", "new"
             ]
         );
         assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);

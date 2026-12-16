@@ -5276,6 +5276,41 @@ fn composer(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    if let Some(r) = &app.roleplay {
+        let mut line = row![
+            icon(&ui::CHAT, 13.0, ui::ACCENT_INK),
+            text(if r.ending {
+                "Roleplay over · notes on what to fix".to_string()
+            } else {
+                format!("Roleplay · Mnemo plays {}", r.who)
+            })
+            .size(12)
+            .color(MUTED)
+            .width(Length::Fill),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        if !r.ending {
+            let free = !app.conversation.is_streaming();
+            line = line.push(
+                button(text("End and get notes").size(12))
+                    .padding([3, 10])
+                    .style(ui::chip)
+                    .on_press_maybe(free.then_some(Message::RoleplayEnd)),
+            );
+        }
+        above = above.push(
+            line.push(
+                button(icon(&ui::CLOSE, 12.0, MUTED))
+                    .padding(3)
+                    .style(ui::icon_button)
+                    .on_press(Message::RoleplayCancel),
+            ),
+        );
+    }
+    if let Some(who) = &app.roleplay_setup {
+        above = above.push(roleplay_setup(app, who));
+    }
     if let Some(concept) = &app.steps_for {
         above = above.push(
             row![
@@ -5353,6 +5388,8 @@ fn composer(app: &App) -> Element<'_, Message> {
     }
     let menu = slash_menu(app);
     let gap = if app.teach_back.is_some()
+        || app.roleplay.is_some()
+        || app.roleplay_setup.is_some()
         || app.photo.is_some()
         || app.attempting
         || app.steps_for.is_some()
@@ -5480,6 +5517,53 @@ it heard on this computer and Mnemo marks each word. It hears words, not accents
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
+}
+
+/// The roleplay set-up: examples to start at once, or who to play typed in.
+fn roleplay_setup<'a>(app: &'a App, who: &'a str) -> Element<'a, Message> {
+    use mnemo_core::roleplay::EXAMPLES;
+    let free = !app.conversation.is_streaming();
+    let mut chips = row![].spacing(6);
+    for (label, who) in EXAMPLES {
+        chips = chips.push(
+            button(text(label).size(12))
+                .padding([4, 10])
+                .style(ui::chip)
+                .on_press_maybe(free.then(|| Message::RoleplayStart(Some(who.to_string())))),
+        );
+    }
+    let ready = free && mnemo_core::roleplay::tidy(who).is_some();
+    column![
+        row![
+            text("Roleplay: who should Mnemo play? Notes on what to fix come when you end it.")
+                .size(12)
+                .color(MUTED)
+                .width(Length::Fill),
+            button(icon(&ui::CLOSE, 12.0, MUTED))
+                .padding(3)
+                .style(ui::icon_button)
+                .on_press(Message::RoleplaySetup),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+        row![chips].wrap(),
+        row![
+            text_input("Or describe them, like a shopkeeper in Paris", who)
+                .on_input(Message::RoleplayWho)
+                .on_submit(Message::RoleplayStart(None))
+                .size(13)
+                .padding([6, 8])
+                .style(ui::filter_input),
+            button(text("Start").size(13).color(ui::ON_ACCENT))
+                .padding([6, 14])
+                .style(ui::round(ui::ACCENT, ready))
+                .on_press_maybe(ready.then_some(Message::RoleplayStart(None))),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(8)
+    .into()
 }
 
 /// A picture from a file, scaled to fit `size` square (a photo sent with a message).

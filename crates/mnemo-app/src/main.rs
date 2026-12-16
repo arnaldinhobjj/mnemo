@@ -367,6 +367,15 @@ pub enum Message {
     MapAsk(String),
     /// The picture card editor.
     Occlude(occlude::Msg),
+    /// Opens (or closes) the roleplay set-up above the composer.
+    RoleplaySetup,
+    RoleplayWho(String),
+    /// Starts a roleplay with who is given, or who was typed.
+    RoleplayStart(Option<String>),
+    /// Ends the roleplay and asks for notes.
+    RoleplayEnd,
+    /// Leaves the roleplay without notes.
+    RoleplayCancel,
     /// Saves a report of what the learner studied and knows in the project's notes.
     ProgressReport,
     /// Reviews the due cards of one pack.
@@ -831,6 +840,10 @@ pub struct App {
     pub research_first: bool,
     /// A photo of a problem waiting to go with the next message (dropped on the window).
     pub photo: Option<PathBuf>,
+    /// The roleplay under way in this chat, if any.
+    pub roleplay: Option<mnemo_core::roleplay::Roleplay>,
+    /// The roleplay set-up above the composer, with who was typed so far.
+    pub roleplay_setup: Option<String>,
     /// The picture card editor, while it is open.
     pub occlude: Option<occlude::Editor>,
     /// Guide me is on (see `tutor::GUIDE_ME`); it can be turned off mid-chat.
@@ -1728,6 +1741,8 @@ impl App {
             anim_clocks: HashMap::new(),
             plots: HashMap::new(),
             says: HashMap::new(),
+            roleplay: None,
+            roleplay_setup: None,
             occlude: None,
             map_open: false,
             map_subject: None,
@@ -3239,6 +3254,34 @@ impl App {
                 }
             }
             Message::Occlude(m) => self.occlude(m),
+            Message::RoleplaySetup => {
+                self.roleplay_setup = match self.roleplay_setup {
+                    Some(_) => None,
+                    None => Some(String::new()),
+                };
+            }
+            Message::RoleplayWho(v) => self.roleplay_setup = Some(v),
+            Message::RoleplayStart(who) => {
+                let who = who
+                    .or_else(|| self.roleplay_setup.clone())
+                    .unwrap_or_default();
+                let Some(who) = mnemo_core::roleplay::tidy(&who) else {
+                    return;
+                };
+                if self.conversation.is_streaming() {
+                    return;
+                }
+                self.roleplay_setup = None;
+                if !self.conversation.messages.is_empty() {
+                    self.apply(Message::ChatNew);
+                }
+                // `ask` reads who to play from the message itself.
+                self.apply(Message::ChatSuggest(mnemo_core::roleplay::request(&who)));
+            }
+            Message::RoleplayEnd => {
+                self.apply(Message::ChatSuggest(mnemo_core::roleplay::END.to_string()))
+            }
+            Message::RoleplayCancel => self.roleplay = None,
             Message::MapSubject(s) => {
                 self.map_subject = s;
                 self.map_pick = None;
@@ -4156,6 +4199,8 @@ impl App {
             Message::ChatNew => {
                 self.map_open = false;
                 self.occlude = None;
+                self.roleplay = None;
+                self.roleplay_setup = None;
                 self.ready_check = None;
                 self.placement = None;
                 self.end_stream(true);
@@ -5264,6 +5309,17 @@ check it again later without help.",
         self.quiz_sure = None;
         self.quiz_ruled.clear();
         self.diagnose_picks.clear();
+        // A roleplay starts, ends (the next reply gives notes) or is over after its notes,
+        // read from the learner's own message so a typed one works too.
+        if let Some(who) = mnemo_core::roleplay::read_request(&question) {
+            self.roleplay = mnemo_core::roleplay::Roleplay::new(&who);
+        } else if mnemo_core::roleplay::is_end(&question) {
+            if let Some(r) = &mut self.roleplay {
+                r.ending = true;
+            }
+        } else if self.roleplay.as_ref().is_some_and(|r| r.ending) {
+            self.roleplay = None;
+        }
         self.blank_draft.clear();
         self.check_hint = false;
         self.order_draft.clear();
@@ -5373,6 +5429,11 @@ check it again later without help.",
                     teaching: [
                         // A ready-to-move-on check: one unaided check at a time.
                         self.ready_check
+                            .as_ref()
+                            .map(|r| r.context())
+                            .unwrap_or_default(),
+                        // A roleplay: Mnemo in character, or the notes at the end.
+                        self.roleplay
                             .as_ref()
                             .map(|r| r.context())
                             .unwrap_or_default(),
@@ -8061,6 +8122,8 @@ pick that file; the cards go into the deck “{pack}”.",
     /// Replaces the open chat with a saved one.
     fn open_chat(&mut self, id: &str) {
         self.ready_check = None;
+        self.roleplay = None;
+        self.roleplay_setup = None;
         self.placement = None;
         self.end_stream(true);
         self.stop_research("Left for another chat");

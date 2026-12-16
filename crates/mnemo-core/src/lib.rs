@@ -30,6 +30,7 @@ pub mod quiz;
 pub mod recall;
 pub mod reminders;
 pub mod rhythm;
+pub mod roleplay;
 pub mod search;
 pub mod share;
 pub mod sources;

@@ -437,6 +437,18 @@ def chat_reply(body, system=''):
         if n == '3':
             return "That's 3 of 3 without help: you're ready to move on to the next lesson."
         return f"That's {n} of 3 without help. Not yet: go over why the cam turns at half speed, then try the check again later."
+    # A roleplay: in character, then notes once the learner ends it.
+    if 'The learner has ended the roleplay' in ctx:
+        return ("Nice work staying in the scene. **Went well:** you ordered without switching "
+                "to English.\n\n**To fix:**\n1. You said “Quiero un café con leche, por "
+                "favor, gracias tú.” Better: “Un café con leche, por favor.” (one thank-you is "
+                "enough, and *tú* sounds odd there).\n2. You said “¿Cuánto es costar?” Better: "
+                "“¿Cuánto es?” or “¿Cuánto cuesta?” (*costar* is conjugated).\n\n**Next:** "
+                "practise asking prices with *cuesta* and *cuestan*.")
+    if 'This chat is a roleplay' in ctx:
+        if last.startswith("let's do a roleplay"):
+            return "¡Buenos días! Bienvenido al Café Central. ¿Qué le pongo?"
+        return "Muy bien. Son dos euros con cincuenta. ¿Algo más?"
     # A course placement: one check per plan lesson, in order, then where to start.
     if 'placement for the study plan' in ctx and 'is over' in ctx:
         known = re.search(r'is over: (\d+) of (\d+)', ctx)
