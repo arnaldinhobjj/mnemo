@@ -134,6 +134,10 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
   `align_x: text::Alignment`, `align_y: alignment::Vertical`, `size: Pixels`.
 - `LineDash` borrows its segments: use a `&'static [f32]` such as `&[4.0, 4.0]`.
 - iced's wgpu device allows only two bind groups per pipeline (see `3d-model-quality`).
+- `text` and `markdown` can't be selected or copied. To let the learner pick words, show
+  the same text in a read-only `text_editor` (perform only actions where
+  `!action.is_edit()`) and read `Content::selection()`, as **Select text** under a reply
+  does (`chat::select_panel`).
 - Hover-only controls: wrap the element in `mouse_area(...).on_enter(..).on_exit(..)` and
   keep a `Space` of the same height when hidden, so the layout doesn't jump.
 - Keys that act on what is shown (answer keys): the composer's `text_editor` captures

@@ -3244,6 +3244,105 @@ fn status_colour(s: mnemo_core::mastery::Status) -> Color {
     }
 }
 
+/// A reply as plain text for selecting: its fenced blocks (checks, cards, animations,
+/// the teaching note) left out, and Markdown's emphasis marks taken off.
+pub fn plain_reply(reply: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut fenced = false;
+    for line in reply.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if !fenced {
+            out.push(line);
+        }
+    }
+    let text = out.join("\n").replace("**", "").replace("__", "");
+    let mut lines: Vec<&str> = text.lines().collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    while lines.first().is_some_and(|l| l.trim().is_empty()) {
+        lines.remove(0);
+    }
+    lines.join("\n")
+}
+
+/// A selection widened to whole words: a drag that starts or ends inside a word takes the
+/// whole word. Found by its first place in `all`; unchanged if it isn't there.
+pub fn whole_words(all: &str, sel: &str) -> String {
+    let Some(start) = all.find(sel).filter(|_| !sel.is_empty()) else {
+        return sel.to_string();
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '\'' || c == '-';
+    let mut from = start;
+    while let Some(c) = all[..from].chars().next_back().filter(|&c| word(c)) {
+        from -= c.len_utf8();
+    }
+    let mut to = start + sel.len();
+    while let Some(c) = all[to..].chars().next().filter(|&c| word(c)) {
+        to += c.len_utf8();
+    }
+    all[from..to].to_string()
+}
+
+/// What the learner asks about words selected in a reply.
+pub fn ask_about_selection(sel: &str) -> String {
+    format!("About this part of your reply: “{sel}”. Can you explain it in more depth?")
+}
+
+/// A reply shown as selectable text (Highlight to act): select words, then **Ask about
+/// this**, **Make a card** (the words go on a new card's back) or **Add to notes**.
+fn select_panel<'a>(app: &'a App, content: &'a text_editor::Content) -> Element<'a, Message> {
+    let picked = content.selection().is_some_and(|s| !s.trim().is_empty());
+    let idle = !app.conversation.is_streaming();
+    let chip = |label: &'static str, msg: Message, ok: bool| {
+        button(text(label).size(13))
+            .padding([5, 12])
+            .style(ui::chip)
+            .on_press_maybe(ok.then_some(msg))
+    };
+    let editor = text_editor(content)
+        .on_action(Message::SelectAction)
+        .size(15)
+        .padding(10)
+        .height(Length::Shrink);
+    let actions = row![
+        chip("Ask about this", Message::SelectAsk, picked && idle),
+        chip("Make a card", Message::SelectCard, picked),
+        chip(
+            "Add to notes",
+            Message::SelectNote,
+            picked && app.project.is_some()
+        ),
+        Space::new().width(Length::Fill),
+        button(text("Done").size(13))
+            .padding([5, 12])
+            .style(ui::pill(false))
+            .on_press(Message::SelectDone),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let hint = match (&app.select_note, picked, app.project.is_some()) {
+        (Some(note), _, _) => note.clone(),
+        (None, false, _) => {
+            "Select words in the reply, then choose what to do with them.".to_string()
+        }
+        (None, true, false) => "Open a project to keep notes.".to_string(),
+        (None, true, true) => String::new(),
+    };
+    let mut col = column![editor, actions].spacing(8);
+    if !hint.is_empty() {
+        col = col.push(text(hint).size(12).color(MUTED));
+    }
+    container(col)
+        .padding(10)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// Whether this chat is a mixed practice (it starts with the practice request).
 fn practising(app: &App) -> bool {
     app.conversation
@@ -3633,7 +3732,13 @@ fn messages(app: &App) -> Element<'_, Message> {
                 // In mixed practice, which idea a question is about stays hidden until it
                 // has been answered.
                 let hide_idea = (last && practising(app)) || diagnosis_of(&m.text).is_some();
-                if !m.text.is_empty() {
+                let selecting = app
+                    .selecting
+                    .as_ref()
+                    .filter(|(k, _)| *k == i && !m.streaming);
+                if let Some((_, content)) = selecting {
+                    reply = reply.push(select_panel(app, content));
+                } else if !m.text.is_empty() {
                     for (b, block) in app.chat_blocks.get(i).into_iter().flatten().enumerate() {
                         reply = reply.push(match block {
                             ReplyBlock::Markdown(content) => markdown::view_with(
@@ -3699,7 +3804,31 @@ fn messages(app: &App) -> Element<'_, Message> {
                 } else if m.stopped {
                     reply = reply.push(text("Stopped").size(12).color(FAINT));
                 }
-                col = col.push(reply);
+                // Highlight to act: on hover, a way to select words in the reply.
+                if !m.streaming && !m.text.is_empty() && selecting.is_none() {
+                    let tool: Element<'_, Message> = if app.hovered_message == Some(i) {
+                        button(
+                            row![
+                                icon(&ui::PENCIL, 12.0, MUTED),
+                                text("Select text").size(12).color(MUTED)
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([2, 6])
+                        .style(ui::icon_button)
+                        .on_press(Message::SelectStart(i))
+                        .into()
+                    } else {
+                        Space::new().height(21).into()
+                    };
+                    reply = reply.push(tool);
+                }
+                col = col.push(
+                    mouse_area(reply)
+                        .on_enter(Message::HoverMessage(Some(i)))
+                        .on_exit(Message::HoverMessage(None)),
+                );
             }
         }
     }
@@ -5717,6 +5846,24 @@ come back tomorrow; the other a little later each time."
         );
         let m = chat(&["How does a cam work?", "It…", "Half speed.", "Yes!"]);
         assert!(!recalled_for(&m, 3, "Cams"), "under an explanation");
+    }
+
+    #[test]
+    fn a_reply_reads_as_plain_text_for_selecting() {
+        let reply = "\nThe **cam** turns at half speed.\n\n```quiz\n{\"question\": \"Q?\"}\n```\n\nEach valve opens once.\n\n```teaching\n{}\n```\n";
+        assert_eq!(
+            plain_reply(reply),
+            "The cam turns at half speed.\n\n\nEach valve opens once."
+        );
+        assert_eq!(
+            whole_words("and that takes two full turns", "kes two full tu"),
+            "takes two full turns"
+        );
+        assert_eq!(whole_words("a b", "zz"), "zz");
+        assert_eq!(
+            ask_about_selection("half speed"),
+            "About this part of your reply: “half speed”. Can you explain it in more depth?"
+        );
     }
 
     #[test]

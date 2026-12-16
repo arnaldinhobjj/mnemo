@@ -388,6 +388,17 @@ pub enum Message {
     /// Edit one of the user's earlier messages, then ask again from there.
     EditMessage(usize),
     EditAction(text_editor::Action),
+    /// Highlight to act: show reply `i` as selectable text.
+    SelectStart(usize),
+    SelectAction(text_editor::Action),
+    /// Leave the selectable text.
+    SelectDone,
+    /// Ask Mnemo about the selected words.
+    SelectAsk,
+    /// Open a new memory card with the selected words on its back.
+    SelectCard,
+    /// Add the selected words to the project's `notes/highlights.md`.
+    SelectNote,
     EditSubmit,
     EditCancel,
     /// Show or hide the 3D workspace (viewer, editor and file tabs).
@@ -642,6 +653,9 @@ pub struct App {
     /// Message under the mouse, and the user message being edited with its draft.
     hovered_message: Option<usize>,
     editing: Option<(usize, text_editor::Content)>,
+    /// A reply shown as selectable text (Highlight to act), and what the last note said.
+    selecting: Option<(usize, text_editor::Content)>,
+    select_note: Option<String>,
     conversation: Conversation,
     /// Parsed blocks (Markdown and animations) for each message, in step with
     /// `conversation.messages`.
@@ -1427,6 +1441,8 @@ impl App {
             chat_search: String::new(),
             renaming: None,
             hovered_message: None,
+            selecting: None,
+            select_note: None,
             editing: None,
             conversation: Conversation::default(),
             chat_blocks: Vec::new(),
@@ -3137,6 +3153,51 @@ impl App {
                 }
             }
             Message::Rescue(i) => self.rescue(i),
+            Message::SelectStart(i) => {
+                if let Some(m) = self.conversation.messages.get(i) {
+                    let plain = chat::plain_reply(&m.text);
+                    self.selecting = Some((i, text_editor::Content::with_text(&plain)));
+                    self.select_note = None;
+                }
+            }
+            Message::SelectAction(action) => {
+                // Read-only: moving and selecting, never editing.
+                if let Some((_, content)) = &mut self.selecting {
+                    if !action.is_edit() {
+                        content.perform(action);
+                    }
+                }
+            }
+            Message::SelectDone => {
+                self.selecting = None;
+                self.select_note = None;
+            }
+            Message::SelectAsk => {
+                if let Some(sel) = self.selection() {
+                    if !self.conversation.is_streaming() {
+                        self.selecting = None;
+                        self.ask(chat::ask_about_selection(&sel));
+                    }
+                }
+            }
+            Message::SelectCard => {
+                if let Some(sel) = self.selection() {
+                    self.selecting = None;
+                    if !self.cards_open {
+                        self.apply(Message::ToggleCards);
+                    }
+                    self.card_tab = cards::Tab::Mine;
+                    self.card_form = cards::Form {
+                        back: sel,
+                        ..Default::default()
+                    };
+                }
+            }
+            Message::SelectNote => {
+                if let Some(sel) = self.selection() {
+                    self.select_note = Some(self.add_highlight(&sel));
+                }
+            }
             Message::AnswerKey(k) => self.answer_key(k),
             Message::ReviewOpenLesson(id) => {
                 self.leave_review();
@@ -3278,6 +3339,7 @@ impl App {
                 self.chat_blocks.clear();
                 self.anim_clocks.clear();
                 self.revealed.clear();
+                self.selecting = None;
                 self.video_connect = None;
                 self.close_chat_player();
                 self.composer = text_editor::Content::new();
@@ -5022,6 +5084,50 @@ given to the tutor.",
         }
     }
 
+    /// The words selected in the reply shown as selectable text, trimmed; `None` when
+    /// nothing is selected.
+    fn selection(&self) -> Option<String> {
+        let (_, content) = self.selecting.as_ref()?;
+        let sel = chat::whole_words(&content.text(), &content.selection()?);
+        let sel = sel.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!sel.is_empty()).then_some(sel)
+    }
+
+    /// Adds a highlight to the open project's `notes/highlights.md`, with the chat it came
+    /// from; returns the line to show under the reply.
+    fn add_highlight(&mut self, sel: &str) -> String {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else {
+            return "Open a project to keep notes.".to_string();
+        };
+        let path = root.join("notes").join("highlights.md");
+        let title = self.conversation.title();
+        let line = format!("- “{sel}” (from the chat “{title}”)\n");
+        let result = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            std::fs::create_dir_all(root.join("notes"))?;
+            let fresh = !path.exists();
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)?;
+            if fresh {
+                f.write_all(b"# Highlights\n\nWords kept from Mnemo's replies.\n\n")?;
+            }
+            f.write_all(line.as_bytes())
+        })();
+        match result {
+            Ok(()) => {
+                self.activity.record(
+                    ActivityKind::File,
+                    "Added a highlight to notes".to_string(),
+                    vec![sel.to_string(), "notes/highlights.md".to_string()],
+                );
+                "Added to notes/highlights.md.".to_string()
+            }
+            Err(e) => format!("Couldn't add it to notes: {e}"),
+        }
+    }
+
     /// Teaches a hard card's idea another way: the card goes back in reviews (from the
     /// bottom of the ladder, a day later), and Mnemo is asked for a different explanation
     /// and a fresh check, in the chat open now.
@@ -6146,6 +6252,7 @@ given to the tutor.",
                 self.chat_created = saved.created;
                 self.anim_clocks.clear();
                 self.revealed.clear();
+                self.selecting = None;
                 self.video_connect = None;
                 self.close_chat_player();
             }
@@ -6232,6 +6339,7 @@ given to the tutor.",
                     self.chat_blocks.clear();
                     self.anim_clocks.clear();
                     self.revealed.clear();
+                    self.selecting = None;
                     self.video_connect = None;
                     self.close_chat_player();
                 }

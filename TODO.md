@@ -115,7 +115,7 @@ evidence, most use, least new machinery.
 
 ### Memory cards and reviews
 
-- [ ] **20. ★ Highlight to act** (RemNote inline cards, ChatGPT "ask about this"): select words in a reply or note, then Make a card, Ask about this or Add to notes.
+- [x] **20. ★ Highlight to act** (RemNote inline cards, ChatGPT "ask about this"): select words in a reply or note, then Make a card, Ask about this or Add to notes. Built 2026-12-16: **Select text** under a reply (on hover) shows it as selectable plain text (iced's text and Markdown can't be selected); a drag snaps to whole words; **Make a card** opens a new card with the words on its back, **Add to notes** appends to the project's `notes/highlights.md`. Still open: selecting in notes and papers.
 - [ ] **21. Cloze cards** (Anki, RemNote): hide a phrase in a sentence; one sentence can make several cards. Split out of the memory-cards line in Milestone 2.
 - [ ] **22. Picture cards with hidden labels** (Anki Image Occlusion): cover labels on a diagram or on a 3D snapshot of a model and ask for each one.
 - [ ] **23. Anki import and export** (Anki, RemNote migration): read and write `.apkg` decks, so learners bring their decks and can leave with them. Overlaps Milestone 3's export line.
