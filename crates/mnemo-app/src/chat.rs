@@ -70,6 +70,8 @@ pub enum ReplyBlock {
     Say(mnemo_core::pronounce::Say),
     /// A short JavaScript program to run in the sandbox.
     Playground(String),
+    /// A two-voice spoken recap of the lesson.
+    Recap(mnemo_core::recap::Recap),
 }
 
 /// Parses a message's text into the blocks shown in the chat.
@@ -238,7 +240,16 @@ fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                                                 mnemo_core::playground::parse_block,
                                                 ReplyBlock::Playground,
                                                 out,
-                                                &plain_blocks,
+                                                &|t, out| {
+                                                    fenced(
+                                                        t,
+                                                        RECAP_FENCE,
+                                                        mnemo_core::recap::parse_block,
+                                                        ReplyBlock::Recap,
+                                                        out,
+                                                        &plain_blocks,
+                                                    )
+                                                },
                                             )
                                         },
                                     )
@@ -279,6 +290,7 @@ const PLAN_FENCE: &str = "```plan";
 pub const PLOT_FENCE: &str = "```plot";
 const SAY_FENCE: &str = "```say";
 const PLAYGROUND_FENCE: &str = "```playground";
+const RECAP_FENCE: &str = "```recap";
 
 /// `reply` with the JSON of its `n`th readable `plot` block (from 0) replaced by `json`.
 pub fn replace_plot(reply: &str, n: usize, json: &str) -> Option<String> {
@@ -4228,6 +4240,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Playground(code) => {
                                 crate::playground_ui::card(code, app.plays.get(&(i, b)), i, b)
                             }
+                            ReplyBlock::Recap(r) => recap_card(app, r, i, b),
                         });
                     }
                 }
@@ -5543,6 +5556,94 @@ it heard on this computer and Mnemo marks each word. It hears words, not accents
         .into()
 }
 
+/// A spoken recap: its lines as a script, with Play / Stop; the line being said is marked.
+fn recap_card<'a>(
+    app: &'a App,
+    r: &'a mnemo_core::recap::Recap,
+    msg: usize,
+    block: usize,
+) -> Element<'a, Message> {
+    use mnemo_core::recap::Voice;
+    let playing = app
+        .recap
+        .as_ref()
+        .filter(|(m, b, _)| (*m, *b) == (msg, block))
+        .map(|(_, _, p)| p.line());
+    let minutes = r.seconds().div_ceil(60).max(1);
+    let title = if r.title.is_empty() {
+        "Spoken recap".to_string()
+    } else {
+        r.title.clone()
+    };
+    let button_row = row![
+        button(
+            text(if playing.is_some() {
+                "Stop"
+            } else {
+                "Play recap"
+            })
+            .size(13)
+            .color(ui::ON_ACCENT)
+        )
+        .padding([6, 16])
+        .style(ui::round(ui::ACCENT, true))
+        .on_press(if playing.is_some() {
+            Message::RecapStop
+        } else {
+            Message::RecapPlay(msg, block)
+        }),
+        text(format!(
+            "About {minutes} min · two voices on this computer, free and offline"
+        ))
+        .size(11)
+        .color(FAINT),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+    let mut col = column![
+        text(title).size(14).font(Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        }),
+        button_row,
+    ]
+    .spacing(8);
+    if let Some(note) = &app.recap_note {
+        col = col.push(text(note.as_str()).size(12).color(ui::BAD));
+    }
+    for (k, line) in r.lines.iter().enumerate() {
+        let now = playing == Some(k);
+        let who = match line.voice {
+            Voice::Host => "Mnemo",
+            Voice::Guest => "Sam",
+        };
+        col = col.push(
+            container(
+                row![
+                    text(who).size(12).color(MUTED).width(Length::Fixed(52.0)),
+                    text(line.text.as_str())
+                        .size(13)
+                        .color(TEXT)
+                        .width(Length::Fill),
+                ]
+                .spacing(8),
+            )
+            .padding([3, 6])
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: now.then_some(Background::Color(ui::ACCENT)),
+                border: iced::border::rounded(6),
+                ..container::Style::default()
+            }),
+        );
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// The roleplay set-up: examples to start at once, or who to play typed in.
 fn roleplay_setup<'a>(app: &'a App, who: &'a str) -> Element<'a, Message> {
     use mnemo_core::roleplay::EXAMPLES;
@@ -6736,6 +6837,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Plot(_) => "plot",
                 ReplyBlock::Say(_) => "say",
                 ReplyBlock::Playground(_) => "playground",
+                ReplyBlock::Recap(_) => "recap",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md"]);
@@ -6780,6 +6882,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Plot(_) => "plot",
                 ReplyBlock::Say(_) => "say",
                 ReplyBlock::Playground(_) => "playground",
+                ReplyBlock::Recap(_) => "recap",
             })
             .collect();
         assert_eq!(kinds, ["md", "palace", "md", "video"]);

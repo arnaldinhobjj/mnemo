@@ -241,6 +241,20 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "recap".into(),
+                label: "A spoken recap of this lesson, in two voices".into(),
+                run: if ctx.ideas.is_empty() {
+                    Err("After a lesson")
+                } else if ctx.busy {
+                    Err(WAIT)
+                } else {
+                    Ok(Message::ChatSuggest(mnemo_core::recap::request("")))
+                },
+            },
+            &["listen", "audio", "podcast", "overview"],
+        ),
+        (
+            Entry {
                 name: "wrap".into(),
                 label: format!(
                     "Wrap up: recall this chat's {} from memory",
@@ -509,7 +523,7 @@ mod tests {
         assert_eq!(
             names(&all[..n]),
             [
-                "hint", "another", "teach", "quiz", "blank", "order", "problem", "guide",
+                "hint", "another", "teach", "quiz", "blank", "order", "problem", "recap", "guide",
                 "handout", "graph", "code", "map", "roleplay", "report", "cards", "research",
                 "new"
             ]

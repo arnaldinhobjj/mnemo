@@ -138,7 +138,13 @@ evidence, most use, least new machinery.
   `mnemo-app`'s `mind_map.rs`). Boxes are coloured by status, dashed when an idea was named as a foundation but never
   taught; the wheel zooms, dragging pans, and clicking an idea shows **Ask about it** (a new chat) and **Its page**.
   Not yet: lines that skip a column are drawn behind the boxes in between, and at most 60 ideas are shown.
-- [ ] **18. Spoken recap** (NotebookLM Audio Overviews): a short two-voice recap of a lesson made with the local Supertonic voices, so it costs nothing and plays offline; the learner can say what to focus on.
+- [x] **18. Spoken recap** (NotebookLM Audio Overviews): a short two-voice recap of a lesson made with the local Supertonic voices, so it costs nothing and plays offline; the learner can say what to focus on.
+  Built 2026-12-16: `/recap` (or "Make a spoken recap of this lesson, focusing on …") gets a `recap` block: 8 to 16
+  spoken lines in which Mnemo asks and Sam, a curious learner, answers, sometimes with a common mistake that is then
+  fixed (`mnemo_core::recap`). **Play recap** says them in turn with the project's voice and the same number from the
+  other set (Female 2 and Male 2: one Supertonic model, `Speaker::say_as`), marking the line being said
+  (`mnemo_app::recap_play`). Without a speaking voice it opens the Voice input card. Checked headless with the
+  voice stand-in (silence as long as each line); the real voices have not been heard here.
 - [x] **19. Lesson handout** (NotebookLM, Khanmigo): export a lesson with its pictures, checks and cards as PDF or Markdown.
   Built 2026-12-16: `/handout` (or the lesson summary's **Handout** button) saves the chat as Markdown in
   `notes/handouts/` with the checks as lists and their answers at the end, and opens it. For a PDF, print

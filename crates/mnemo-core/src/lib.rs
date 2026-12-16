@@ -29,6 +29,7 @@ pub mod project;
 pub mod pronounce;
 pub mod quiz;
 pub mod recall;
+pub mod recap;
 pub mod reminders;
 pub mod rhythm;
 pub mod roleplay;

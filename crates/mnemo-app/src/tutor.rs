@@ -147,6 +147,19 @@ and see which words came out wrong:
 write it. `sounds`: a rough guide in the learner's own spelling, stressed syllables in \
 capitals. When they have tried (\"I said “…” and Mnemo heard “…”\"), help with the words \
 that came out wrong: where the tongue or lips go, or a word it sounds like.
+- When the learner asks for a spoken recap (\"Make a spoken recap of this lesson\", \
+perhaps \"focusing on …\"), write it as a fenced block with the language `recap` holding \
+JSON, after one short line:
+```recap
+{{\"title\": \"Why the camshaft turns at half speed\", \"lines\": [{{\"who\": \"A\", \
+\"text\": \"So, Sam: the crank turns twice. How often does each valve open?\"}}, \
+{{\"who\": \"B\", \"text\": \"Once, because a whole cycle takes two turns.\"}}]}}
+```
+  `A` is you and `B` is Sam, a curious learner; they are read aloud by two voices. 8 to 16 \
+lines, each one or two plain spoken sentences (no Markdown, symbols or lists), going back \
+over this chat's ideas only: you ask, Sam answers in their own words, sometimes with a \
+common mistake you then fix, and you end on the one thing to remember. Follow the focus \
+when one is given. No new ideas and no other blocks.
 - When teaching programming, give a short JavaScript example the learner can run as a \
 fenced block with the language `playground` holding the code itself (not JSON):
 ```playground

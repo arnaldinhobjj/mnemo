@@ -475,6 +475,14 @@ def chat_reply(body, system=''):
                 "are open together for a few degrees [Valve timing.pdf, p. 2]. That is because "
                 "the intake valve opens just before top dead centre [Valve timing.pdf, p. 1], "
                 "while the exhaust valve hasn't quite closed." + QUIZ + TEACH % ('steps', 'new'))
+    if last.startswith('make a spoken recap of this lesson'):
+        recap = {"title": "Why the camshaft turns at half speed", "lines": [
+            {"who": "A", "text": "So, Sam, the crank turns twice in one cycle. How often does each valve open?"},
+            {"who": "B", "text": "Twice? Once per turn of the crank."},
+            {"who": "A", "text": "That's the usual slip. A valve opens once per cycle, and a cycle is two crank turns."},
+            {"who": "B", "text": "So the camshaft only needs to turn once while the crank turns twice. Half speed."},
+            {"who": "A", "text": "Exactly. The one thing to remember: one cam turn, two crank turns."}]}
+        return "Here's a short recap to listen to.\n\n```recap\n" + json.dumps(recap) + "\n```"
     if last.startswith('i ran this in the playground'):
         return ("It printed the squares because `map` makes a new array, calling your arrow "
                 "function once per number. Try changing `n * n` to `n * 2` and predict the "

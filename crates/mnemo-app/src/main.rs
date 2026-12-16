@@ -378,6 +378,10 @@ pub enum Message {
     PlayAsk(usize, usize),
     /// Opens an empty code playground (`/code`).
     PlaygroundOpen,
+    /// Plays the spoken recap `.1` of message `.0`.
+    RecapPlay(usize, usize),
+    RecapStop,
+    RecapTick,
     /// Opens (or closes) the roleplay set-up above the composer.
     RoleplaySetup,
     RoleplayWho(String),
@@ -853,6 +857,10 @@ pub struct App {
     pub research_first: bool,
     /// A photo of a problem waiting to go with the next message (dropped on the window).
     pub photo: Option<PathBuf>,
+    /// The spoken recap being played: (message, block, playback).
+    pub recap: Option<(usize, usize, mnemo_app::recap_play::Playback)>,
+    /// Why the last recap couldn't play or stopped early.
+    pub recap_note: Option<String>,
     /// The roleplay under way in this chat, if any.
     pub roleplay: Option<mnemo_core::roleplay::Roleplay>,
     /// The roleplay set-up above the composer, with who was typed so far.
@@ -1758,6 +1766,8 @@ impl App {
             plots: HashMap::new(),
             plays: HashMap::new(),
             says: HashMap::new(),
+            recap: None,
+            recap_note: None,
             roleplay: None,
             roleplay_setup: None,
             occlude: None,
@@ -2053,7 +2063,14 @@ impl App {
         } else {
             Subscription::none()
         };
+        // The line being said in a spoken recap.
+        let recap = if self.recap.is_some() {
+            iced::time::every(Duration::from_millis(200)).map(|_| Message::RecapTick)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
+            recap,
             shortcuts::listen(self.shortcuts_open || self.search_all.is_some()),
             focus_clock,
             match_clock,
@@ -3306,6 +3323,15 @@ impl App {
                 }
             }
             Message::PlaygroundOpen => self.playground_open(),
+            Message::RecapPlay(m, b) => self.recap_play(m, b),
+            Message::RecapStop => self.recap = None,
+            Message::RecapTick => {
+                if self.recap.as_ref().is_some_and(|(_, _, p)| p.done()) {
+                    if let Some((_, _, p)) = self.recap.take() {
+                        self.recap_note = p.error();
+                    }
+                }
+            }
             Message::RoleplaySetup => {
                 self.roleplay_setup = match self.roleplay_setup {
                     Some(_) => None,
@@ -4249,6 +4275,8 @@ impl App {
                 }
             }
             Message::ChatNew => {
+                self.recap = None;
+                self.recap_note = None;
                 self.map_open = false;
                 self.occlude = None;
                 self.roleplay = None;
@@ -6864,6 +6892,67 @@ pick that file; the cards go into the deck “{pack}”.",
         })
     }
 
+    /// Plays recap `b` of message `m` with the speaking voices, or opens the voice card
+    /// when none is set up.
+    fn recap_play(&mut self, m: usize, b: usize) {
+        let Some(r) = self
+            .chat_blocks
+            .get(m)
+            .and_then(|bs| bs.get(b))
+            .and_then(|x| match x {
+                chat::ReplyBlock::Recap(r) => Some(r.clone()),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        let mock = std::env::var("MNEMO_VOICE_MOCK").is_ok_and(|s| !s.is_empty());
+        if !self.voice.speech_ready() && !mock {
+            self.recap_note =
+                Some("Set up a speaking voice first, in the Voice input card below.".into());
+            self.voice.open = true;
+            return;
+        }
+        // Talk with Mnemo uses the same speakers.
+        if self.talk.is_some() {
+            self.recap_note = Some("Stop talking with Mnemo to hear the recap.".into());
+            return;
+        }
+        self.recap_note = None;
+        let host = self
+            .project_voice()
+            .filter(|v| v.installed(self.voice.voices_dir()))
+            .unwrap_or(self.voice.settings.speech);
+        let language = self.voice.settings.language();
+        let language = if language == mnemo_voice::Language::AUTO {
+            "en"
+        } else {
+            language.code
+        };
+        let lines = r
+            .lines
+            .iter()
+            .map(|l| (l.voice == mnemo_core::recap::Voice::Guest, l.text.clone()))
+            .collect();
+        let playback = mnemo_app::recap_play::Playback::start(
+            lines,
+            host,
+            self.voice.voices_dir().to_path_buf(),
+            language,
+            mock,
+        );
+        self.activity.record(
+            ActivityKind::Voice,
+            format!("Play a spoken recap ({} lines)", r.lines.len()),
+            vec![format!(
+                "Voices: {} and {}",
+                host.name(),
+                mnemo_app::recap_play::guest_for(host).name()
+            )],
+        );
+        self.recap = Some((m, b, playback));
+    }
+
     /// `/code`: an empty playground, without asking Claude.
     fn playground_open(&mut self) {
         if self.busy() {
@@ -8235,6 +8324,8 @@ pick that file; the cards go into the deck “{pack}”.",
 
     /// Replaces the open chat with a saved one.
     fn open_chat(&mut self, id: &str) {
+        self.recap = None;
+        self.recap_note = None;
         self.ready_check = None;
         self.roleplay = None;
         self.roleplay_setup = None;
