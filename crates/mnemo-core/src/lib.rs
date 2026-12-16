@@ -35,6 +35,7 @@ pub mod store;
 pub mod teaching;
 pub mod team;
 pub mod video;
+pub mod welcome;
 
 use serde::{Deserialize, Serialize};
 

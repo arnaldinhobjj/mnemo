@@ -170,7 +170,11 @@ evidence, most use, least new machinery.
 
 ### App quality
 
-- [ ] **45. First-run setup** (Duolingo onboarding): ask what to learn and why, set the weekly goal, and open with a first short lesson so the first win comes fast. Overlaps Milestone 8's onboarding line.
+- [x] **45. First-run setup** (Duolingo onboarding): ask what to learn and why, set the weekly goal, and open with a first short lesson so the first win comes fast. Overlaps Milestone 8's onboarding line.
+  Built 2026-12-16: on a first start (no projects, no chats) the empty chat shows **Welcome to Mnemo**: what to
+  learn, why (chips, optional), days a week, and a nudge to connect Claude or a local AI when none is. **Start my
+  first lesson** makes a project named after the subject, sets the weekly goal and asks for a five-minute lesson on
+  one core idea ending with a check (`welcome.rs`, `Learner/first-run.json`); **Skip** hides it for good.
 - [x] **46. Shortcut sheet and command palette** (Mac apps): Cmd-/ lists every shortcut; Cmd-Shift-P runs any command by name, sharing the slash commands' list. Built 2026-12-16 (`shortcuts.rs`): ⌘/ opens a sheet of every shortcut by where it works (Esc or a click outside closes it), ⌘⇧P opens the composer's slash-command menu to run any command by name, ⌘N starts a chat. Cmd is Ctrl off the Mac.
 - [x] **47. Rate a reply** (ChatGPT, Khanmigo feedback): thumbs up or down on a reply, and "this looks wrong", which asks the AI team to recheck it within its usual limit. Built 2026-12-16: **Helpful** / **Not helpful** under a reply (on hover; kept in the chat file as `rating`, logged in Activity with the approach), and after Not helpful on the last reply **This looks wrong**, which sends an ordinary turn (`chat::LOOKS_WRONG`), so the team checks it in its usual loop. Still open: use ratings in the learner profile.
 - [ ] **48. iPhone companion** (AnkiMobile, RemNote, Duolingo): reviews and the weekly goal on the phone, synced through iCloud. Large; needs the bundled app first. Won't do for now (2026-12-16): needs a real Mac or iPhone to build and test; kept for a session on a Mac.

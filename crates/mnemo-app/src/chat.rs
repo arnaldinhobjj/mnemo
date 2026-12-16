@@ -1578,6 +1578,12 @@ fn empty_state(app: &App) -> Element<'_, Message> {
             .padding(16)
             .into();
     }
+    if let Some(form) = &app.first_run {
+        return container(container(welcome_card(app, form)).max_width(480))
+            .center(Length::Fill)
+            .padding(16)
+            .into();
+    }
     let due = app.checks.due_count(mnemo_core::chat_store::now_secs());
     let mut chips = Column::new().spacing(8).width(Length::Fill);
     for s in suggestions(app) {
@@ -1615,6 +1621,120 @@ fn empty_state(app: &App) -> Element<'_, Message> {
     .center(Length::Fill)
     .padding(16)
     .into()
+}
+
+/// The first-run welcome: what to learn and why, days a week, then a short first lesson.
+fn welcome_card<'a>(app: &App, form: &'a crate::FirstRunForm) -> Element<'a, Message> {
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let whys = mnemo_core::welcome::WHYS
+        .iter()
+        .enumerate()
+        .fold(iced::widget::Row::new().spacing(6), |r, (i, w)| {
+            r.push(
+                button(text(*w).size(13))
+                    .padding([4, 10])
+                    .style(ui::choice(form.why == Some(i)))
+                    .on_press(Message::FirstWhy(i)),
+            )
+        })
+        .wrap();
+    let days =
+        (1..=mnemo_core::rhythm::DAYS as u8).fold(iced::widget::Row::new().spacing(4), |r, d| {
+            r.push(
+                button(text(d.to_string()).size(13).align_x(Alignment::Center))
+                    .width(32)
+                    .padding([4, 0])
+                    .style(ui::choice(form.days == d))
+                    .on_press(Message::FirstDays(d)),
+            )
+        });
+    let mut col = column![
+        text("Welcome to Mnemo")
+            .size(30)
+            .font(ui::DISPLAY)
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+        text(
+            "Tell Mnemo what you'd like to learn, and your first short lesson starts right \
+             away. What you make goes in a project folder of its own."
+        )
+        .size(14)
+        .color(MUTED)
+        .align_x(Alignment::Center)
+        .width(Length::Fill),
+        Space::new().height(6),
+        text("What do you want to learn?").size(14).font(semibold),
+        text_input(
+            "For example: how car engines work, Spanish, cell biology",
+            &form.subject
+        )
+        .on_input(Message::FirstSubject)
+        .on_submit(Message::FirstStart)
+        .padding([8, 10])
+        .size(14),
+        text("Why? (optional)").size(14).font(semibold),
+        whys,
+        text("Days a week you'd like to study")
+            .size(14)
+            .font(semibold),
+        days,
+        text(format!(
+            "{} days a week is what the research found works; fewer still helps.",
+            mnemo_core::rhythm::TARGET
+        ))
+        .size(12)
+        .color(FAINT),
+    ]
+    .spacing(8);
+    if app.api_key.is_none() && !app.ai.local_ready() {
+        col = col.push(
+            column![
+                text(
+                    "No AI is connected yet, so the lesson would be a placeholder. Connect \
+                     one first:"
+                )
+                .size(13)
+                .color(MUTED),
+                row![
+                    button(text("Connect Claude").size(13))
+                        .padding([4, 10])
+                        .style(ui::chip)
+                        .on_press(Message::ToggleConnect),
+                    button(text("Use a local AI").size(13))
+                        .padding([4, 10])
+                        .style(ui::chip)
+                        .on_press(Message::Ai(AiMsg::Toggle)),
+                ]
+                .spacing(6),
+            ]
+            .spacing(6),
+        );
+    }
+    if let Some(e) = &form.error {
+        col = col.push(text(e.as_str()).size(13).color(ui::BAD));
+    }
+    col = col.push(
+        row![
+            button(text("Start my first lesson").size(14).color(ui::ON_ACCENT))
+                .padding([8, 16])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::FirstStart),
+            Space::new().width(Length::Fill),
+            button(text("Skip").size(13).color(MUTED))
+                .padding([6, 4])
+                .style(button::text)
+                .on_press(Message::FirstSkip),
+        ]
+        .align_y(Alignment::Center),
+    );
+    container(col)
+        .padding(20)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
 }
 
 /// A check question: its options as buttons while it can be answered (the latest reply,

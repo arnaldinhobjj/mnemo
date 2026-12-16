@@ -22,7 +22,7 @@ read its two tables before adding or changing a way Mnemo teaches).
   `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
   `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats;
   `spend.rs`: the monthly limit for Claude; `plan.rs`: the study plan with a goal date; `sources.rs`: teaching from the project's
-  `sources/` files, with citations; `focus.rs`: focus sessions; `daily.rs`: today's learning note; `search.rs`: search everything; `share.rs`: card packs as files; `character.rs`: the tutor's tone and voice per project, kept in `mnemo-project.json`; `display.rs`: text size and reduced motion; `anki.rs`: Anki's text notes in and out; `matching.rs`: Quick match).
+  `sources/` files, with citations; `focus.rs`: focus sessions; `daily.rs`: today's learning note; `search.rs`: search everything; `share.rs`: card packs as files; `character.rs`: the tutor's tone and voice per project, kept in `mnemo-project.json`; `display.rs`: text size and reduced motion; `anki.rs`: Anki's text notes in and out; `matching.rs`: Quick match; `welcome.rs`: the first-run welcome).
   `paper.rs`: research papers (Research first: a research agent writes a cited paper, a
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
   `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on

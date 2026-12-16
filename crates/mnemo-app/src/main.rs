@@ -473,6 +473,12 @@ pub enum Message {
     PlanTick(usize),
     /// Starts lesson `.0` of the plan in a new chat.
     PlanStart(usize),
+    /// The first-run card: what to learn, why (a chip), days a week; start or skip.
+    FirstSubject(String),
+    FirstWhy(usize),
+    FirstDays(u8),
+    FirstStart,
+    FirstSkip,
     /// Starts the ready-to-move-on check for plan lesson `.0`.
     PlanReady(usize),
     /// Drops the plan.
@@ -808,6 +814,8 @@ pub struct App {
     spending: mnemo_core::spend::Spending,
     /// The study plan with a goal date, if the learner made one.
     plan: Option<mnemo_core::plan::Plan>,
+    /// The first-run welcome card's answers, while it is showing.
+    pub first_run: Option<FirstRunForm>,
     /// The ready-to-move-on check running in this chat, if any.
     ready_check: Option<mnemo_core::plan::ReadyCheck>,
     /// Text size and motion (You tab, Display).
@@ -1067,6 +1075,16 @@ a different way from before, then give me a fresh quick check on it.",
 }
 
 /// This month, as `YYYY-MM` (UTC), the key for spending.
+/// The first-run welcome card's answers.
+#[derive(Debug, Clone, Default)]
+pub struct FirstRunForm {
+    pub subject: String,
+    /// An index into `welcome::WHYS`.
+    pub why: Option<usize>,
+    pub days: u8,
+    pub error: Option<String>,
+}
+
 /// The You tab's form for a new study plan.
 #[derive(Debug, Clone, Default)]
 struct PlanForm {
@@ -1661,6 +1679,7 @@ impl App {
             spending: Default::default(),
             plan: None,
             ready_check: None,
+            first_run: None,
             display: Default::default(),
             mac_reduces_motion: mac_reduces_motion(),
             plan_form: PlanForm::default(),
@@ -1730,6 +1749,16 @@ impl App {
             &whisper_dir(&app.projects_dir),
         );
         app.chat_history = chat_store::list(&app.chats_dir);
+        // A first start: no projects, no chats and no setup done before.
+        if !mnemo_core::welcome::FirstRun::done(&learner_dir(&app.projects_dir))
+            && Project::list(&app.projects_dir).is_empty()
+            && app.chat_history.is_empty()
+        {
+            app.first_run = Some(FirstRunForm {
+                days: app.reminders.goal.max(1),
+                ..Default::default()
+            });
+        }
         if let Some(dir) = args.project {
             match Project::open(&dir) {
                 Ok(p) => {
@@ -2041,6 +2070,58 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The first-run card's Start: a project for the subject, the weekly goal, and a short
+    /// first lesson.
+    fn first_start(&mut self) {
+        let Some(form) = &mut self.first_run else {
+            return;
+        };
+        let subject = match mnemo_core::welcome::check_subject(&form.subject) {
+            Ok(s) => s,
+            Err(e) => {
+                form.error = Some(e.to_string());
+                return;
+            }
+        };
+        let why = form
+            .why
+            .and_then(|i| mnemo_core::welcome::WHYS.get(i))
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let days = form.days;
+        let project = match Project::create(&self.projects_dir, &subject) {
+            Ok(p) => p,
+            Err(e) => {
+                form.error = Some(format!("Couldn't make a project folder: {e}"));
+                return;
+            }
+        };
+        self.first_run = None;
+        self.activity.record(
+            ActivityKind::File,
+            format!("Create project “{}”", project.meta.name),
+            vec![format!("Folder: {}", project.root.display())],
+        );
+        self.set_project(project);
+        self.reminders.goal = days;
+        self.save_reminders();
+        let saved = mnemo_core::welcome::FirstRun {
+            subject: subject.clone(),
+            why: why.clone(),
+            at: chat_store::now_secs(),
+        }
+        .save(&learner_dir(&self.projects_dir));
+        if let Err(e) = saved {
+            let id = self
+                .activity
+                .start(ActivityKind::File, "Save first-run setup");
+            self.activity.fail(id, e.to_string());
+        }
+        self.apply(Message::ChatSuggest(mnemo_core::welcome::lesson_request(
+            &subject, &why,
+        )));
     }
 
     /// Less motion: the learner's choice, or the Mac's.
@@ -4164,6 +4245,28 @@ impl App {
                     self.apply(Message::ChatSuggest(ask));
                 }
             }
+            Message::FirstSubject(s) => {
+                if let Some(f) = &mut self.first_run {
+                    f.subject = s;
+                    f.error = None;
+                }
+            }
+            Message::FirstWhy(i) => {
+                if let Some(f) = &mut self.first_run {
+                    f.why = if f.why == Some(i) { None } else { Some(i) };
+                }
+            }
+            Message::FirstDays(d) => {
+                if let Some(f) = &mut self.first_run {
+                    f.days = d.clamp(1, mnemo_core::rhythm::DAYS as u8);
+                }
+            }
+            Message::FirstSkip => {
+                self.first_run = None;
+                let _ =
+                    mnemo_core::welcome::FirstRun::default().save(&learner_dir(&self.projects_dir));
+            }
+            Message::FirstStart => self.first_start(),
             Message::PlanReady(i) => {
                 let Some((ask, title)) = self
                     .plan
