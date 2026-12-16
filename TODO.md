@@ -77,6 +77,86 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Save the current model as GLB into the project (export, not just the assembly JSON).
 - [ ] Remember explorer camera/explode state per model file.
 
+## From similar apps (review of 2026-12-16)
+
+Fifty improvements taken from what comparable learning apps do: AI tutors (Khanmigo, ChatGPT
+Study mode, Gemini Guided Learning), study-from-your-sources tools (NotebookLM), spaced
+repetition (Anki with FSRS, RemNote, Quizlet) and habit or learn-by-doing apps (Duolingo,
+Brilliant). Each names where the idea comes from; "Evidence" points at the tables in
+`docs/research/` where they bear on it. Items that overlap an older line above say so, and the
+older line stays the detailed one. ★ marks the ten suggested first, in order: strongest
+evidence, most use, least new machinery.
+
+### Teaching and tutoring
+
+- [ ] **1. ★ Step check** (Khanmigo, step-based tutors): for a worked problem the learner types their steps; Mnemo marks the first wrong step and says why, not just the final answer. Evidence: step-level feedback 0.76 against answer-only 0.31.
+- [ ] **2. ★ Explain my answer** (Duolingo, free for all since Jan 2026): after any quick check, one click explains why the picked option is right or wrong, about the task and with no praise. Evidence: elaborated feedback 0.49 against right/wrong 0.05.
+- [ ] **3. Guide-me mode** (ChatGPT Study mode, Khanmigo): a composer switch that makes Mnemo answer only with questions and hints until the learner has tried, and that can be turned off mid-chat. Evidence: answers withheld until an attempt (medium).
+- [ ] **4. ★ Study plan with a goal date** (Gemini Guided Learning, RemNote exam scheduler): the learner names a goal ("pass the anatomy exam, 20 March"); Mnemo lays out lessons over the days, shows progress and spaces reviews to peak on that date.
+- [ ] **5. Course placement** (Brilliant diagnostics): a short placement for a whole subject that picks where the plan starts, building on the Before we start card (which covers one lesson).
+- [ ] **6. Ready-to-move-on check** (Khan Academy mastery challenges): before a plan step counts as done, a short unaided check mixing its ideas. Evidence: proof of learning is a delayed test without the tutor.
+- [ ] **7. ★ Predict, then run** (Brilliant): before a 3D model or animation runs, ask what will happen ("what does the exhaust valve do on the power stroke?"), then show it. Evidence: predicting first g = 0.54, with prompt feedback.
+- [ ] **8. Interactive diagrams in replies** (Khanmigo with Gemini, 2026): charts, number lines, geometry and function plots the learner can drag, made by the tutor when a picture would help. Overlaps "Lesson cards, diagrams" in Milestone 2.
+- [ ] **9. Graphing calculator in chat** (Desmos-style, used inside Khan Academy): type a function, see and move its graph beside the explanation.
+- [ ] **10. Photo of a problem** (Gemini, ChatGPT): drop a screenshot or photo of homework or a diagram; Mnemo reads it (Claude vision) and guides through it without solving it outright.
+- [ ] **11. Code playground** (Brilliant coding, Khan Academy): run short Python or JavaScript snippets in a sandbox inside the chat for programming lessons.
+- [ ] **12. Roleplay practice** (Duolingo Video Call and Roleplay): talk with a character through Talk with Mnemo, such as a language partner, an interviewer or a historical figure, then get notes on what to fix.
+- [ ] **13. Pronunciation check** (Duolingo, Speak): for language subjects, compare what Whisper heard with the target phrase and mark the words that came out wrong.
+- [ ] **14. Choose the tutor's character** (Duolingo characters, Khanmigo personas): pick a tone and a speaking voice for Mnemo (calm, upbeat, strict), kept per project.
+
+### Learning from your own material
+
+- [ ] **15. ★ Teach from my sources** (NotebookLM): add PDFs, web pages, slides or notes to a project; Mnemo teaches and makes checks from them, citing the page each claim comes from (Research first already has the citation format).
+- [ ] **16. Study guide** (NotebookLM): one click turns a lesson or source into a glossary, key ideas and short-answer questions, saved to the project's `notes/`.
+- [ ] **17. Mind map** (NotebookLM): a zoomable map of a topic's ideas; click a branch to ask about it, coloured by what the learner knows. Overlaps "What you know: a map view of the `builds_on` links".
+- [ ] **18. Spoken recap** (NotebookLM Audio Overviews): a short two-voice recap of a lesson made with the local Supertonic voices, so it costs nothing and plays offline; the learner can say what to focus on.
+- [ ] **19. Lesson handout** (NotebookLM, Khanmigo): export a lesson with its pictures, checks and cards as PDF or Markdown.
+
+### Memory cards and reviews
+
+- [ ] **20. ★ Highlight to act** (RemNote inline cards, ChatGPT "ask about this"): select words in a reply or note, then Make a card, Ask about this or Add to notes.
+- [ ] **21. Cloze cards** (Anki, RemNote): hide a phrase in a sentence; one sentence can make several cards. Split out of the memory-cards line in Milestone 2.
+- [ ] **22. Picture cards with hidden labels** (Anki Image Occlusion): cover labels on a diagram or on a 3D snapshot of a model and ask for each one.
+- [ ] **23. Anki import and export** (Anki, RemNote migration): read and write `.apkg` decks, so learners bring their decks and can leave with them. Overlaps Milestone 3's export line.
+- [ ] **24. Share a pack** (Anki shared decks, Quizlet sets): save a card pack as one file to send to a friend, and open one received.
+- [ ] **25. FSRS option** (Anki, RemNote): the FSRS scheduler with a "how much do you want to remember" setting, kept beside today's fixed gaps. Evidence: fixed spacing is the benchmark and per-learner models are optional (low confidence), so measure it against today's schedule before making it the default. Overlaps Milestone 3's FSRS line.
+- [ ] **26. ★ Hard-card rescue** (Anki leeches): a card or check missed again and again is taken out of reviews and re-taught a different way, using the adaptive approaches, instead of being shown again unchanged.
+- [ ] **27. Keep related cards apart** (Anki sibling burying): two cards about the same idea are not shown on the same day.
+- [ ] **28. Even out the load** (Anki load balancing): spread due reviews so no day has a pile; a daily cap with a catch-up mode after time away.
+- [ ] **29. Keyboard reviews** (Anki): Space shows the answer, 1-4 marks it, with a shortcut sheet.
+- [ ] **30. ★ Review stats** (Anki statistics): how much is being remembered, a forecast of reviews for the next 30 days, and a calendar of days studied, in the You tab.
+- [ ] **31. Quick match game** (Quizlet Match): a short timed round pairing terms with meanings from due cards, as a low-stakes warm-up. Evidence: keep it low-stakes; retrieval still counts.
+- [ ] **32. Mixed question types per idea** (Quizlet Learn): the same idea comes back as multiple choice, then fill-in, then free recall as it gets stronger.
+
+### Habits and motivation
+
+- [ ] **33. ★ Weekly practice goal** (Duolingo daily goal, Brilliant reminders): the learner sets how many sessions a week (three suggested) and a time of day; the You tab shows the week. Evidence: three or more sessions a week; no rewards for engagement alone, so no points or leagues.
+- [ ] **34. Gentle streak, off by default** (Duolingo streaks and freezes): counts days with a real review or lesson, with built-in rest days so a missed day never resets it. Evidence: motivation from early real success, not payment for engagement; keep it optional.
+- [ ] **35. ★ End-of-lesson summary** (Duolingo, Brilliant): what was learned, which ideas landed, and when the next review is due, with one button to start it.
+- [ ] **36. Weekly recap** (Duolingo weekly report): ideas learned, ideas made solid, time studied, and what is coming up.
+- [ ] **37. Learning path view** (Duolingo path, Brilliant courses): a plan's lessons shown as a path with the current step, done steps and what unlocks next.
+- [ ] **38. Focus session** (study timer apps): a 25-minute session with a break, notifications held, and the session logged in Activity.
+- [ ] **39. Reviews from the menu bar** (Anki-style widgets, RemNote mobile): a menu bar item with the due count that opens a two-minute review.
+- [ ] **40. Progress report to share** (Khanmigo teacher and parent views): a PDF of what was studied and known, for a teacher, parent or the learner's own records.
+
+### Notes and finding things
+
+- [ ] **41. Search everything** (Notion, ChatGPT chat search): Cmd-K across chats, notes, cards, papers and palace objects.
+- [ ] **42. Linked notes** (RemNote, Obsidian backlinks): ideas, notes and cards link to each other, and each idea's page lists everything about it.
+- [ ] **43. Today's learning note** (RemNote daily docs): an automatic note per day of what was studied, with links back to the chats.
+- [ ] **44. Explain with Mnemo from any app** (macOS Services, Readwise-style capture): select text anywhere on the Mac and send it to Mnemo to explain or turn into a card.
+
+### App quality
+
+- [ ] **45. First-run setup** (Duolingo onboarding): ask what to learn and why, set the weekly goal, and open with a first short lesson so the first win comes fast. Overlaps Milestone 8's onboarding line.
+- [ ] **46. Shortcut sheet and command palette** (Mac apps): Cmd-/ lists every shortcut; Cmd-Shift-P runs any command by name, sharing the slash commands' list.
+- [ ] **47. Rate a reply** (ChatGPT, Khanmigo feedback): thumbs up or down on a reply, and "this looks wrong", which asks the AI team to recheck it within its usual limit.
+- [ ] **48. iPhone companion** (AnkiMobile, RemNote, Duolingo): reviews and the weekly goal on the phone, synced through iCloud. Large; needs the bundled app first.
+- [ ] **49. Reduced motion and larger text** (Apple accessibility settings, Duolingo): follow macOS reduce motion and text size across chat, animations and the palace walk. Overlaps Milestone 8's accessibility line.
+- [ ] **50. Monthly spending cap** (usage limits in NotebookLM and Duolingo Max): a monthly spending cap the learner sets for Claude, videos and research, with a warning before a request would pass it.
+
+Sources: [Khanmigo interactive diagrams](https://blog.khanacademy.org/?p=22106), [Gemini Guided Learning](https://blog.google/products-and-platforms/products/gemini/guided-learning-google-gemini/), [ChatGPT Study mode vs Guided Learning](https://pearson.com/international-schools/international-schools-blog/2026/02/what-is-gemini_s-guided-learning-and-chatgpts-study-mode-.html), [NotebookLM for students](https://blog.google/technology/google-labs/notebooklm-student-features/), [NotebookLM Mind Maps](https://techradar.com/computing/artificial-intelligence/googles-notebooklm-adds-mind-maps-to-its-string-of-research-tools-to-help-you-learn-faster-than-ever), [RemNote FSRS](https://www.remnote.com/feature/fsrs), [Anki deck options (FSRS)](https://docs.ankiweb.net/deck-options.html), [Brilliant on the App Store](https://apps.apple.com/us/app/-/id913335252), [Duolingo Max](https://blog.duolingo.com/duolingo-max), [Explain My Answer now free](https://blog.duolingo.com/explain-my-answer-now-free).
+
 ## Milestone 0 — spikes
 
 - [x] Workspace scaffold (core, llm, brain, 3d, app).
