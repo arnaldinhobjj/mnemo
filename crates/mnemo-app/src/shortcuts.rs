@@ -22,6 +22,10 @@ pub enum Global {
     NewChat,
     /// ⌘K: search everything.
     Search,
+    /// ⌘+ and ⌘−: bigger or smaller text; ⌘0: the usual size.
+    Bigger,
+    Smaller,
+    UsualSize,
 }
 
 impl Global {
@@ -41,6 +45,9 @@ impl Global {
             Key::Character(c) if c.eq_ignore_ascii_case("k") && !modifiers.shift() => {
                 Some(Global::Search)
             }
+            Key::Character("+") | Key::Character("=") => Some(Global::Bigger),
+            Key::Character("-") | Key::Character("_") => Some(Global::Smaller),
+            Key::Character("0") => Some(Global::UsualSize),
             _ => None,
         }
     }
@@ -51,6 +58,9 @@ impl Global {
             Global::Palette => Message::PaletteOpen,
             Global::NewChat => Message::ChatNew,
             Global::Search => Message::SearchOpen,
+            Global::Bigger => Message::TextStep(true),
+            Global::Smaller => Message::TextStep(false),
+            Global::UsualSize => Message::TextSize(mnemo_core::display::TextSize::Usual),
         }
     }
 }
@@ -64,6 +74,7 @@ pub const SHEET: [(&str, &[(&str, &str)]); 5] = [
             ("⌘ ⇧ P", "Run a command by name"),
             ("⌘ N", "Start a new chat"),
             ("⌘ K", "Search chats, notes, cards, papers and the palace"),
+            ("⌘ +, ⌘ −, ⌘ 0", "Bigger, smaller or usual text size"),
         ],
     ),
     (
@@ -293,6 +304,9 @@ mod tests {
         );
         assert_eq!(Global::from_press(&ch("n"), cmd), Some(Global::NewChat));
         assert_eq!(Global::from_press(&ch("k"), cmd), Some(Global::Search));
+        assert_eq!(Global::from_press(&ch("="), cmd), Some(Global::Bigger));
+        assert_eq!(Global::from_press(&ch("-"), cmd), Some(Global::Smaller));
+        assert_eq!(Global::from_press(&ch("0"), cmd), Some(Global::UsualSize));
         assert_eq!(Global::from_press(&ch("/"), Modifiers::empty()), None);
         assert!(closes(&Key::Named(Named::Escape)));
     }
@@ -300,6 +314,6 @@ mod tests {
     #[test]
     fn the_sheet_lists_every_app_wide_shortcut() {
         let anywhere: Vec<&str> = SHEET[0].1.iter().map(|(k, _)| *k).collect();
-        assert_eq!(anywhere, ["⌘ /", "⌘ ⇧ P", "⌘ N", "⌘ K"]);
+        assert_eq!(anywhere, ["⌘ /", "⌘ ⇧ P", "⌘ N", "⌘ K", "⌘ +, ⌘ −, ⌘ 0"]);
     }
 }

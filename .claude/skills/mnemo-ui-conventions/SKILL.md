@@ -52,7 +52,11 @@ SIL OFL, `assets/fonts`). Follow this so new screens look like they belong.
 5. **Every new message goes through `Message` in `main.rs`**, handled in `update`. Views are
    functions `fn view(app: &App) -> Element<'_, Message>` in their own module. Subscriptions
    (`iced::time::every`, `iced::window::frames()`) run only while needed.
-6. **Check every change in the running app** (`headless-app-verification` skill) and run
+6. **Respect Display (You tab).** Text size is the window's `scale_factor`, so fixed sizes
+   must still fit at 1.3×. Anything that moves on its own (a loop, a camera glide, a
+   transition) checks `app.reduce_motion()` and, when it is on, waits for Play or cuts
+   straight to the end state.
+7. **Check every change in the running app** (`headless-app-verification` skill) and run
    `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings) and
    `cargo test --workspace`.
 

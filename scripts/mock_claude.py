@@ -467,7 +467,7 @@ def chat_reply(body, system=''):
         return BASICS + QUIZ + start_block('basics')
     if last.startswith('skip the questions'):
         return BASICS + QUIZ + start_block('basics')
-    if 'Research paper for this chat' in context_of(body) and len(body['messages']) == 1:
+    if 'Research paper for this chat (written by' in context_of(body) and len(body['messages']) == 1:
         return PAPER_LESSON + QUIZ + TEACH % ('steps', 'new')
     if 'to work out step by step' in last:
         return ("Here's one to work out in your own steps." + PROBLEM

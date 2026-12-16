@@ -3967,12 +3967,18 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ),
                             ReplyBlock::Animation(a) => {
                                 let clock =
-                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
+                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or(AnimClock {
+                                        t: 0.0,
+                                        paused: app.reduce_motion(),
+                                    });
                                 animation_card(*a, clock, i, b, attempt_after_watching(app, i))
                             }
                             ReplyBlock::Predict(a) if !predicting(app, i, b) => {
                                 let clock =
-                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or_default();
+                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or(AnimClock {
+                                        t: 0.0,
+                                        paused: app.reduce_motion(),
+                                    });
                                 animation_card(*a, clock, i, b, None)
                             }
                             ReplyBlock::Predict(a) => predict_card(*a, i, b),

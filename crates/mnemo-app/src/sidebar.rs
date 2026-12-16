@@ -376,6 +376,8 @@ fn you(app: &App) -> Element<'_, Message> {
         separator(),
         section("Mnemo's character", character_section(app)),
         separator(),
+        section("Display", display_section(app)),
+        separator(),
         section("Reviews", stats_section(app)),
         separator(),
         section("What you know", known_section(app)),
@@ -717,6 +719,75 @@ fn idea_history<'a>(
 
 /// The last week: one square per day, filled on days with a review, and a line on the
 /// rhythm to aim for (`mnemo_core::rhythm`).
+/// A row of chips, the chosen one lit.
+fn choice_row<'a, T: Copy + PartialEq + 'a>(
+    label: &'a str,
+    all: &[T],
+    now: T,
+    name: fn(T) -> &'static str,
+    msg: fn(T) -> Message,
+) -> Element<'a, Message> {
+    let chips = all.iter().fold(row![].spacing(4), |r, c| {
+        let on = *c == now;
+        r.push(
+            button(text(name(*c)).size(12))
+                .padding([3, 9])
+                .style(move |t: &Theme, st| {
+                    if on {
+                        ui::pill(true)(t, st)
+                    } else {
+                        ui::chip(t, st)
+                    }
+                })
+                .on_press(msg(*c)),
+        )
+    });
+    row![text(label).size(13).color(TEXT).width(Length::Fill), chips]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// Text size and motion.
+fn display_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::display::{Motion, TextSize};
+    let d = app.display;
+    let motion_note = match (d.motion, app.reduce_motion()) {
+        (Motion::FollowMac, true) => "The Mac asks for less motion",
+        (Motion::FollowMac, false) => "The Mac allows motion",
+        (_, true) => "Less motion",
+        (_, false) => "Full motion",
+    };
+    let what = if app.reduce_motion() {
+        ": animations wait for Play, and the palace cuts between stops instead of gliding."
+    } else {
+        ": animations play on their own, and the palace glides between stops."
+    };
+    column![
+        choice_row(
+            "Text",
+            &TextSize::ALL,
+            d.text,
+            TextSize::name,
+            Message::TextSize
+        ),
+        choice_row(
+            "Motion",
+            &Motion::ALL,
+            d.motion,
+            Motion::name,
+            Message::Motion
+        ),
+        text(format!(
+            "{motion_note}{what} ⌘+ and ⌘− change the text size."
+        ))
+        .size(12)
+        .color(MUTED),
+    ]
+    .spacing(6)
+    .into()
+}
+
 /// The voice picker's choices: the Voice input voice, or one of the voices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VoicePick {

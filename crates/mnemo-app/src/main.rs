@@ -131,6 +131,7 @@ fn main() -> iced::Result {
         .theme(|_: &App| ui::theme())
         .font(ui::DISPLAY_BYTES)
         .subscription(App::subscription)
+        .scale_factor(|app: &App| app.display.text.scale())
         .window_size((1440.0, 860.0))
         .run()
 }
@@ -203,6 +204,11 @@ pub enum Message {
     SetGoal(u8),
     /// Shows or hides the gentle streak in the You tab.
     StreakToggle,
+    /// Text size (You tab, or ⌘+ / ⌘− / ⌘0).
+    TextSize(mnemo_core::display::TextSize),
+    /// One text size bigger (`true`) or smaller.
+    TextStep(bool),
+    Motion(mnemo_core::display::Motion),
     /// Mnemo's tone in the open project.
     CharacterPick(mnemo_core::character::Character),
     /// The open project's speaking voice; `None` follows Voice input.
@@ -789,6 +795,10 @@ pub struct App {
     spending: mnemo_core::spend::Spending,
     /// The study plan with a goal date, if the learner made one.
     plan: Option<mnemo_core::plan::Plan>,
+    /// Text size and motion (You tab, Display).
+    display: mnemo_core::display::Display,
+    /// The Mac's own Reduce motion setting, read at start.
+    mac_reduces_motion: bool,
     /// The You tab's form for a new plan.
     plan_form: PlanForm,
     video_key: Option<(String, keys::Source)>,
@@ -1364,6 +1374,22 @@ it have to go in that order?",
     }
 }
 
+/// The Mac's Reduce motion setting (System Settings, Accessibility, Display); off
+/// elsewhere. `MNEMO_REDUCE_MOTION=1` stands in for it in checks.
+fn mac_reduces_motion() -> bool {
+    if let Ok(v) = std::env::var("MNEMO_REDUCE_MOTION") {
+        return mnemo_core::display::mac_setting(&v);
+    }
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    std::process::Command::new("defaults")
+        .args(["read", "com.apple.universalaccess", "reduceMotion"])
+        .output()
+        .map(|o| mnemo_core::display::mac_setting(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or(false)
+}
+
 /// Where the learner profile is kept (`~/Mnemo/Learner`): which ways of explaining work.
 fn learner_dir(projects_dir: &Path) -> PathBuf {
     projects_dir
@@ -1596,6 +1622,8 @@ impl App {
             video_settings: VideoSettings::default(),
             spending: Default::default(),
             plan: None,
+            display: Default::default(),
+            mac_reduces_motion: mac_reduces_motion(),
             plan_form: PlanForm::default(),
             video_key: None,
             video_states: HashMap::new(),
@@ -1655,6 +1683,8 @@ impl App {
         app.video_settings = VideoSettings::load(&settings_dir(&app.projects_dir));
         app.spending = mnemo_core::spend::Spending::load(&settings_dir(&app.projects_dir));
         app.plan = mnemo_core::plan::Plan::load(&learner_dir(&app.projects_dir));
+        app.display = mnemo_core::display::Display::load(&learner_dir(&app.projects_dir));
+        app.palace.reduce_motion = app.reduce_motion();
         app.video_key = app.video_keys().get();
         app.voice = Voice::load(
             &settings_dir(&app.projects_dir),
@@ -1960,6 +1990,28 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// Less motion: the learner's choice, or the Mac's.
+    pub fn reduce_motion(&self) -> bool {
+        self.display.reduce_motion(self.mac_reduces_motion)
+    }
+
+    /// A new chat animation's clock: waiting for Play when motion is reduced.
+    fn fresh_clock(&self) -> chat::AnimClock {
+        chat::AnimClock {
+            t: 0.0,
+            paused: self.reduce_motion(),
+        }
+    }
+
+    fn save_display(&mut self) {
+        if let Err(e) = self.display.save(&learner_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::File, "Save display settings");
+            self.activity.fail(id, e.to_string());
         }
     }
 
@@ -2999,6 +3051,19 @@ impl App {
                 self.reminders.streak = !self.reminders.streak;
                 self.save_reminders();
             }
+            Message::TextSize(s) => {
+                self.display.text = s;
+                self.save_display();
+            }
+            Message::TextStep(bigger) => {
+                self.display.text = self.display.text.step(bigger);
+                self.save_display();
+            }
+            Message::Motion(m) => {
+                self.display.motion = m;
+                self.palace.reduce_motion = self.reduce_motion();
+                self.save_display();
+            }
             Message::CharacterPick(c) => {
                 if let Some(p) = &mut self.project {
                     p.meta.character = c;
@@ -3034,21 +3099,24 @@ impl App {
                     .map(|last| now.saturating_duration_since(last).as_secs_f32().min(0.25))
                     .unwrap_or(0.0);
                 self.anim_last = Some(now);
+                let fresh = self.fresh_clock();
                 for key in self.animation_keys() {
-                    let clock = self.anim_clocks.entry(key).or_default();
+                    let clock = self.anim_clocks.entry(key).or_insert(fresh);
                     if !clock.paused {
                         clock.t += dt;
                     }
                 }
             }
             Message::AnimToggle(m, b) => {
-                let clock = self.anim_clocks.entry((m, b)).or_default();
+                let fresh = self.fresh_clock();
+                let clock = self.anim_clocks.entry((m, b)).or_insert(fresh);
                 clock.paused = !clock.paused;
                 self.anim_last = None;
             }
             Message::AnimReveal(m, b) => {
                 self.revealed.insert((m, b));
-                self.anim_clocks.insert((m, b), chat::AnimClock::default());
+                let fresh = self.fresh_clock();
+                self.anim_clocks.insert((m, b), fresh);
             }
             Message::AnimRestart(m, b) => {
                 self.anim_clocks.insert((m, b), chat::AnimClock::default());
@@ -4101,9 +4169,12 @@ impl App {
     }
 
     fn animations_playing(&self) -> bool {
-        self.animation_keys()
-            .iter()
-            .any(|k| !self.anim_clocks.get(k).is_some_and(|c| c.paused))
+        self.animation_keys().iter().any(|k| {
+            !self
+                .anim_clocks
+                .get(k)
+                .map_or(self.reduce_motion(), |c| c.paused)
+        })
     }
 
     /// Closes the review. One left part-way (some checks answered, others not) is logged in

@@ -8,6 +8,7 @@ pub mod chat_store;
 pub mod checks;
 pub mod daily;
 pub mod diagnosis;
+pub mod display;
 pub mod feedback;
 pub mod flash;
 pub mod focus;
