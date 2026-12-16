@@ -3187,6 +3187,12 @@ fn messages(app: &App) -> Element<'_, Message> {
                     }
                     if let Some(wait) = app.reply_wait.as_ref().filter(|_| last) {
                         reply = reply.push(text(wait.as_str()).size(12).color(ui::MUTED));
+                    } else if let Some((name, since)) = app.reply_thinking.filter(|_| last) {
+                        reply = reply.push(
+                            text(thinking_line(name, since.elapsed()))
+                                .size(12)
+                                .color(ui::MUTED),
+                        );
                     }
                     reply = reply.push(text("●").size(12).color(ui::ACCENT_INK));
                 } else if m.stopped {
@@ -4741,9 +4747,133 @@ pub fn retry_line(name: &str, wait: std::time::Duration, attempt: u32, tries: u3
     )
 }
 
+/// The line above a reply while the AI thinks before writing: who, and for how long.
+pub fn thinking_line(name: &str, thinking_for: std::time::Duration) -> String {
+    let secs = thinking_for.as_secs();
+    let who = crate::capitalised(name);
+    if secs < 2 {
+        format!("{who} is thinking…")
+    } else {
+        format!("{who} is thinking… {secs} s")
+    }
+}
+
+/// Activity's line on what a reply used: the tokens of every request behind it (a team
+/// makes several) and what they cost at list prices. `None` when no request said.
+pub fn spent_line(spent: &[mnemo_llm::anthropic::Usage]) -> Option<String> {
+    if spent.is_empty() {
+        return None;
+    }
+    let sum = |f: fn(&mnemo_llm::anthropic::Usage) -> u64| spent.iter().map(f).sum::<u64>();
+    let prompt = sum(|u| u.prompt());
+    let cached = sum(|u| u.cache_read);
+    let output = sum(|u| u.output);
+    let mut line = String::new();
+    if spent.len() > 1 {
+        line.push_str(&format!("{} requests: ", spent.len()));
+    }
+    line.push_str(&format!("{} tokens in", thousands(prompt)));
+    if cached > 0 {
+        line.push_str(&format!(" ({} from the cache)", thousands(cached)));
+    }
+    line.push_str(&format!(", {} out", thousands(output)));
+    let unknown: Vec<&str> = spent
+        .iter()
+        .filter(|u| u.cost().is_none())
+        .map(|u| u.model.as_str())
+        .collect();
+    let paid: f64 = spent.iter().filter_map(|u| u.cost()).sum();
+    if spent.iter().all(|u| u.local) {
+        line.push_str(" · free, on this computer");
+    } else if unknown.is_empty() {
+        line.push_str(&format!(" · about {}", dollars(paid)));
+    } else {
+        line.push_str(&format!(" · price unknown for {}", unknown.join(", ")));
+    }
+    Some(line)
+}
+
+/// 12345 as "12,345".
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A small amount of money: "$0.0123" under a dime, "$0.42" above.
+fn dollars(amount: f64) -> String {
+    if amount >= 0.1 {
+        format!("${amount:.2}")
+    } else if amount >= 0.0001 {
+        format!("${amount:.4}")
+    } else {
+        "less than $0.0001".into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_and_spending_read_plainly() {
+        use mnemo_llm::anthropic::Usage;
+        use std::time::Duration;
+        assert_eq!(
+            thinking_line("Claude", Duration::from_millis(900)),
+            "Claude is thinking…"
+        );
+        assert_eq!(
+            thinking_line("the local AI", Duration::from_secs(12)),
+            "The local AI is thinking… 12 s"
+        );
+
+        assert_eq!(spent_line(&[]), None);
+        let opus = Usage {
+            model: "claude-opus-5-5".into(),
+            input: 1_200,
+            cache_read: 8_000,
+            cache_write: 0,
+            output: 400,
+            local: false,
+        };
+        // 1,200 × $4 + 8,000 × $0.20 + 400 × $20, per million.
+        assert_eq!(
+            spent_line(std::slice::from_ref(&opus)).unwrap(),
+            "9,200 tokens in (8,000 from the cache), 400 out · about $0.0144"
+        );
+        let local = Usage {
+            model: "llama3.2".into(),
+            input: 310,
+            output: 42,
+            local: true,
+            ..Usage::default()
+        };
+        assert_eq!(
+            spent_line(std::slice::from_ref(&local)).unwrap(),
+            "310 tokens in, 42 out · free, on this computer"
+        );
+        // A team: Claude orchestrates, the local AI writes; only Claude's part costs.
+        assert_eq!(
+            spent_line(&[opus.clone(), local]).unwrap(),
+            "2 requests: 9,510 tokens in (8,000 from the cache), 442 out · about $0.0144"
+        );
+        let new = Usage {
+            model: "claude-next".into(),
+            ..opus
+        };
+        assert!(spent_line(&[new])
+            .unwrap()
+            .ends_with("price unknown for claude-next"));
+        assert_eq!(thousands(1_234_567), "1,234,567");
+        assert_eq!(dollars(0.42), "$0.42");
+    }
 
     #[test]
     fn review_finish_note_says_when_each_comes_back() {

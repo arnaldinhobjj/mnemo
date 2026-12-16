@@ -7,6 +7,13 @@
 //! chat does not care which one answers. What a local model cannot do here: web search (the
 //! request's `web_search` is ignored, so Research first stays with Claude), prompt caching
 //! and fallbacks. Blocking, like [`crate::anthropic::stream`].
+//!
+//! A busy server (429, 502, 503 or 504, as a server still loading its model may send, or
+//! a stream that drops before any words) is asked again like a busy Claude
+//! ([`Retry::chat`], [`Event::Retrying`]). A server that can't be reached at all is not:
+//! it is most likely not running, and waiting won't start it. A reasoning model's
+//! thinking is reported as [`Event::Thinking`], never as text, and the token counts as
+//! [`Event::Usage`] when the server sends them.
 
 use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +21,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::anthropic::{messages, Event, Request};
+use crate::anthropic::{messages, Event, Request, Usage};
+use crate::video::{jitter, nap, Retry};
 
 /// Ollama's address, the default.
 pub const DEFAULT_BASE_URL: &str = "http://localhost:11434/v1";
@@ -99,6 +107,8 @@ pub fn body(config: &Config, req: &Request) -> Value {
     let mut body = json!({
         "model": config.model,
         "stream": true,
+        // Token counts in a last chunk; servers that don't know it leave it out.
+        "stream_options": {"include_usage": true},
         "messages": all,
     });
     // A small limit is worth passing on (a routing decision); the tutor's large one is
@@ -138,12 +148,24 @@ fn with_key(call: ureq::Request, config: &Config) -> ureq::Request {
 
 /// Sends `req` to the local model and calls `on_event` for each event until the reply ends,
 /// fails, or `cancel` is set. Always ends with [`Event::Done`] or [`Event::Failed`] unless
-/// cancelled.
+/// cancelled. A busy server is asked again ([`Retry::chat`]), each wait announced with
+/// [`Event::Retrying`].
 pub fn stream(
     config: &Config,
     req: &Request,
     cancel: &AtomicBool,
     mut on_event: impl FnMut(Event),
+) {
+    stream_with(config, req, cancel, Retry::chat(), &mut on_event);
+}
+
+/// [`stream`] with a chosen retry policy.
+pub fn stream_with(
+    config: &Config,
+    req: &Request,
+    cancel: &AtomicBool,
+    retry: Retry,
+    on_event: &mut impl FnMut(Event),
 ) {
     if config.model.is_empty() {
         on_event(Event::Failed(
@@ -151,25 +173,93 @@ pub fn stream(
         ));
         return;
     }
+    let body = body(config, req).to_string();
+    let tries = retry.tries.max(1);
+    let mut n = 0;
+    loop {
+        let Some(failure) = try_once(config, &body, cancel, on_event) else {
+            return;
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if !failure.passing || n + 1 >= tries {
+            on_event(Event::Failed(failure.message));
+            return;
+        }
+        let wait = match failure.retry_after {
+            Some(_) => retry.delay(n, failure.retry_after),
+            None => jitter(retry.delay(n, None)),
+        };
+        on_event(Event::Retrying {
+            wait,
+            attempt: n + 2,
+            tries,
+            reason: failure.message,
+        });
+        if !nap(wait, cancel) {
+            return;
+        }
+        n += 1;
+    }
+}
+
+/// Why one try failed, and whether trying again may work.
+struct Failure {
+    message: String,
+    /// The server was busy, and nothing of the reply was shown yet.
+    passing: bool,
+    /// How long the server asked to wait (`Retry-After`).
+    retry_after: Option<Duration>,
+}
+
+impl Failure {
+    fn last(message: String) -> Self {
+        Failure {
+            message,
+            passing: false,
+            retry_after: None,
+        }
+    }
+}
+
+/// HTTP statuses a local server sends when it is busy or still loading its model. A 500 is
+/// left out: llama.cpp's server, for one, uses it for requests that will never work (a
+/// prompt longer than the model's context).
+fn passing_status(code: u16) -> bool {
+    matches!(code, 429 | 502 | 503 | 504)
+}
+
+/// One request. `None` when the reply ended (done, or cancelled); otherwise why it failed.
+fn try_once(
+    config: &Config,
+    body: &str,
+    cancel: &AtomicBool,
+    on_event: &mut impl FnMut(Event),
+) -> Option<Failure> {
     let call = with_key(
         agent(600)
             .post(&config.url("chat/completions"))
             .set("content-type", "application/json"),
         config,
     );
-    let response = match call.send_string(&body(config, req).to_string()) {
-        Ok(r) => r,
+    match call.send_string(body) {
+        Ok(r) => read(r.into_reader(), &config.model, cancel, on_event),
         Err(ureq::Error::Status(code, r)) => {
+            let retry_after = r
+                .header("retry-after")
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .map(Duration::from_secs);
             let text = r.into_string().unwrap_or_default();
-            on_event(Event::Failed(http_error(config, code, &text)));
-            return;
+            Some(Failure {
+                message: http_error(config, code, &text),
+                passing: passing_status(code),
+                retry_after,
+            })
         }
-        Err(e) => {
-            on_event(Event::Failed(unreachable(config, &e.to_string())));
-            return;
-        }
-    };
-    read_events(response.into_reader(), &config.model, cancel, &mut on_event);
+        // Nothing listening: the server isn't running, and waiting won't start it.
+        Err(e) => Some(Failure::last(unreachable(config, &e.to_string()))),
+    }
 }
 
 /// The names of the models the server offers (`GET <base>/models`), sorted. `key` is sent
@@ -252,6 +342,7 @@ pub fn http_error(config: &Config, code: u16, body: &str) -> String {
         }
         401 | 403 => "The local AI asked for a key. Type it in AI team's Key box, then look again."
             .to_string(),
+        429 | 503 => "The local AI is busy or still loading its model.".to_string(),
         _ => format!("The local AI returned an error (HTTP {code})."),
     };
     if detail.is_empty() {
@@ -268,21 +359,42 @@ pub fn read_events(
     cancel: &AtomicBool,
     on_event: &mut impl FnMut(Event),
 ) {
+    if let Some(f) = read(body, model, cancel, on_event) {
+        on_event(Event::Failed(f.message));
+    }
+}
+
+/// [`read_events`], handing back a failure instead of reporting it. A dropped stream counts
+/// as passing only while no words of the reply have been shown.
+fn read(
+    body: impl Read,
+    model: &str,
+    cancel: &AtomicBool,
+    on_event: &mut impl FnMut(Event),
+) -> Option<Failure> {
     let mut started = false;
+    let mut shown = false;
+    // Thinking is reported once each time it starts, not for every piece of it.
+    let mut thinking = false;
     let mut stop: Option<String> = None;
+    let mut usage: Option<Usage> = None;
+    let mut answered_by = model.to_string();
     let mut thoughts = Thoughts::default();
     for line in BufReader::new(body).lines() {
         if cancel.load(Ordering::Relaxed) {
-            return;
+            return None;
         }
         let line = match line {
             Ok(l) => l,
             Err(e) => {
-                on_event(Event::Failed(format!(
-                    "The connection to the local AI dropped ({}).",
-                    short(&e.to_string())
-                )));
-                return;
+                return Some(Failure {
+                    message: format!(
+                        "The connection to the local AI dropped ({}).",
+                        short(&e.to_string())
+                    ),
+                    passing: !shown,
+                    retry_after: None,
+                });
             }
         };
         let Some(data) = line.strip_prefix("data:").map(str::trim) else {
@@ -298,31 +410,60 @@ pub fn read_events(
             .as_str()
             .or_else(|| v["error"].as_str())
         {
-            on_event(Event::Failed(format!(
+            return Some(Failure::last(format!(
                 "The local AI stopped with an error: {}",
                 short(message)
             )));
-            return;
         }
         if !started {
             started = true;
+            answered_by = v["model"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .unwrap_or(model)
+                .to_string();
             on_event(Event::Started {
-                model: v["model"]
-                    .as_str()
-                    .filter(|m| !m.is_empty())
-                    .unwrap_or(model)
-                    .to_string(),
+                model: answered_by.clone(),
             });
         }
         let choice = &v["choices"][0];
-        if let Some(t) = choice["delta"]["content"].as_str() {
-            let shown = thoughts.filter(t);
-            if !shown.is_empty() {
-                on_event(Event::Text(shown));
+        let delta = &choice["delta"];
+        // Thinking in a field of its own (LM Studio, Ollama, vLLM name it differently).
+        let reasoning = ["reasoning_content", "reasoning", "thinking"]
+            .iter()
+            .any(|f| delta[*f].as_str().is_some_and(|t| !t.is_empty()));
+        if reasoning && !thinking {
+            thinking = true;
+            on_event(Event::Thinking);
+        }
+        if let Some(t) = delta["content"].as_str() {
+            let shown_now = thoughts.filter(t);
+            if thoughts.thinking && !thinking {
+                thinking = true;
+                on_event(Event::Thinking);
+            }
+            if !shown_now.is_empty() {
+                thinking = false;
+                shown = true;
+                on_event(Event::Text(shown_now));
             }
         }
         if let Some(r) = choice["finish_reason"].as_str() {
             stop = Some(r.to_string());
+        }
+        let counts = &v["usage"];
+        if let (Some(input), Some(output)) = (
+            counts["prompt_tokens"].as_u64(),
+            counts["completion_tokens"].as_u64(),
+        ) {
+            usage = Some(Usage {
+                model: String::new(),
+                input,
+                cache_read: 0,
+                cache_write: 0,
+                output,
+                local: true,
+            });
         }
     }
     let rest = thoughts.finish();
@@ -330,8 +471,15 @@ pub fn read_events(
         on_event(Event::Text(rest));
     }
     if !started {
-        on_event(Event::Failed("The local AI sent an empty reply.".into()));
-        return;
+        return Some(Failure {
+            message: "The local AI sent an empty reply.".into(),
+            passing: false,
+            retry_after: None,
+        });
+    }
+    if let Some(mut usage) = usage {
+        usage.model = answered_by;
+        on_event(Event::Usage(usage));
     }
     on_event(Event::Done {
         // The names Claude uses, so the app reads one vocabulary.
@@ -341,6 +489,7 @@ pub fn read_events(
             _ => "end_turn".into(),
         },
     });
+    None
 }
 
 /// Leaves out a reasoning model's thinking when it arrives inside the reply as
@@ -482,6 +631,7 @@ mod tests {
             "the tutor's limit is not sent"
         );
         assert!(b.get("tools").is_none(), "no web search on a local model");
+        assert_eq!(b["stream_options"]["include_usage"], true);
         assert_eq!(body(&config, &request(300))["max_tokens"], 300);
     }
 
@@ -524,6 +674,117 @@ data: [DONE]\n\n";
                 "The local AI stopped with an error: out of memory".into()
             )]
         );
+    }
+
+    #[test]
+    fn thinking_is_reported_and_tokens_counted() {
+        // A thought inside the reply, then the answer, then the token counts.
+        let sse = "data: {\"model\":\"qwen3:8b\",\"choices\":[{\"delta\":{\"content\":\"<think>Hmm\"}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"content\":\" still</think>A cam.\"},\"finish_reason\":\"stop\"}]}\n\n\
+data: {\"choices\":[],\"usage\":{\"prompt_tokens\":310,\"completion_tokens\":42}}\n\n\
+data: [DONE]\n\n";
+        assert_eq!(
+            events(sse),
+            vec![
+                Event::Started {
+                    model: "qwen3:8b".into()
+                },
+                Event::Thinking,
+                Event::Text("A cam.".into()),
+                Event::Usage(Usage {
+                    model: "qwen3:8b".into(),
+                    input: 310,
+                    cache_read: 0,
+                    cache_write: 0,
+                    output: 42,
+                    local: true,
+                }),
+                Event::Done {
+                    stop_reason: "end_turn".into()
+                },
+            ]
+        );
+        // Thinking in a field of its own is reported once, however many pieces it has.
+        let sse = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Let me\"}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"reasoning_content\":\" see\"}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"content\":\"Yes.\"}}]}\n\n";
+        let got = events(sse);
+        assert_eq!(got.iter().filter(|e| **e == Event::Thinking).count(), 1);
+        assert_eq!(got[2], Event::Text("Yes.".into()));
+    }
+
+    #[test]
+    fn a_busy_local_server_is_asked_again_but_a_missing_one_is_not() {
+        use crate::anthropic::tests::{ok, serve, status};
+        let quick = Retry {
+            tries: 3,
+            first: Duration::from_millis(5),
+            longest: Duration::from_millis(20),
+        };
+        let run = |url: String| {
+            let mut got = Vec::new();
+            stream_with(
+                &Config::new(format!("{url}/v1"), "llama3.2"),
+                &request(300),
+                &AtomicBool::new(false),
+                quick,
+                &mut |e| got.push(e),
+            );
+            got
+        };
+        let answer = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n";
+        // Still loading the model, then busy, then an answer.
+        let (url, server) = serve(vec![
+            status(503, "", r#"{"error":"Loading model"}"#),
+            status(429, "retry-after: 0\r\n", "{}"),
+            ok(answer),
+        ]);
+        let got = run(url);
+        assert_eq!(server.join().unwrap(), 3);
+        let waits: Vec<_> = got
+            .iter()
+            .filter_map(|e| match e {
+                Event::Retrying { attempt, tries, .. } => Some((*attempt, *tries)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(waits, [(2, 3), (3, 3)]);
+        assert!(got.contains(&Event::Text("Hi".into())));
+        assert!(matches!(got.last(), Some(Event::Done { .. })));
+
+        // Busy every time: it gives up after the last try with the server's words.
+        let busy = || status(503, "", r#"{"error":"Loading model"}"#);
+        let (url, server) = serve(vec![busy(), busy(), busy()]);
+        let got = run(url);
+        assert_eq!(server.join().unwrap(), 3);
+        assert!(matches!(
+            got.last(),
+            Some(Event::Failed(m)) if m == "The local AI is busy or still loading its model. (Loading model)"
+        ));
+
+        // A request that will never work (a missing model) is not sent again.
+        let (url, server) = serve(vec![status(404, "", "{}")]);
+        let got = run(url);
+        assert_eq!(server.join().unwrap(), 1);
+        assert!(!got.iter().any(|e| matches!(e, Event::Retrying { .. })));
+
+        // Nothing listening: the server isn't running, so it says so straight away.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let got = run(format!("http://127.0.0.1:{port}"));
+        assert_eq!(got.len(), 1);
+        assert!(matches!(&got[0], Event::Failed(m) if m.starts_with("Couldn't reach")));
+
+        // A stream that drops before any words is asked again; after words it is not.
+        let dropped = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 500\r\n\r\ndata: {\"model\":\"llama3.2\",\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n".to_string();
+        let (url, server) = serve(vec![dropped, ok(answer)]);
+        let got = run(url);
+        assert_eq!(server.join().unwrap(), 2);
+        assert!(got.iter().any(|e| matches!(e, Event::Retrying { .. })));
+        assert!(matches!(got.last(), Some(Event::Done { .. })));
     }
 
     #[test]
