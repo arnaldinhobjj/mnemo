@@ -6,6 +6,7 @@
 //! share remembered covers every answer, the lesson's first one included.
 
 use crate::checks::Deck;
+use crate::mastery::{Concepts, Status};
 use crate::palace::DAY;
 
 /// Days in the forecast, today first.
@@ -133,6 +134,151 @@ pub fn due_words(due: u64, now: u64) -> String {
     }
 }
 
+/// How far back the weekly recap looks.
+pub const WEEK: u64 = 7 * DAY;
+
+/// Moments of study further apart than this count as separate sittings.
+pub const SITTING_GAP: u64 = 30 * 60;
+
+/// Most names listed under each heading of the recap.
+pub const RECAP_NAMES: usize = 5;
+
+/// The last seven days at a glance, for the You tab: what was new, what was made solid,
+/// how often the learner came back, and what is coming up.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WeekRecap {
+    /// Ideas first taught this week, newest first.
+    pub new: Vec<String>,
+    /// Ideas that are solid or mastered now and were proved this week, newest first.
+    pub solid: Vec<String>,
+    /// Reviews answered from memory this week.
+    pub reviews: usize,
+    /// Days of the week with a review.
+    pub review_days: usize,
+    /// Separate sittings this week: moments with any answer or review, grouped when less
+    /// than [`SITTING_GAP`] apart. Mnemo does not time how long the learner studies.
+    pub sittings: usize,
+    /// Reviews due over the next seven days.
+    pub coming_up: usize,
+}
+
+impl WeekRecap {
+    /// Nothing happened this week.
+    pub fn is_quiet(&self) -> bool {
+        self.new.is_empty() && self.solid.is_empty() && self.reviews == 0 && self.sittings == 0
+    }
+
+    /// One line that sums the week up, for under its heading.
+    pub fn headline(&self) -> String {
+        if self.is_quiet() {
+            return match self.coming_up {
+                0 => "A quiet week. Ask Mnemo about anything to start a new idea.".to_string(),
+                n => format!(
+                    "A quiet week. {n} {} waiting: a few minutes brings them back.",
+                    plural(n, "review is", "reviews are")
+                ),
+            };
+        }
+        let mut parts = Vec::new();
+        if !self.new.is_empty() {
+            parts.push(format!(
+                "{} new {}",
+                self.new.len(),
+                plural(self.new.len(), "idea", "ideas")
+            ));
+        }
+        if !self.solid.is_empty() {
+            parts.push(format!("{} made solid", self.solid.len()));
+        }
+        if self.reviews > 0 {
+            parts.push(format!(
+                "{} {} on {} {}",
+                self.reviews,
+                plural(self.reviews, "review", "reviews"),
+                self.review_days,
+                plural(self.review_days, "day", "days")
+            ));
+        }
+        let joined = parts.join(", ");
+        let mut first = joined.chars();
+        let mut line = match first.next() {
+            Some(c) => format!("{}{}.", c.to_uppercase(), first.as_str()),
+            None => String::new(),
+        };
+        if self.sittings > 0 {
+            line.push_str(&format!(
+                " You studied in {} {}.",
+                self.sittings,
+                plural(self.sittings, "sitting", "sittings")
+            ));
+        }
+        line
+    }
+
+    /// What is coming up, in words.
+    pub fn ahead(&self) -> String {
+        match self.coming_up {
+            0 => "Nothing due over the next seven days.".to_string(),
+            n => format!(
+                "Coming up: {n} {} over the next seven days.",
+                plural(n, "review", "reviews")
+            ),
+        }
+    }
+}
+
+fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
+    if n == 1 {
+        one
+    } else {
+        many
+    }
+}
+
+/// The week up to `now`. `review_times` are the moments reviewed from memory (as the
+/// Coming back row reads them); `stats` gives what is due.
+pub fn week(concepts: &Concepts, review_times: &[u64], stats: &DeckStats, now: u64) -> WeekRecap {
+    let since = now.saturating_sub(WEEK);
+    let recent = concepts.by_recent();
+    let new = recent
+        .iter()
+        .filter(|c| c.first >= since && c.first <= now)
+        .map(|c| c.name.clone())
+        .collect();
+    let solid = recent
+        .iter()
+        .filter(|c| c.status() >= Status::Solid && c.proved_since(since))
+        .map(|c| c.name.clone())
+        .collect();
+    let week_reviews: Vec<u64> = review_times
+        .iter()
+        .copied()
+        .filter(|&t| t >= since && t <= now)
+        .collect();
+    let review_days = days(&week_reviews, now, 7).iter().filter(|&&d| d).count();
+    // Every moment of study: answers and explanations on ideas, and reviews.
+    let mut moments: Vec<u64> = recent
+        .iter()
+        .flat_map(|c| c.seen.iter().map(|s| s.at).chain([c.first]))
+        .chain(week_reviews.iter().copied())
+        .filter(|&t| t >= since && t <= now)
+        .collect();
+    moments.sort_unstable();
+    let sittings = moments
+        .iter()
+        .enumerate()
+        .filter(|&(i, &t)| i == 0 || t - moments[i - 1] > SITTING_GAP)
+        .count();
+    WeekRecap {
+        new,
+        solid,
+        reviews: week_reviews.len(),
+        review_days,
+        sittings,
+        coming_up: stats.next_week(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +358,52 @@ mod tests {
         assert_eq!(d.len(), 28);
         assert!(d[27] && d[26] && d[0]);
         assert_eq!(d.iter().filter(|x| **x).count(), 3);
+    }
+
+    #[test]
+    fn week_recap_counts_new_solid_reviews_and_sittings() {
+        use crate::mastery::Evidence;
+        let right = || {
+            Some(Evidence::Check {
+                right: true,
+                guessed: false,
+                helped: false,
+                sure: false,
+            })
+        };
+        let now = 100 * DAY;
+        let mut cs = Concepts::default();
+        // Taught last month, proved three days ago: made solid this week, not new.
+        cs.record("Old idea", Some("a"), right(), now - 30 * DAY);
+        cs.record("Old idea", Some("a"), right(), now - 3 * DAY);
+        // Taught today, right in its lesson: new, only landed.
+        cs.record("Fresh idea", Some("a"), right(), now - 600);
+        // Taught two weeks ago and never seen since: neither.
+        cs.record("Stale idea", Some("b"), right(), now - 14 * DAY);
+        let stats = DeckStats {
+            forecast: vec![2, 0, 1, 0, 0, 0, 0, 5],
+            ..DeckStats::default()
+        };
+        let times = [
+            now - 3 * DAY - 60,
+            now - 3 * DAY - 30,
+            now - DAY,
+            now - 20 * DAY,
+        ];
+        let r = week(&cs, &times, &stats, now);
+        assert_eq!(r.new, vec!["Fresh idea".to_string()]);
+        assert_eq!(r.solid, vec!["Old idea".to_string()]);
+        assert_eq!((r.reviews, r.review_days), (3, 2));
+        // Three days ago (answer and two reviews together), yesterday, and today.
+        assert_eq!(r.sittings, 3);
+        assert_eq!(r.coming_up, 3);
+        assert_eq!(
+            r.headline(),
+            "1 new idea, 1 made solid, 3 reviews on 2 days. You studied in 3 sittings."
+        );
+        assert_eq!(r.ahead(), "Coming up: 3 reviews over the next seven days.");
+        let quiet = week(&Concepts::default(), &[], &DeckStats::default(), now);
+        assert!(quiet.is_quiet());
+        assert_eq!(quiet.ahead(), "Nothing due over the next seven days.");
     }
 }

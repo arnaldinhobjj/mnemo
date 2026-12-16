@@ -368,6 +368,8 @@ fn dot<'a>(colour: Color) -> Element<'a, Message> {
 
 fn you(app: &App) -> Element<'_, Message> {
     let content = column![
+        section("This week", week_section(app)),
+        separator(),
         section("Coming back", rhythm_section(app)),
         separator(),
         section("Reviews", stats_section(app)),
@@ -826,6 +828,46 @@ fn goal_controls(app: &App) -> Element<'_, Message> {
         );
     }
     col.into()
+}
+
+/// The weekly recap: new ideas, ideas made solid, reviews and sittings over the last
+/// seven days, and what is due over the next seven.
+fn week_section(app: &App) -> Element<'_, Message> {
+    use mnemo_core::{rhythm, stats};
+    let now = mnemo_core::chat_store::now_secs();
+    let mut times = rhythm::review_times(&app.concepts, &app.palace.palace);
+    times.extend(rhythm::card_times(&app.checks));
+    let r = stats::week(&app.concepts, &times, &stats::deck(&app.checks, now), now);
+    let names = |label: &'static str, names: &[String]| -> Option<Element<'_, Message>> {
+        if names.is_empty() {
+            return None;
+        }
+        let mut shown = names
+            .iter()
+            .take(stats::RECAP_NAMES)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if names.len() > stats::RECAP_NAMES {
+            shown.push_str(&format!(" and {} more", names.len() - stats::RECAP_NAMES));
+        }
+        Some(
+            column![
+                text(label).size(12).font(SEMIBOLD).color(MUTED),
+                text(shown).size(13).color(TEXT),
+            ]
+            .spacing(2)
+            .into(),
+        )
+    };
+    let mut col = column![text(r.headline()).size(13).color(TEXT)].spacing(8);
+    if let Some(e) = names("New", &r.new) {
+        col = col.push(e);
+    }
+    if let Some(e) = names("Made solid", &r.solid) {
+        col = col.push(e);
+    }
+    col.push(text(r.ahead()).size(13).color(MUTED)).into()
 }
 
 /// Review stats: how much of what comes back is remembered, the cards in reviews, a
