@@ -160,7 +160,7 @@ fn block(lang: &str, body: &str, answers: &mut Vec<String>) -> String {
         // Teaching notes, animations, the palace, videos, plans, feedback and the like
         // are the app's machinery, not the lesson's text.
         "teaching" | "palace" | "video" | "plan" | "feedback" | "recall" | "diagnose"
-        | "stepcheck" | "animation" => String::new(),
+        | "stepcheck" | "animation" | "scene" => String::new(),
         _ => format!("\n```{lang}\n{body}```\n"),
     }
 }

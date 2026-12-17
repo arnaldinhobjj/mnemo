@@ -70,6 +70,46 @@ approach (`mnemo_core::teaching`); the `picture` approach is where an animation 
 so a new animation also widens what "explain it with a picture" can show. Keep the
 animation's caption plain enough to work after an analogy or a story has failed.
 
+## The pixel-art look
+
+Every animation and scene the chat shows goes through `pixel::pixelate` (in
+`animations::frame` and `Scene::frame`): the vector shapes from `draw` are painted on a
+160 × 100 pixel grid (two design units a pixel), filled things get a one-pixel dark edge,
+see-through fills become one flat mixed colour per pixel (or a dither over nothing), text
+stays crisp on top, and time steps at `pixel::FPS`. Keep drawing in `draw` as vectors (the
+tests check those); look at the result with `animation_frames`, which renders the pixel
+frames. Lines thinner than a pixel still show as one pixel, and details smaller than about
+two pixels (4 design units) disappear: make what matters at least that big.
+
+## Scenes: an animation for every explanation
+
+Every reply that explains something carries one animation (the rule is in
+`prompt_catalog`): a named one when it shows exactly that idea, otherwise a **scene** the AI
+writes itself in a ```` ```scene ```` block (`crates/mnemo-app/src/scenes.rs`;
+`scenes::prompt_guide()` is the format the AI is given, with an example that a test parses).
+A scene declares up to 14 things (`id = kind [colour] ["label"] at x,y [size n] [hidden]`)
+and two to six beats (`beat[ secs]: caption`), each followed by what changes in it (`to`,
+`size`, `show`, `hide`, `colour`, `label`, `value`, `orbit`, `spin`, `pulse`, `shake`,
+`glow`, `emit … to …`, `arrow a b "label"`, `link`/`unlink`). The app draws it in a flat,
+bright explainer look: deep blue-violet backdrop with drifting dust, shapes without
+outlines with a darker crescent and a small highlight, soft glows, particle streams.
+
+Rules for scenes:
+
+- **The parser forgives, the drawing never leaves the frame.** An unreadable line is
+  skipped, an unknown kind is a ball, positions and sizes are kept inside; a scene with no
+  beat or nothing to draw shows no card. Keep `every_frame_stays_in_the_design_box` (it
+  includes a careless scene) passing.
+- **Accuracy over decoration**, as for named animations: the samples were changed when a
+  frame was wrong (a bent CO₂, a fully lit Moon). When a kind could mislead, say in
+  `prompt_guide` what it is (a `molecule` is bent, like water).
+- **Labels must not cover each other**: things' labels go below, then above, then beside;
+  arrow labels go to the clear side. Look at the frames when changing layout code.
+- New kinds go in `Kind` (name, size, colour, reach, bottom) and `actor`; new verbs in
+  `Scene::action`; describe both in `prompt_guide`.
+- Check with `animation_frames -- <out> 8 scenes` (or `scene:<file>`), then in the app: ask
+  the mock about the Moon.
+
 ## Adding a new animation, step by step
 
 1. **Research the subject** and list what is shown and how each element changes over one

@@ -200,7 +200,9 @@ impl Animation {
 
     /// The canvas program that draws this animation at time `t` (seconds).
     pub fn diagram(self, t: f32) -> Diagram {
-        Diagram { anim: self, t }
+        Diagram {
+            shapes: frame(self, t),
+        }
     }
 }
 
@@ -208,7 +210,13 @@ impl Animation {
 /// animation. Goes in the system prompt so the model can pick one that fits the question.
 pub fn prompt_catalog() -> String {
     let mut out = String::from(
-        "You can show a short looping animation inside your reply to make a mechanism easier \
+        "Every reply that explains something (a new idea, the same idea explained another \
+         way, an answer to how or why) shows exactly one short animation of what it explains: \
+         a named animation from the list below when it shows exactly that, otherwise a scene \
+         you write yourself (the ```scene block described after the list). Replies that only \
+         ask, check, mark, plan or chat need none. Put it after the paragraph it illustrates, \
+         and keep the explanation complete in your text.\n\n\
+         You can show a short looping animation inside your reply to make a mechanism easier \
          to understand. Put a fenced block on its own lines, with the language `animation` and \
          one name inside:\n\n```animation\nfour-stroke\n```\n\n\
          Use at most two per reply, only where they fit the question, and explain in your text \
@@ -223,27 +231,37 @@ pub fn prompt_catalog() -> String {
     for a in Animation::ALL {
         out.push_str(&format!("- `{}`: {}.\n", a.name(), a.summary()));
     }
+    out.push('\n');
+    out.push_str(&crate::scenes::prompt_guide());
     out
 }
 
 /// A piece of a reply: Markdown text, or an animation asked for by a fenced block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Segment<'a> {
     Text(&'a str),
     Animation(Animation),
     /// An animation the learner predicts before watching (`name predict`).
     Predict(Animation),
+    /// A scene the reply wrote itself (a ```` ```scene ```` block).
+    Scene(Box<crate::scenes::Scene>),
 }
 
-/// Splits reply text at its ```` ```animation ```` blocks. A block still streaming in (no
-/// closing fence yet) is held back rather than shown as raw text, and a block naming an
-/// animation that doesn't exist is dropped.
+/// Splits reply text at its ```` ```animation ```` and ```` ```scene ```` blocks. A block
+/// still streaming in (no closing fence yet) is held back rather than shown as raw text, and
+/// a block naming an animation that doesn't exist, or a scene with nothing to show, is
+/// dropped.
 pub fn split(reply: &str) -> Vec<Segment<'_>> {
-    const OPEN: &str = "```animation";
+    const ANIM: &str = "```animation";
+    const SCENE: &str = crate::scenes::FENCE;
     let mut out = Vec::new();
     let mut rest = reply;
     loop {
-        let Some(start) = find_fence(rest, OPEN) else {
+        let next = [ANIM, SCENE]
+            .into_iter()
+            .filter_map(|f| find_fence(rest, f).map(|at| (at, f)))
+            .min_by_key(|(at, _)| *at);
+        let Some((start, open)) = next else {
             if !rest.trim().is_empty() {
                 out.push(Segment::Text(rest));
             }
@@ -253,26 +271,47 @@ pub fn split(reply: &str) -> Vec<Segment<'_>> {
         if !before.trim().is_empty() {
             out.push(Segment::Text(before));
         }
-        let body_start = start + OPEN.len();
-        let Some(close) = rest.get(body_start..).and_then(|b| b.find("```")) else {
+        let body_start = start + open.len();
+        let Some(close) = rest.get(body_start..).and_then(closing_fence) else {
             // Still streaming: hide the half-written block.
             return out;
         };
-        let name = &rest[body_start..body_start + close];
-        let mut words = name.split_whitespace();
-        let first = words.next().unwrap_or_default();
-        let predict = words
-            .next()
-            .is_some_and(|w| w.eq_ignore_ascii_case("predict"));
-        if let Some(a) = Animation::from_name(if predict { first } else { name }) {
-            out.push(if predict {
-                Segment::Predict(a)
-            } else {
-                Segment::Animation(a)
-            });
+        let body = &rest[body_start..body_start + close];
+        if open == SCENE {
+            if let Some(scene) = crate::scenes::Scene::parse(body) {
+                out.push(Segment::Scene(Box::new(scene)));
+            }
+        } else {
+            let mut words = body.split_whitespace();
+            let first = words.next().unwrap_or_default();
+            let predict = words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("predict"));
+            if let Some(a) = Animation::from_name(if predict { first } else { body }) {
+                out.push(if predict {
+                    Segment::Predict(a)
+                } else {
+                    Segment::Animation(a)
+                });
+            }
         }
         rest = &rest[body_start + close + 3..];
     }
+}
+
+/// Where a block's closing fence starts in its body: the first ```` ``` ```` at the start of
+/// a line (a scene's quoted labels may not hold one anyway), or anywhere for a one-line
+/// block.
+fn closing_fence(body: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = body[from..].find("```") {
+        let at = from + i;
+        if at == 0 || body[..at].ends_with('\n') || !body[..at].contains('\n') {
+            return Some(at);
+        }
+        from = at + 3;
+    }
+    None
 }
 
 /// Where a fence starts at the beginning of a line, if anywhere.
@@ -368,7 +407,7 @@ fn rgb(c: [f32; 3]) -> Color {
     Color::from_rgb(c[0], c[1], c[2])
 }
 
-fn alpha(c: Color, a: f32) -> Color {
+pub(crate) fn alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }
 
@@ -456,6 +495,27 @@ impl Shape {
 
 /// The size of the design box every animation is drawn in.
 pub const DESIGN_SIZE: (f32, f32) = (W, H);
+
+/// `anim` as the chat shows it at `t`: [`draw`]'s shapes as pixel art (see
+/// [`crate::pixel`]), stepping a few frames a second.
+pub fn frame(anim: Animation, t: f32) -> Vec<Shape> {
+    let mut shapes = vec![Shape::Path {
+        geom: Geom::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: W,
+            h: H,
+            radius: 8.0,
+        },
+        paint: Paint::Fill,
+        color: PAPER,
+    }];
+    shapes.extend(draw(anim, crate::pixel::step(t)));
+    crate::pixel::pixelate(&shapes, 1)
+}
+
+/// The warm paper the engine animations are drawn on.
+const PAPER: Color = Color::from_rgb(0.96, 0.94, 0.89);
 
 /// Draws `anim` as it looks `t` seconds into its loop.
 pub fn draw(anim: Animation, t: f32) -> Vec<Shape> {
@@ -566,18 +626,18 @@ pub fn to_svg(shapes: &[Shape], scale: f32) -> String {
 
 /// Records drawing calls as [`Shape`]s, in design units.
 #[derive(Default)]
-struct Pen {
-    shapes: Vec<Shape>,
+pub(crate) struct Pen {
+    pub(crate) shapes: Vec<Shape>,
 }
 
 impl Pen {
-    fn path(&mut self, geom: Geom, paint: Paint, color: Color) {
+    pub(crate) fn path(&mut self, geom: Geom, paint: Paint, color: Color) {
         self.shapes.push(Shape::Path { geom, paint, color });
     }
-    fn line(&mut self, a: (f32, f32), b: (f32, f32), w: f32, c: Color) {
+    pub(crate) fn line(&mut self, a: (f32, f32), b: (f32, f32), w: f32, c: Color) {
         self.stroke_poly(&[a, b], w, c, false);
     }
-    fn dashed(&mut self, a: (f32, f32), b: (f32, f32), c: Color) {
+    pub(crate) fn dashed(&mut self, a: (f32, f32), b: (f32, f32), c: Color) {
         let geom = Geom::Poly {
             pts: vec![a, b],
             closed: false,
@@ -591,14 +651,14 @@ impl Pen {
             c,
         );
     }
-    fn fill_poly(&mut self, pts: &[(f32, f32)], c: Color) {
+    pub(crate) fn fill_poly(&mut self, pts: &[(f32, f32)], c: Color) {
         let geom = Geom::Poly {
             pts: pts.to_vec(),
             closed: true,
         };
         self.path(geom, Paint::Fill, c);
     }
-    fn stroke_poly(&mut self, pts: &[(f32, f32)], w: f32, c: Color, close: bool) {
+    pub(crate) fn stroke_poly(&mut self, pts: &[(f32, f32)], w: f32, c: Color, close: bool) {
         let geom = Geom::Poly {
             pts: pts.to_vec(),
             closed: close,
@@ -612,10 +672,10 @@ impl Pen {
             c,
         );
     }
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+    pub(crate) fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
         self.rrect(x, y, w, h, 0.0, c);
     }
-    fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
+    pub(crate) fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
         self.path(
             Geom::Rect {
                 x,
@@ -628,7 +688,7 @@ impl Pen {
             c,
         );
     }
-    fn outline_rect(&mut self, x: f32, y: f32, w: f32, h: f32, lw: f32, c: Color) {
+    pub(crate) fn outline_rect(&mut self, x: f32, y: f32, w: f32, h: f32, lw: f32, c: Color) {
         let geom = Geom::Rect {
             x,
             y,
@@ -645,17 +705,17 @@ impl Pen {
             c,
         );
     }
-    fn disc(&mut self, x: f32, y: f32, r: f32, c: Color) {
+    pub(crate) fn disc(&mut self, x: f32, y: f32, r: f32, c: Color) {
         self.path(Geom::Circle { c: (x, y), r }, Paint::Fill, c);
     }
-    fn ring(&mut self, x: f32, y: f32, r: f32, w: f32, c: Color) {
+    pub(crate) fn ring(&mut self, x: f32, y: f32, r: f32, w: f32, c: Color) {
         let paint = Paint::Stroke {
             width: w,
             dashed: false,
         };
         self.path(Geom::Circle { c: (x, y), r }, paint, c);
     }
-    fn text(&mut self, x: f32, y: f32, s: &str, size: f32, c: Color, centred: bool) {
+    pub(crate) fn text(&mut self, x: f32, y: f32, s: &str, size: f32, c: Color, centred: bool) {
         self.shapes.push(Shape::Text {
             at: (x, y),
             text: s.to_string(),
@@ -665,7 +725,7 @@ impl Pen {
         });
     }
     /// A small star burst (the spark or a firing flash).
-    fn burst(&mut self, x: f32, y: f32, r: f32, c: Color) {
+    pub(crate) fn burst(&mut self, x: f32, y: f32, r: f32, c: Color) {
         let pts: Vec<(f32, f32)> = (0..16)
             .map(|i| {
                 let a = i as f32 * PI / 8.0;
@@ -676,7 +736,7 @@ impl Pen {
         self.fill_poly(&pts, c);
     }
     /// A gear or sprocket, rotated `rot` radians anticlockwise.
-    fn gear(&mut self, cx: f32, cy: f32, r: f32, teeth: usize, rot: f32, c: Color) {
+    pub(crate) fn gear(&mut self, cx: f32, cy: f32, r: f32, teeth: usize, rot: f32, c: Color) {
         let n = teeth * 2;
         let pts: Vec<(f32, f32)> = (0..n)
             .map(|i| {
@@ -689,11 +749,10 @@ impl Pen {
     }
 }
 
-/// The canvas program for one animation at one moment: draws [`draw`]'s shapes scaled to
+/// The canvas program for one frame of an animation or a scene: draws its shapes scaled to
 /// fit and centred.
 pub struct Diagram {
-    anim: Animation,
-    t: f32,
+    pub(crate) shapes: Vec<Shape>,
 }
 
 impl<Message> canvas::Program<Message> for Diagram {
@@ -711,7 +770,7 @@ impl<Message> canvas::Program<Message> for Diagram {
         let s = (bounds.width / W).min(bounds.height / H);
         let (ox, oy) = ((bounds.width - W * s) / 2.0, (bounds.height - H * s) / 2.0);
         let pt = |(x, y): (f32, f32)| Point::new(ox + x * s, oy + y * s);
-        for shape in draw(self.anim, self.t) {
+        for shape in self.shapes.iter().cloned() {
             match shape {
                 Shape::Path { geom, paint, color } => {
                     let path = match geom {

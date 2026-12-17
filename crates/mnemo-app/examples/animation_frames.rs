@@ -7,9 +7,70 @@
 //! - `<name>_<k>.svg`: every frame as a standalone SVG.
 //!
 //! Usage: cargo run -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]
-//! (frames defaults to 8; names are those of `Animation::name`, e.g. `cam-valve`).
+//! (frames defaults to 8; names are those of `Animation::name`, e.g. `cam-valve`, a sample
+//! scene as `scene:<name>` (`scene:photosynthesis`, `scene:moon-phases`, `scene:heart`), or
+//! a file holding a scene block's body as `scene:<path>`; `scenes` renders every sample).
 
-use mnemo_app::animations::{draw, svg_elements, to_svg, Animation, DESIGN_SIZE};
+use mnemo_app::animations::{frame, svg_elements, to_svg, Animation, Shape, DESIGN_SIZE};
+use mnemo_app::scenes::{self, Scene};
+
+/// A named animation or a scene: what the contact sheet needs from either.
+enum Clip {
+    Named(Animation),
+    Scene(String, Box<Scene>),
+}
+
+impl Clip {
+    fn name(&self) -> String {
+        match self {
+            Clip::Named(a) => a.name().to_string(),
+            Clip::Scene(n, _) => format!("scene-{n}"),
+        }
+    }
+    fn period(&self) -> f32 {
+        match self {
+            Clip::Named(a) => a.period(),
+            Clip::Scene(_, s) => s.period(),
+        }
+    }
+    fn draw(&self, t: f32) -> Vec<Shape> {
+        match self {
+            Clip::Named(a) => frame(*a, t),
+            Clip::Scene(_, s) => s.frame(t),
+        }
+    }
+    fn caption(&self, t: f32) -> String {
+        match self {
+            Clip::Named(a) => a.caption(t),
+            Clip::Scene(_, s) => s.caption(t),
+        }
+    }
+}
+
+fn clip(name: &str) -> Vec<Clip> {
+    if name == "scenes" {
+        return scenes::SAMPLES
+            .iter()
+            .map(|(n, _)| Clip::Scene(n.to_string(), Box::new(scenes::sample(n).unwrap())))
+            .collect();
+    }
+    if let Some(s) = name.strip_prefix("scene:") {
+        let scene = scenes::sample(s).or_else(|| {
+            let body = std::fs::read_to_string(s).ok()?;
+            Scene::parse(&body)
+        });
+        let stem = std::path::Path::new(s)
+            .file_stem()
+            .map_or(s.to_string(), |f| f.to_string_lossy().into_owned());
+        return vec![Clip::Scene(
+            stem,
+            Box::new(scene.unwrap_or_else(|| panic!("no scene {s}"))),
+        )];
+    }
+    vec![Clip::Named(
+        Animation::from_name(name).unwrap_or_else(|| panic!("unknown animation {name}")),
+    )]
+}
 use resvg::{tiny_skia, usvg};
 
 const COLUMNS: usize = 4;
@@ -20,13 +81,10 @@ fn main() {
     let out = args.next().unwrap_or_else(|| ".".into());
     let frames: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(8).max(1);
     let names: Vec<String> = args.collect();
-    let chosen: Vec<Animation> = if names.is_empty() {
-        Animation::ALL.to_vec()
+    let chosen: Vec<Clip> = if names.is_empty() {
+        Animation::ALL.into_iter().map(Clip::Named).collect()
     } else {
-        names
-            .iter()
-            .map(|n| Animation::from_name(n).unwrap_or_else(|| panic!("unknown animation {n}")))
-            .collect()
+        names.iter().flat_map(|n| clip(n)).collect()
     };
     std::fs::create_dir_all(&out).unwrap();
 
@@ -46,7 +104,7 @@ fn main() {
         );
         for k in 0..frames {
             let t = anim.period() * k as f32 / frames as f32;
-            let shapes = draw(anim, t);
+            let shapes = anim.draw(t);
             std::fs::write(
                 format!("{out}/{}_{k}.svg", anim.name()),
                 to_svg(&shapes, 1.0),

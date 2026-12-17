@@ -662,6 +662,11 @@ mod tests {
         let p = system_prompt();
         assert!(p.contains("Memory palace"));
         assert!(p.contains("```animation"), "lists the animations");
+        assert!(p.contains("```scene"), "explains how to draw a scene");
+        assert!(
+            p.contains("Every reply that explains"),
+            "an animation in every explanation"
+        );
         assert!(p.contains("```palace"), "asks for the palace block");
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
         assert!(p.contains("```video"), "asks for the video block");

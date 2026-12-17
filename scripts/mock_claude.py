@@ -6,7 +6,9 @@ Then start the app with ANTHROPIC_BASE_URL=http://127.0.0.1:8765 and connect wit
 sk-ant-test-key-1234 (any other key gets a 401, to check the error path). Every request is
 appended to the log file as JSON (path, headers, body) so you can check what the app sent.
 The reply streams slowly (SSE, like the real API) and includes an animation block, a
-memory palace and an explainer video storyboard.
+memory palace and an explainer video storyboard. A question about the Moon gets a lesson
+with a scene the tutor drew itself (a ```scene block: the Sun, the Earth and the Moon going
+round it).
 
 Before a lesson: when the app's context says "This message opens a new chat at" Working
 depth or deeper and names no Engineering ideas, the reply is two questions in a `diagnose`
@@ -388,6 +390,24 @@ def context_of(body):
     return system
 
 
+MOON_LESSON = ("The Moon makes no light of its own: the Sun always lights the half of it "
+               "that faces the Sun. As the Moon goes round the Earth, about once a month, we "
+               "see more or less of that lit half, so its shape seems to change.")
+MOON_SCENE = """title: Why the Moon has phases
+sun = sun "Sun" at 32,100 size 18
+earth = planet blue "Earth" at 190,100 size 16
+moon = moon "Moon" at 250,100 size 10
+beat: The Sun always lights the half of the Moon that faces it.
+sun glow
+sun emit yellow to moon 5
+beat: The Moon goes round the Earth about once a month.
+moon orbit earth 0.5
+beat: From Earth we see a different share of its lit half, so its shape seems to change.
+moon orbit earth 0.5
+arrow earth moon "we look"
+"""
+
+
 def chat_reply(body, system=''):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = said(body['messages'][-1]['content'])
@@ -420,6 +440,12 @@ def chat_reply(body, system=''):
                 "when c = -2?\n\n```plot\n" + json.dumps(plot) + "\n```")
     if 'octane' in last.lower():
         return OCTANE_WRONG + TEACH % ('analogy', 'new')
+    if 'moon' in last.lower():
+        # Any explanation carries a scene the tutor draws itself (```scene).
+        return (MOON_LESSON + "\n\n```scene\n" + MOON_SCENE + "\n```\n\n"
+                "Where would the Moon have to be for us to see none of its lit half?"
+                + '\n\n```teaching\n{"concept": "Phases of the Moon", "approach": "picture", '
+                '"learner": "new", "subject": "Physics"}\n```')
     if last.startswith('Make me 3 more memory cards like this one'):
         # More cards like one of the learner's own, for the pack it names.
         pack = re.search(r'for my “(.+?)” pack', last)
