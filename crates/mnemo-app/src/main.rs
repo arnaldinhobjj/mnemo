@@ -1176,6 +1176,9 @@ pub struct Review {
     /// Deck cards this review made hard (missed on [`mnemo_core::checks::HARD_AFTER`]
     /// days): out of reviews, offered to be taught another way.
     pub hard: Vec<usize>,
+    /// Ideas this review made solid or mastered, with the new status ("solid"): said at the
+    /// end, since an answer from memory on a later day is real progress.
+    pub grown: Vec<(String, &'static str)>,
 }
 
 /// Why a check the learner reported is out of reviews.
@@ -1312,6 +1315,7 @@ impl Review {
             helped: 0,
             relearnt: 0,
             hard: Vec::new(),
+            grown: Vec::new(),
         })
     }
 
@@ -7933,6 +7937,17 @@ pick that file; the cards go into the deck “{pack}”.",
             return;
         };
         let after = c.status();
+        if before.is_some_and(|b| b != after) && matches!(after, Status::Solid | Status::Mastered) {
+            if let Some(r) = self.review.as_mut() {
+                let label = if after == Status::Mastered {
+                    "mastered"
+                } else {
+                    "solid"
+                };
+                r.grown.retain(|(n, _)| !n.eq_ignore_ascii_case(&c.name));
+                r.grown.push((c.name.clone(), label));
+            }
+        }
         if before.is_some_and(|b| b != after) && after != Status::Learning {
             // Landing is today's success; solid and mastered are earned on later days.
             let title = match after {
@@ -8998,6 +9013,7 @@ mod review_tests {
             helped,
             relearnt: 0,
             hard: Vec::new(),
+            grown: Vec::new(),
         }
     }
 

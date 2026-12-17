@@ -79,6 +79,16 @@ pub struct Calibration {
 /// Answers needed in a group before saying anything about it.
 pub const CALIBRATION_MIN: usize = 3;
 
+/// The share of quick checks to aim for being right: learning runs fastest at about 85%
+/// (Wilson et al. 2019, "The Eighty Five Percent Rule for optimal learning").
+pub const AIM_RIGHT: usize = 85;
+
+/// How many of the most recent quick checks the hit rate looks at.
+pub const AIM_WINDOW: usize = 20;
+
+/// Checks needed before the hit rate is told to Claude: a few answers are not a pattern.
+pub const AIM_MIN: usize = 8;
+
 impl Calibration {
     fn share((right, all): (usize, usize)) -> Option<f32> {
         (all >= CALIBRATION_MIN).then(|| right as f32 / all as f32)
@@ -1087,6 +1097,44 @@ the weakest of these first with one short question, and go back to it before goi
         c
     }
 
+    /// The learner's last [`AIM_WINDOW`] quick checks, in lessons and reviews: how many
+    /// were right without a hint, and how many there were.
+    pub fn hit_rate(&self) -> (usize, usize) {
+        let mut checks: Vec<(u64, bool)> = self
+            .concepts
+            .values()
+            .flat_map(|c| &c.seen)
+            .filter_map(|s| match s.evidence {
+                Evidence::Check { right, helped, .. } => Some((s.at, right && !helped)),
+                _ => None,
+            })
+            .collect();
+        checks.sort_by_key(|c| std::cmp::Reverse(c.0));
+        checks.truncate(AIM_WINDOW);
+        (checks.iter().filter(|c| c.1).count(), checks.len())
+    }
+
+    /// The hit rate for Claude, against the aim of about [`AIM_RIGHT`]% right, so it can
+    /// pitch the next checks: `None` below [`AIM_MIN`] checks.
+    pub fn hit_rate_context(&self) -> Option<String> {
+        let (right, all) = self.hit_rate();
+        if all < AIM_MIN {
+            return None;
+        }
+        let pct = (right * 100 + all / 2) / all;
+        let pitch = if pct < AIM_RIGHT - 10 {
+            "well below the aim, so make the next checks a step easier"
+        } else if pct > AIM_RIGHT + 10 {
+            "above the aim, so make the next checks a step harder"
+        } else {
+            "near the aim, so keep checks at this level"
+        };
+        Some(format!(
+            "Recent quick checks: {right} of {all} right without a hint ({pct}%). The aim is \
+about {AIM_RIGHT}% right; this is {pitch}."
+        ))
+    }
+
     /// What Claude is told: the most recent concepts by status, so a lesson can build on
     /// what is known and briefly revisit what is shaky. Empty when nothing was taught yet.
     pub fn context(&self, now: u64) -> String {
@@ -1127,6 +1175,9 @@ question before building on it):"
             ));
         }
         if let Some(line) = self.calibration().context() {
+            lines.push(line);
+        }
+        if let Some(line) = self.hit_rate_context() {
             lines.push(line);
         }
         lines.join("\n")
@@ -1790,6 +1841,45 @@ there). Ask me first, before explaining."
         assert!(modest.note().unwrap().contains("know more than you think"));
         assert_eq!(Calibration::default().note(), None);
         assert_eq!(Calibration::default().context(), None);
+    }
+
+    #[test]
+    fn hit_rate_steers_how_hard_checks_are() {
+        let check = |right, helped| Evidence::Check {
+            right,
+            guessed: false,
+            helped,
+            sure: false,
+        };
+        let mut cs = Concepts::default();
+        for i in 0..7 {
+            cs.record("A", None, Some(check(true, false)), 1 + i);
+        }
+        assert_eq!(cs.hit_rate(), (7, 7));
+        assert_eq!(cs.hit_rate_context(), None, "too few to be a pattern");
+        // Two misses and a hinted right: 7 of 10, well below 85%.
+        cs.record("B", None, Some(check(false, false)), 20);
+        cs.record("B", None, Some(check(false, false)), 21);
+        cs.record("B", None, Some(check(true, true)), 22);
+        assert_eq!(cs.hit_rate(), (7, 10));
+        let line = cs.hit_rate_context().unwrap();
+        assert!(
+            line.contains("7 of 10 right without a hint (70%)"),
+            "{line}"
+        );
+        assert!(line.contains("a step easier"), "{line}");
+        assert!(cs.context(30).contains("Recent quick checks"));
+        // Only the last 20 count: twenty rights later, it is above the aim.
+        for i in 0..20 {
+            cs.record("C", None, Some(check(true, false)), 100 + i);
+        }
+        assert_eq!(cs.hit_rate(), (20, 20));
+        assert!(cs.hit_rate_context().unwrap().contains("a step harder"));
+        // 17 of 20 is near the aim.
+        for i in 0..3 {
+            cs.record("D", None, Some(check(false, false)), 200 + i);
+        }
+        assert!(cs.hit_rate_context().unwrap().contains("at this level"));
     }
 
     #[test]

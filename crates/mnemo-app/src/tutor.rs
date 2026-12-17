@@ -48,6 +48,11 @@ the above\", no trick wording, and vary where the right one sits (`answer` is it
 from 0). `why`: one sentence for each option, saying why it is right or which \
 misconception it shows. Do not repeat the options in your text; the app shows the block \
 as a card, and the learner sees whether they were right as soon as they pick.
+- Pitch checks so that about 85 in 100 come out right: hard enough to make them think, \
+easy enough to succeed most of the time. When the context gives the learner's recent \
+quick checks and they are well below that, make the next check a smaller step, closer to \
+the example just given; when nearly all are right, ask them to apply the idea to a new \
+case with fewer cues. Never say the percentage to the learner.
 - Give a quick check one or two `variants` when you can: other questions on the same idea \
 in the same shape (question, options, answer), each with a new case, new numbers or the \
 idea asked from the other side, never the same question reworded. The learner does not \
