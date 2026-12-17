@@ -11,7 +11,7 @@
 //! scene as `scene:<name>` (`scene:photosynthesis`, `scene:moon-phases`, `scene:heart`), or
 //! a file holding a scene block's body as `scene:<path>`; `scenes` renders every sample).
 
-use mnemo_app::animations::{draw, svg_elements, to_svg, Animation, Shape, DESIGN_SIZE};
+use mnemo_app::animations::{frame, svg_elements, to_svg, Animation, Shape, DESIGN_SIZE};
 use mnemo_app::scenes::{self, Scene};
 
 /// A named animation or a scene: what the contact sheet needs from either.
@@ -35,8 +35,8 @@ impl Clip {
     }
     fn draw(&self, t: f32) -> Vec<Shape> {
         match self {
-            Clip::Named(a) => draw(*a, t),
-            Clip::Scene(_, s) => s.draw(t),
+            Clip::Named(a) => frame(*a, t),
+            Clip::Scene(_, s) => s.frame(t),
         }
     }
     fn caption(&self, t: f32) -> String {

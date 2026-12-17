@@ -201,7 +201,7 @@ impl Animation {
     /// The canvas program that draws this animation at time `t` (seconds).
     pub fn diagram(self, t: f32) -> Diagram {
         Diagram {
-            shapes: draw(self, t),
+            shapes: frame(self, t),
         }
     }
 }
@@ -495,6 +495,27 @@ impl Shape {
 
 /// The size of the design box every animation is drawn in.
 pub const DESIGN_SIZE: (f32, f32) = (W, H);
+
+/// `anim` as the chat shows it at `t`: [`draw`]'s shapes as pixel art (see
+/// [`crate::pixel`]), stepping a few frames a second.
+pub fn frame(anim: Animation, t: f32) -> Vec<Shape> {
+    let mut shapes = vec![Shape::Path {
+        geom: Geom::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: W,
+            h: H,
+            radius: 8.0,
+        },
+        paint: Paint::Fill,
+        color: PAPER,
+    }];
+    shapes.extend(draw(anim, crate::pixel::step(t)));
+    crate::pixel::pixelate(&shapes, 1)
+}
+
+/// The warm paper the engine animations are drawn on.
+const PAPER: Color = Color::from_rgb(0.96, 0.94, 0.89);
 
 /// Draws `anim` as it looks `t` seconds into its loop.
 pub fn draw(anim: Animation, t: f32) -> Vec<Shape> {

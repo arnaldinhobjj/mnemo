@@ -396,7 +396,7 @@ MOON_LESSON = ("The Moon makes no light of its own: the Sun always lights the ha
 MOON_SCENE = """title: Why the Moon has phases
 sun = sun "Sun" at 32,100 size 18
 earth = planet blue "Earth" at 190,100 size 16
-moon = moon "Moon" at 250,100 size 8
+moon = moon "Moon" at 250,100 size 10
 beat: The Sun always lights the half of the Moon that faces it.
 sun glow
 sun emit yellow to moon 5
