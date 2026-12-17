@@ -786,6 +786,15 @@ impl Deck {
         }
     }
 
+    /// When the next card in reviews comes due after `now`, if any is waiting.
+    pub fn next_due(&self, now: u64) -> Option<u64> {
+        self.cards
+            .iter()
+            .filter(|c| c.asked_in_reviews() && !c.recall.is_due(now))
+            .map(|c| c.recall.due)
+            .min()
+    }
+
     /// Whether a card will come due after `now` (so a due count needs refreshing as time
     /// passes).
     pub fn due_later(&self, now: u64) -> bool {

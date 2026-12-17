@@ -218,6 +218,16 @@ Functions in code meant to be reused:
   when sure and when guessing, from checks in lessons and reviews (`Evidence::Check {
   sure }`); the You tab's **How well you judge** (`sidebar::judge_section`) and a line in
   Claude's context. Reviews reuse the quiz card's `chat::sure_row` and `App::quiz_sure`.
+- `Concepts::{hit_rate, hit_rate_context}`, `mastery::{AIM_RIGHT, AIM_WINDOW, AIM_MIN}`:
+  the last 20 quick checks right without a hint, told to Claude against the aim of about
+  85% right (Wilson et al. 2019) once there are 8; the prompt's "Pitch checks so that
+  about 85 in 100 come out right" says what to do with it. The app states the rate;
+  Claude decides how to pitch.
+- `Review::grown`, `chat::{grown_words, done_words}`, `Deck::next_due`: a finished review
+  names the ideas it made solid or mastered, and says whether that was everything due
+  (cards and palace objects) and when the next review comes: a clear end to a session.
+- `rhythm::fresh_start(weekday, day)`: on Mondays and the 1st (local time) Coming back
+  offers a fresh start on the weekly goal (Dai, Milkman & Riis 2014).
 - `mnemo_core::checks::{Deck, Card, Check, RETRY_AFTER, REVIEW_LIMIT}`: quick checks
   asked again later, multiple choice (`Check::Choice`, key `quiz`) or fill in the blank
   (`Check::Blank`, key `blank`) or put in order (`Check::Order`, key `order`). `Deck::add(check, chat, concept, outcome, now)` keeps one

@@ -942,6 +942,62 @@ pub fn answer_key(key: &keyboard::Key, letters: bool) -> Option<AnswerKey> {
 /// When a finished review's checks come back: ones still missed in an hour, ones missed
 /// and then got right on another try (`relearnt`) the next day, ones answered after a hint
 /// at the same gap (they have to be got without it to move on), the rest later.
+/// The ideas a review made solid or mastered, in one line; `None` when there were none.
+/// Positive feedback on real progress (an answer from memory a day later) is what keeps
+/// people wanting to come back, unlike a reward for showing up.
+fn grown_words(grown: &[(String, &str)]) -> Option<String> {
+    let (first, rest) = grown.split_first()?;
+    let one = |(n, s): &(String, &str)| format!("“{n}” is now {s}");
+    Some(match rest.len() {
+        0 => format!(
+            "{}: you remembered it a day or more after learning it.",
+            one(first)
+        ),
+        _ => {
+            let mut all: Vec<String> = grown.iter().map(one).collect();
+            let last = all.pop().unwrap_or_default();
+            format!(
+                "{} and {last}: you remembered them a day or more after learning them.",
+                all.join(", ")
+            )
+        }
+    })
+}
+
+/// The last line of a finished review: whether that was everything due, and when the
+/// next comes back. A session with a clear end, rather than an endless queue.
+fn done_words(left: usize, objects: usize, next: Option<u64>, now: u64) -> String {
+    use mnemo_core::palace::DAY;
+    if left == 0 && objects > 0 {
+        return format!(
+            "That's every card due. {objects} memory palace object{} {} due too: walk the \
+palace when you're ready.",
+            if objects == 1 { "" } else { "s" },
+            if objects == 1 { "is" } else { "are" }
+        );
+    }
+    if left > 0 {
+        return format!(
+            "{left} more {} due. Take a break first, or start another review when you're ready.",
+            if left == 1 { "is" } else { "are" }
+        );
+    }
+    match next {
+        Some(t) if t.saturating_sub(now) <= 2 * 60 * 60 => {
+            "That's everything due for now. The ones to try again come back in about an hour."
+                .to_string()
+        }
+        Some(t) if t.saturating_sub(now) < DAY / 2 => {
+            "That's everything due for now. A few come back later today.".to_string()
+        }
+        Some(t) => format!(
+            "That's everything due. You're done for today: the next review is {}.",
+            mnemo_core::stats::due_words(t, now)
+        ),
+        None => "That's everything due. You're done for today.".to_string(),
+    }
+}
+
 fn review_finish_note(total: usize, right: usize, helped: usize, relearnt: usize) -> String {
     let missed = total - right;
     let still = missed.saturating_sub(relearnt);
@@ -2937,6 +2993,20 @@ fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
             text(review_finish_note(total, r.right, r.helped, r.relearnt))
                 .size(13)
                 .color(MUTED),
+        );
+        if let Some(line) = grown_words(&r.grown) {
+            col = col.push(text(line).size(14).color(ui::ACCENT_INK).font(semibold));
+        }
+        let now = mnemo_core::chat_store::now_secs();
+        col = col.push(
+            text(done_words(
+                app.checks.due_count(now),
+                app.palace.due_now(),
+                app.checks.next_due(now),
+                now,
+            ))
+            .size(13)
+            .color(TEXT),
         );
         if let Some(&i) = r.hard.first() {
             let what = match r.hard.len() {
@@ -6495,6 +6565,40 @@ mod tests {
             .ends_with("price unknown for claude-next"));
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(dollars(0.42), "$0.42");
+    }
+
+    #[test]
+    fn finished_review_says_what_grew_and_when_it_ends() {
+        assert_eq!(grown_words(&[]), None);
+        assert_eq!(
+            grown_words(&[("Cam timing".to_string(), "solid")]).unwrap(),
+            "“Cam timing” is now solid: you remembered it a day or more after learning it."
+        );
+        assert_eq!(
+            grown_words(&[
+                ("A".to_string(), "solid"),
+                ("B".to_string(), "solid"),
+                ("C".to_string(), "mastered"),
+            ])
+            .unwrap(),
+            "“A” is now solid, “B” is now solid and “C” is now mastered: you remembered \
+them a day or more after learning them."
+        );
+        let now = 100 * mnemo_core::palace::DAY;
+        assert!(done_words(2, 0, None, now).starts_with("2 more are due."));
+        assert!(done_words(1, 3, None, now).starts_with("1 more is due."));
+        assert!(done_words(0, 3, None, now).contains("3 memory palace objects are due too"));
+        assert!(done_words(0, 1, None, now).contains("1 memory palace object is due too"));
+        assert_eq!(
+            done_words(0, 0, None, now),
+            "That's everything due. You're done for today."
+        );
+        assert!(done_words(0, 0, Some(now + 3600), now).contains("in about an hour"));
+        assert!(done_words(0, 0, Some(now + 5 * 3600), now).contains("later today"));
+        assert_eq!(
+            done_words(0, 0, Some(now + 3 * mnemo_core::palace::DAY), now),
+            "That's everything due. You're done for today: the next review is in 3 days."
+        );
     }
 
     #[test]

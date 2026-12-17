@@ -998,8 +998,18 @@ is what makes ideas last.",
         })
         .size(13)
         .color(MUTED),
-        goal_controls(app),
     ]
+    .push(
+        (!app.concepts.by_recent().is_empty())
+            .then(|| {
+                use chrono::Datelike;
+                let today = chrono::Local::now();
+                rhythm::fresh_start(today.weekday().num_days_from_monday(), today.day())
+            })
+            .flatten()
+            .map(|line| text(line).size(13).color(ui::ACCENT_INK)),
+    )
+    .push(goal_controls(app))
     .spacing(6)
     .padding(iced::Padding {
         right: 6.0,

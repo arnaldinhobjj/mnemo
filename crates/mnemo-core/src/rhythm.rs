@@ -105,6 +105,19 @@ this week makes {goal}.{when}"
     }
 }
 
+/// A line for a fresh start: on the first of a month or a Monday (local time), people are
+/// readier to begin again on a goal (Dai, Milkman & Riis 2014, "The Fresh Start Effect").
+/// `weekday` counts from Monday = 0; `day` is the day of the month from 1.
+pub fn fresh_start(weekday: u32, day: u32) -> Option<&'static str> {
+    if day == 1 {
+        Some("A new month starts today: a good day to begin again on your goal.")
+    } else if weekday == 0 {
+        Some("A new week starts today: a good moment to set this week's goal.")
+    } else {
+        None
+    }
+}
+
 /// Rest days a streak allows in a row: a gap of up to this many days without study keeps
 /// it going, so a missed day never resets it.
 pub const REST_DAYS: u64 = 2;
@@ -238,5 +251,13 @@ Today could be one."
         assert_eq!(streak(&[t(1), t(1) + 30], now), 1);
         assert_eq!(streak(&[t(3), t(4)], now), 0);
         assert!(streak_words(5).starts_with("5 study days"));
+    }
+
+    #[test]
+    fn fresh_start_on_mondays_and_the_first() {
+        assert!(fresh_start(0, 14).unwrap().contains("new week"));
+        assert!(fresh_start(3, 1).unwrap().contains("new month"));
+        assert!(fresh_start(0, 1).unwrap().contains("new month"));
+        assert_eq!(fresh_start(2, 15), None);
     }
 }
