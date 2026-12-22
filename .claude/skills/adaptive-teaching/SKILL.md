@@ -1,6 +1,6 @@
 ---
 name: adaptive-teaching
-description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence, status and subject, the sidebar's You tab and its subject groups, the context sent to Claude), proof of learning (an idea lands in its lesson and becomes solid only on a right answer from memory on a later day), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), Coming back (days with a review this week, rhythm.rs, first in the You tab), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), memory cards (flash.rs, cards.rs: front and back, the ```cards block, the Cards panel, the Hint from the memory palace), the "I get it" / "Teach it back" / "Explain it another way" controls under a reply, and the card that offers Teach it back when an idea has just landed, the slash commands typed in the composer (slash.rs), and the questions asked before a lesson to find out what the learner already knows (diagnosis.rs, the ```diagnose block, the Before we start card, the teaching block's start). Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
+description: Required method for adding, changing or checking how Mnemo adapts its teaching when the learner doesn't understand — the teaching approaches (analogy, picture, steps, examples, story, song, abstract rule, hands-on, questions, contrast, two cases to compare, basics, or a new one), how Claude spots confusion and picks the next approach, the ```teaching block, the learner profile (~/Mnemo/Learner/learner.json), the one-click quick checks (```quiz blocks, quiz.rs) and how a wrong pick steers the next reply, the spaced review of answered checks (checks.rs, the review on the empty chat), teaching it back (the Feynman technique: feedback.rs, the ```feedback block and its card, the composer's teach-back mode), what the learner knows (mastery.rs: each concept's evidence, status and subject, the sidebar's You tab and its subject groups, the context sent to Claude), proof of learning (an idea lands in its lesson and becomes solid only on a right answer from memory on a later day), the hint ladder (Hint / Another hint / Show me) and Rule one out on a quick check, how sure the learner is (the Sure / Guessing pills on a quick check or review) and calibration (How well you judge), prerequisites (the teaching block's builds_on), Wrap up (free recall of a chat's ideas, recall.rs), Coming back (days with a review this week, rhythm.rs, first in the You tab), fill-in-the-blank and put-in-order checks (blank.rs, order.rs), memory cards (flash.rs, cards.rs: front and back, the ```cards block, the Cards panel, the Hint from the memory palace), the "I get it" / "Teach it back" / "Explain it another way" controls under a reply, and the card that offers Teach it back when an idea has just landed, the slash commands typed in the composer (slash.rs), Use it somewhere new (transfer.rs, the ```transfer block), the old mix-ups kept per idea (mixups.rs), and the questions asked before a lesson to find out what the learner already knows (diagnosis.rs, the ```diagnose block, the Before we start card, the teaching block's start). Use whenever a request adds or changes a way of explaining, changes how confusion is detected or how approaches are chosen, touches teaching.rs, the "Adapting to the learner" part of tutor.rs, chat::AnotherWay or App::learn_from_reply, or asks to make the teaching more personal or adaptive.
 ---
 
 # Adaptive teaching
@@ -55,6 +55,9 @@ style" is not, and a learner's own sense of having understood is weak evidence b
 later answer given without help. Say in the pull request which finding the change rests
 on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 
+`docs/research/how-the-brain-keeps-what-it-learns.md` adds what the first review left out:
+using an idea somewhere new, mistakes that come back, and popular ideas not to build.
+
 ## How it fits together
 
 | Piece | Where | What it does |
@@ -84,6 +87,8 @@ on. Gaps already found are open items in `TODO.md` ("From the evidence review").
 | `tutor::GUIDE_ME`, `App::guide_me`, `chat::guide_toggle` | `tutor.rs`, `main.rs`, `chat.rs` | **Guide me** (composer pill, any time in a chat): while on, the context tells Claude to answer only with questions and hints until the learner has tried, then feedback on the try and the next hint; the full answer after two tries or when asked for. Activity logs each switch. |
 | `flash::{cloze, GAP}`, `cards::form` | `crates/mnemo-core/src/flash.rs`, `cards.rs`, `main.rs` | **Cloze cards**: in the card form, a sentence with [bracketed] phrases and no back makes one memory card per phrase, its front the sentence with that phrase as […]. They are ordinary memory cards after that (the learner's own, in the pack chosen). |
 | `practice::{pick, close, message, read}`, `Concepts::related`, `practice_invite`, `practising` | `crates/mnemo-core/src/practice.rs`, `mastery.rs`, `chat.rs` | **Mixed practice** (interleaving): up to three ideas rested an hour or more: the weakest, then ideas easily confused with it (same subject, one building on the other, or a shared foundation) from other lessons, then any from other lessons. When all are related the request asks for questions where telling them apart is the hard part. Claude asks one quick check at a time without naming the idea; the teaching line stays hidden until the check is answered. |
+| `transfer::{ready, message, read, context, parse_block, Use, Graded}`, `Concepts::record_use`, `chat::{open_situation, transfer_card, situation_invite}`, `App::record_transfer` | `crates/mnemo-core/src/transfer.rs`, `chat.rs`, `main.rs`, `slash.rs` | **Use it somewhere new** (empty chat, or `/apply`): a problem from a situation the idea hasn't been met in, without naming the idea; the reply's ```` ```transfer ```` block grades it and says what both situations share. Up to `PLACES` (3) situations per solid idea. |
+| `mixups::{Mixup, KEEP}`, `Concepts::{mixed_up, put_right, mixups_context}`, `Concept::held_mixups`, `Review::hunch` | `crates/mnemo-core/src/mixups.rs`, `main.rs`, `chat.rs`, `sidebar.rs` | **Old mix-ups**: the wrong option picked, kept on its idea. One held with confidence, or on two occasions, is named by the review when it returns or is beaten, listed in the idea's history and told to Claude. |
 | `mastery::{Way, WayResult}`, `Concepts::{record_way, ways_context}`, `Concept::{landed_way, missed_ways}` | `crates/mnemo-core/src/mastery.rs`, `main.rs`, `sidebar.rs` | **What worked on each idea**: every try's outcome is also kept on its concept across chats (the last 12). Claude is told which way made the idea land and which didn't, for the idea being taught or the one a refresher goes back to; the You tab shows "Landed as a song". |
 | `flash::{Flash, Place, Hint, Set, parse_block}`, `Check::Flash`, `Deck::{add_card, edit_card, remove_card, flash_cards, due_kinds}`, `cards::{panel, face, reply_card}`, `App::keep_cards` | `crates/mnemo-core/src/flash.rs`, `checks.rs`, `crates/mnemo-app/src/cards.rs`, `main.rs` | **Memory cards**: front and back, written by the learner in the **Cards** panel or by Claude in a ```` ```cards ```` block. They sit in the review deck with the quick checks. A review shows the front, **Hint** (the palace object's house and picture, or the card's own words), **Show answer**, then the learner's own mark. |
 | `store::load_json` | `crates/mnemo-core/src/store.rs` | How every learner file loads: an unreadable one is copied to `name.unreadable-<seconds>.json` before starting empty, so a save can't wipe the learner's history. New learner files must load through it. |
@@ -407,6 +412,28 @@ a delayed test taken without help is the only proof of it.
   wording in step with `practice::close`.
 - New headed messages go in `mnemo_core::chat::headed`, which the title, Activity and
   bubble label all use.
+
+## Changing "Use it somewhere new"
+
+- Never name the idea before the answer is graded: not in the request, the title, the
+  teaching line or a hint. Spotting which idea fits is the skill being practised.
+- Offer it only for ideas already solid. Varied examples help people who have the idea;
+  this is not a first lesson.
+- Used without a hint, it counts as an answer from memory. Failing never counts against the
+  idea, and the card says so: recalling an idea and noticing it applies are different skills.
+- The situation is kept with the idea and told to Claude, so the next one is different.
+- Don't promise more than the evidence: better use of the ideas taught, not a sharper mind.
+
+## Changing old mix-ups
+
+- The record is a note for the learner and Claude. It never changes an idea's status or its
+  schedule, because no trial shows that remembering the particular mistake helps.
+- Speak of a mix-up only when it is *held* (picked while sure, or on two occasions). A single
+  unsure slip is not a belief.
+- Name the old idea only after the answer, never before: a warning beforehand gives it away.
+- A returning mix-up asks the learner to say why the right one wins; keep that production.
+- A quick check left unanswered shows its right option once the learner has sent two more
+  messages, because a wrong option read and never corrected can be remembered as true.
 
 ## Changing prerequisites
 

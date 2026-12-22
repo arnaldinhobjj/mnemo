@@ -14,7 +14,24 @@ design decisions) are the quickest way in.
 Read it before adding or changing a way Mnemo teaches. The gaps between its findings and
 the app are listed as open items in [`TODO.md`](../../TODO.md) under Milestone 2.
 
-### Limits
+## How the brain keeps what it learns (December 2026)
+
+[`how-the-brain-keeps-what-it-learns.md`](how-the-brain-keeps-what-it-learns.md) adds to
+the review above and does not repeat it. It asks what happens between meeting an idea and
+using it months later: taking it in, keeping it, correcting it, using it somewhere new, and
+steering one's own study. It found Mnemo strong on keeping and thin on re-using and
+correcting, which led to **Use it somewhere new** (`mnemo_core::transfer`), the record of old
+mix-ups (`mnemo_core::mixups`) and "two cases to compare" (`Approach::TwoCases`). It also
+lists popular ideas the evidence does not support, so nobody builds them by mistake.
+
+Two cautions. Most of its figures come from abstracts, and each citation says so. Remembering
+*which* mistake a learner made is a sensible extension of the research on corrected errors,
+not something a trial has tested.
+
+Its notes are `encoding_and_attention.md`, `consolidation_and_timing.md`,
+`errors_and_misconceptions.md` and `transfer_and_self_regulation.md` in [`notes/`](notes).
+
+### Limits of the first review
 
 - Journal sites could not be opened when it was written, so almost every figure comes
   from an abstract or from someone else's summary. Each citation says which. A later pass

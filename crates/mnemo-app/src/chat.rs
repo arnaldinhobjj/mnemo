@@ -24,6 +24,7 @@ use mnemo_core::quiz::{self, Quiz};
 use mnemo_core::recall::{self, Recall};
 use mnemo_core::steps::{self, Marking, Problem};
 use mnemo_core::teaching::{self, Approach, Note};
+use mnemo_core::transfer;
 use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
@@ -57,6 +58,8 @@ pub enum ReplyBlock {
     Feedback(Feedback),
     /// How well each idea was recalled when wrapping up.
     Recall(Recall),
+    /// How using an idea in a new situation went.
+    Transfer(transfer::Graded),
     /// Memory cards the reply made for later reviews.
     Cards(mnemo_core::flash::Set),
     /// The questions asked before a lesson, to find out what the learner already knows.
@@ -171,7 +174,7 @@ fn rest_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
                                         diagnosis::parse_block,
                                         ReplyBlock::Diagnose,
                                         out,
-                                        &step_blocks,
+                                        &transfer_blocks,
                                     )
                                 },
                             )
@@ -198,6 +201,18 @@ fn fenced<T>(
             Ok(text) => rest(text, out),
         }
     }
+}
+
+/// The grading of an idea used somewhere new, then step checks and the rest.
+fn transfer_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    fenced(
+        text,
+        TRANSFER_FENCE,
+        transfer::parse_block,
+        ReplyBlock::Transfer,
+        out,
+        &step_blocks,
+    );
 }
 
 /// Step check problems and their markings, then animations and Markdown.
@@ -284,6 +299,7 @@ const TEACHING_FENCE: &str = "```teaching";
 const QUIZ_FENCE: &str = "```quiz";
 const FEEDBACK_FENCE: &str = "```feedback";
 const RECALL_FENCE: &str = "```recall";
+const TRANSFER_FENCE: &str = "```transfer";
 const BLANK_FENCE: &str = "```blank";
 const COMPLETE_FENCE: &str = "```complete";
 const ORDER_FENCE: &str = "```order";
@@ -421,6 +437,55 @@ pub fn recall_of(reply: &str) -> Option<Recall> {
     blocks(reply).into_iter().find_map(|b| match b {
         ReplyBlock::Recall(r) => Some(r),
         _ => None,
+    })
+}
+
+/// The grading of an idea used somewhere new in a reply, if any.
+pub fn transfer_of(reply: &str) -> Option<transfer::Graded> {
+    blocks(reply).into_iter().find_map(|b| match b {
+        ReplyBlock::Transfer(g) => Some(g),
+        _ => None,
+    })
+}
+
+/// Learner messages after which a problem from a new situation is no longer waited for: its
+/// three hints, an answer, and a few questions about it.
+const MAX_SITUATION_TURNS: usize = 7;
+
+/// A new-situation problem in a chat ([`open_situation`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenSituation {
+    /// The idea it was set on, as the teaching block of the reply that set it names it.
+    pub concept: Option<String>,
+    /// Hints taken on it so far.
+    pub hints: usize,
+}
+
+/// The new-situation problem the learner is working on: asked for, and not graded yet.
+/// Which idea it needs must stay off the screen until it is.
+pub fn open_situation(messages: &[ChatMessage]) -> Option<OpenSituation> {
+    let asked = messages
+        .iter()
+        .rposition(|m| m.speaker == Speaker::User && transfer::read(&m.text).is_some())?;
+    let after = &messages[asked + 1..];
+    // A grading that never came must not hold the chat's controls back for good.
+    let said = after.iter().filter(|m| m.speaker == Speaker::User).count();
+    if said > MAX_SITUATION_TURNS {
+        return None;
+    }
+    let graded = after
+        .iter()
+        .any(|m| m.speaker == Speaker::Mnemo && !m.streaming && transfer_of(&m.text).is_some());
+    (!graded).then(|| OpenSituation {
+        concept: after
+            .iter()
+            .filter(|m| m.speaker == Speaker::Mnemo)
+            .find_map(|m| teaching_note(&m.text))
+            .map(|n| n.concept),
+        hints: after
+            .iter()
+            .filter(|m| m.speaker == Speaker::User && is_hint_step(&m.text))
+            .count(),
     })
 }
 
@@ -590,6 +655,7 @@ pub fn asks_only(messages: &[ChatMessage], i: usize) -> bool {
         if mastery::read_refresher(t).is_some()
             || mnemo_core::recall::read(t).is_some()
             || mnemo_core::practice::read(t).is_some()
+            || transfer::read(t).is_some()
             || (practice && check_answer(t))
         {
             return true;
@@ -1767,6 +1833,7 @@ fn empty_state(app: &App) -> Element<'_, Message> {
             review_invite(app, due),
             pick_up(app),
             practice_invite(app),
+            situation_invite(app),
             chips,
         ]
         .spacing(10)
@@ -1892,6 +1959,18 @@ fn welcome_card<'a>(app: &App, form: &'a crate::FirstRunForm) -> Element<'a, Mes
         .into()
 }
 
+/// Whether the chat has moved on from the check in reply `msg`: a second learner message has
+/// followed it, not just one (which may be a question about the check). A wrong option read
+/// and never put right can later be remembered as true, so the card then shows the answer.
+fn left_behind(messages: &[ChatMessage], msg: usize) -> bool {
+    messages
+        .iter()
+        .skip(msg + 1)
+        .filter(|m| m.speaker == Speaker::User)
+        .nth(1)
+        .is_some()
+}
+
 /// A check question: its options as buttons while it can be answered (the latest reply,
 /// finished), with **I don't know yet** under them; once answered (the next message is
 /// "My answer: …"), the picked option in green or red with why, and the right one in green.
@@ -1905,6 +1984,7 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
         && msg + 1 == messages.len()
         && !messages[msg].streaming
         && !messages[msg].stopped;
+    let left = left_behind(messages, msg) && chosen.is_none() && !passed;
     let semibold = Font {
         weight: Weight::Semibold,
         ..Font::DEFAULT
@@ -1950,7 +2030,7 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     col = col.push(quiz_options(
         q,
         chosen,
-        passed,
+        passed || left,
         ruled,
         open.then_some(&pick as &dyn Fn(usize) -> Message),
     ));
@@ -1960,6 +2040,12 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
         )));
     } else if passed {
         col = col.push(dont_know_line());
+    } else if left {
+        col = col.push(
+            text("Not answered. The right answer is marked, so a wrong option doesn't stick.")
+                .size(12)
+                .color(FAINT),
+        );
     } else if chosen.is_none() && !messages[msg].streaming {
         col = col.push(text("Not answered").size(12).color(FAINT));
     }
@@ -2932,6 +3018,46 @@ fn practice_invite(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// On the empty chat once an idea is solid and rested: a problem from a situation it wasn't
+/// taught in. It doesn't say which idea, since spotting that is part of it.
+fn situation_invite(app: &App) -> Element<'_, Message> {
+    let ready = transfer::ready(&app.concepts, mnemo_core::chat_store::now_secs()).len();
+    if ready == 0 {
+        return Space::new().height(0).into();
+    }
+    let which = if ready == 1 {
+        "an idea you know well".to_string()
+    } else {
+        format!("one of {ready} ideas you know well")
+    };
+    container(
+        row![
+            icon(&ui::BULB, 16.0, ui::ACCENT_INK),
+            column![
+                text("Use it somewhere new").size(14).color(TEXT),
+                text(format!(
+                    "A problem from a new situation that needs {which}. Spotting which is \
+part of it."
+                ))
+                .size(12)
+                .color(MUTED),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            button(text("Start").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::ChatSuggest(transfer::message())),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 12])
+    .width(Length::Fill)
+    .style(ui::editor_panel)
+    .into()
+}
+
 /// Reviewing quick checks from earlier lessons, one at a time, on the empty chat.
 fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
     let semibold = Font {
@@ -3130,6 +3256,16 @@ yourself, then turn the card."
                     Some(given) => order_outcome(o, given, r.hinted),
                 });
             }
+        }
+        if let Some(line) = r.hunch.as_ref().filter(|_| r.answered()) {
+            col = col.push(
+                row![
+                    icon(&ui::BULB, 14.0, ui::BUSY),
+                    text(line.clone()).size(13).color(TEXT).width(Length::Fill),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Start),
+            );
         }
         if r.answered() {
             let hard = r.card().filter(|i| r.hard.contains(i));
@@ -3559,6 +3695,63 @@ fn recall_card(r: &Recall) -> Element<'_, Message> {
         .into()
 }
 
+/// How using an idea somewhere new went: the idea (named at last), what the situation and
+/// its lesson share, and in how many new situations it has been used unaided.
+fn transfer_card<'a>(app: &'a App, msg: usize, g: &'a transfer::Graded) -> Element<'a, Message> {
+    use mnemo_core::mastery::BackLevel;
+    let hints = open_situation(&app.conversation.messages[..msg]).map_or(0, |o| o.hints);
+    let (colour, how) = match (g.level, hints) {
+        (BackLevel::Solid, 0) => (ui::OK, "Spotted on your own"),
+        (BackLevel::Solid, _) => (ui::BUSY, "Used after a hint"),
+        (BackLevel::Partial, _) => (ui::BUSY, "Partly there"),
+        (BackLevel::NotYet, _) => (ui::BUSY, "Not this time"),
+    };
+    let semibold = Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
+    };
+    let mut col = column![
+        row![
+            icon(&ui::BULB, 16.0, ui::ACCENT_INK),
+            text(format!("New situation · {}", g.situation))
+                .size(13)
+                .font(semibold)
+                .width(Length::Fill),
+            text(how).size(12).color(colour),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(format!("It needed “{}”.", g.concept))
+            .size(14)
+            .color(TEXT),
+    ]
+    .spacing(6);
+    if !g.shared.is_empty() {
+        col = col.push(
+            text(format!("The same in both: {}", g.shared))
+                .size(13)
+                .color(MUTED),
+        );
+    }
+    let places = app.concepts.get(&g.concept).map_or(0, transfer::places);
+    let line = match (g.level, places) {
+        (BackLevel::Solid, n) if n > 0 => format!(
+            "You've used it on your own in {n} new situation{}.",
+            if n == 1 { "" } else { "s" }
+        ),
+        (BackLevel::Solid, _) => "Spotting it without the hint comes next.".to_string(),
+        _ => "This doesn't count against the idea: thinking of it somewhere new is a skill of \
+its own."
+            .to_string(),
+    };
+    col = col.push(text(line).size(12).color(FAINT));
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// Under the last wrap-up of a chat: the lesson in one card. The ideas it taught, each
 /// with where it stands now, how many of its checks and cards are in reviews, when the
 /// first comes back, and one button: **Review now** when some are due, or a new lesson.
@@ -3934,6 +4127,7 @@ pub fn teach_back_offer(app: &App) -> Option<String> {
         || order_of(&reply.text).is_some()
         || feedback_of(&reply.text).is_some()
         || recall_of(&reply.text).is_some()
+        || transfer_of(&reply.text).is_some()
         || problem_of(&reply.text).is_some()
         || marking_of(&reply.text).is_some_and(|m| !m.solved);
     let same = |c: &str| c.trim().eq_ignore_ascii_case(concept.trim());
@@ -4038,6 +4232,14 @@ fn another_way(app: &App) -> Element<'_, Message> {
             Message::ChatSuggest(HINTS[step].into())
         })
     });
+    // While a problem from a new situation is open only the hints show: the other controls
+    // are about an idea it must not name.
+    if open_situation(&app.conversation.messages).is_some() {
+        return match hint {
+            Some(hint) => row![hint].into(),
+            None => Space::new().height(0).into(),
+        };
+    }
     let other = row![
         icon(&ui::RETRY, 13.0, MUTED),
         pick_list(ways, None::<AnotherWay>, |w| Message::ChatSuggest(
@@ -4195,6 +4397,9 @@ fn messages(app: &App) -> Element<'_, Message> {
                     .or_else(|| {
                         mnemo_core::practice::read(&m.text)
                             .map(|(c, t)| (&ui::RETRY, "Mixed practice", c, t))
+                    })
+                    .or_else(|| {
+                        transfer::read(&m.text).map(|(c, t)| (&ui::BULB, "New situation", c, t))
                     });
                 let body: Element<'_, Message> = match labelled {
                     Some((mark, label, concept, explanation)) => column![
@@ -4264,7 +4469,10 @@ fn messages(app: &App) -> Element<'_, Message> {
                 let last = i + 1 == app.conversation.messages.len();
                 // In mixed practice, which idea a question is about stays hidden until it
                 // has been answered.
-                let hide_idea = (last && practising(app)) || diagnosis_of(&m.text).is_some();
+                // The same goes for a problem from a new situation, until it is graded.
+                let hide_idea = (last && practising(app))
+                    || diagnosis_of(&m.text).is_some()
+                    || open_situation(&app.conversation.messages[..=i]).is_some();
                 let selecting = app
                     .selecting
                     .as_ref()
@@ -4313,6 +4521,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Order(o) => order_card(app, i, o),
                             ReplyBlock::Feedback(f) => feedback_card(f),
                             ReplyBlock::Recall(r) => recall_card(r),
+                            ReplyBlock::Transfer(g) => transfer_card(app, i, g),
                             ReplyBlock::Cards(set) => crate::cards::reply_card(app, set),
                             ReplyBlock::Diagnose(d) => diagnose_card(app, i, d),
                             ReplyBlock::Problem(p) => problem_card(app, i, p),
@@ -6764,6 +6973,64 @@ come back tomorrow; the other a little later each time."
     }
 
     #[test]
+    fn a_new_situation_hides_its_idea_until_it_is_graded() {
+        let teach = "```teaching\n{\"concept\": \"Half speed\", \"approach\": \"questions\", \
+\"learner\": \"new\"}\n```";
+        let mut c = mnemo_core::chat::Conversation::default();
+        let reply = |c: &mut mnemo_core::chat::Conversation, t: &str| {
+            c.start_reply();
+            c.append(t);
+            c.end_reply(false);
+        };
+        c.push_user(transfer::message());
+        assert_eq!(open_situation(&c.messages), Some(OpenSituation::default()));
+        reply(&mut c, &format!("A music box…\n{teach}"));
+        assert!(asks_only(&c.messages, 1), "it only asks");
+        c.push_user(HINTS[0].to_string());
+        reply(&mut c, &format!("Something you know helps.\n{teach}"));
+        c.push_user("The drum turns half as fast.".to_string());
+        assert_eq!(
+            open_situation(&c.messages),
+            Some(OpenSituation {
+                concept: Some("Half speed".into()),
+                hints: 1
+            })
+        );
+        reply(
+            &mut c,
+            &format!(
+                "```transfer\n{{\"concept\": \"Half speed\", \"situation\": \"A music box\", \
+\"level\": \"solid\", \"shared\": \"Half as fast.\"}}\n```\nYes.\n{teach}"
+            ),
+        );
+        assert_eq!(open_situation(&c.messages), None);
+        let g = transfer_of(&c.messages.last().unwrap().text).unwrap();
+        assert_eq!(g.situation, "A music box");
+        // A grading that never comes stops being waited for.
+        c.push_user(transfer::message());
+        for _ in 0..=MAX_SITUATION_TURNS {
+            c.push_user("What do you mean?".to_string());
+        }
+        assert_eq!(open_situation(&c.messages), None);
+    }
+
+    #[test]
+    fn a_skipped_check_shows_its_answer_once_the_chat_has_moved_on() {
+        let mut c = mnemo_core::chat::Conversation::default();
+        c.push_user("Teach me".to_string());
+        c.start_reply();
+        c.append("A quiz");
+        c.end_reply(false);
+        assert!(!left_behind(&c.messages, 1));
+        c.push_user("What does crank mean?".to_string());
+        assert!(!left_behind(&c.messages, 1), "maybe a question about it");
+        c.start_reply();
+        c.end_reply(false);
+        c.push_user("And pistons?".to_string());
+        assert!(left_behind(&c.messages, 1));
+    }
+
+    #[test]
     fn tells_asking_from_explaining_and_own_words_from_buttons() {
         let chat = |texts: &[&str]| {
             let mut c = mnemo_core::chat::Conversation::default();
@@ -6986,6 +7253,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Order(_) => "order",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
+                ReplyBlock::Transfer(_) => "transfer",
                 ReplyBlock::Cards(_) => "cards",
                 ReplyBlock::Diagnose(_) => "diagnose",
                 ReplyBlock::Problem(_) => "problem",
@@ -7032,6 +7300,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Order(_) => "order",
                 ReplyBlock::Feedback(_) => "feedback",
                 ReplyBlock::Recall(_) => "recall",
+                ReplyBlock::Transfer(_) => "transfer",
                 ReplyBlock::Cards(_) => "cards",
                 ReplyBlock::Diagnose(_) => "diagnose",
                 ReplyBlock::Problem(_) => "problem",

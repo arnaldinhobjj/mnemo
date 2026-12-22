@@ -18,6 +18,7 @@ pub mod idea_map;
 pub mod ideas;
 pub mod mastery;
 pub mod matching;
+pub mod mixups;
 pub mod order;
 pub mod palace;
 pub mod paper;
@@ -42,6 +43,7 @@ pub mod steps;
 pub mod store;
 pub mod teaching;
 pub mod team;
+pub mod transfer;
 pub mod video;
 pub mod welcome;
 

@@ -45,6 +45,8 @@ pub struct Ctx {
     pub practice: Vec<String>,
     /// Whether those ideas are easily confused ([`mnemo_core::practice::close`]).
     pub practice_close: bool,
+    /// How many solid ideas are ready to be used in a new situation.
+    pub situations: usize,
     /// A reply is still coming in.
     pub busy: bool,
     /// Research first is on.
@@ -97,6 +99,7 @@ impl Ctx {
             due_cards: app.checks.due_kinds(now).1,
             practice: practice.iter().map(|c| c.name.clone()).collect(),
             practice_close: mnemo_core::practice::close(&app.concepts, &practice),
+            situations: mnemo_core::transfer::ready(&app.concepts, now).len(),
             busy: app.conversation.is_streaming(),
             research_on: app.research_first,
             no_research: app.can_research().err(),
@@ -405,6 +408,18 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "apply".into(),
+                label: "Use a solid idea in a new situation".into(),
+                run: if ctx.situations == 0 {
+                    Err("No solid idea has rested long enough")
+                } else {
+                    send(mnemo_core::transfer::message(), false, false)
+                },
+            },
+            &["transfer", "situation", "elsewhere"],
+        ),
+        (
+            Entry {
                 name: "research".into(),
                 label: if ctx.research_on {
                     "Research first: on. Turn it off".into()
@@ -516,6 +531,19 @@ mod tests {
     }
 
     #[test]
+    fn apply_waits_for_a_rested_solid_idea() {
+        let ctx = lesson();
+        let found = matches(&ctx, "apply");
+        assert_eq!(names(&found), ["apply"]);
+        assert!(found[0].run.is_err());
+        let ctx = Ctx {
+            situations: 2,
+            ..lesson()
+        };
+        assert!(matches(&ctx, "transfer")[0].run.is_ok(), "by another word");
+    }
+
+    #[test]
     fn a_bare_slash_lists_everyday_commands_runnable_first() {
         let all = matches(&lesson(), "");
         assert!(!names(&all).contains(&"song"), "ways come by name only");
@@ -528,7 +556,7 @@ mod tests {
                 "new"
             ]
         );
-        assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);
+        assert_eq!(names(&all[n..]), ["wrap", "review", "practice", "apply"]);
         assert_eq!(
             all.iter()
                 .find(|e| e.name == "wrap")

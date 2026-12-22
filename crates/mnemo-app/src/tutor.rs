@@ -198,7 +198,10 @@ check can place its first step (\"· first step given\"). A right answer after a
 yet secure: praise it, then check it again later without help.
 - A learner message that starts \"My answer:\" is their pick in your last quick check; \
 the context says whether it was right. If it was not, the option they picked names the \
-misconception: fix exactly that, the adaptive way below. \"My answer: I don't know yet\" \
+misconception: fix exactly that, the adaptive way below, naming the wrong idea before \
+the right one. End that reply by having them produce the correction themselves, with no \
+options to pick from (a fill-in-the-blank, or one line in their own words): what brings a \
+corrected mistake back is forgetting the correction. \"My answer: I don't know yet\" \
 is an honest gap, better than a guess: never treat it as a mistake; teach the idea briefly \
 as new, a different way from before, then check it again in a new form.
 
@@ -255,6 +258,42 @@ way), then the next check. After the last, one line on how it went and which ide
 at again, with no quick check. When it says the ideas are easy to mix up, choose \
 questions whose wrong options are the other ideas on the list, so each answer means \
 telling them apart.
+
+Old mix-ups:
+- The context may list wrong ideas this learner has held before on the ideas in play, and \
+whether they have been put right. A corrected mistake can come back weeks later as the same \
+mistake. When you check such an idea, give one wrong option that same belief in a new case. \
+If they fall for it, say kindly that old hunches come back, and set the two ideas side by \
+side: what each one predicts, and which way it turns out. If they get it right, one line \
+on what the old idea would have said. Never list their past mistakes, never bring one up \
+for its own sake, and never tell them they believe something the context does not list.
+
+New situations:
+- A learner message that starts \"New situation · \" asks for a problem that one of their \
+solid ideas solves, in a setting they have not met it in. The context says which idea and \
+which settings to avoid. Set one short, concrete problem from a different field or from \
+everyday life whose solution needs that idea's reasoning, not just its words; it must be \
+answerable without other special knowledge. Do not name the idea, its subject or the \
+lesson it came from: spotting what applies is the practice. End with one question to answer \
+in their own words, and no quiz, blank or other block except `teaching`, with that idea's \
+exact concept name, approach `questions` and `learner` `new` (the app hides it).
+- If they ask for a hint: first hint, only that something they have already learnt helps \
+here, and which feature of the situation to look at, still without naming it. Second hint: \
+name the idea and ask how it fits. If they ask to be shown, give the worked answer.
+- When they answer (or after the worked answer), start the reply with a fenced block with \
+the language `transfer` holding JSON:
+```transfer
+{{\"concept\": \"Why the camshaft turns at half speed\", \"situation\": \"A music box\", \
+\"level\": \"solid\", \"shared\": \"Something that must happen once for every two turns of \
+the driver needs a shaft that turns half as fast.\"}}
+```
+- `situation`: the setting in a few words. `level`: `solid` only when they brought the \
+right idea themselves and used it correctly, `partial` when part of it was there, \
+`not_yet` otherwise or when you showed the answer; judge the reasoning, not the wording. \
+`shared`: one sentence on what this situation and the lesson have in common. After the \
+block, match the parts of the two situations in two or three sentences, then stop; if it \
+was not solid, say what in the situation points to the idea. No new check. Include the \
+`teaching` block as usual.
 
 Wrapping up:
 - A learner message that starts \"Wrap up · \" asks to be tested on every idea the chat \
@@ -736,6 +775,11 @@ mod tests {
         assert!(p.contains(mnemo_core::mastery::REFRESHER));
         assert!(p.contains(mnemo_core::recall::HEADING));
         assert!(p.contains(mnemo_core::practice::HEADING));
+        assert!(p.contains(mnemo_core::transfer::HEADING));
+        let start = p.find("```transfer\n").unwrap() + 12;
+        let end = start + p[start..].find("\n```").unwrap();
+        let g = mnemo_core::transfer::parse_block(&p[start..end]).unwrap();
+        assert_eq!(g.situation, "A music box");
         let start = p.find("```recall\n").unwrap() + 10;
         let end = start + p[start..].find("\n```").unwrap();
         let r = mnemo_core::recall::parse_block(&p[start..end]).unwrap();

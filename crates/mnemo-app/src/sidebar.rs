@@ -632,6 +632,23 @@ fn idea_row<'a>(
             .align_y(Alignment::Center),
         );
     }
+    // Where it has been used beyond its own lesson, unaided.
+    let places = mnemo_core::transfer::places(c);
+    if places > 0 {
+        body = body.push(
+            row![
+                icon(&ui::CHECK, 12.0, ui::OK),
+                text(format!(
+                    "Used in {places} new situation{}",
+                    if places == 1 { "" } else { "s" }
+                ))
+                .size(12)
+                .color(ui::OK),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        );
+    }
     // Its history behind a small toggle; rows with a lesson to reopen get a chevron.
     let history = c.history();
     let open = app.idea_open.as_deref() == Some(c.name.as_str());
@@ -662,7 +679,7 @@ fn idea_row<'a>(
         .on_press_maybe(c.chat.clone().map(Message::OpenChat))]
     .spacing(2);
     if open {
-        out = out.push(idea_history(c.next_step(now), &history, now));
+        out = out.push(idea_history(c, &history, now));
     }
     out.into()
 }
@@ -694,17 +711,25 @@ fn history_toggle<'a>(name: &str, open: bool) -> Element<'a, Message> {
 /// Most lines of an idea's history shown at once.
 const HISTORY_LINES: usize = 10;
 
-/// An idea's history under its row: what would move it up a status (`next`), then what
+/// An idea's history under its row: what would move it up a status, its old mix-ups, then what
 /// happened, newest first, with a dot for how it went (green showed understanding, amber
 /// half, red not yet) and when.
 fn idea_history<'a>(
-    next: Option<String>,
+    c: &mnemo_core::mastery::Concept,
     history: &[mnemo_core::mastery::Event],
     now: u64,
 ) -> Element<'a, Message> {
     let mut col = column![].spacing(5);
-    if let Some(next) = next {
+    if let Some(next) = c.next_step(now) {
         col = col.push(text(next).size(12).color(TEXT));
+    }
+    // Wrong ideas held on it before: a corrected one can come back, so they stay in view.
+    for m in c.held_mixups() {
+        col = col.push(
+            text(format!("Easy to mix up · {} · {}", m.words(), m.state(now)))
+                .size(12)
+                .color(MUTED),
+        );
     }
     for e in history.iter().take(HISTORY_LINES) {
         col = col.push(

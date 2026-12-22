@@ -269,6 +269,17 @@ Try this before I explain it: on a real engine the intake valve opens a little *
 
 That moment is **valve overlap**: the outgoing exhaust gas helps pull the fresh charge in. How long it lasts is set by the shape and spacing of the lobes, which is why cam timing is specified in degrees of crank rotation: the cam turns at half speed, so 1° on the cam is 2° on the crank."""
 
+SITUATION = """Here's one from a workshop.
+
+A music box has a handle and a drum with one pin on it. The maker wants the pin to ring a bell **once for every two turns of the handle**. The handle's gear has 20 teeth.
+
+What should the maker do with the drum's gear, and why?"""
+
+TRANSFER = '```transfer\n{"concept": "Why the camshaft turns at half speed", "situation": "A music box", "level": "%s", "shared": "Something that must happen once for every two turns of the driver needs a shaft that turns half as fast."}\n```' + """
+
+The drum is the camshaft and the handle is the crank. The pin does the cam lobe's job: once round, one event. So the drum's gear needs 40 teeth, twice the handle's 20.
+"""
+
 RECALLED = '```recall\n{"ideas": [{"concept": "The four-stroke cycle", "level": "solid", "note": "All four strokes, in the right order."}, {"concept": "Why the camshaft turns at half speed", "level": "partial", "note": "You had half speed, but not why: each valve opens once per cycle."}]}\n```' + """
 
 Nice recall on the cycle. The one gap: the cam turns at half speed **because** each valve must open once per cycle, and a cycle takes two crank turns.
@@ -612,6 +623,19 @@ def chat_reply(body, system=''):
                 "fn main() {\n"
                 "    println!(\"{}\", cam_turns(100));\n"
                 "}\n```\n\nRun it and it prints 50.")
+    if last.startswith('new situation'):
+        return SITUATION + TEACH % ('questions', 'new')
+    if any(isinstance(m['content'], str) and m['content'].startswith('New situation') for m in body['messages'][:-1]) \
+            and '```transfer' not in json.dumps(body['messages']):
+        # The cue ladder, then the grading: "half" is the idea, used right.
+        if last.startswith('give me a hint'):
+            return ("Something you've already learnt helps here. Look at how often each thing has to "
+                    "happen: once for every how many turns of the handle?" + TEACH % ('questions', 'partly'))
+        if last.startswith('another hint'):
+            return ("Think of the camshaft at half speed. What plays its part in the music box?"
+                    + TEACH % ('questions', 'partly'))
+        level = 'solid' if 'half' in last else 'not_yet'
+        return (TRANSFER % level) + TEACH % ('two_cases', 'understood' if level == 'solid' else 'partly')
     if last.startswith('mixed practice'):
         return "Let's mix it up. First one:" + QUIZ + TEACH % ('questions', 'new')
     if last.startswith('wrap up'):

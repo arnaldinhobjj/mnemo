@@ -382,6 +382,22 @@ Gaps between what [`docs/research/science-of-effective-teaching-and-learning.md`
 - [ ] Coming back, still open: reminders while Mnemo is closed (the item under Now; it needs a bundled macOS app and can't be checked on Linux). The palace keeps only each object's last walk, so older walks drop out of the week once the object is walked again.
 - [x] Require a try before the worked answer: **Show me** (the chip, or `/hint` at that step) puts the composer in attempt mode (`App::attempting`, `Message::{AttemptFirst, AttemptCancel, AttemptCantStart}`): "Your try first, then the steps against it", placeholder "Your best try, however rough…", with **I can't start** as the way out. The try is sent with the request (`chat::attempt_message`, "My try: …\n\nShow me the answer, step by step, against my try."), so the steps follow at once; the prompt has Claude name what the try got right and mark the step where it went off. `chat::CANT_START` sends the worked answer without a try. Both end the ladder (`hint_step`). An attempt helps when the answer follows promptly; open access to answers left students 17% behind once it was taken away.
 
+### From how the brain keeps what it learns
+
+Gaps between [`docs/research/how-the-brain-keeps-what-it-learns.md`](docs/research/how-the-brain-keeps-what-it-learns.md) and the app. The report gives the sources and their limits.
+
+- [x] Use it somewhere new: a problem from an unfamiliar situation for a solid idea, without naming the idea (`mnemo_core::transfer`, the empty chat and `/apply`). Practice on varied examples: won in 4 of 4 experiments two days later, and d = 0.53 in a test straight away on 38 people.
+- [x] Old mix-ups: a wrong option picked while sure, or on two occasions, is kept with its idea, named when it returns or is beaten in a review, and told to Claude (`mnemo_core::mixups`). Corrected errors tend to return; keeping a record of them is untested, so it changes no status or schedule.
+- [x] Two cases to compare, a twelfth way of explaining (`Approach::TwoCases`). Comparing cases: d = 0.50 over 57 experiments.
+- [x] A quick check left behind shows its right answer after two more messages, so a wrong option isn't what stays.
+- [ ] Try all of this with real Claude: whether its new situations really are new and don't give the idea away, and how it uses the old mix-ups (only `scripts/mock_claude.py` was used).
+- [ ] "Remember until…": ask how long an idea should last, use it for the first gap, and after a plan's goal day ask "Keep this?".
+- [ ] Sketch from memory, then compare with the right picture (support that makes learners check their drawing: g = 0.35).
+- [ ] A problem without help some time after every revealed answer.
+- [ ] Don't introduce two new look-alike ideas in one sitting; teach each alone, then mix them.
+- [ ] Sure / Guessing while a rule is still new (a decision for the user): one preregistered study (N = 710) found confidence ratings reduced rule learning, so consider asking only in reviews.
+- [ ] If-then study plans ("after breakfast, I open Mnemo").
+
 ## Milestone 3 — Brain
 
 - [ ] `mnemo-brain`: concepts, edges (prerequisite_of, part_of, related_to, contradicts, example_of), event-sourced store.

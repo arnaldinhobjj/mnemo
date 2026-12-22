@@ -157,8 +157,8 @@ judges every learner message (lost, partly, understood) and, when they are lost,
 the same idea with a different *kind* of approach: analogy, picture (animation, 3D model or
 text diagram), steps, worked examples, story, an original song (verses and a chorus that
 holds the key fact, to a beat or a public-domain tune), the abstract rule or pattern,
-hands-on, guiding questions, contrast with what it's often confused with, or back to the
-basics it rests on. It never repeats an approach that failed on that concept, and after two
+hands-on, guiding questions, contrast with what it's often confused with, two cases to
+compare (find what they share, then hear the principle), or back to the basics it rests on. It never repeats an approach that failed on that concept, and after two
 misses checks prerequisites or lets the learner choose. Each reply ends with a hidden
 ```` ```teaching ```` block (concept, approach, learner signal); the app derives each
 approach's outcome from the next reply's signal, keeps a tally per approach across chats
@@ -337,6 +337,17 @@ applies, which is what real problems ask of them and makes learning last longer 
 practising one topic at a time. It helps most when the ideas are easy to confuse, so the
 practice picks ideas from the same subject, or linked by what they build on, when there
 are some, and then asks questions whose wrong options are the other ideas.
+
+**Built (use it somewhere new):** once an idea is solid, the empty chat (or `/apply`) offers
+a problem from a situation the learner hasn't met it in, without saying which idea it needs.
+The card afterwards names the idea, says what the two situations share and whether the
+learner spotted it alone. Practice on varied examples beat repeating one kind in most direct
+tests, though those ran for two days at most. A failed try never counts against the idea.
+
+**Built (old mix-ups):** a wrong option picked while sure, or on two occasions, is kept with
+its idea. When it comes back in a review the card says so and asks why the right answer wins;
+when it is beaten, the card says that too. Corrected errors tend to return, but no trial has
+tested keeping a record of them, so it changes no status and no schedule.
 
 **Built (diagnose before teaching):** when a chat opens with a lesson at Working depth or
 deeper on a subject the learner has no ideas recorded for, Mnemo first asks one or two
