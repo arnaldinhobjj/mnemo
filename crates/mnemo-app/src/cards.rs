@@ -129,22 +129,13 @@ pub fn panel(app: &App) -> Element<'_, Message> {
         left: 16.0,
     });
     col = col.push(
-        column![
-            row![
-                icon(&ui::CARDS, 18.0, ui::ACCENT_INK),
-                text("Memory cards").size(18).font(SEMIBOLD),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            text(
-                "A question on the front, the answer on the back. Your own, and the ones Mnemo \
-                 writes as it teaches. Each one comes back just before you would \
-                 forget it."
-            )
-            .size(13)
-            .color(MUTED),
-        ]
-        .spacing(6),
+        text(
+            "A question on the front, the answer on the back. Your own, and the ones Mnemo \
+             writes as it teaches. Each one comes back just before you would \
+             forget it.",
+        )
+        .size(13)
+        .color(MUTED),
     );
     col = col.push(crate::chat::review_invite(app, app.checks.due_count(now)));
     let tab = app.card_tab;

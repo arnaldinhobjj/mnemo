@@ -8,8 +8,8 @@
 use iced::font::Weight;
 use iced::keyboard::{self, key};
 use iced::widget::{
-    button, column, container, markdown, mouse_area, pick_list, responsive, row,
-    scrollable, text, text_editor, text_input, tooltip, Column, Space,
+    button, column, container, markdown, mouse_area, pick_list, responsive, row, scrollable, text,
+    text_editor, text_input, tooltip, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::blank::{self, Blank};
@@ -1299,6 +1299,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
             }),
             container(footer(app, false))
                 .width(Length::Fill)
+                .padding([0, 14])
                 .align_x(Alignment::Center),
             Space::new().height(8),
         ]
@@ -1473,7 +1474,7 @@ fn footer(app: &App, night: bool) -> Element<'_, Message> {
         ],
         (Some(_), Some(_)) => row![
             note(format!(
-                "{} · Claude can make mistakes, so check important facts{} ·",
+                "{} can make mistakes, so check important facts{} ·",
                 app.model,
                 app.spending
                     .monthly_cap
@@ -1830,7 +1831,10 @@ pub fn history(app: &App) -> Element<'_, Message> {
             .padding([8, 6]),
         );
     }
-    scrollable(reading(app, list)).height(Length::Fill).into()
+    scrollable(reading(app, list))
+        .direction(ui::slim_scroll())
+        .height(Length::Fill)
+        .into()
 }
 
 /// Saved work that couldn't be read at the start: what starts empty and where the old file
@@ -1911,7 +1915,8 @@ fn welcome_card<'a>(app: &App, form: &'a crate::FirstRunForm) -> Element<'a, Mes
         .on_input(Message::FirstSubject)
         .on_submit(Message::FirstStart)
         .padding([8, 10])
-        .size(14),
+        .size(14)
+        .style(ui::filter_input),
         text("Why? (optional)").size(14).font(semibold),
         whys,
         text("Days a week you'd like to study")
@@ -4518,9 +4523,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                                     ReplyBlock::Animation(_) | ReplyBlock::Scene(_) => {
                                         Column::new()
                                             .push(line)
-                                            .extend(
-                                                attempt_after_watching(app, i).map(attempt_row),
-                                            )
+                                            .extend(attempt_after_watching(app, i).map(attempt_row))
                                             .spacing(8)
                                             .into()
                                     }
@@ -4597,6 +4600,7 @@ fn messages(app: &App) -> Element<'_, Message> {
         }
     }
     scrollable(col)
+        .direction(ui::slim_scroll())
         .anchor_bottom()
         .height(Length::Fill)
         .into()
@@ -6015,7 +6019,8 @@ fn composer_controls(app: &App) -> Element<'_, Message> {
             );
         }
         both.into()
-    } else if typed {
+    } else if typed || (app.conversation.is_empty() && app.first_run.is_none()) {
+        // The home screen has its own, larger Talk key.
         send.into()
     } else {
         // Nothing typed: the main thing to do is talk.
@@ -6171,9 +6176,7 @@ fn queue_list(app: &App) -> Option<Element<'_, Message>> {
 fn queued_text<'a>(shown: String) -> Element<'a, Message> {
     const SIZE: f32 = 13.0;
     responsive(move |room| {
-        let cut = ui::ellipsize(&shown, room.width, |s| {
-            ui::text_width(s, SIZE, ui::BODY)
-        });
+        let cut = ui::ellipsize(&shown, room.width, |s| ui::text_width(s, SIZE, ui::BODY));
         let label = text(cut.clone())
             .size(SIZE)
             .color(TEXT)

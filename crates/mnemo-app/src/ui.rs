@@ -72,9 +72,16 @@ pub const DISPLAY: iced::Font = iced::Font {
     ..iced::Font::DEFAULT
 };
 
-/// The bundled faces' files, loaded at start-up.
-pub const DISPLAY_BYTES: &[u8] = include_bytes!("../assets/fonts/PixelifySans.ttf");
-pub const BODY_BYTES: &[u8] = include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext.ttf");
+/// The bundled faces' files, loaded at start-up. One file per weight: a variable font
+/// answers only for its default weight, and other weights would fall back to a system face.
+pub const FONT_FILES: [&[u8]; 6] = [
+    include_bytes!("../assets/fonts/PixelifySans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
+    include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Medium.ttf"),
+    include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Bold.ttf"),
+    include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Italic.ttf"),
+];
 
 /// The soft shadow under a card that floats over others (a menu, the composer).
 pub fn soft_shadow(d: f32) -> iced::Shadow {
@@ -277,10 +284,7 @@ icon_svg!(
     r#"<rect x="3.5" y="4.5" width="17" height="11.5" rx="1.5"/><path d="M12 15.5v2M8 20.5l4-3 4 3"/>"#
 );
 icon_svg!(PLAY, r#"<path d="M8 5.5l10.5 6.5L8 18.5z" fill="black"/>"#);
-icon_svg!(
-    PAUSE,
-    r#"<path d="M8.5 6v12M15.5 6v12" stroke-width="3"/>"#
-);
+icon_svg!(PAUSE, r#"<path d="M8.5 6v12M15.5 6v12" stroke-width="3"/>"#);
 icon_svg!(CLOSE, r#"<path d="M7 7l10 10M17 7L7 17"/>"#);
 icon_svg!(
     BELL,
@@ -430,6 +434,7 @@ pub fn sidebar_panel(_: &Theme) -> container::Style {
 pub fn hint_panel(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(USER_BUBBLE)),
+        text_color: Some(TEXT),
         border: Border {
             color: LINE,
             width: 1.0,
@@ -443,6 +448,7 @@ pub fn hint_panel(_: &Theme) -> container::Style {
 pub fn code_panel(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(SIDEBAR_BG)),
+        text_color: Some(TEXT),
         border: Border {
             color: BORDER,
             width: 1.0,
@@ -455,6 +461,7 @@ pub fn code_panel(_: &Theme) -> container::Style {
 pub fn editor_panel(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(EDITOR_BG)),
+        text_color: Some(TEXT),
         border: Border {
             color: BORDER,
             width: 1.0,
@@ -761,6 +768,16 @@ pub fn board(_: &Theme) -> container::Style {
     }
 }
 
+/// A slim scrollbar beside its content, never over it.
+pub fn slim_scroll() -> iced::widget::scrollable::Direction {
+    iced::widget::scrollable::Direction::Vertical(
+        iced::widget::scrollable::Scrollbar::new()
+            .width(6)
+            .scroller_width(6)
+            .spacing(6),
+    )
+}
+
 /// The rail at the window's left.
 pub fn rail(_: &Theme) -> container::Style {
     container::Style {
@@ -793,6 +810,7 @@ pub fn on(fill: Color) -> Color {
 pub fn composer_box(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(EDITOR_BG)),
+        text_color: Some(TEXT),
         border: Border {
             color: LINE,
             width: 1.0,

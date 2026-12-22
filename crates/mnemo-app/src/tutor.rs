@@ -676,6 +676,13 @@ what the problem is about, ask for their first step, and guide one step at a tim
 questions and hints. Give the full worked solution only once they have tried, or ask for it \
 in so many words. Your fenced blocks (checks, the teaching note) work as usual.";
 
+/// Added to the context when the picture with the message was drawn on the board.
+pub const DRAWING: &str = "The learner's latest message comes with the board as they see it, \
+with their own drawing over the picture (gold, cyan or white lines). Work out what they mean \
+by it: a circle or an arrow marks the thing they are asking about; lines and shapes are \
+their own idea of how it works. Say in a few words what you take it to mean, then answer \
+about exactly that. When it is their idea, say what is right in it first.";
+
 pub const SPOKEN: &str = "The learner is talking with you out loud: Mnemo reads your reply \
 aloud, sentence by sentence, while you write it, and the learner answers by speaking. Write \
 for the ear: two to five short sentences in plain words, no tables, headings or lists, and \

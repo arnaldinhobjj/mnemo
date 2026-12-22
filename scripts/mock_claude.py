@@ -419,6 +419,47 @@ arrow earth moon "we look"
 """
 
 
+# A lesson the way a turn should go: one beat for each sentence, then one question.
+HEART_SCENE = """title: How the heart pumps
+lungs = cloud sky "Lungs" at 160,34 size 20
+right = heart blue "Right side" at 118,104 size 24
+left = heart red "Left side" at 202,104 size 24
+body = person orange "Body" at 160,172 size 16
+beat: Blood that has given up its oxygen comes back into the right side.
+body emit blue to right 6
+right pulse
+beat: The right side squeezes and sends it up to the lungs.
+right pulse
+right emit blue to lungs 6
+beat: There it picks up oxygen and drops into the left side.
+lungs glow
+lungs emit red to left 6
+beat: The left side squeezes hardest, because it pushes blood round the whole body.
+left pulse
+left emit red to body 8
+"""
+HEART = ("```scene\n" + HEART_SCENE + "```\n\n"
+         "Your heart is two pumps side by side: tired blood comes back into the **right side**. "
+         "The right side squeezes and sends it up to the **lungs**. "
+         "There it picks up oxygen and drops into the **left side**. "
+         "The left side squeezes hardest, because it pushes blood round your whole body.\n\n"
+         "Which side do you think has the thicker wall of muscle, and why?"
+         '\n\n```teaching\n{"concept": "The heart is two pumps", "approach": "picture", '
+         '"learner": "new", "subject": "Biology"}\n```')
+HEART_ASIDE = ("A valve is a one-way door made of thin flaps: blood pushes it open one way and "
+               "slams it shut if it tries to go back. That shutting is the thump you hear.\n\n"
+               "We had got to the left side squeezing. Carry on?")
+HEART_CHECK = ("Right, the left side. Pushing further takes more muscle.\n\n```quiz\n"
+               + json.dumps({"question": "A hole lets blood leak from the left side into the right. What happens?",
+                             "options": [
+                                 {"text": "Blood with oxygen goes round the lungs again", "why": "Right: it leaks to the side that feeds the lungs, so some of the work is wasted."},
+                                 {"text": "The lungs stop getting any blood", "why": "The right side still pumps to the lungs, with even more blood than before."},
+                                 {"text": "Nothing changes, the sides are the same", "why": "They hold different blood: one is full of oxygen, the other is not."}],
+                             "answer": 0})
+               + '\n```\n\n```teaching\n{"concept": "The heart is two pumps", "approach": "picture", '
+               '"learner": "understood", "subject": "Biology"}\n```')
+
+
 def chat_reply(body, system=''):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = said(body['messages'][-1]['content'])
@@ -430,6 +471,10 @@ def chat_reply(body, system=''):
         body = dict(body, messages=body['messages'][:-2])
         last = asked[-1] if asked else ''
     content = body['messages'][-1]['content']
+    if (isinstance(content, list) and any(x.get('type') == 'image' for x in content)
+            and 'their own drawing over the picture' in context_of(body)):
+        return ("You circled that part. It pushes the blood on to the next place in the loop. "
+                "Follow the dots out of it: where do they go?")
     if isinstance(content, list) and any(x.get('type') == 'image' for x in content):
         # A photo of a problem: say what it shows, then ask for the first step.
         size = sum(len(x['source']['data']) for x in content if x.get('type') == 'image')
@@ -449,6 +494,12 @@ def chat_reply(body, system=''):
         return ("Adding a number to x² lifts the whole curve by that much: every point moves "
                 "up by **c**. Before you drag the slider, predict: where will the vertex be "
                 "when c = -2?\n\n```plot\n" + json.dumps(plot) + "\n```")
+    if 'heart' in last.lower():
+        return HEART
+    if 'valve' in last.lower() and any('heart' in said(m['content']).lower() for m in body['messages'][:-1]):
+        return HEART_ASIDE
+    if 'left side' in last.lower() or 'the left' in last.lower():
+        return HEART_CHECK
     if 'octane' in last.lower():
         return OCTANE_WRONG + TEACH % ('analogy', 'new')
     if 'moon' in last.lower():

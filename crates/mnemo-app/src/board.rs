@@ -10,9 +10,17 @@ use iced::widget::{
 };
 use iced::{border, Alignment, Background, Element, Font, Length, Theme};
 
+use mnemo_app::sketch;
+
 use crate::chat::{self, AnimClock, ReplyBlock};
 use crate::ui::{self, icon, ON_NIGHT, ON_NIGHT_MUTED};
 use crate::{App, Message, Tab};
+
+/// Width over height of the scenes and animations.
+pub const ASPECT: f32 = 1.6;
+
+/// What a drawing sent on its own says.
+pub const ABOUT_DRAWING: &str = "Look at what I drew on the board.";
 
 /// Width of the rail.
 pub const RAIL: f32 = 78.0;
@@ -120,14 +128,12 @@ pub fn rail(app: &App) -> Element<'_, Message> {
         ),
     ]
     .spacing(4);
-    container(
-        column![top, Space::new().height(Length::Fill), bottom].align_x(Alignment::Center),
-    )
-    .padding([12, 8])
-    .width(RAIL)
-    .height(Length::Fill)
-    .style(ui::rail)
-    .into()
+    container(column![top, Space::new().height(Length::Fill), bottom].align_x(Alignment::Center))
+        .padding([12, 8])
+        .width(RAIL)
+        .height(Length::Fill)
+        .style(ui::rail)
+        .into()
 }
 
 fn item<'a>(
@@ -243,6 +249,19 @@ fn title_of(block: &ReplyBlock) -> String {
     }
 }
 
+/// The scene or animation on the board as it stands now, to lay a drawing over.
+pub fn shapes(app: &App) -> Option<Vec<mnemo_app::animations::Shape>> {
+    let k = current(app)?;
+    let t = clock(app, k).t;
+    match block(app, k)? {
+        ReplyBlock::Animation(a) | ReplyBlock::Predict(a) => {
+            Some(mnemo_app::animations::frame(*a, t))
+        }
+        ReplyBlock::Scene(s) => Some(s.frame(t)),
+        _ => None,
+    }
+}
+
 fn clock(app: &App, key: (usize, usize)) -> AnimClock {
     app.anim_clocks.get(&key).copied().unwrap_or(AnimClock {
         t: 0.0,
@@ -252,12 +271,7 @@ fn clock(app: &App, key: (usize, usize)) -> AnimClock {
 
 /// In the conversation, the line a picture leaves behind: its title, and whether it is on
 /// the board now. Pressing it puts it back.
-pub fn shelf_line<'a>(
-    app: &App,
-    msg: usize,
-    b: usize,
-    block: &ReplyBlock,
-) -> Element<'a, Message> {
+pub fn shelf_line<'a>(app: &App, msg: usize, b: usize, block: &ReplyBlock) -> Element<'a, Message> {
     let here = stage(app) == Stage::Lesson && current(app) == Some((msg, b));
     button(
         row![
@@ -296,7 +310,8 @@ fn lesson(app: &App) -> Element<'_, Message> {
             .color(ON_NIGHT)
             .width(Length::Fill),
     );
-    let covered = matches!(shown, Some(((m, b), ReplyBlock::Predict(_))) if chat::predicting(app, m, b));
+    let covered =
+        matches!(shown, Some(((m, b), ReplyBlock::Predict(_))) if chat::predicting(app, m, b));
     if let Some(((m, b), kind)) = shown {
         let moves = matches!(
             kind,
@@ -316,6 +331,16 @@ fn lesson(app: &App) -> Element<'_, Message> {
                     "From the start",
                     false,
                     Message::AnimRestart(m, b),
+                ))
+                .push(tool(
+                    &ui::PENCIL,
+                    "Draw on it to ask",
+                    app.sketch.is_drawing(),
+                    Message::Sketch(if app.sketch.is_drawing() {
+                        sketch::Msg::Close
+                    } else {
+                        sketch::Msg::Open
+                    }),
                 ));
         }
     }
@@ -343,15 +368,23 @@ fn lesson(app: &App) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
-            ReplyBlock::Plot(p) => {
-                container(crate::graph::card(p, app.plots.get(&(m, b)), m, b))
-                    .style(ui::paper)
-                    .into()
-            }
+            ReplyBlock::Plot(p) => container(crate::graph::card(p, app.plots.get(&(m, b)), m, b))
+                .style(ui::paper)
+                .into(),
             _ => Space::new().into(),
         },
         None => container(mascot(app, 300.0)).center(Length::Fill).into(),
     };
+
+    // The learner's drawing lies over a scene or animation, and the tools under it.
+    let drawable = shown.is_some_and(|(_, k)| !matches!(k, ReplyBlock::Plot(_))) && !covered;
+    let picture: Element<'_, Message> = if drawable {
+        iced::widget::stack![picture, sketch::layer(&app.sketch, Message::Sketch)].into()
+    } else {
+        picture
+    };
+    let tools = (drawable && app.sketch.is_drawing())
+        .then(|| container(sketch::toolbar(&app.sketch, Message::Sketch)).center_x(Length::Fill));
 
     let mut foot = Row::new().spacing(18).align_y(Alignment::Center);
     if shown.is_some() {
@@ -361,9 +394,10 @@ fn lesson(app: &App) -> Element<'_, Message> {
     let mut col = column![
         head,
         container(picture).width(Length::Fill).height(Length::Fill),
-        foot,
     ]
-    .spacing(12);
+    .spacing(12)
+    .push(tools)
+    .push(foot);
     if let Some(strip) = strip(app, key) {
         col = col.push(strip);
     }
@@ -422,7 +456,10 @@ fn covered_picture<'a>(title: &'a str, m: usize, b: usize) -> Element<'a, Messag
 
 /// What is being said: the sentence Mnemo is on while it talks, otherwise what the
 /// picture shows at this moment, with a dot for each step of it.
-fn speech<'a>(app: &'a App, shown: Option<((usize, usize), &'a ReplyBlock)>) -> Element<'a, Message> {
+fn speech<'a>(
+    app: &'a App,
+    shown: Option<((usize, usize), &'a ReplyBlock)>,
+) -> Element<'a, Message> {
     let mut col = Column::new().spacing(10).width(Length::Fill);
     let line = said(app).or_else(|| match shown? {
         (_, ReplyBlock::Predict(_)) => None,

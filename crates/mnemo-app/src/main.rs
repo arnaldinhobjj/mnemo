@@ -47,6 +47,7 @@ use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
 use mnemo_app::notify;
 use mnemo_app::research;
+use mnemo_app::sketch;
 use mnemo_app::talk::{self, Talk};
 use mnemo_app::team;
 use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
@@ -133,12 +134,13 @@ const DEFAULT_YAW: f32 = -0.75;
 const DEFAULT_PITCH: f32 = 0.32;
 
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
+    let mut app = iced::application(App::new, App::update, App::view)
         .title(App::title)
-        .theme(|_: &App| ui::theme())
-        .font(ui::DISPLAY_BYTES)
-        .font(ui::BODY_BYTES)
-        .default_font(ui::BODY)
+        .theme(|_: &App| ui::theme());
+    for file in ui::FONT_FILES {
+        app = app.font(file);
+    }
+    app.default_font(ui::BODY)
         .subscription(App::subscription)
         .scale_factor(|app: &App| app.display.text.scale())
         .window_size((1440.0, 860.0))
@@ -161,6 +163,7 @@ struct Places {
     reviewing: bool,
     drawer: Option<Tab>,
     chats: bool,
+    picture: Option<(usize, usize)>,
 }
 
 /// The collapsible step lists in the Activity panel.
@@ -528,6 +531,8 @@ pub enum Message {
     BoardShow(usize, usize),
     /// Goes to step `.2` of the scene on the board.
     BoardBeat(usize, usize, usize),
+    /// Drawing on the board.
+    Sketch(sketch::Msg),
     /// Shows or hides how Mnemo answers (research, sources, the model…) in the composer.
     ComposerMore,
     /// The memory palace: show it in the workspace, act on it, open one item's lesson
@@ -788,6 +793,10 @@ pub struct App {
     workspace_open: bool,
     /// The picture the learner put back on the board (`None`: the latest).
     pub board_pick: Option<(usize, usize)>,
+    /// What the learner has drawn over the picture on the board.
+    pub sketch: sketch::Sketch,
+    /// The next message is a drawing made on the board.
+    drawing_sent: bool,
     /// How Mnemo answers is shown in the composer.
     pub composer_more: bool,
     // Main chat
@@ -1824,6 +1833,8 @@ impl App {
             outputs: Vec::new(),
             workspace_open: false,
             board_pick: None,
+            sketch: Default::default(),
+            drawing_sent: false,
             composer_more: false,
             chat_open: true,
             chats_dir: PathBuf::new(),
@@ -2154,6 +2165,20 @@ impl App {
         } else {
             Subscription::none()
         };
+        // Undo, redo and Esc while the learner draws on the board.
+        let drawing = if self.sketch.is_drawing() {
+            iced::event::listen_with(|event, status, _| match (event, status) {
+                (
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key, modifiers, ..
+                    }),
+                    iced::event::Status::Ignored,
+                ) => sketch::key(&key, modifiers).map(Message::Sketch),
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
         // The microphone's clock and level, the model download and Whisper at work.
         let voice = if self.voice.busy() || self.talk.is_some() {
             iced::time::every(Duration::from_millis(150)).map(|_| Message::Voice(VoiceMsg::Tick))
@@ -2186,6 +2211,7 @@ impl App {
             shortcuts::listen(self.shortcuts_open || self.search_all.is_some()),
             focus_clock,
             match_clock,
+            drawing,
             voice,
             tick,
             stream,
@@ -3318,13 +3344,16 @@ impl App {
     /// What is open, to tell after a message what it opened.
     fn open_places(&self) -> Places {
         Places {
-            workspace: self
-                .workspace_open
-                .then_some((self.active, self.palace_shown, self.editor_shown)),
+            workspace: self.workspace_open.then_some((
+                self.active,
+                self.palace_shown,
+                self.editor_shown,
+            )),
             page: board::stage(self),
             reviewing: self.review.is_some(),
             drawer: self.sidebar_open.then_some(self.tab),
             chats: self.history_open,
+            picture: board::current(self),
         }
     }
 
@@ -3347,6 +3376,10 @@ impl App {
         } else if now.drawer.is_some() && now.drawer != before.drawer {
             self.history_open = false;
         }
+        // A drawing belongs to the picture under it.
+        if now.picture != before.picture {
+            self.sketch.new_board(board::ASPECT);
+        }
         // Mnemo's opening question needs the conversation's composer back.
         if self.conversation.is_empty() && board::stage(self) == board::Stage::Lesson {
             self.chat_open = true;
@@ -3359,6 +3392,48 @@ impl App {
         if self.engine.running {
             // Paused the usual way, so Activity records it.
             self.apply(Message::EngineToggle);
+        }
+    }
+
+    /// Sends what was drawn on the board, over its picture, with what is typed (or a plain
+    /// "look at this"). It breaks in on a reply under way, like speaking would.
+    fn send_drawing(&mut self) {
+        let shapes = board::shapes(self);
+        let under = match &shapes {
+            Some(s) => sketch::Background::Shapes(s),
+            None => sketch::Background::Night,
+        };
+        let dir = self.chats_dir.join("drawings");
+        let kept = self
+            .sketch
+            .to_png(under, iced::Size::new(1120.0, 700.0))
+            .and_then(|png| {
+                let to = unused_name(&dir, "drawing.png");
+                std::fs::create_dir_all(&dir)
+                    .and_then(|_| std::fs::write(&to, png))
+                    .map(|_| to)
+                    .map_err(|e| e.to_string())
+            });
+        match kept {
+            Ok(path) => {
+                self.photo = Some(path);
+                self.drawing_sent = true;
+                let _ = self.sketch.update(sketch::Msg::Close);
+                if self.conversation.is_streaming() {
+                    self.end_stream(true);
+                }
+                if self.composer.text().trim().is_empty() {
+                    self.begin(board::ABOUT_DRAWING.to_string());
+                } else {
+                    self.send_composer();
+                }
+            }
+            Err(e) => {
+                let id = self
+                    .activity
+                    .start(ActivityKind::File, "Send your drawing to Mnemo");
+                self.activity.fail(id, e);
+            }
         }
     }
 
@@ -3407,8 +3482,24 @@ impl App {
                 {
                     let t = s.period() * beat as f32 / s.beats().max(1) as f32;
                     let paused = self.anim_clocks.get(&(m, b)).is_some_and(|c| c.paused);
-                    self.anim_clocks
-                        .insert((m, b), chat::AnimClock { t: t + 0.001, paused });
+                    self.anim_clocks.insert(
+                        (m, b),
+                        chat::AnimClock {
+                            t: t + 0.001,
+                            paused,
+                        },
+                    );
+                }
+            }
+            Message::Sketch(m) => {
+                // The picture holds still while it is drawn on.
+                if matches!(m, sketch::Msg::Open) {
+                    if let Some(k) = board::current(self) {
+                        self.anim_clocks.entry(k).or_default().paused = true;
+                    }
+                }
+                if self.sketch.update(m) {
+                    self.send_drawing();
                 }
             }
             Message::ComposerMore => self.composer_more = !self.composer_more,
@@ -5842,6 +5933,8 @@ check it again later without help.",
                         // A photo of a problem: say what's in it, then guide.
                         if photos.is_empty() {
                             String::new()
+                        } else if std::mem::take(&mut self.drawing_sent) {
+                            tutor::DRAWING.to_string()
                         } else {
                             tutor::PHOTO.to_string()
                         },
@@ -8984,14 +9077,10 @@ pick that file; the cards go into the deck “{pack}”.",
     }
 
     fn top_bar(&self) -> Element<'_, Message> {
-        let chat_toggle = button(icon(
-            &ui::CHAT,
-            18.0,
-            ui::ON_NIGHT,
-        ))
-        .padding(8)
-        .style(ui::night_button(!self.chat_open))
-        .on_press(Message::ToggleChat);
+        let chat_toggle = button(icon(&ui::CHAT, 18.0, ui::ON_NIGHT))
+            .padding(8)
+            .style(ui::night_button(!self.chat_open))
+            .on_press(Message::ToggleChat);
         let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
         tabs = tabs.push(Self::tab(
             icon(&ui::CUBE, 15.0, ui::file_icon(Path::new("x.glb")).1),
@@ -9034,9 +9123,9 @@ pick that file; the cards go into the deck “{pack}”.",
             ));
         }
         row![container(tabs).width(Length::Fill).clip(true), chat_toggle]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .into()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// "Project / notes / file.md" above an open file, the file name brightest.
@@ -9198,6 +9287,7 @@ pick that file; the cards go into the deck “{pack}”.",
                                     .color(MUTED),
                                 button(text("Open in default app").size(14))
                                     .padding([7, 14])
+                                    .style(ui::chip)
                                     .on_press(Message::OpenExternally(path.clone())),
                             ]
                             .spacing(10)

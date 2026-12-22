@@ -84,7 +84,7 @@ _mnemo_at() {
     palace) echo "39 240" ;; 3d) echo "39 306" ;; map) echo "39 372" ;;
     chats) echo "39 686" ;; files) echo "39 752" ;; you) echo "39 818" ;;
     new) echo "1412 23" ;;
-    composer) if [ "${MNEMO_LAYOUT:-home}" = home ]; then echo "740 440"; else echo "1200 748"; fi ;;
+    composer) if [ "${MNEMO_LAYOUT:-home}" = home ]; then echo "740 449"; else echo "1200 748"; fi ;;
   esac
 }
 

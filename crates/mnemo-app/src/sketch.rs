@@ -702,7 +702,9 @@ fn paint(elements: &str, pixels: &mut tiny_skia::Pixmap) -> Option<()> {
 
 fn fonts(system: bool) -> Arc<usvg::fontdb::Database> {
     let mut db = usvg::fontdb::Database::new();
-    db.load_font_data(include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext.ttf").to_vec());
+    db.load_font_data(
+        include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf").to_vec(),
+    );
     if system {
         db.load_system_fonts();
     }

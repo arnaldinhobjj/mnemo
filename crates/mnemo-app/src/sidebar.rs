@@ -128,7 +128,11 @@ fn files(app: &App) -> Element<'_, Message> {
                 .color(MUTED),
         );
     } else {
-        col = col.push(scrollable(list).height(Length::Fill));
+        col = col.push(
+            scrollable(list)
+                .direction(ui::slim_scroll())
+                .height(Length::Fill),
+        );
     }
     col = col.push(separator());
     if app.creating_project || roots.is_empty() {
@@ -165,7 +169,10 @@ fn new_project_form(app: &App) -> Element<'_, Message> {
                 .style(ui::filter_input),
             button(text("Create").size(13))
                 .padding([7, 12])
-                .style(button::primary)
+                .style(ui::round(
+                    ui::ACCENT,
+                    !app.new_project_name.trim().is_empty()
+                ))
                 .on_press_maybe(
                     (!app.new_project_name.trim().is_empty()).then_some(Message::CreateProject)
                 ),
@@ -397,7 +404,10 @@ fn you(app: &App) -> Element<'_, Message> {
         right: 10.0,
         ..iced::Padding::ZERO
     });
-    scrollable(content).height(Length::Fill).into()
+    scrollable(content)
+        .direction(ui::slim_scroll())
+        .height(Length::Fill)
+        .into()
 }
 
 fn known_section(app: &App) -> Element<'_, Message> {
@@ -1080,7 +1090,9 @@ fn goal_controls(app: &App) -> Element<'_, Message> {
                 Message::SetReminderTime
             )
             .text_size(13)
-            .padding([3, 8]),
+            .padding([3, 8])
+            .style(ui::quiet_pick)
+            .menu_style(ui::quiet_menu),
         ]
         .spacing(6)
         .align_y(Alignment::Center)
@@ -1653,7 +1665,10 @@ fn activity(app: &App) -> Element<'_, Message> {
         right: 10.0,
         ..iced::Padding::ZERO
     });
-    scrollable(content).height(Length::Fill).into()
+    scrollable(content)
+        .direction(ui::slim_scroll())
+        .height(Length::Fill)
+        .into()
 }
 
 fn info_row<'a>(
@@ -1968,7 +1983,7 @@ fn part_chat(app: &App) -> Element<'_, Message> {
         ))
         .size(12)
         .color(FAINT),
-        scrollable(lines).height(Length::Fill),
+        scrollable(lines).direction(ui::slim_scroll()).height(Length::Fill),
         row![
             text_input(&format!("Ask about the {}…", part.name.to_lowercase()), &app.draft)
                 .on_input(Message::ChatInput)
