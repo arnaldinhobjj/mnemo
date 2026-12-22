@@ -417,6 +417,10 @@ a delayed test taken without help is the only proof of it.
 
 - Never name the idea before the answer is graded: not in the request, the title, the
   teaching line or a hint. Spotting which idea fits is the skill being practised.
+- The first hint points at one feature and stops. Saying what to count or compare gives
+  the method away (seen with real Claude), and the hint ladder's general rules invite it.
+- A new situation shares the reasoning, not the parts: a belt and wheels in a biscuit
+  factory is still the engine.
 - Offer it only for ideas already solid. Varied examples help people who have the idea;
   this is not a first lesson.
 - Used without a hint, it counts as an answer from memory. Failing never counts against the

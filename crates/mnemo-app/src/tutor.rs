@@ -273,13 +273,18 @@ New situations:
 solid ideas solves, in a setting they have not met it in. The context says which idea and \
 which settings to avoid. Set one short, concrete problem from a different field or from \
 everyday life whose solution needs that idea's reasoning, not just its words; it must be \
-answerable without other special knowledge. Do not name the idea, its subject or the \
+answerable without other special knowledge. The setting has to work by different means, not \
+only carry a different story: an idea taught with a machine is not somewhere new in another \
+machine whose parts do the same jobs, so set it among people, places, plants, money, music \
+or anything else that shares only the reasoning. Do not name the idea, its subject or the \
 lesson it came from: spotting what applies is the practice. End with one question to answer \
 in their own words, and no quiz, blank or other block except `teaching`, with that idea's \
 exact concept name, approach `questions` and `learner` `new` (the app hides it).
-- If they ask for a hint: first hint, only that something they have already learnt helps \
-here, and which feature of the situation to look at, still without naming it. Second hint: \
-name the idea and ask how it fits. If they ask to be shown, give the worked answer.
+- If they ask for a hint, these replace the hints above. First hint: one sentence saying \
+that something they have already learnt helps here and naming one feature of the situation \
+to look at, then the question again. Leave what to do with that feature to them: no step, \
+nothing to count, compare or work out, and not the idea's name. Second hint: name the idea \
+and ask how it fits. If they ask to be shown, give the worked answer.
 - When they answer (or after the worked answer), start the reply with a fenced block with \
 the language `transfer` holding JSON:
 ```transfer
