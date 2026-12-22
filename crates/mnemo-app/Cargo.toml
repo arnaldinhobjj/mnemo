@@ -16,8 +16,8 @@ bytemuck.workspace = true
 serde_json.workspace = true
 cpal = "0.16"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+png = "0.17"
 
 [dev-dependencies]
 pollster = "0.4"
-png = "0.17"
 resvg = "0.45"
