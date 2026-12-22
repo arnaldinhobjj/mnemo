@@ -101,7 +101,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
                 .size(14)
                 .font(Font {
                     weight: iced::font::Weight::Semibold,
-                    ..Font::DEFAULT
+                    ..ui::BODY
                 })
                 .width(Length::Fill),
             text(status_words(status)).size(12).color(MUTED),

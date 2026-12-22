@@ -1,11 +1,11 @@
-//! Shared look of the app chrome: the colour palette, small SVG icons and widget styles.
+//! Shared look of the app: the colour palette, fonts, small SVG icons and widget styles.
 //!
-//! The style follows Garcy Studio's site (an Awwwards Site of the Day): a warm paper
-//! off-white, black ink, and one acid-yellow highlight. Cards, chips and the composer
-//! have crisp black outlines and hard, unblurred offset shadows that sink in when
-//! pressed, like printed paper cut-outs. Headings use a heavy display face
-//! ([`DISPLAY`]). Yellow is only ever a fill, with black on it; where an accent
-//! colours text or an icon, it is [`ACCENT_INK`].
+//! The look is a night classroom. The board is a deep night-blue stage ([`NIGHT`]) where
+//! one picture is shown at a time; everything the learner reads and presses sits on cool
+//! paper ([`BG`]) beside it. Gold ([`ACCENT`]) is kept for the one main action on a
+//! screen: a gold key that sinks when pressed. Mnemo's own blue ([`BLUE`]) marks what is
+//! chosen or live. Titles are in the pixel face ([`DISPLAY`]), everything else in
+//! Atkinson Hyperlegible ([`BODY`]), drawn for easy reading.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -16,53 +16,75 @@ use mnemo_core::activity::ActivityKind;
 use mnemo_core::project::FileKind;
 
 // ---------------------------------------------------------------------------------------
-// Palette (Garcy Studio: paper off-white, black ink, one acid-yellow highlight)
+// Palette
 
-pub const BG: Color = rgb(0xfb, 0xf8, 0xf4);
-pub const SIDEBAR_BG: Color = rgb(0xf5, 0xf1, 0xe9);
+/// Paper: the conversation, pages and cards sit on it.
+pub const BG: Color = rgb(0xf6, 0xf7, 0xfc);
+pub const SIDEBAR_BG: Color = rgb(0xec, 0xee, 0xf8);
 pub const EDITOR_BG: Color = rgb(0xff, 0xff, 0xff);
-pub const TEXT: Color = rgb(0x0b, 0x0b, 0x0a);
-pub const MUTED: Color = rgb(0x5e, 0x5b, 0x55);
-pub const FAINT: Color = rgb(0x9b, 0x97, 0x8e);
-/// Quiet dividers and inactive outlines.
-pub const BORDER: Color = rgb(0xe2, 0xdd, 0xd2);
-/// The black outline of cards, chips, inputs and the composer.
-pub const LINE: Color = rgb(0x0b, 0x0b, 0x0a);
-pub const GUIDE: Color = rgb(0xe2, 0xdd, 0xd2);
-pub const HOVER: Color = Color::from_rgba(0.04, 0.04, 0.04, 0.06);
-/// A selected row: a highlighter stroke of the accent.
-pub const SELECTED: Color = rgb(0xf9, 0xfc, 0x50);
-/// Acid yellow: primary buttons, active toggles, badges, selection. A fill only.
-pub const ACCENT: Color = rgb(0xf9, 0xfc, 0x50);
+pub const TEXT: Color = rgb(0x1b, 0x1d, 0x3a);
+pub const MUTED: Color = rgb(0x5c, 0x60, 0x84);
+pub const FAINT: Color = rgb(0x74, 0x78, 0x99);
+/// Quiet dividers.
+pub const BORDER: Color = rgb(0xdd, 0xe0, 0xf0);
+/// The outline of controls: chips, inputs and the composer.
+pub const LINE: Color = rgb(0xbf, 0xc4, 0xe0);
+pub const GUIDE: Color = rgb(0xdd, 0xe0, 0xf0);
+pub const HOVER: Color = Color::from_rgba(0.106, 0.114, 0.227, 0.07);
+/// A selected row or a chosen toggle.
+pub const SELECTED: Color = rgb(0xd8, 0xe8, 0xff);
+/// Gold: the one main action on a screen, and counts of what is waiting. A fill only.
+pub const ACCENT: Color = rgb(0xff, 0xc8, 0x3d);
+/// The side of a gold key, seen under it until it is pressed.
+const ACCENT_EDGE: Color = rgb(0xd1, 0x95, 0x12);
 /// Text and icons on an [`ACCENT`] fill.
-pub const ON_ACCENT: Color = rgb(0x0b, 0x0b, 0x0a);
-/// Where the accent colours text or an icon on the paper background (yellow would not
-/// read there): black ink.
-pub const ACCENT_INK: Color = rgb(0x0b, 0x0b, 0x0a);
-/// Links in replies: a deep olive taken from the yellow, readable on paper.
-pub const LINK: Color = rgb(0x5a, 0x5c, 0x00);
-pub const OK: Color = rgb(0x1f, 0x8a, 0x4c);
+pub const ON_ACCENT: Color = rgb(0x1b, 0x1d, 0x3a);
+/// Where an icon or a small link should stand out on paper: a readable step of Mnemo's blue.
+pub const ACCENT_INK: Color = rgb(0x25, 0x5f, 0xb3);
+/// Mnemo's blue.
+pub const BLUE: Color = rgb(0x5a, 0xa9, 0xf5);
+/// The visor's cyan: what is live on the board (the beat being told, listening).
+pub const CYAN: Color = rgb(0x7c, 0xf0, 0xff);
+/// Links in replies.
+pub const LINK: Color = rgb(0x25, 0x5f, 0xb3);
+pub const OK: Color = rgb(0x1a, 0x80, 0x4c);
 /// An idea that has landed but is not proven yet: [`OK`] not yet filled in.
 pub const LANDED: Color = rgb(0x86, 0xc9, 0x9e);
-pub const BUSY: Color = rgb(0xc2, 0x7c, 0x00);
-pub const BAD: Color = rgb(0xd6, 0x36, 0x2b);
+pub const BUSY: Color = rgb(0xa8, 0x68, 0x00);
+pub const BAD: Color = rgb(0xc9, 0x31, 0x3a);
 
-/// The heavy display face for headings (Inter Display ExtraBold, bundled; SIL OFL).
+/// The board, from its darkest (the rail, the edges) to its lightest.
+pub const NIGHT_DEEP: Color = rgb(0x0f, 0x11, 0x2e);
+pub const NIGHT: Color = rgb(0x14, 0x17, 0x3a);
+pub const NIGHT_RAISED: Color = rgb(0x22, 0x26, 0x5a);
+pub const NIGHT_LINE: Color = rgb(0x3a, 0x3f, 0x7d);
+/// Text on the board.
+pub const ON_NIGHT: Color = rgb(0xf3, 0xf5, 0xff);
+pub const ON_NIGHT_MUTED: Color = rgb(0xb1, 0xb7, 0xe0);
+
+/// The reading face (Atkinson Hyperlegible Next, bundled; SIL OFL), the app's default.
+pub const BODY: iced::Font = iced::Font::with_name("Atkinson Hyperlegible Next");
+
+/// The pixel face for titles, 18 px and up (Pixelify Sans, bundled; SIL OFL).
 pub const DISPLAY: iced::Font = iced::Font {
-    family: iced::font::Family::Name("Inter Display"),
-    weight: iced::font::Weight::ExtraBold,
+    family: iced::font::Family::Name("Pixelify Sans"),
+    weight: iced::font::Weight::Semibold,
     ..iced::Font::DEFAULT
 };
 
-/// The bundled display face's file, loaded at start-up.
-pub const DISPLAY_BYTES: &[u8] = include_bytes!("../assets/fonts/InterDisplay-ExtraBold.otf");
+/// The bundled faces' files, loaded at start-up.
+pub const DISPLAY_BYTES: &[u8] = include_bytes!("../assets/fonts/PixelifySans.ttf");
+pub const BODY_BYTES: &[u8] = include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext.ttf");
 
-/// A hard, unblurred shadow offset by `d` pixels down and right: the cut-out paper look.
-pub fn hard_shadow(d: f32) -> iced::Shadow {
+/// The soft shadow under a card that floats over others (a menu, the composer).
+pub fn soft_shadow(d: f32) -> iced::Shadow {
     iced::Shadow {
-        color: LINE,
-        offset: iced::Vector::new(d, d),
-        blur_radius: 0.0,
+        color: Color {
+            a: 0.13,
+            ..NIGHT_DEEP
+        },
+        offset: iced::Vector::new(0.0, d),
+        blur_radius: d * 3.0,
     }
 }
 
@@ -88,7 +110,7 @@ pub fn theme() -> Theme {
 pub fn kind_colour(kind: ActivityKind) -> Color {
     match kind {
         ActivityKind::File => rgb(0x2f, 0x7a, 0xe5),
-        ActivityKind::Model => rgb(0x0b, 0x0b, 0x0a),
+        ActivityKind::Model => rgb(0x1b, 0x1d, 0x3a),
         ActivityKind::Thinking => rgb(0x19, 0xb3, 0x9b),
         ActivityKind::Tool => rgb(0xf0, 0xa5, 0x00),
         ActivityKind::Brain => rgb(0x9b, 0x7b, 0xe0),
@@ -178,10 +200,6 @@ icon_svg!(
     r#"<path d="M10 6.5h10M10 12h10M10 17.5h10"/><path d="M4 5.5l1.5-1v4M3.8 14.2c.3-.9 2.4-.9 2.4.3 0 .9-2.4 1.6-2.4 2.5h2.6"/>"#
 );
 icon_svg!(
-    PANEL,
-    r#"<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M15 4.5v15"/>"#
-);
-icon_svg!(
     FOLDER,
     r#"<path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2h7.2a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>"#
 );
@@ -241,6 +259,27 @@ icon_svg!(
 icon_svg!(
     CARDS,
     r#"<rect x="7.5" y="8.5" width="13" height="10" rx="2"/><path d="M4 14.5V7.5a2 2 0 0 1 2-2h10.5"/>"#
+);
+icon_svg!(
+    TUNE,
+    r#"<path d="M4 7.5h9M17.5 7.5H20M4 16.5h3M11.5 16.5H20"/><circle cx="15.2" cy="7.5" r="2.2"/><circle cx="9.2" cy="16.5" r="2.2"/>"#
+);
+icon_svg!(
+    MAP,
+    r#"<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 10.9l7.4-3.8M8.3 13.1l7.4 3.8"/>"#
+);
+icon_svg!(
+    PERSON,
+    r#"<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>"#
+);
+icon_svg!(
+    BOARD,
+    r#"<rect x="3.5" y="4.5" width="17" height="11.5" rx="1.5"/><path d="M12 15.5v2M8 20.5l4-3 4 3"/>"#
+);
+icon_svg!(PLAY, r#"<path d="M8 5.5l10.5 6.5L8 18.5z" fill="black"/>"#);
+icon_svg!(
+    PAUSE,
+    r#"<path d="M8.5 6v12M15.5 6v12" stroke-width="3"/>"#
 );
 icon_svg!(CLOSE, r#"<path d="M7 7l10 10M17 7L7 17"/>"#);
 icon_svg!(
@@ -327,18 +366,14 @@ pub fn icon_button(theme: &Theme, status: button::Status) -> button::Style {
 pub fn pill(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let bg = match (active, status) {
-            (true, _) => Some(ACCENT),
+            (true, _) => Some(SELECTED),
             (false, button::Status::Hovered | button::Status::Pressed) => Some(HOVER),
             _ => None,
         };
         button::Style {
             background: bg.map(Background::Color),
-            text_color: if active { ON_ACCENT } else { MUTED },
-            border: Border {
-                color: if active { LINE } else { Color::TRANSPARENT },
-                width: 1.5,
-                radius: 999.0.into(),
-            },
+            text_color: if active { TEXT } else { MUTED },
+            border: border::rounded(10),
             ..button::Style::default()
         }
     }
@@ -348,7 +383,7 @@ pub fn pill(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 pub fn file_tab(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let (bg, border_colour) = match (active, status) {
-            (true, _) => (Some(EDITOR_BG), LINE),
+            (true, _) => (Some(EDITOR_BG), EDITOR_BG),
             (false, button::Status::Hovered | button::Status::Pressed) => {
                 (Some(HOVER), Color::TRANSPARENT)
             }
@@ -356,16 +391,11 @@ pub fn file_tab(active: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
         };
         button::Style {
             background: bg.map(Background::Color),
-            text_color: if active { TEXT } else { MUTED },
+            text_color: if active { TEXT } else { ON_NIGHT_MUTED },
             border: Border {
                 color: border_colour,
-                width: 1.5,
+                width: 1.0,
                 radius: 10.0.into(),
-            },
-            shadow: if active {
-                hard_shadow(2.0)
-            } else {
-                iced::Shadow::default()
             },
             ..button::Style::default()
         }
@@ -377,14 +407,14 @@ pub fn filter_input(_: &Theme, status: text_input::Status) -> text_input::Style 
     text_input::Style {
         background: Background::Color(EDITOR_BG),
         border: Border {
-            color: if focused { LINE } else { BORDER },
-            width: 1.5,
+            color: if focused { BLUE } else { LINE },
+            width: 1.0,
             radius: 10.0.into(),
         },
         icon: MUTED,
         placeholder: FAINT,
         value: TEXT,
-        selection: ACCENT,
+        selection: SELECTED,
     }
 }
 
@@ -396,13 +426,13 @@ pub fn sidebar_panel(_: &Theme) -> container::Style {
     }
 }
 
-/// A memory card's hint: a pale yellow note with an ink outline.
+/// A memory card's hint: a pale blue note.
 pub fn hint_panel(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(USER_BUBBLE)),
         border: Border {
             color: LINE,
-            width: 1.5,
+            width: 1.0,
             radius: 10.0.into(),
         },
         ..container::Style::default()
@@ -426,11 +456,10 @@ pub fn editor_panel(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(EDITOR_BG)),
         border: Border {
-            color: LINE,
-            width: 1.5,
+            color: BORDER,
+            width: 1.0,
             radius: 14.0.into(),
         },
-        shadow: hard_shadow(3.0),
         ..container::Style::default()
     }
 }
@@ -480,11 +509,7 @@ pub fn count_badge<'a, M: 'a>(n: usize) -> Element<'a, M> {
         .padding([0, 6])
         .style(|_: &Theme| container::Style {
             background: Some(Background::Color(ACCENT)),
-            border: Border {
-                color: LINE,
-                width: 1.0,
-                radius: 999.0.into(),
-            },
+            border: border::rounded(999),
             ..container::Style::default()
         })
         .into()
@@ -560,23 +585,23 @@ pub fn ellipsize(content: &str, max: f32, width: impl Fn(&str) -> f32) -> String
 /// The box behind a hover tooltip.
 pub fn tooltip_box(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(TEXT)),
-        text_color: Some(ACCENT),
+        background: Some(Background::Color(NIGHT_DEEP)),
+        text_color: Some(ON_NIGHT),
         border: border::rounded(8),
         ..container::Style::default()
     }
 }
 
-/// A pale wash of the accent behind the learner's own messages.
-pub const USER_BUBBLE: Color = rgb(0xfb, 0xfd, 0xb8);
+/// A pale wash of Mnemo's blue behind the learner's own messages.
+pub const USER_BUBBLE: Color = rgb(0xdd, 0xea, 0xff);
 
 /// A bordered chip that stays pressed while `active` (the chat's 3D and Chats buttons).
 pub fn toggle_chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let mut style = chip(theme, status);
         if active {
-            style.background = Some(Background::Color(ACCENT));
-            style.text_color = ON_ACCENT;
+            style.background = Some(Background::Color(SELECTED));
+            style.border.color = BLUE;
         }
         style
     }
@@ -584,48 +609,42 @@ pub fn toggle_chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
 
 /// An outlined chip, used for suggested questions.
 pub fn chip(_: &Theme, status: button::Status) -> button::Style {
-    let (bg, shadow) = match status {
-        button::Status::Hovered => (ACCENT, hard_shadow(2.0)),
-        button::Status::Pressed => (ACCENT, iced::Shadow::default()),
-        button::Status::Disabled => (EDITOR_BG, iced::Shadow::default()),
-        button::Status::Active => (EDITOR_BG, hard_shadow(2.0)),
+    let disabled = matches!(status, button::Status::Disabled);
+    let bg = match status {
+        button::Status::Hovered => rgb(0xeb, 0xf3, 0xff),
+        button::Status::Pressed => SELECTED,
+        _ => EDITOR_BG,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: if matches!(status, button::Status::Disabled) {
-            FAINT
-        } else {
-            TEXT
-        },
+        text_color: if disabled { FAINT } else { TEXT },
         border: Border {
-            color: if matches!(status, button::Status::Disabled) {
-                BORDER
-            } else {
-                LINE
+            color: match status {
+                button::Status::Hovered | button::Status::Pressed => BLUE,
+                button::Status::Disabled => BORDER,
+                button::Status::Active => LINE,
             },
-            width: 1.5,
-            radius: 999.0.into(),
+            width: 1.0,
+            radius: 10.0.into(),
         },
-        shadow,
         ..button::Style::default()
     }
 }
 
 /// One of a set of answers the learner can still change (the questions before a lesson):
-/// a chip that stays filled with the accent while it is the chosen one.
+/// a chip that stays filled while it is the chosen one.
 pub fn choice(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let mut style = chip(theme, status);
         if chosen {
-            style.background = Some(Background::Color(ACCENT));
-            style.text_color = ON_ACCENT;
+            style.background = Some(Background::Color(SELECTED));
+            style.border.color = BLUE;
         }
         style
     }
 }
 
-/// A slider: an ink rail (filled part black, the rest a quiet line) and a yellow handle
-/// with a black outline that grows when hovered or dragged.
+/// A slider: a blue rail up to a white handle that grows when hovered or dragged.
 pub fn slider(_: &Theme, status: iced::widget::slider::Status) -> iced::widget::slider::Style {
     use iced::widget::slider;
     let radius = match status {
@@ -634,50 +653,133 @@ pub fn slider(_: &Theme, status: iced::widget::slider::Status) -> iced::widget::
     };
     slider::Style {
         rail: slider::Rail {
-            backgrounds: (Background::Color(LINE), Background::Color(BORDER)),
-            width: 3.0,
+            backgrounds: (Background::Color(BLUE), Background::Color(LINE)),
+            width: 4.0,
             border: border::rounded(2),
         },
         handle: slider::Handle {
             shape: slider::HandleShape::Circle { radius },
-            background: Background::Color(ACCENT),
-            border_width: 1.5,
-            border_color: LINE,
+            background: Background::Color(Color::WHITE),
+            border_width: 2.0,
+            border_color: BLUE,
         },
     }
 }
 
-/// A filled primary button (send, Save, Start…): `fill` with a black outline and a hard
-/// shadow that sinks in when pressed. Text on it should be [`on`] of the fill.
+/// The main button (send, Save, Start…): a key in `fill` whose side shows under it until
+/// it is pressed, when it sinks. Text on it should be [`on`] of the fill.
 pub fn round(fill: Color, enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let mut c = fill;
-        let mut outline = LINE;
+        let edge = if fill == ACCENT {
+            ACCENT_EDGE
+        } else {
+            Color {
+                r: fill.r * 0.7,
+                g: fill.g * 0.7,
+                b: fill.b * 0.7,
+                a: 1.0,
+            }
+        };
+        let side = |d: f32| iced::Shadow {
+            color: edge,
+            offset: iced::Vector::new(0.0, d),
+            blur_radius: 0.0,
+        };
         let shadow = match status {
             _ if !enabled => {
                 c.a = 0.4;
-                outline = Color { a: 0.3, ..LINE };
                 iced::Shadow::default()
             }
             button::Status::Pressed => iced::Shadow::default(),
-            button::Status::Hovered => hard_shadow(3.0),
-            _ => hard_shadow(2.0),
+            button::Status::Hovered => side(4.0),
+            _ => side(3.0),
         };
         button::Style {
             background: Some(Background::Color(c)),
             text_color: on(fill),
-            border: Border {
-                color: outline,
-                width: 1.5,
-                radius: 999.0.into(),
-            },
+            border: border::rounded(12),
             shadow,
             ..button::Style::default()
         }
     }
 }
 
-/// Black or white, whichever reads on `fill`.
+/// A button on the board: raised night blue, lit while `active`.
+pub fn night_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if active || hot {
+                NIGHT_LINE
+            } else {
+                NIGHT_RAISED
+            })),
+            text_color: if matches!(status, button::Status::Disabled) {
+                ON_NIGHT_MUTED
+            } else {
+                ON_NIGHT
+            },
+            border: Border {
+                color: if active { CYAN } else { NIGHT_LINE },
+                width: 1.0,
+                radius: 10.0.into(),
+            },
+            ..button::Style::default()
+        }
+    }
+}
+
+/// An item of the rail at the window's left: lit when its place is open.
+pub fn rail_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: match (active, hot) {
+                (true, _) => Some(Background::Color(NIGHT_LINE)),
+                (false, true) => Some(Background::Color(NIGHT_RAISED)),
+                _ => None,
+            },
+            text_color: if active { ON_NIGHT } else { ON_NIGHT_MUTED },
+            border: border::rounded(12),
+            ..button::Style::default()
+        }
+    }
+}
+
+/// The board behind the pictures: night blue, a little lighter toward the floor.
+pub fn board(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Gradient(
+            iced::gradient::Linear::new(std::f32::consts::PI)
+                .add_stop(0.0, NIGHT)
+                .add_stop(1.0, rgb(0x2d, 0x2a, 0x6b))
+                .into(),
+        )),
+        text_color: Some(ON_NIGHT),
+        ..container::Style::default()
+    }
+}
+
+/// The rail at the window's left.
+pub fn rail(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(NIGHT_DEEP)),
+        text_color: Some(ON_NIGHT),
+        ..container::Style::default()
+    }
+}
+
+/// The conversation's side of the window, and pages shown on the board.
+pub fn paper(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG)),
+        text_color: Some(TEXT),
+        ..container::Style::default()
+    }
+}
+
+/// Ink or white, whichever reads on `fill`.
 pub fn on(fill: Color) -> Color {
     let luma = 0.299 * fill.r + 0.587 * fill.g + 0.114 * fill.b;
     if luma > 0.55 {
@@ -687,16 +789,16 @@ pub fn on(fill: Color) -> Color {
     }
 }
 
-/// The composer box: white, a black outline and a hard shadow.
+/// The composer box: white, a quiet outline and a soft shadow.
 pub fn composer_box(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(EDITOR_BG)),
         border: Border {
             color: LINE,
-            width: 1.5,
-            radius: 20.0.into(),
+            width: 1.0,
+            radius: 16.0.into(),
         },
-        shadow: hard_shadow(4.0),
+        shadow: soft_shadow(4.0),
         ..container::Style::default()
     }
 }
@@ -722,13 +824,13 @@ pub fn quiet_menu(_: &Theme) -> iced::overlay::menu::Style {
         background: Background::Color(Color::WHITE),
         border: Border {
             color: LINE,
-            width: 1.5,
+            width: 1.0,
             radius: 12.0.into(),
         },
         text_color: TEXT,
-        selected_text_color: ON_ACCENT,
+        selected_text_color: TEXT,
         selected_background: Background::Color(SELECTED),
-        shadow: hard_shadow(3.0),
+        shadow: soft_shadow(6.0),
     }
 }
 

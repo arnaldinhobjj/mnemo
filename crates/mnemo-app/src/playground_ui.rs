@@ -41,7 +41,7 @@ pub fn card<'a>(
                 .size(13)
                 .font(Font {
                     weight: iced::font::Weight::Semibold,
-                    ..Font::DEFAULT
+                    ..ui::BODY
                 })
                 .color(TEXT)
                 .width(Length::Fill),

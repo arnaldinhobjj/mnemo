@@ -17,7 +17,7 @@ use crate::{App, Message, Review};
 
 const SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
-    ..Font::DEFAULT
+    ..ui::BODY
 };
 
 /// The marks on a turned card, in the order of their buttons and of the keys 1 to 3.

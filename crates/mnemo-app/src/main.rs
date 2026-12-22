@@ -1,8 +1,8 @@
 //! Mnemo desktop app (Milestone 0 spike + project workspace).
 //!
-//! Layout, like a claude.ai project: the main chat on the left (`chat.rs`), the main work
-//! area in the middle (the 3D explorer, or a file opened from the project) and a sidebar on
-//! the right with three tabs:
+//! Layout: a rail at the left, the board (`board.rs`: the lesson's pictures, the 3D model,
+//! the palace, cards, the map or an open file) and the conversation at the right
+//! (`chat.rs`). The rail also opens a drawer beside it: past chats, or the sidebar with
 //! - Files: the project's folder tree; click a file to open it.
 //! - Activity: every step Mnemo takes (loading models, writing files, chat replies…).
 //! - Part: the isolated side chat for the selected 3D part.
@@ -10,6 +10,7 @@
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
 mod ai_ui;
+mod board;
 mod cards;
 mod chat;
 mod editor;
@@ -136,6 +137,8 @@ fn main() -> iced::Result {
         .title(App::title)
         .theme(|_: &App| ui::theme())
         .font(ui::DISPLAY_BYTES)
+        .font(ui::BODY_BYTES)
+        .default_font(ui::BODY)
         .subscription(App::subscription)
         .scale_factor(|app: &App| app.display.text.scale())
         .window_size((1440.0, 860.0))
@@ -149,6 +152,15 @@ pub enum Tab {
     Part,
     /// What the learner knows, and which ways of explaining work for them.
     You,
+}
+
+/// What was open before a message, to see what it opened (`App::settle`).
+struct Places {
+    workspace: Option<(Option<usize>, bool, bool)>,
+    page: board::Stage,
+    reviewing: bool,
+    drawer: Option<Tab>,
+    chats: bool,
 }
 
 /// The collapsible step lists in the Activity panel.
@@ -506,6 +518,18 @@ pub enum Message {
     EditCancel,
     /// Show or hide the 3D workspace (viewer, editor and file tabs).
     ToggleWorkspace,
+    /// The rail: back to the lesson's pictures, the memory cards, the mind map, or a
+    /// drawer (pressed again, it closes).
+    RailLearn,
+    RailCards,
+    RailMap,
+    RailDrawer(Tab),
+    /// Puts picture (message, block) on the board.
+    BoardShow(usize, usize),
+    /// Goes to step `.2` of the scene on the board.
+    BoardBeat(usize, usize, usize),
+    /// Shows or hides how Mnemo answers (research, sources, the model…) in the composer.
+    ComposerMore,
     /// The memory palace: show it in the workspace, act on it, open one item's lesson
     /// (by topic and title, as a reply names it).
     ShowPalace,
@@ -762,6 +786,10 @@ pub struct App {
     /// The 3D workspace (viewer, run panel, editor, file tabs) is showing. Hidden at start:
     /// the chat and the Activity panel are the default; the 3D button opens it.
     workspace_open: bool,
+    /// The picture the learner put back on the board (`None`: the latest).
+    pub board_pick: Option<(usize, usize)>,
+    /// How Mnemo answers is shown in the composer.
+    pub composer_more: bool,
     // Main chat
     chat_open: bool,
     /// Where past chats are saved (`~/Mnemo/Chats`).
@@ -1789,12 +1817,14 @@ impl App {
             new_project_name: String::new(),
             creating_project: false,
             tab: Tab::Activity,
-            sidebar_open: true,
+            sidebar_open: false,
             activity,
             expanded_activity: HashSet::new(),
             open_groups: HashSet::from([Group::All]),
             outputs: Vec::new(),
             workspace_open: false,
+            board_pick: None,
+            composer_more: false,
             chat_open: true,
             chats_dir: PathBuf::new(),
             chat_id: None,
@@ -3255,7 +3285,9 @@ impl App {
                 .map(|ed| occlude::label_id(ed.boxes.len())),
             _ => None,
         };
+        let before = self.open_places();
         self.apply(message);
+        self.settle(before);
         if let Some(id) = focus_plot {
             return iced::widget::operation::focus(id);
         }
@@ -3283,8 +3315,103 @@ impl App {
         }
     }
 
+    /// What is open, to tell after a message what it opened.
+    fn open_places(&self) -> Places {
+        Places {
+            workspace: self
+                .workspace_open
+                .then_some((self.active, self.palace_shown, self.editor_shown)),
+            page: board::stage(self),
+            reviewing: self.review.is_some(),
+            drawer: self.sidebar_open.then_some(self.tab),
+            chats: self.history_open,
+        }
+    }
+
+    /// The board shows one thing, and there is one drawer: whatever the last message
+    /// opened closes what was there. Kept in one place, since many paths open them.
+    fn settle(&mut self, before: Places) {
+        let now = self.open_places();
+        if now.workspace.is_some() && now.workspace != before.workspace {
+            self.cards_open = false;
+            self.map_open = false;
+            self.occlude = None;
+        } else if self.workspace_open
+            && ((now.page != before.page && now.page != board::Stage::Workspace)
+                || (now.reviewing && !before.reviewing))
+        {
+            self.close_workspace();
+        }
+        if now.chats && !before.chats {
+            self.sidebar_open = false;
+        } else if now.drawer.is_some() && now.drawer != before.drawer {
+            self.history_open = false;
+        }
+        // Mnemo's opening question needs the conversation's composer back.
+        if self.conversation.is_empty() && board::stage(self) == board::Stage::Lesson {
+            self.chat_open = true;
+        }
+    }
+
+    /// Takes the 3D model, palace or file off the board. Nothing keeps running out of sight.
+    fn close_workspace(&mut self) {
+        self.workspace_open = false;
+        if self.engine.running {
+            // Paused the usual way, so Activity records it.
+            self.apply(Message::EngineToggle);
+        }
+    }
+
+    /// The 3D model is on the board.
+    pub fn model_on_board(&self) -> bool {
+        self.workspace_open && self.active.is_none() && !self.palace_shown && !self.editor_shown
+    }
+
     fn apply(&mut self, message: Message) {
         match message {
+            Message::RailLearn => {
+                self.close_workspace();
+                self.cards_open = false;
+                self.map_open = false;
+                self.occlude = None;
+                self.history_open = false;
+                self.sidebar_open = false;
+                self.chat_open = true;
+            }
+            Message::RailCards => {
+                if !self.cards_open {
+                    self.apply(Message::ToggleCards);
+                }
+            }
+            Message::RailMap => {
+                if !self.map_open {
+                    self.apply(Message::ToggleMap);
+                }
+            }
+            Message::RailDrawer(tab) => {
+                if self.sidebar_open && !self.history_open && self.tab == tab {
+                    self.sidebar_open = false;
+                } else {
+                    self.apply(Message::SetTab(tab));
+                    self.history_open = false;
+                }
+            }
+            Message::BoardShow(m, b) => {
+                self.apply(Message::RailLearn);
+                self.board_pick = Some((m, b));
+                self.anim_last = None;
+            }
+            Message::BoardBeat(m, b, beat) => {
+                if let Some(chat::ReplyBlock::Scene(s)) =
+                    self.chat_blocks.get(m).and_then(|bs| bs.get(b))
+                {
+                    let t = s.period() * beat as f32 / s.beats().max(1) as f32;
+                    let paused = self.anim_clocks.get(&(m, b)).is_some_and(|c| c.paused);
+                    self.anim_clocks
+                        .insert((m, b), chat::AnimClock { t: t + 0.001, paused });
+                }
+            }
+            Message::ComposerMore => self.composer_more = !self.composer_more,
             Message::Viewer(m) => match m {
                 ViewerMessage::Orbit(d) => {
                     self.yaw -= d.x * 0.008;
@@ -4355,18 +4482,16 @@ impl App {
                 }
             }
             Message::ToggleWorkspace => {
-                self.workspace_open = !self.workspace_open;
-                if !self.workspace_open {
-                    // Nothing keeps running out of sight, and the chat is never hidden
-                    // together with the workspace.
-                    if self.engine.running {
-                        // Paused the usual way, so Activity records it.
-                        self.apply(Message::EngineToggle);
-                    }
+                if self.workspace_open {
+                    self.close_workspace();
                     self.chat_open = true;
+                } else {
+                    self.workspace_open = true;
                 }
             }
             Message::ChatNew => {
+                self.close_workspace();
+                self.board_pick = None;
                 self.recap = None;
                 self.recap_note = None;
                 self.map_open = false;
@@ -5812,6 +5937,14 @@ check it again later without help.",
             }
         };
 
+        // The board goes to the pictures of the answer.
+        self.board_pick = None;
+        self.map_open = false;
+        self.occlude = None;
+        // The composer moves from the middle of the board to the conversation.
+        if self.conversation.is_empty() && self.talk.is_none() {
+            self.focus_after = Some(chat::COMPOSER);
+        }
         // User messages show as plain bubbles, so they need no blocks.
         self.conversation.push_user_with(question, photos);
         self.chat_blocks.push(Vec::new());
@@ -8767,28 +8900,20 @@ pick that file; the cards go into the deck “{pack}”.",
                 })
                 .into();
         }
-        let mut layout = Row::new();
-        if self.workspace_open {
-            let main = column![self.top_bar(), self.main_area()]
-                .spacing(10)
-                .padding(12)
-                .width(Length::Fill);
-            if self.chat_open {
-                layout = layout.push(chat::view(self)).push(ui::line(
-                    Length::Fixed(1.0),
-                    Length::Fill,
-                    ui::BORDER,
-                ));
-            }
-            layout = layout.push(main);
+        let home = self.conversation.is_empty() && board::stage(self) == board::Stage::Lesson;
+        let mut layout = Row::new().push(board::rail(self)).push(board::drawer(self));
+        if home {
+            layout = layout.push(
+                container(chat::home(self))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(ui::board),
+            );
         } else {
-            // Default: the chat fills the window, next to the Activity panel.
-            layout = layout.push(chat::view(self));
-        }
-        if self.sidebar_open {
-            layout = layout
-                .push(ui::line(Length::Fixed(1.0), Length::Fill, ui::BORDER))
-                .push(sidebar::view(self));
+            layout = layout.push(container(board::view(self)).width(Length::Fill));
+            if self.chat_open {
+                layout = layout.push(chat::panel(self));
+            }
         }
         if self.search_all.is_some() {
             return iced::widget::stack![layout, shortcuts::search(self)].into();
@@ -8812,7 +8937,7 @@ pick that file; the cards go into the deck “{pack}”.",
             lead,
             text(label)
                 .size(13)
-                .color(if active { TEXT } else { MUTED })
+                .color(if active { TEXT } else { ui::ON_NIGHT_MUTED })
                 .wrapping(text::Wrapping::None)
         ]
         .spacing(8)
@@ -8835,14 +8960,37 @@ pick that file; the cards go into the deck “{pack}”.",
             .into()
     }
 
+    /// The 3D model, the palace, the editor or an open file, on the board.
+    pub fn workspace(&self) -> Element<'_, Message> {
+        container(
+            column![
+                self.top_bar(),
+                container(self.main_area())
+                    .padding(12)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(|t: &iced::Theme| container::Style {
+                        border: iced::border::rounded(16),
+                        ..ui::paper(t)
+                    })
+            ]
+            .spacing(10)
+            .padding(12),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(ui::board)
+        .into()
+    }
+
     fn top_bar(&self) -> Element<'_, Message> {
         let chat_toggle = button(icon(
             &ui::CHAT,
             18.0,
-            if self.chat_open { TEXT } else { MUTED },
+            ui::ON_NIGHT,
         ))
-        .padding(6)
-        .style(ui::icon_button)
+        .padding(8)
+        .style(ui::night_button(!self.chat_open))
         .on_press(Message::ToggleChat);
         let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
         tabs = tabs.push(Self::tab(
@@ -8885,15 +9033,7 @@ pick that file; the cards go into the deck “{pack}”.",
                 None,
             ));
         }
-        let toggle = button(icon(&ui::PANEL, 18.0, MUTED))
-            .padding(6)
-            .style(ui::icon_button)
-            .on_press(Message::ToggleSidebar);
-        row![
-            chat_toggle,
-            container(tabs).width(Length::Fill).clip(true),
-            toggle
-        ]
+        row![container(tabs).width(Length::Fill).clip(true), chat_toggle]
         .spacing(8)
         .align_y(Alignment::Center)
         .into()
@@ -8920,7 +9060,7 @@ pick that file; the cards go into the deck “{pack}”.",
             r = r.push(if i == last {
                 text(part).size(13).color(TEXT).font(Font {
                     weight: Weight::Medium,
-                    ..Font::DEFAULT
+                    ..ui::BODY
                 })
             } else {
                 text(part).size(13).color(MUTED)

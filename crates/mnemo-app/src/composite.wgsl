@@ -69,10 +69,10 @@ fn blurred_ao(uv: vec2<f32>) -> f32 {
 fn fs(i: VOut) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(hdr, samp, i.uv, 0.0);
 
-    // Background: a paper sweep matching the app's paper-and-ink theme (linear values; sRGB
-    // #fbf8f4 at the top to #ece5d8 at the bottom), a faint vignette and a fine paper grain.
-    let top = vec3<f32>(0.965, 0.939, 0.905);
-    let bottom = vec3<f32>(0.839, 0.784, 0.687);
+    // Background: a cool paper sweep matching the app's page (linear values; from near
+    // #eef1fc at the top to #c0ccea at the bottom), a faint vignette and a fine paper grain.
+    let top = vec3<f32>(0.855, 0.888, 0.965);
+    let bottom = vec3<f32>(0.520, 0.590, 0.830);
     var bg = mix(top, bottom, smoothstep(0.0, 1.0, i.uv.y));
     let vig = 1.0 - 0.1 * pow(length((i.uv - 0.5) * vec2<f32>(1.2, 1.0)), 2.0);
     bg *= vig;
@@ -93,8 +93,8 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         mmax = max(mmax, textureSampleLevel(mask, samp, i.uv + off, 0.0).r);
     }
     let edge = clamp((mmax - m0) * 3.0, 0.0, 1.0);
-    // Selected: black ink; hovered: deep olive (the theme's link colour). Linear values.
-    let outline = select(vec3<f32>(0.102, 0.107, 0.001), vec3<f32>(0.0033), mmax > 0.75);
+    // Selected: ink; hovered: the theme's link blue. Linear values.
+    let outline = select(vec3<f32>(0.019, 0.114, 0.450), vec3<f32>(0.011, 0.012, 0.042), mmax > 0.75);
     c = mix(c, outline, edge);
 
     if (u.texel.z < 0.5) {

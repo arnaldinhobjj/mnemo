@@ -127,7 +127,7 @@ pub fn sheet<'a>() -> Element<'a, Message> {
             .size(16)
             .font(iced::Font {
                 weight: iced::font::Weight::Semibold,
-                ..iced::Font::DEFAULT
+                ..ui::BODY
             })
             .color(TEXT)
             .width(Length::Fill),

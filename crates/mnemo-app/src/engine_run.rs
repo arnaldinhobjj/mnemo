@@ -371,7 +371,7 @@ pub fn panel(app: &App) -> Option<Element<'_, Message>> {
         .size(13)
         .font(Font {
             weight: iced::font::Weight::Medium,
-            ..Font::DEFAULT
+            ..ui::BODY
         })
         .color(TEXT),
         label(format!(

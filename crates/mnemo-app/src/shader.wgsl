@@ -250,7 +250,7 @@ fn fs_main(i: VOut, @builtin(front_facing) front: bool) -> FOut {
         let cell = g.ground.w * 0.08;
         let gp = abs(fract(i.world.xz / cell - 0.5) - 0.5) / fwidth(i.world.xz / cell);
         let line = 1.0 - min(min(gp.x, gp.y), 1.0);
-        let base = vec3<f32>(1.62, 1.24, 0.87) * (0.5 + 0.5 * sh) - vec3<f32>(0.2, 0.17, 0.12) * line;
+        let base = vec3<f32>(0.51, 0.63, 1.54) * (0.5 + 0.5 * sh) - vec3<f32>(0.09, 0.10, 0.20) * line;
         let a = fade * 0.92;
         o.color = vec4<f32>(base * a, a);
         o.mask = vec4<f32>(0.0);

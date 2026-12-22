@@ -22,7 +22,7 @@ fn msg(m: AiMsg) -> Message {
 
 const SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
-    ..Font::DEFAULT
+    ..ui::BODY
 };
 
 /// Below this width a seat's job is left out and the address row takes two lines.

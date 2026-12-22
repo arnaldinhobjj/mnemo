@@ -162,7 +162,7 @@ pub fn banner(app: &App, target: Target) -> Option<Element<'_, Message>> {
             if !heard.trim().is_empty() {
                 col = col.push(text(so_far(heard.trim())).size(13).color(MUTED).font(Font {
                     style: iced::font::Style::Italic,
-                    ..Font::DEFAULT
+                    ..ui::BODY
                 }));
             }
             return Some(col.into());
@@ -192,41 +192,43 @@ pub fn banner(app: &App, target: Target) -> Option<Element<'_, Message>> {
     Some(line.spacing(6).align_y(Alignment::Center).into())
 }
 
-/// The wave button beside the microphone: starts a spoken conversation (or opens the
-/// card to set it up), and while talking is a dark round stop button.
+/// The composer's main key while nothing is typed: **Talk** starts a spoken conversation
+/// (or opens the card to set it up), and **Stop** ends it.
 pub fn talk_button(app: &App) -> Element<'_, Message> {
+    talk_key(app, 14.0, [7, 14])
+}
+
+/// The same key, large, under Mnemo's opening question.
+pub fn big_talk_button(app: &App) -> Element<'_, Message> {
+    talk_key(app, 18.0, [12, 24])
+}
+
+fn talk_key(app: &App, size: f32, padding: [u16; 2]) -> Element<'_, Message> {
     let v = &app.voice;
-    let (face, hint): (Element<'_, Message>, &str) = if app.talk.is_some() {
-        (
-            button(icon(&ui::WAVE, 16.0, ui::on(TEXT)))
-                .padding(8)
-                .style(ui::round(TEXT, true))
-                .on_press(msg(VoiceMsg::Talk))
-                .into(),
-            "Stop talking",
-        )
-    } else {
-        let ready = v.ready() && v.speech_ready();
-        let busy = v.recording().is_some() || v.transcribing();
-        (
-            button(icon(
-                &ui::WAVE,
-                16.0,
-                if ready && !busy { TEXT } else { MUTED },
-            ))
-            .padding(8)
-            .style(ui::icon_button)
-            .on_press_maybe((!busy).then_some(msg(VoiceMsg::Talk)))
-            .into(),
-            if ready {
-                "Talk with Mnemo out loud"
-            } else {
-                "Set up talking with Mnemo"
-            },
-        )
+    let talking = app.talk.is_some();
+    let ready = v.ready() && v.speech_ready();
+    let busy = v.recording().is_some() || v.transcribing();
+    let (fill, label, hint) = match (talking, ready) {
+        (true, _) => (TEXT, "Stop talking", "End the spoken conversation"),
+        (false, true) => (ui::ACCENT, "Talk", "Talk with Mnemo out loud"),
+        (false, false) => (ui::ACCENT, "Talk", "Set up talking with Mnemo"),
     };
+    let ink = ui::on(fill);
     tooltip(
-        face,
+        button(
+            row![
+                icon(&ui::WAVE, size + 3.0, ink),
+                text(label).size(size).color(ink).font(iced::Font {
+                    weight: Weight::Semibold,
+                    ..ui::BODY
+                })
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding(padding)
+        .style(ui::round(fill, !busy))
+        .on_press_maybe((!busy).then_some(msg(VoiceMsg::Talk))),
         container(text(hint).size(12)).padding([4, 8]),
         tooltip::Position::Top,
     )
@@ -335,7 +337,7 @@ fn talk_section(app: &App, narrow: bool) -> Element<'_, Message> {
     let v = &app.voice;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let voice = v.settings.speech;
     let mut body = Column::new().spacing(8);
@@ -413,7 +415,7 @@ fn talk_section(app: &App, narrow: bool) -> Element<'_, Message> {
         });
         body = body.push(
             text(if v.ready() {
-                "Press the wave button beside the microphone to start. Headphones keep Mnemo \
+                "Press Talk to start. Headphones keep Mnemo \
                  from hearing itself."
             } else {
                 "Set up Whisper above too: it writes down what you say."
@@ -545,7 +547,7 @@ fn card_body(app: &App, narrow: bool) -> Element<'_, Message> {
     let v = &app.voice;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let model = v.settings.model;
     let close = button(icon(&ui::CLOSE, 15.0, MUTED))

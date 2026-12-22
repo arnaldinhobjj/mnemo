@@ -237,7 +237,7 @@ pub fn card(c: &Caption) -> Element<'_, Message> {
             header,
             text(c.title.clone()).size(17).font(Font {
                 weight: iced::font::Weight::Semibold,
-                ..Font::DEFAULT
+                ..ui::BODY
             }),
             text(c.body.clone()).size(14).color(TEXT),
         ]

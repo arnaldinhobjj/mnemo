@@ -1,4 +1,4 @@
-//! The right-hand sidebar: Files (the project tree), Activity (what Mnemo is doing), You
+//! The drawer beside the rail: Files (the project tree), Activity (what Mnemo is doing), You
 //! (what the learner knows and how they learn best) and Part (the isolated side chat for
 //! the selected 3D part). Styled after claude.ai's file browser
 //! and session panel.
@@ -27,7 +27,7 @@ pub const NEW_PROJECT_INPUT: &str = "new-project-name";
 
 const SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
-    ..Font::DEFAULT
+    ..ui::BODY
 };
 
 pub fn view(app: &App) -> Element<'_, Message> {

@@ -27,7 +27,7 @@ pub fn input_id(msg: usize, block: usize) -> String {
     format!("graph-input-{msg}-{block}")
 }
 
-/// The colours of the curves, in order (the code colours: distinct on the cream page).
+/// The colours of the curves, in order (the code colours: distinct on paper).
 const CURVES: [Color; 4] = [
     ui::CODE_FUNCTION,
     ui::CODE_VARIABLE,
@@ -64,7 +64,7 @@ pub fn card<'a>(
     };
     col = col.push(text(title).size(14).font(Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     }));
     col = col.push(
         canvas_widget(Graph {
@@ -72,7 +72,7 @@ pub fn card<'a>(
             values: values.clone(),
         })
         .width(Length::Fill)
-        .height(Length::Fixed(260.0)),
+        .height(Length::Fill),
     );
     // The curves, each removable.
     if !plot.curves.is_empty() {
@@ -240,7 +240,7 @@ impl<Message> canvas::Program<Message> for Graph {
                 position: at,
                 color: colour,
                 size: Pixels(11.0),
-                font: Font::DEFAULT,
+                font: ui::BODY,
                 align_x: if centred {
                     iced::widget::text::Alignment::Center
                 } else {

@@ -31,6 +31,13 @@ not something a trial has tested.
 Its notes are `encoding_and_attention.md`, `consolidation_and_timing.md`,
 `errors_and_misconceptions.md` and `transfer_and_self_regulation.md` in [`notes/`](notes).
 
+## Learning by conversation and pictures (December 2026)
+
+[`learning-by-conversation-and-pictures.md`](learning-by-conversation-and-pictures.md) asks
+how a tutor that talks and shows pictures should behave: turn length, pauses, interruptions,
+captions, and when a visual helps or doesn't. It ends with ranked, testable rules and a "do
+not build" list. Voice has not been shown to teach more than text.
+
 ### Limits of the first review
 
 - Journal sites could not be opened when it was written, so almost every figure comes
