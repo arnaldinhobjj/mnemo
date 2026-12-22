@@ -390,7 +390,7 @@ Gaps between [`docs/research/how-the-brain-keeps-what-it-learns.md`](docs/resear
 - [x] Old mix-ups: a wrong option picked while sure, or on two occasions, is kept with its idea, named when it returns or is beaten in a review, and told to Claude (`mnemo_core::mixups`). Corrected errors tend to return; keeping a record of them is untested, so it changes no status or schedule.
 - [x] Two cases to compare, a twelfth way of explaining (`Approach::TwoCases`). Comparing cases: d = 0.50 over 57 experiments.
 - [x] A quick check left behind shows its right answer after two more messages, so a wrong option isn't what stays.
-- [ ] Try all of this with real Claude: whether its new situations really are new and don't give the idea away, and how it uses the old mix-ups (only `scripts/mock_claude.py` was used).
+- [x] Tried with real Claude (Opus 5.6, medium effort, `live_check.rs`, 2026-12-22): new situations, their grading, old mix-ups and two cases. Its first hint gave the method away and its camshaft situations were machines with a belt; both instructions were tightened and the next run was clean. The learner was played by Claude, and the replies weren't looked at in the app.
 - [ ] "Remember until…": ask how long an idea should last, use it for the first gap, and after a plan's goal day ask "Keep this?".
 - [ ] Sketch from memory, then compare with the right picture (support that makes learners check their drawing: g = 0.35).
 - [ ] A problem without help some time after every revealed answer.
