@@ -34,7 +34,7 @@ mandatory rules.** When unsure, read it.
 | [`3d-model-quality`](.claude/skills/3d-model-quality/SKILL.md) | creating or changing any 3D model on any subject (machine, building, organ, plant, molecule…), its library parts or glTF assets; changing the renderer or shaders, the parts library or the assembly editor. |
 | [`mechanism-simulation`](.claude/skills/mechanism-simulation/SKILL.md) | making any 3D model move or run from one driver value (engine, gearbox, clock, pump, heart, robot arm…), and the controls, captions, phase colours and sound that explain it. |
 | [`chat-teaching-animations`](.claude/skills/chat-teaching-animations/SKILL.md) | adding or changing looping "how it works" animations in chat replies, on any subject (mechanics, physics, biology, chemistry, maths, computing…). |
-| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), proof of learning (landed, then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), Coming back (days with a review in the You tab), review stats (`stats.rs`), hard cards, the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, the questions asked before a lesson (`diagnose` blocks, the Before we start card), or the slash commands in the composer.; memory cards (`flash.rs`, `cards.rs`: front and back, the ```` ```cards ```` block, the Cards panel, the palace Hint; picture cards that hide a diagram's labels, `occlude.rs`) |
+| [`adaptive-teaching`](.claude/skills/adaptive-teaching/SKILL.md) | adding or changing a way of explaining (song, story, abstract rule…), how confusion is spotted and the next approach chosen, the `teaching` block, the learner profile, the one-click quick checks (`quiz` blocks) and their spaced reviews, teaching it back (`feedback` blocks), what the learner knows (`mastery.rs`, the You tab, grouped by subject), proof of learning (landed, then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence and calibration, prerequisites (`builds_on`), Wrap up (free recall), Use it somewhere new (`transfer.rs`), old mix-ups (`mixups.rs`), Coming back (days with a review in the You tab), review stats (`stats.rs`), hard cards, the "I get it" / "Teach it back" / "Explain it another way" controls, the Teach it back offer when an idea lands, the questions asked before a lesson (`diagnose` blocks, the Before we start card), or the slash commands in the composer.; memory cards (`flash.rs`, `cards.rs`: front and back, the ```` ```cards ```` block, the Cards panel, the palace Hint; picture cards that hide a diagram's labels, `occlude.rs`) |
 | [`mnemo-ui-conventions`](.claude/skills/mnemo-ui-conventions/SKILL.md) | building or restyling any screen, panel, card or button (palette, style helpers, iced 0.14 pitfalls). |
 | [`headless-app-verification`](.claude/skills/headless-app-verification/SKILL.md) | saying any visible change works: run the app headless, drive it, screenshot it, look. |
 
@@ -50,6 +50,7 @@ the result, and the mistakes made before.
 
 | Command | What it gives you |
 |---|---|
+| `cargo test -p mnemo-app --bin mnemo-app live_check -- --ignored --nocapture` | The tutor checked against real Claude (24 paid requests on the user's key, only when they ask); the conversations go to `target/live-check/report.md`. |
 | `cargo run -p mnemo-app` | The app (`--project <dir>`, `--projects-dir <dir>`, or a `.glb` path). |
 | `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>` | PNG renders of the 3D engine (assembled, half and fully exploded, close-up, rear, cutaway, running) without a window. Add `palace` for a sample memory palace (four houses of different sizes) or `object` for every palace object on a grid. |
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. Names may be `scene:<sample or file>` or `scenes`. |
@@ -183,6 +184,12 @@ Functions in code meant to be reused:
   teaching line of the newest reply is hidden in a practice chat until it is answered.
   `mnemo_core::chat::headed` says whether a message has a heading line (teach-back,
   refresher, wrap-up, practice); add new headed kinds there.
+- `mnemo_core::transfer` (`ready`, `message`, `read`, `context`, `parse_block`, `HEADING`) and
+  `chat::{situation_invite, open_situation, transfer_card}`, `App::record_transfer`: **Use it
+  somewhere new** (also `/apply`); the idea is not named until the try is graded.
+- `mnemo_core::mixups` (`Mixup`, `Concepts::{mixed_up, put_right, mixups_context}`,
+  `Concept::held_mixups`): wrong options a learner has held, named by a review when they
+  return or are beaten (`Review::hunch`). They never change a status or a schedule.
 - Prerequisites: the teaching block's `builds_on` (`teaching::Note::builds_on`) is kept
   by `Concepts::set_builds_on`; `foundations(name)`, `needed_by(name)` and
   `foundations_context(name)` (added to Claude's context for the chat's current concept)

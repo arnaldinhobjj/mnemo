@@ -278,6 +278,13 @@ pub fn page(
             ));
         }
     }
+    let held = c.held_mixups();
+    if !held.is_empty() {
+        out.push_str("\n## Easy to mix up\n\n");
+        for m in held {
+            out.push_str(&format!("- {} ({})\n", m.words(), m.state(now)));
+        }
+    }
     let history = c.history();
     if !history.is_empty() {
         out.push_str("\n## History\n\n");

@@ -1,0 +1,41 @@
+# Checks the tutor against real Claude (crates/mnemo-app/src/live_check.rs). Every run sends
+# 24 paid requests on the MNEMO_LIVE_KEY secret, so it starts only when this file itself
+# changes on the branch below, never on other pushes or pull requests.
+# Last run for: truly new situations, and first hints that only nudge.
+name: Live check
+
+on:
+  push:
+    branches: [claude/project-thread-j78vdd]
+    paths: [.github/workflows/live-check.yml]
+
+permissions:
+  contents: read
+
+concurrency: live-check
+
+jobs:
+  live-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config cmake clang
+      - name: Build, without the key
+        run: cargo test --locked -p mnemo-app --bin mnemo-app --no-run
+      - name: Ask real Claude
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.MNEMO_LIVE_KEY }}
+        run: |
+          set -o pipefail
+          test -n "$ANTHROPIC_API_KEY" || { echo "The MNEMO_LIVE_KEY secret is empty or missing"; exit 1; }
+          cargo test --locked -p mnemo-app --bin mnemo-app live_check::live_check -- --ignored --nocapture 2>&1 | tee live-check.md
+      - name: Keep the conversations
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-check
+          path: live-check.md
+          if-no-files-found: ignore

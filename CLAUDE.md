@@ -23,7 +23,7 @@ read its two tables before adding or changing a way Mnemo teaches).
   `diagnosis.rs`: the questions asked before a lesson; `feedback.rs`: teaching it back;
   `mastery.rs`: what the learner knows; `steps.rs`: Step check; `stats.rs`: review stats; `fsrs.rs`: the FSRS schedule option and how well it predicts;
   `spend.rs`: the monthly limit for Claude; `plan.rs`: the study plan with a goal date, its ready checks and course placement; `sources.rs`: teaching from the project's
-  `sources/` files, with citations; `focus.rs`: focus sessions; `daily.rs`: today's learning note; `search.rs`: search everything; `share.rs`: card packs as files; `character.rs`: the tutor's tone and voice per project, kept in `mnemo-project.json`; `display.rs`: text size and reduced motion; `anki.rs`: Anki's text notes in and out; `matching.rs`: Quick match; `welcome.rs`: the first-run welcome; `plot.rs`: graphs (the `plot` block and its expressions), drawn by `mnemo-app`'s `graph.rs`; `pronounce.rs`: the `say` block and marking a spoken try word by word; `roleplay.rs`: roleplay practice and its notes; `recap.rs`: the two-voice spoken recap (played by `mnemo-app`'s `recap_play.rs`); `playground.rs`: running JavaScript in a QuickJS sandbox (the card is `mnemo-app`'s `playground_ui.rs`); `ideas.rs`: each idea's linked page and the `mnemo://idea/…` and `mnemo://file/…` links; `idea_map.rs`: the mind map's layout, drawn by `mnemo-app`'s `mind_map.rs`).
+  `sources/` files, with citations; `focus.rs`: focus sessions; `daily.rs`: today's learning note; `search.rs`: search everything; `share.rs`: card packs as files; `character.rs`: the tutor's tone and voice per project, kept in `mnemo-project.json`; `display.rs`: text size and reduced motion; `anki.rs`: Anki's text notes in and out; `matching.rs`: Quick match; `welcome.rs`: the first-run welcome; `plot.rs`: graphs (the `plot` block and its expressions), drawn by `mnemo-app`'s `graph.rs`; `pronounce.rs`: the `say` block and marking a spoken try word by word; `roleplay.rs`: roleplay practice and its notes; `recap.rs`: the two-voice spoken recap (played by `mnemo-app`'s `recap_play.rs`); `playground.rs`: running JavaScript in a QuickJS sandbox (the card is `mnemo-app`'s `playground_ui.rs`); `ideas.rs`: each idea's linked page and the `mnemo://idea/…` and `mnemo://file/…` links; `transfer.rs`: Use it somewhere new; `mixups.rs`: the wrong ideas a learner has held; `idea_map.rs`: the mind map's layout, drawn by `mnemo-app`'s `mind_map.rs`).
   `paper.rs`: research papers (Research first: a research agent writes a cited paper, a
   separate reviewer marks it, and only a passing one reaches the tutor; the requests are in
   `mnemo-app`'s `research.rs`). Test it only against the mock: real runs search the web on
@@ -78,7 +78,7 @@ Current skills:
   what the learner knows (the You tab, grouped by subject), proof of learning (landed,
   then solid only on a later right answer from memory), hints, Rule one out, Sure / Guessing confidence
   and calibration, prerequisites (`builds_on`), fill-in-the-blank and put-in-order checks, Wrap up (free recall), Mixed practice
-  (interleaving), Coming back (days with a review in the You tab), the "I get it" / "Teach it back" / "Explain it another way" controls,
+  (interleaving), Use it somewhere new, old mix-ups, Coming back (days with a review in the You tab), the "I get it" / "Teach it back" / "Explain it another way" controls,
   the Teach it back offer when an idea lands, the questions asked before a lesson (the
   Before we start card), and the composer's slash commands.
 - `mnemo-ui-conventions`: palette, style helpers, layout rules and iced 0.14 pitfalls for
@@ -106,6 +106,13 @@ Chat animations, without a window or GPU:
 
 ```bash
 cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]
+```
+
+Teaching checked against real Claude (24 paid requests on the user's key, so only when they
+ask; `live_check.rs`):
+
+```bash
+cargo test -p mnemo-app --bin mnemo-app live_check -- --ignored --nocapture
 ```
 
 ## Running the app headless (Linux containers)

@@ -32,6 +32,8 @@ pub struct Ctx {
     pub tried: Vec<Approach>,
     /// How far up the hint ladder the learner is on the current question.
     pub hint_step: usize,
+    /// The last reply graded an answer and asks nothing more ([`chat::graded_last`]).
+    pub graded: bool,
     /// A quick check, fill-in or ordering question waits for an answer.
     pub open_check: bool,
     /// The chat's ideas, in order, once each.
@@ -45,6 +47,8 @@ pub struct Ctx {
     pub practice: Vec<String>,
     /// Whether those ideas are easily confused ([`mnemo_core::practice::close`]).
     pub practice_close: bool,
+    /// How many solid ideas are ready to be used in a new situation.
+    pub situations: usize,
     /// A reply is still coming in.
     pub busy: bool,
     /// Research first is on.
@@ -80,6 +84,7 @@ impl Ctx {
                 .collect(),
             concept,
             hint_step: chat::hint_step(messages),
+            graded: chat::graded_last(messages),
             open_check: last.is_some_and(|m| {
                 chat::quiz_of(&m.text).is_some()
                     || chat::blank_of(&m.text).is_some()
@@ -97,6 +102,7 @@ impl Ctx {
             due_cards: app.checks.due_kinds(now).1,
             practice: practice.iter().map(|c| c.name.clone()).collect(),
             practice_close: mnemo_core::practice::close(&app.concepts, &practice),
+            situations: mnemo_core::transfer::ready(&app.concepts, now).len(),
             busy: app.conversation.is_streaming(),
             research_on: app.research_first,
             no_research: app.can_research().err(),
@@ -176,7 +182,9 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
                     "Your try, then the answer step by step",
                 ][step]
                     .into(),
-                run: if ctx.hint_step >= HINTS.len() {
+                run: if ctx.graded {
+                    Err("No question is waiting")
+                } else if ctx.hint_step >= HINTS.len() {
                     Err("You've seen the answer")
                 } else if step + 1 == HINTS.len() {
                     // "Show me" asks for a try first (the composer's attempt mode).
@@ -405,6 +413,18 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         ),
         (
             Entry {
+                name: "apply".into(),
+                label: "Use a solid idea in a new situation".into(),
+                run: if ctx.situations == 0 {
+                    Err("No solid idea has rested long enough")
+                } else {
+                    send(mnemo_core::transfer::message(), false, false)
+                },
+            },
+            &["transfer", "situation", "elsewhere"],
+        ),
+        (
+            Entry {
                 name: "research".into(),
                 label: if ctx.research_on {
                     "Research first: on. Turn it off".into()
@@ -516,6 +536,19 @@ mod tests {
     }
 
     #[test]
+    fn apply_waits_for_a_rested_solid_idea() {
+        let ctx = lesson();
+        let found = matches(&ctx, "apply");
+        assert_eq!(names(&found), ["apply"]);
+        assert!(found[0].run.is_err());
+        let ctx = Ctx {
+            situations: 2,
+            ..lesson()
+        };
+        assert!(matches(&ctx, "transfer")[0].run.is_ok(), "by another word");
+    }
+
+    #[test]
     fn a_bare_slash_lists_everyday_commands_runnable_first() {
         let all = matches(&lesson(), "");
         assert!(!names(&all).contains(&"song"), "ways come by name only");
@@ -528,7 +561,7 @@ mod tests {
                 "new"
             ]
         );
-        assert_eq!(names(&all[n..]), ["wrap", "review", "practice"]);
+        assert_eq!(names(&all[n..]), ["wrap", "review", "practice", "apply"]);
         assert_eq!(
             all.iter()
                 .find(|e| e.name == "wrap")
@@ -608,6 +641,14 @@ mod tests {
         assert_eq!(
             matches(&shown, "hint")[0].run.as_ref().err(),
             Some(&"You've seen the answer")
+        );
+        let graded = Ctx {
+            graded: true,
+            ..lesson()
+        };
+        assert_eq!(
+            matches(&graded, "hint")[0].run.as_ref().err(),
+            Some(&"No question is waiting")
         );
         let due = Ctx {
             due: 2,

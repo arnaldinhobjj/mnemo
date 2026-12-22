@@ -224,14 +224,10 @@ impl Palace {
         dir.join(FILE)
     }
 
-    /// Loads the palace in `dir`; a missing file is an empty palace.
-    pub fn load(dir: &Path) -> io::Result<Palace> {
-        match std::fs::read_to_string(Self::path(dir)) {
-            Ok(text) => serde_json::from_str(&text)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Palace::default()),
-            Err(e) => Err(e),
-        }
+    /// Loads the palace in `dir`; a missing or unreadable file gives an empty one (an
+    /// unreadable one is kept as a copy: see [`crate::store::load_json`]).
+    pub fn load(dir: &Path) -> Palace {
+        crate::store::load_json(&Self::path(dir))
     }
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {
@@ -792,11 +788,20 @@ mod tests {
     fn saves_and_loads() {
         let dir = std::env::temp_dir().join(format!("mnemo-palace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(Palace::load(&dir).unwrap(), Palace::default());
+        assert_eq!(Palace::load(&dir), Palace::default());
         let mut p = Palace::default();
         p.add("Physics", item("Radio waves"));
         p.save(&dir).unwrap();
-        assert_eq!(Palace::load(&dir).unwrap(), p);
+        assert_eq!(Palace::load(&dir), p);
+        // A damaged file is kept before the next lesson's objects are saved over it.
+        std::fs::write(Palace::path(&dir), r#"{"houses": [{"topic": "Phys"#).unwrap();
+        let mut fresh = Palace::load(&dir);
+        assert_eq!(fresh, Palace::default());
+        fresh.add("Cars", item("Cam lobe"));
+        fresh.save(&dir).unwrap();
+        let told = crate::store::take_unreadable();
+        let kept = told[0].kept.as_ref().unwrap();
+        assert!(std::fs::read_to_string(kept).unwrap().contains("Phys"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

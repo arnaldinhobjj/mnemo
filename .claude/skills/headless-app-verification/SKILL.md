@@ -314,6 +314,14 @@ shows **Mixed practice** below the pick-up card; **Start** sends "Mixed practice
 and the mock answers with the camshaft quick check. Check that no "Explained … · <idea>"
 line shows under the open check, and that it appears once the check is answered.
 
+Use it somewhere new and old mix-ups: write `Learner/concepts.json` by hand with a solid
+idea (and, for mix-ups, a `mixups` entry with `sure: true`) and `checks.json` with a due
+check. **Start** on **Use it somewhere new** (or `/apply`) sends "New situation · …"; the
+mock sets the music-box problem. An answer containing "half" is graded solid, anything else
+not yet; press **Hint** first to see "Used after a hint". The problem must show no idea's
+name and only the hint chip. In the review, picking the old wrong option, or the right one,
+must show the line about it.
+
 Prerequisites: the mock's camshaft lessons say they build on "The four-stroke cycle",
 and "I'm lost on the four-stroke cycle" teaches that one (confused). Ask that first, then
 the camshaft question in a new chat and "I don't get it": the mock's log shows "“Why the

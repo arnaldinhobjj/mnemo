@@ -13,6 +13,10 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] The composer's model list is remembered between launches (`chat_model` in `ai.json`), unless it was the local AI and that has since been disconnected (`ModelChoice::at_launch`).
 - [ ] Local AI: on a real Mac, check the key lands in the Keychain (account `local`).
 
+- [x] The four serious problems from the whole-app test (2026-12-22): a memory card no longer gives away the check on its idea (the check comes first, waits after the card, and is no proof soon after it); no **Hint** once an answer is graded and nothing is asked; a reply cut off partway says so and its cards say they weren't saved; a damaged palace file is kept as a copy like the other learner files, and the learner is told what couldn't be read.
+- [ ] The 22 smaller problems from the same test (list kept in the project, not here): Arnaldo decides which to fix.
+- [ ] Quick match shows fronts and backs of cards, which can also give a quick check away; it doesn't count as showing the idea yet.
+
 - [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
 - [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.
 - [x] Restyle after Garcy Studio (an Awwwards Site of the Day picked at random): paper off-white, black outlines with hard shadows, pill buttons that turn yellow on hover, acid-yellow accent as a fill only (`ON_ACCENT` / `ACCENT_INK` for text), bundled Inter Display ExtraBold for headings.
@@ -381,6 +385,22 @@ Gaps between what [`docs/research/science-of-effective-teaching-and-learning.md`
 - [x] Coming back is the binding constraint: students used an available AI tutor in 17% of the sessions where they made a mistake, and tutoring works best at three or more sessions a week. The You tab now opens with **Coming back**: the last 7 days as squares, filled on days with a review, and a line on the rhythm to aim for (3 days a week; `mnemo_core::rhythm`, `sidebar::rhythm_section`). A day counts when the learner answered from memory (a quick check or recall on an idea out of sight an hour or more, so reviews, mixed practice and refreshers, not lesson checks) or walked the palace; it is worked out from stored evidence, so nothing new is saved. Days are 24-hour windows back from now, not calendar days.
 - [ ] Coming back, still open: reminders while Mnemo is closed (the item under Now; it needs a bundled macOS app and can't be checked on Linux). The palace keeps only each object's last walk, so older walks drop out of the week once the object is walked again.
 - [x] Require a try before the worked answer: **Show me** (the chip, or `/hint` at that step) puts the composer in attempt mode (`App::attempting`, `Message::{AttemptFirst, AttemptCancel, AttemptCantStart}`): "Your try first, then the steps against it", placeholder "Your best try, however rough…", with **I can't start** as the way out. The try is sent with the request (`chat::attempt_message`, "My try: …\n\nShow me the answer, step by step, against my try."), so the steps follow at once; the prompt has Claude name what the try got right and mark the step where it went off. `chat::CANT_START` sends the worked answer without a try. Both end the ladder (`hint_step`). An attempt helps when the answer follows promptly; open access to answers left students 17% behind once it was taken away.
+
+### From how the brain keeps what it learns
+
+Gaps between [`docs/research/how-the-brain-keeps-what-it-learns.md`](docs/research/how-the-brain-keeps-what-it-learns.md) and the app. The report gives the sources and their limits.
+
+- [x] Use it somewhere new: a problem from an unfamiliar situation for a solid idea, without naming the idea (`mnemo_core::transfer`, the empty chat and `/apply`). Practice on varied examples: won in 4 of 4 experiments two days later, and d = 0.53 in a test straight away on 38 people.
+- [x] Old mix-ups: a wrong option picked while sure, or on two occasions, is kept with its idea, named when it returns or is beaten in a review, and told to Claude (`mnemo_core::mixups`). Corrected errors tend to return; keeping a record of them is untested, so it changes no status or schedule.
+- [x] Two cases to compare, a twelfth way of explaining (`Approach::TwoCases`). Comparing cases: d = 0.50 over 57 experiments.
+- [x] A quick check left behind shows its right answer after two more messages, so a wrong option isn't what stays.
+- [x] Tried with real Claude (Opus 5.6, medium effort, `live_check.rs`, 2026-12-22): new situations, their grading, old mix-ups and two cases. Its first hint gave the method away and its camshaft situations were machines with a belt; both instructions were tightened and the next run was clean. The learner was played by Claude, and the replies weren't looked at in the app.
+- [ ] "Remember until…": ask how long an idea should last, use it for the first gap, and after a plan's goal day ask "Keep this?".
+- [ ] Sketch from memory, then compare with the right picture (support that makes learners check their drawing: g = 0.35).
+- [ ] A problem without help some time after every revealed answer.
+- [ ] Don't introduce two new look-alike ideas in one sitting; teach each alone, then mix them.
+- [ ] Sure / Guessing while a rule is still new (a decision for the user): one preregistered study (N = 710) found confidence ratings reduced rule learning, so consider asking only in reviews.
+- [ ] If-then study plans ("after breakfast, I open Mnemo").
 
 ## Milestone 3 — Brain
 

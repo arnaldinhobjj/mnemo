@@ -256,7 +256,7 @@ impl std::fmt::Display for Ai {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Ai::Chat => "Same as the chat",
-            Ai::Opus => "Claude Opus 5.5",
+            Ai::Opus => "Claude Opus 5.6",
             Ai::Sonnet => "Claude Sonnet 5.5",
             Ai::Haiku => "Claude Haiku 5.5",
             Ai::Local => "Local AI",

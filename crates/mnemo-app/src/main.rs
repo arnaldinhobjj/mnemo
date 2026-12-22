@@ -17,6 +17,8 @@ mod engine_captions;
 mod engine_run;
 mod graph;
 mod handout;
+#[cfg(test)]
+mod live_check;
 mod mind_map;
 mod occlude;
 mod palace_view;
@@ -338,6 +340,8 @@ pub enum Message {
     /// Picks a tile: a front, or a back, by pair.
     MatchPick(mnemo_core::matching::Side, usize),
     MatchClose,
+    /// The learner has read which saved work couldn't be read.
+    UnreadableSeen,
     /// A second of a quick match round (the clock moves).
     MatchTick,
     /// Saves a pack as Anki's text notes, for Anki's File → Import.
@@ -894,6 +898,9 @@ pub struct App {
     plan: Option<mnemo_core::plan::Plan>,
     /// The first-run welcome card's answers, while it is showing.
     pub first_run: Option<FirstRunForm>,
+    /// Saved work that couldn't be read at the start, a line each, until the learner has
+    /// seen it.
+    pub unreadable: Vec<String>,
     /// The ready-to-move-on check running in this chat, if any.
     ready_check: Option<mnemo_core::plan::ReadyCheck>,
     /// The course placement running in this chat, if any.
@@ -1179,6 +1186,48 @@ pub struct Review {
     /// Ideas this review made solid or mastered, with the new status ("solid"): said at the
     /// end, since an answer from memory on a later day is real progress.
     pub grown: Vec<(String, &'static str)>,
+    /// About the answer just given: the learner's old mix-up on this check came back, or
+    /// was put right (`mnemo_core::mixups`).
+    pub hunch: Option<String>,
+}
+
+/// What the learner is told about saved work in `file` that couldn't be read, kept as `kept`.
+fn unreadable_line(file: &str, kept: Option<String>) -> String {
+    let what = match file {
+        "palace.json" => "Your memory palace starts",
+        "concepts.json" => "The record of what you know starts",
+        "checks.json" => "Your quick checks and memory cards start",
+        "learner.json" => "The notes on how you learn best start",
+        _ => "The saved work in it starts",
+    };
+    match kept {
+        Some(kept) => format!("{what} empty. The damaged file is kept as {kept}."),
+        None => format!("{what} empty. The damaged file, {file}, couldn't be copied."),
+    }
+}
+
+/// Said under a right review answer on a check the learner once got wrong by a mix-up: the
+/// old belief beside the right one, now that the right one came from memory.
+fn put_right_words(m: &mnemo_core::mixups::Mixup) -> String {
+    format!(
+        "You once picked {}{} This time the right idea won.",
+        m.words(),
+        if m.words().ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        }
+    )
+}
+
+/// Said under a wrong review answer that is the same as an earlier one.
+fn came_back_words(m: &mnemo_core::mixups::Mixup, right: &str, now: u64) -> String {
+    format!(
+        "You picked this {} too. Old hunches often come back after they've been put right. \
+Before you go on, say to yourself why “{right}” beats “{}”.",
+        mnemo_core::mastery::ago(m.last, now),
+        m.picked
+    )
 }
 
 /// Why a check the learner reported is out of reviews.
@@ -1316,6 +1365,7 @@ impl Review {
             relearnt: 0,
             hard: Vec::new(),
             grown: Vec::new(),
+            hunch: None,
         })
     }
 
@@ -1441,6 +1491,7 @@ impl Review {
         self.hinted = false;
         self.turned = false;
         self.grade = None;
+        self.hunch = None;
         if let Some(c) = self.card().and_then(|i| deck.cards.get(i)) {
             (self.check, self.fresh) = Self::shown(c, now.wrapping_add(self.at as u64));
         }
@@ -1823,6 +1874,7 @@ impl App {
             ready_check: None,
             placement: None,
             first_run: None,
+            unreadable: Vec::new(),
             display: Default::default(),
             mac_reduces_motion: mac_reduces_motion(),
             plan_form: PlanForm::default(),
@@ -1869,6 +1921,7 @@ impl App {
         app.checks = mnemo_core::checks::Deck::load(&learner_dir(&app.projects_dir));
         app.concepts = mnemo_core::mastery::Concepts::load(&learner_dir(&app.projects_dir));
         app.papers = mnemo_core::paper::Papers::load(&papers_dir(&app.projects_dir));
+        app.note_unreadable();
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.ai = mnemo_core::team::Settings::load(&settings_dir(&app.projects_dir));
@@ -1925,6 +1978,31 @@ impl App {
             app.file_dropped(file);
         }
         app
+    }
+
+    /// Tells the learner which saved work couldn't be read at the start (on the empty chat,
+    /// in Activity and in the palace) and where the old file is.
+    fn note_unreadable(&mut self) {
+        for file in mnemo_core::store::take_unreadable() {
+            let name = |p: &std::path::Path| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            let line = unreadable_line(&name(&file.path), file.kept.as_deref().map(name));
+            let id = self
+                .activity
+                .start(ActivityKind::File, format!("Read {}", name(&file.path)));
+            if let Some(kept) = &file.kept {
+                self.activity
+                    .note(id, format!("Kept as {}", kept.display()));
+            }
+            self.activity.fail(id, line.clone());
+            if name(&file.path) == "palace.json" {
+                self.palace.error = Some(line.clone());
+            }
+            self.unreadable.push(line);
+        }
     }
 
     fn title(&self) -> String {
@@ -4018,6 +4096,7 @@ impl App {
                     }
                 }
             }
+            Message::UnreadableSeen => self.unreadable.clear(),
             Message::FlashHint => {
                 if let Some(r) = &mut self.review {
                     if r.check.is_flash() && !r.answered() {
@@ -4029,6 +4108,15 @@ impl App {
                 if let Some(r) = &mut self.review {
                     if r.check.is_flash() && !r.answered() {
                         r.turned = true;
+                        // The answer is on screen: a quick check on the idea soon after
+                        // shows what is still in mind, not what was learnt.
+                        let idea = r
+                            .card()
+                            .and_then(|i| self.checks.cards.get(i))
+                            .map(|c| c.concept.clone())
+                            .unwrap_or_default();
+                        self.concepts.explained(&idea, chat_store::now_secs());
+                        self.save_concepts();
                     }
                 }
             }
@@ -4795,6 +4883,13 @@ impl App {
         }
         if let Some(c) = self.checks.cards.get(card) {
             let (concept, chat) = (c.concept.clone(), c.chat.clone());
+            let asked = c.check.question().to_string();
+            self.note_hunch(
+                &concept,
+                &asked,
+                right && !hinted && sure != Some(Sure::Guessing),
+                now,
+            );
             self.record_concept(
                 &concept,
                 chat,
@@ -4806,6 +4901,33 @@ impl App {
                 }),
             );
         }
+    }
+
+    /// Sets the review's answer beside the learner's old mix-ups on that check: a wrong pick
+    /// is noted (and said to be the same as last time when it is), an unaided right answer a
+    /// day or more later puts the old one right. Saved with the evidence that follows.
+    fn note_hunch(&mut self, concept: &str, question: &str, right_unaided: bool, now: u64) {
+        use mnemo_core::checks::Check;
+        let Some(r) = &mut self.review else {
+            return;
+        };
+        r.hunch = match (&r.check, r.picked) {
+            _ if right_unaided => self
+                .concepts
+                .put_right(concept, question, now)
+                .map(|m| put_right_words(&m)),
+            (Check::Choice(q), Some(k)) if !q.is_right(k) => self
+                .concepts
+                .mixed_up(
+                    concept,
+                    question,
+                    (&q.options[k].text, &q.options[k].why),
+                    r.sure == Some(mnemo_core::quiz::Sure::Sure),
+                    now,
+                )
+                .map(|m| came_back_words(&m, &q.options[q.answer].text, now)),
+            _ => None,
+        };
     }
 
     /// When the learner's message answers the quick check in the last reply: tells Claude
@@ -4924,7 +5046,29 @@ is \"{}\".",
                 q.options[q.answer].text
             );
         }
+        let missed = (!right).then(|| (q.question.clone(), q.options[k].clone()));
         self.keep_quiz(q, right, ruled > 0, sure);
+        // The mix-up is kept on the idea; one picked before is said to have come back.
+        if let (Some((asked, option)), Some(note)) = (
+            missed,
+            chat::teaching_notes(&self.conversation.messages).last(),
+        ) {
+            let now = mnemo_core::chat_store::now_secs();
+            if let Some(m) = self.concepts.mixed_up(
+                &note.concept,
+                &asked,
+                (&option.text, &option.why),
+                sure == Some(Sure::Sure),
+                now,
+            ) {
+                quiz_note.push_str(&format!(
+                    " They held this same mix-up before ({}): say kindly that old hunches \
+come back, and set the two ideas side by side.",
+                    mnemo_core::mastery::ago(m.last, now)
+                ));
+            }
+            self.save_concepts();
+        }
         self.record_ready(unaided);
         quiz_note
     }
@@ -5439,6 +5583,17 @@ check it again later without help.",
                 !self.concepts.concepts.is_empty(),
             );
         }
+        // A problem from a new situation: Claude is told which idea to set it on, the
+        // learner isn't.
+        let situation = if mnemo_core::transfer::read(&question).is_some() {
+            mnemo_core::transfer::context(
+                mnemo_core::transfer::ready(&self.concepts, mnemo_core::chat_store::now_secs())
+                    .first()
+                    .copied(),
+            )
+        } else {
+            String::new()
+        };
         // A photo dropped on the window goes with this message.
         let photos: Vec<String> = self
             .photo
@@ -5536,6 +5691,14 @@ check it again later without help.",
                             .map(|p| mnemo_core::character::context(p.meta.character))
                             .unwrap_or_default(),
                         quiz_note,
+                        situation,
+                        self.concepts.mixups_context(
+                            chat::teaching_notes(&self.conversation.messages)
+                                .last()
+                                .map(|n| n.concept.as_str()),
+                            &question,
+                            mnemo_core::chat_store::now_secs(),
+                        ),
                         {
                             let notes = chat::teaching_notes(&self.conversation.messages);
                             let past = notes
@@ -6053,16 +6216,14 @@ given to the tutor.",
                         self.end_stream(false);
                     }
                     Some(Err(message)) => {
-                        let started = self
-                            .conversation
-                            .messages
-                            .last()
-                            .is_some_and(|m| !m.text.is_empty());
-                        self.append_reply(&format!(
-                            "{}{}{message}",
-                            if started { "\n\n" } else { "" },
-                            chat::FAILED
-                        ));
+                        let note = chat::failure_note(
+                            self.conversation
+                                .messages
+                                .last()
+                                .map_or("", |m| m.text.as_str()),
+                            &message,
+                        );
+                        self.append_reply(&note);
                         if let Some(s) = self.stream.take() {
                             self.team_stage = None;
                             self.reply_wait = None;
@@ -7999,6 +8160,53 @@ pick that file; the cards go into the deck “{pack}”.",
         }
     }
 
+    /// Saves what the learner knows, noting a failure in Activity.
+    fn save_concepts(&mut self) {
+        if let Err(e) = self.concepts.save(&learner_dir(&self.projects_dir)) {
+            let id = self
+                .activity
+                .start(ActivityKind::Brain, "Save what you know");
+            self.activity.fail(id, e.to_string());
+        }
+    }
+
+    /// Records how using an idea in a new situation went (the finished reply's
+    /// ```` ```transfer ```` block): the try on the idea, and a proof of learning when the
+    /// learner spotted and used it unaided. A try that fell short is no evidence against it.
+    fn record_transfer(&mut self, asked: chat::OpenSituation, g: mnemo_core::transfer::Graded) {
+        use mnemo_core::mastery::{BackLevel, Evidence};
+        // The idea the problem was set on; the grading's name for it is the fallback.
+        let name = asked
+            .concept
+            .filter(|c| self.concepts.get(c).is_some())
+            .unwrap_or(g.concept);
+        let used = mnemo_core::transfer::Use {
+            at: mnemo_core::chat_store::now_secs(),
+            situation: g.situation,
+            level: g.level,
+            hints: asked.hints,
+        };
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("Used “{name}” somewhere new: {}", used.words()),
+            vec![format!("Situation: {}", used.situation)],
+        );
+        let alone = used.alone();
+        self.concepts.record_use(&name, used);
+        if alone {
+            self.record_concept(
+                &name,
+                None,
+                Some(Evidence::Recall {
+                    level: BackLevel::Solid,
+                }),
+            );
+        }
+        self.concepts
+            .explained(&name, mnemo_core::chat_store::now_secs());
+        self.save_concepts();
+    }
+
     fn record_feedback(&mut self) {
         let Some(reply) = self
             .conversation
@@ -8127,6 +8335,17 @@ pick that file; the cards go into the deck “{pack}”.",
     /// they took the concept; and notes a change of approach in Activity.
     fn learn_from_reply(&mut self) {
         let notes = chat::teaching_notes(&self.conversation.messages);
+        // A problem from a new situation: only its grading counts. Hints on it say nothing
+        // about how the idea was explained.
+        let said = &self.conversation.messages;
+        if let Some((reply, before)) = said.split_last() {
+            if let Some(asked) = chat::open_situation(before) {
+                if let Some(g) = chat::transfer_of(&reply.text) {
+                    self.record_transfer(asked, g);
+                }
+                return;
+            }
+        }
         let Some(last) = notes.last() else {
             return;
         };
@@ -9014,6 +9233,7 @@ mod review_tests {
             relearnt: 0,
             hard: Vec::new(),
             grown: Vec::new(),
+            hunch: None,
         }
     }
 

@@ -788,14 +788,21 @@ pub fn face<'a>(app: &'a App, r: &'a Review, card: &'a Card, f: &'a Flash) -> Co
     )
 }
 
-/// Under a reply that made cards: what was kept, and the way to the cards panel.
-pub fn reply_card<'a>(app: &'a App, set: &'a Set) -> Element<'a, Message> {
+/// Under a reply that made cards: what was kept, and the way to the cards panel. The cards
+/// of a reply that was `cut_off` aren't kept, and the card says so.
+pub fn reply_card<'a>(app: &'a App, set: &'a Set, cut_off: bool) -> Element<'a, Message> {
     let n = set.cards.len();
+    let lost = cut_off
+        && !set
+            .cards
+            .iter()
+            .any(|c| app.checks.find(&c.front).is_some());
     let mut col = column![row![
         icon(&ui::CARDS, 16.0, ui::ACCENT_INK),
         text(format!(
-            "{n} memory card{} for later",
-            if n == 1 { "" } else { "s" }
+            "{n} memory card{} {}",
+            if n == 1 { "" } else { "s" },
+            if lost { "not saved" } else { "for later" }
         ))
         .size(13)
         .font(SEMIBOLD)
@@ -823,7 +830,9 @@ pub fn reply_card<'a>(app: &'a App, set: &'a Set) -> Element<'a, Message> {
     let placed = set.cards.iter().any(|c| c.place.is_some());
     col = col.push(
         container(
-            text(if placed {
+            text(if lost {
+                "The reply was cut off before they were saved."
+            } else if placed {
                 "They join your reviews in an hour, with a hint from your memory palace."
             } else {
                 "They join your reviews in an hour."

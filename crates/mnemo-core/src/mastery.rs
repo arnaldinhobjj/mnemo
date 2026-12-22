@@ -408,6 +408,12 @@ pub struct Concept {
     /// (set from [`Concept::last`] the next time they are touched).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub shown: u64,
+    /// Tries at using it in a situation it wasn't taught in ([`crate::transfer`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<crate::transfer::Use>,
+    /// Wrong options picked on it ([`crate::mixups`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixups: Vec<crate::mixups::Mixup>,
 }
 
 /// The ideas of one subject ([`Concepts::by_subject`]).
@@ -455,6 +461,12 @@ impl Concept {
                 },
             })
             .collect();
+        events.extend(self.uses.iter().map(|u| Event {
+            at: u.at,
+            what: format!("Used somewhere new ({}): {}", u.situation, u.words()),
+            // Never red: not thinking of it somewhere new doesn't mean it isn't known.
+            sign: i8::from(u.alone()),
+        }));
         for s in &self.seen {
             let what = match s.evidence {
                 Evidence::Taught { signal } => {
@@ -488,6 +500,10 @@ impl Concept {
                         (false, ..) => "not yet",
                     }
                 ),
+                // Kept with a use somewhere new: that line already says it.
+                Evidence::Recall { .. } if self.uses.iter().any(|u| u.at.abs_diff(s.at) <= 2) => {
+                    continue;
+                }
                 Evidence::TeachBack { level } => format!("Taught it back: {}", back(level)),
                 Evidence::Recall { level } => format!("Recalled it from memory: {}", back(level)),
             };
@@ -593,7 +609,7 @@ impl Concept {
     }
 
     /// How long the idea has been out of sight at `now`.
-    fn out_of_sight(&self, now: u64) -> u64 {
+    pub(crate) fn out_of_sight(&self, now: u64) -> u64 {
         now.saturating_sub(if self.shown > 0 {
             self.shown
         } else {
@@ -772,6 +788,10 @@ impl Concepts {
         self.concepts.get(&key(name))
     }
 
+    pub(crate) fn get_mut(&mut self, name: &str) -> Option<&mut Concept> {
+        self.concepts.get_mut(&key(name))
+    }
+
     /// Notes that `name` was taught in `chat`, with what it showed (if anything). Returns
     /// whether anything was recorded (an empty name records nothing).
     pub fn record(
@@ -796,6 +816,8 @@ impl Concepts {
             ways: Vec::new(),
             subject: None,
             shown: 0,
+            uses: Vec::new(),
+            mixups: Vec::new(),
         });
         c.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         if chat.is_some() {

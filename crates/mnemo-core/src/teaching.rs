@@ -28,11 +28,12 @@ pub enum Approach {
     HandsOn,
     Questions,
     Contrast,
+    TwoCases,
     Basics,
 }
 
 impl Approach {
-    pub const ALL: [Approach; 11] = [
+    pub const ALL: [Approach; 12] = [
         Approach::Analogy,
         Approach::Picture,
         Approach::Steps,
@@ -43,6 +44,7 @@ impl Approach {
         Approach::HandsOn,
         Approach::Questions,
         Approach::Contrast,
+        Approach::TwoCases,
         Approach::Basics,
     ];
 
@@ -59,6 +61,7 @@ impl Approach {
             Approach::HandsOn => "hands_on",
             Approach::Questions => "questions",
             Approach::Contrast => "contrast",
+            Approach::TwoCases => "two_cases",
             Approach::Basics => "basics",
         }
     }
@@ -81,6 +84,7 @@ impl Approach {
             Approach::HandsOn => "hands-on",
             Approach::Questions => "through questions",
             Approach::Contrast => "by contrast",
+            Approach::TwoCases => "with two cases to compare",
             Approach::Basics => "from the basics",
         }
     }
@@ -133,6 +137,12 @@ answer, so they reach the idea themselves; ask only the first question, then wai
             Approach::Contrast => {
                 "show what it is by what it is not: compare it with the thing it is most often \
 mixed up with, side by side, and the one difference that matters"
+            }
+            Approach::TwoCases => {
+                "two short cases of the same idea from settings that look nothing alike, told \
+side by side without naming what they share; then ask the learner what is the same in both, \
+and wait. Only after their answer say the principle in one line and match its parts across \
+the two cases"
             }
             Approach::Basics => {
                 "find the earlier idea it depends on that they may be missing, check or teach \
@@ -624,7 +634,7 @@ mod tests {
             [Analogy, Picture, Song, Story]
         );
         let rest = untried(&notes, &Learner::default());
-        assert!(!rest.contains(&Song) && rest.contains(&Abstract) && rest.len() == 7);
+        assert!(!rest.contains(&Song) && rest.contains(&Abstract) && rest.len() == 8);
     }
 
     #[test]

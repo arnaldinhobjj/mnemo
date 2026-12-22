@@ -4,7 +4,26 @@
 //! and lose everything the learner had built up.
 
 use serde::de::DeserializeOwned;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+
+thread_local! {
+    static UNREADABLE: RefCell<Vec<Unreadable>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A file that couldn't be read, so what it held starts empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    pub path: PathBuf,
+    /// Where the unreadable file is kept, when that worked.
+    pub kept: Option<PathBuf>,
+}
+
+/// The files [`load_json`] couldn't read on this thread since the last call, for the app to
+/// tell the learner about: otherwise their work just looks gone.
+pub fn take_unreadable() -> Vec<Unreadable> {
+    UNREADABLE.with(|u| u.take())
+}
 
 /// Reads `path` as JSON. Missing: the default. Unreadable: the default, after copying the
 /// file to a backup (see [`backup_path`]).
@@ -33,10 +52,20 @@ pub fn backup_path(path: &Path, now: u64) -> PathBuf {
 
 fn keep_backup(path: &Path) {
     let to = backup_path(path, crate::chat_store::now_secs());
-    match std::fs::copy(path, &to) {
-        Ok(_) => eprintln!("mnemo: kept the unreadable file as {}", to.display()),
+    // Moved aside when it can't be copied (no permission to read it).
+    let kept = std::fs::copy(path, &to)
+        .map(|_| ())
+        .or_else(|_| std::fs::rename(path, &to));
+    match &kept {
+        Ok(()) => eprintln!("mnemo: kept the unreadable file as {}", to.display()),
         Err(e) => eprintln!("mnemo: could not back up {}: {e}", path.display()),
     }
+    UNREADABLE.with(|u| {
+        u.borrow_mut().push(Unreadable {
+            path: path.to_path_buf(),
+            kept: kept.is_ok().then_some(to),
+        })
+    });
 }
 
 #[cfg(test)]
@@ -68,6 +97,14 @@ mod tests {
             std::fs::read_to_string(backups[0].path()).unwrap(),
             r#"{"n": "#
         );
+        assert_eq!(
+            take_unreadable(),
+            [Unreadable {
+                path: path.clone(),
+                kept: Some(backups[0].path())
+            }]
+        );
+        assert!(take_unreadable().is_empty(), "told once");
         assert!(backup_path(&path, 7).ends_with("thing.unreadable-7.json"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
