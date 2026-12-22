@@ -70,6 +70,17 @@ approach (`mnemo_core::teaching`); the `picture` approach is where an animation 
 so a new animation also widens what "explain it with a picture" can show. Keep the
 animation's caption plain enough to work after an analogy or a story has failed.
 
+## The pixel-art look
+
+Every animation and scene the chat shows goes through `pixel::pixelate` (in
+`animations::frame` and `Scene::frame`): the vector shapes from `draw` are painted on a
+160 × 100 pixel grid (two design units a pixel), filled things get a one-pixel dark edge,
+see-through fills become one flat mixed colour per pixel (or a dither over nothing), text
+stays crisp on top, and time steps at `pixel::FPS`. Keep drawing in `draw` as vectors (the
+tests check those); look at the result with `animation_frames`, which renders the pixel
+frames. Lines thinner than a pixel still show as one pixel, and details smaller than about
+two pixels (4 design units) disappear: make what matters at least that big.
+
 ## Scenes: an animation for every explanation
 
 Every reply that explains something carries one animation (the rule is in

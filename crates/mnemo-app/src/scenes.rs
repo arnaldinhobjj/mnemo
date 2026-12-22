@@ -884,8 +884,14 @@ impl Scene {
     /// The canvas program that draws the scene at `t` seconds.
     pub fn diagram(&self, t: f32) -> Diagram {
         Diagram {
-            shapes: self.draw(t),
+            shapes: self.frame(t),
         }
+    }
+
+    /// The scene as the chat shows it at `t`: [`Scene::draw`] as pixel art, stepping a few
+    /// frames a second, with the backdrop left without outlines.
+    pub fn frame(&self, t: f32) -> Vec<Shape> {
+        crate::pixel::pixelate(&self.draw(crate::pixel::step(t)), BACKDROP_SHAPES)
     }
 
     /// Where each thing is and how it looks at `t` (shown is 0–1 while appearing).
@@ -1097,6 +1103,9 @@ fn noise(i: u32) -> f32 {
     x ^= x >> 12;
     (x & 0xffff) as f32 / 65535.0
 }
+
+/// How many shapes [`backdrop`] draws (the pixel look outlines only what comes after).
+const BACKDROP_SHAPES: usize = 32;
 
 /// The deep blue-violet backdrop: bands from dark to lighter, two faint large circles, and
 /// dust that twinkles and drifts.
@@ -1805,7 +1814,7 @@ leaf emit sky to oxygen 3",
         "title: Why the Moon has phases
 sun = sun \"Sun\" at 32,100 size 18
 earth = planet blue \"Earth\" at 190,100 size 16
-moon = moon \"Moon\" at 250,100 size 8
+moon = moon \"Moon\" at 250,100 size 10
 beat: The Sun always lights the half of the Moon that faces it.
 sun glow
 sun emit yellow to moon 5
@@ -2046,9 +2055,16 @@ mod tests {
     }
 
     #[test]
+    fn the_backdrop_is_as_many_shapes_as_counted() {
+        let mut p = Pen::default();
+        backdrop(&mut p, 1.0);
+        assert_eq!(p.shapes.len(), BACKDROP_SHAPES);
+    }
+
+    #[test]
     fn frames_export_as_valid_svg() {
         for s in all_samples() {
-            let svg = crate::animations::to_svg(&s.draw(s.period() * 0.4), 2.0);
+            let svg = crate::animations::to_svg(&s.frame(s.period() * 0.4), 2.0);
             resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
                 .unwrap_or_else(|e| panic!("{}: {e}", s.heading()));
         }
