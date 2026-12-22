@@ -10,7 +10,9 @@ use iced::widget::{
 };
 use iced::{border, Alignment, Background, Element, Font, Length, Theme};
 
+use mnemo_app::mascot::{Mascot, Mood};
 use mnemo_app::sketch;
+use mnemo_app::talk::Phase;
 
 use crate::chat::{self, AnimClock, ReplyBlock};
 use crate::ui::{self, icon, ON_NIGHT, ON_NIGHT_MUTED};
@@ -530,7 +532,58 @@ fn strip(app: &App, on: Option<(usize, usize)>) -> Option<Element<'_, Message>> 
     )
 }
 
-/// Mnemo, `size` pixels square, doing what it is doing now.
-pub fn mascot<'a>(_app: &App, size: f32) -> Element<'a, Message> {
-    Space::new().width(size).height(size).into()
+/// Mnemo, `height` pixels high, doing what it is doing now.
+pub fn mascot<'a>(app: &App, height: f32) -> Element<'a, Message> {
+    let (mood, level) = mood(app);
+    Mascot {
+        t: app.mascot_t,
+        level,
+        reduce_motion: app.reduce_motion(),
+        rim: true,
+        scale: app.display.text.scale(),
+        ..Mascot::new(mood)
+    }
+    .view(height)
+}
+
+/// Whether the character is on screen, so its clock runs only then.
+pub fn shows_mascot(app: &App) -> bool {
+    matches!(stage(app), Stage::Lesson)
+}
+
+/// What the character is doing: hearing the learner, thinking, telling them something,
+/// pointing at the picture or glad about a right answer.
+fn mood(app: &App) -> (Mood, f32) {
+    let points = current(app).is_some();
+    let telling = if points {
+        Mood::Pointing
+    } else {
+        Mood::Speaking
+    };
+    if app.pleased_until.is_some() {
+        return (Mood::Pleased, 0.0);
+    }
+    if let Some(t) = &app.talk {
+        return match t.phase() {
+            Phase::Starting | Phase::WritingDown | Phase::Thinking => (Mood::Thinking, 0.0),
+            Phase::Listening | Phase::Hearing => (Mood::Listening, t.level()),
+            Phase::Speaking => (telling, t.level()),
+        };
+    }
+    if let Some(r) = app.voice.recording() {
+        return (Mood::Listening, r.level());
+    }
+    if app.busy() {
+        let started = app
+            .conversation
+            .messages
+            .last()
+            .is_some_and(|m| m.streaming && !m.text.trim().is_empty());
+        return if started {
+            (telling, 0.5 + 0.4 * (app.mascot_t * 9.0).sin())
+        } else {
+            (Mood::Thinking, 0.0)
+        };
+    }
+    (Mood::Idle, 0.0)
 }

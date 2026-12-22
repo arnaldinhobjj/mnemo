@@ -533,6 +533,8 @@ pub enum Message {
     BoardBeat(usize, usize, usize),
     /// Drawing on the board.
     Sketch(sketch::Msg),
+    /// A tenth of a second of the character's life.
+    MascotTick,
     /// Shows or hides how Mnemo answers (research, sources, the model…) in the composer.
     ComposerMore,
     /// The memory palace: show it in the workspace, act on it, open one item's lesson
@@ -795,6 +797,9 @@ pub struct App {
     pub board_pick: Option<(usize, usize)>,
     /// What the learner has drawn over the picture on the board.
     pub sketch: sketch::Sketch,
+    /// The character's clock, in seconds, and until when it is glad about a right answer.
+    pub mascot_t: f32,
+    pub pleased_until: Option<std::time::Instant>,
     /// The next message is a drawing made on the board.
     drawing_sent: bool,
     /// How Mnemo answers is shown in the composer.
@@ -1834,6 +1839,8 @@ impl App {
             workspace_open: false,
             board_pick: None,
             sketch: Default::default(),
+            mascot_t: 0.0,
+            pleased_until: None,
             drawing_sent: false,
             composer_more: false,
             chat_open: true,
@@ -2165,6 +2172,12 @@ impl App {
         } else {
             Subscription::none()
         };
+        // The character breathes, blinks and talks while it is in view.
+        let mascot = if board::shows_mascot(self) && !self.reduce_motion() {
+            iced::time::every(Duration::from_millis(100)).map(|_| Message::MascotTick)
+        } else {
+            Subscription::none()
+        };
         // Undo, redo and Esc while the learner draws on the board.
         let drawing = if self.sketch.is_drawing() {
             iced::event::listen_with(|event, status, _| match (event, status) {
@@ -2212,6 +2225,7 @@ impl App {
             focus_clock,
             match_clock,
             drawing,
+            mascot,
             voice,
             tick,
             stream,
@@ -2409,6 +2423,11 @@ impl App {
         self.apply(Message::ChatSuggest(mnemo_core::welcome::lesson_request(
             &subject, &why,
         )));
+    }
+
+    /// The character is glad for a moment: the learner got something right.
+    fn pleased(&mut self) {
+        self.pleased_until = Some(std::time::Instant::now() + Duration::from_secs(4));
     }
 
     /// Less motion: the learner's choice, or the Mac's.
@@ -3489,6 +3508,15 @@ impl App {
                             paused,
                         },
                     );
+                }
+            }
+            Message::MascotTick => {
+                self.mascot_t += 0.1;
+                if self
+                    .pleased_until
+                    .is_some_and(|t| t <= std::time::Instant::now())
+                {
+                    self.pleased_until = None;
                 }
             }
             Message::Sketch(m) => {
@@ -5190,6 +5218,9 @@ yet (it is \"{answer}\"). That is honest: the lesson will teach it.",
             return String::new();
         };
         let right = q.is_right(k);
+        if right {
+            self.pleased();
+        }
         let sure = mnemo_core::quiz::confidence(question);
         let ruled = mnemo_core::quiz::ruled_out(question);
         let mut quiz_note = if right {
@@ -5518,6 +5549,9 @@ come back, and set the two ideas side by side.",
             return String::new();
         };
         let right = o.is_right(&given);
+        if right {
+            self.pleased();
+        }
         let hinted = Order::hinted(question);
         let mut note = match Order::mix_up(&given) {
             None => format!(
