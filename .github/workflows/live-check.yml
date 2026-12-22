@@ -1,5 +1,5 @@
 # Checks the tutor against real Claude (crates/mnemo-app/src/live_check.rs). Every run sends
-# 18 paid requests on the MNEMO_LIVE_KEY secret, so it starts only when this file itself
+# 24 paid requests on the MNEMO_LIVE_KEY secret, so it starts only when this file itself
 # changes on the branch below, never on other pushes or pull requests.
 name: Live check
 

@@ -108,7 +108,7 @@ Chat animations, without a window or GPU:
 cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]
 ```
 
-Teaching checked against real Claude (18 paid requests on the user's key, so only when they
+Teaching checked against real Claude (24 paid requests on the user's key, so only when they
 ask; `live_check.rs`):
 
 ```bash

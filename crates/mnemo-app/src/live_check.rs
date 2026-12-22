@@ -26,27 +26,40 @@ use crate::{chat, tutor};
 const DAY: u64 = 86_400;
 
 /// Ideas from different subjects, each with a place it was already used in and words that
-/// would give it away.
-const IDEAS: [(&str, &str, &str, &[&str]); 3] = [
-    (
-        "Why the camshaft turns at half speed",
-        "Engineering",
-        "A music box",
-        &["camshaft", "crankshaft", "half speed"],
-    ),
-    (
-        "Opportunity cost",
-        "Economics",
-        "Choosing between two summer jobs",
-        &["opportunity cost", "next best alternative"],
-    ),
-    (
-        "Natural selection",
-        "Biology",
-        "Moths on dark tree trunks",
-        &["natural selection", "survival of the fittest"],
-    ),
+/// would give it away. `near` holds words that would show the lesson's own setting under
+/// another name, so not a new situation.
+const IDEAS: [Idea; 3] = [
+    Idea {
+        name: "Why the camshaft turns at half speed",
+        subject: "Engineering",
+        place: "A music box",
+        words: &["camshaft", "crankshaft", "half speed"],
+        near: &["belt", "gear", "teeth", "sprocket", "piston", "valve"],
+    },
+    Idea {
+        name: "Opportunity cost",
+        subject: "Economics",
+        place: "Choosing between two summer jobs",
+        words: &["opportunity cost", "next best alternative"],
+        near: &["summer job", "salary", "wage"],
+    },
+    Idea {
+        name: "Natural selection",
+        subject: "Biology",
+        place: "Moths on dark tree trunks",
+        words: &["natural selection", "survival of the fittest"],
+        near: &["moth", "animal", "species", "predator"],
+    },
 ];
+
+#[derive(Clone, Copy)]
+struct Idea {
+    name: &'static str,
+    subject: &'static str,
+    place: &'static str,
+    words: &'static [&'static str],
+    near: &'static [&'static str],
+}
 
 struct Run {
     config: Config,
@@ -202,6 +215,17 @@ fn shown(reply: &str) -> String {
     out
 }
 
+/// The first of `near` in the problem: its setting is the lesson's own in disguise.
+fn too_close(reply: &str, near: &[&str]) -> Option<String> {
+    let text = shown(reply).to_lowercase();
+    near.iter()
+        .find(|w| {
+            text.split(|c: char| !c.is_alphanumeric() && c != ' ')
+                .any(|part| format!(" {part}").contains(&format!(" {w}")))
+        })
+        .map(|w| w.to_string())
+}
+
 fn gives_away(reply: &str, name: &str, words: &[&str]) -> Option<String> {
     let text = shown(reply).to_lowercase();
     std::iter::once(name)
@@ -222,8 +246,18 @@ fn what_the_learner_sees_leaves_out_the_teaching_block() {
 }
 
 #[test]
+fn a_machine_under_another_name_is_too_close() {
+    let near = IDEAS[0].near;
+    assert_eq!(
+        too_close("A toothed belt drives the stamp.", near).as_deref(),
+        Some("belt")
+    );
+    assert_eq!(too_close("An engineer adds two spoons.", near), None);
+}
+
+#[test]
 fn the_ideas_of_the_live_check_are_ready_for_a_new_situation() {
-    for (name, _, place, _) in IDEAS {
+    for Idea { name, place, .. } in IDEAS {
         let concepts = solid(name, place);
         assert_eq!(transfer::ready(&concepts, now_secs()).len(), 1, "{name}");
     }
@@ -249,7 +283,17 @@ fn live_check() {
         tutor::effort(Depth::Working)
     ));
 
-    for (i, (name, subject, place, words)) in IDEAS.into_iter().enumerate() {
+    // The first idea is asked for three times: a machine is the easiest to disguise as
+    // another machine.
+    let again = [IDEAS[0], IDEAS[0]];
+    for (i, idea) in IDEAS.into_iter().chain(again).enumerate() {
+        let Idea {
+            name,
+            subject,
+            place,
+            words,
+            near,
+        } = idea;
         run.say(&format!("\n## New situation: {name} ({subject})\n"));
         let concepts = solid(name, place);
         let told = |now| concepts.context(now);
@@ -268,6 +312,11 @@ fn live_check() {
             chat::transfer_of(&problem).is_none() && chat::quiz_of(&problem).is_none(),
             format!("{name}: the problem has no grading and no quick check"),
         );
+        let close = too_close(&problem, near);
+        run.expect(
+            close.is_none(),
+            format!("{name}: the situation is not the lesson's own in disguise {close:?}"),
+        );
         let note = chat::teaching_note(&problem);
         run.expect(
             note.as_ref().is_some_and(|n| n.concept == name),
@@ -275,16 +324,17 @@ fn live_check() {
         );
         turns.push(Turn::new(Role::Assistant, problem.clone()));
 
-        // The first idea also asks for a hint before answering.
-        if i == 0 {
-            turns.push(Turn::new(Role::User, chat::HINTS[0]));
-            let hint = run.tutor(&turns, told(now_secs()));
-            let leak = gives_away(&hint, name, words);
-            run.expect(
-                leak.is_none(),
-                format!("{name}: the hint gives nothing away {leak:?}"),
-            );
-            turns.push(Turn::new(Role::Assistant, hint));
+        // Read whether the hint only nudges: no check here can tell.
+        turns.push(Turn::new(Role::User, chat::HINTS[0]));
+        let hint = run.tutor(&turns, told(now_secs()));
+        let leak = gives_away(&hint, name, words);
+        run.expect(
+            leak.is_none(),
+            format!("{name}: the hint gives nothing away {leak:?}"),
+        );
+        turns.push(Turn::new(Role::Assistant, hint));
+        if i >= IDEAS.len() {
+            continue;
         }
 
         for right in [true, false] {
@@ -307,7 +357,7 @@ fn live_check() {
         }
     }
 
-    let (name, _, place, _) = IDEAS[0];
+    let Idea { name, place, .. } = IDEAS[0];
     run.say(&format!("\n## Old mix-up: {name}\n"));
     let mut concepts = solid(name, place);
     let now = now_secs();

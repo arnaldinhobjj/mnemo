@@ -50,7 +50,7 @@ the result, and the mistakes made before.
 
 | Command | What it gives you |
 |---|---|
-| `cargo test -p mnemo-app --bin mnemo-app live_check -- --ignored --nocapture` | The tutor checked against real Claude (18 paid requests on the user's key, only when they ask); the conversations go to `target/live-check/report.md`. |
+| `cargo test -p mnemo-app --bin mnemo-app live_check -- --ignored --nocapture` | The tutor checked against real Claude (24 paid requests on the user's key, only when they ask); the conversations go to `target/live-check/report.md`. |
 | `cargo run -p mnemo-app` | The app (`--project <dir>`, `--projects-dir <dir>`, or a `.glb` path). |
 | `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>` | PNG renders of the 3D engine (assembled, half and fully exploded, close-up, rear, cutaway, running) without a window. Add `palace` for a sample memory palace (four houses of different sizes) or `object` for every palace object on a grid. |
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. Names may be `scene:<sample or file>` or `scenes`. |
