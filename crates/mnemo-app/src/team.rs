@@ -35,7 +35,7 @@ pub struct Seat {
     pub backend: Backend,
     /// The Claude model; ignored by a local AI.
     pub model: Model,
-    /// The name to show: "Claude Opus 5.5", "Local AI (llama3.2)".
+    /// The name to show: "Claude Opus 5.6", "Local AI (llama3.2)".
     pub label: String,
 }
 

@@ -849,7 +849,7 @@ impl ModelChoice {
 impl std::fmt::Display for ModelChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            ModelChoice::ClaudeOpus => "Claude Opus 5.5",
+            ModelChoice::ClaudeOpus => "Claude Opus 5.6",
             ModelChoice::ClaudeSonnet => "Claude Sonnet 5.5",
             ModelChoice::ClaudeHaiku => "Claude Haiku 5.5",
             ModelChoice::Local => "Local AI",
@@ -7351,7 +7351,7 @@ come back tomorrow; the other a little later each time."
         assert!(reply.starts_with("**No AI is connected yet**"));
         assert!(reply.contains("What does the cam do?"));
         assert!(reply.contains("**Deep** depth"));
-        assert!(reply.contains("Claude Opus 5.5"));
+        assert!(reply.contains("Claude Opus 5.6"));
         assert!(reply.contains("**valve cover** selected"));
         assert!(reply.contains("once you create a project"));
     }

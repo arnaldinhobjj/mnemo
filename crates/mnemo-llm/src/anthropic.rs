@@ -74,7 +74,7 @@ pub enum Model {
 impl Model {
     pub fn id(self) -> &'static str {
         match self {
-            Model::Opus => "claude-opus-5-5",
+            Model::Opus => "claude-opus-5-6",
             Model::Sonnet => "claude-sonnet-5-5",
             Model::Haiku => "claude-haiku-5-5",
         }
@@ -277,6 +277,7 @@ pub fn price(model: &str, prompt: u64) -> Option<Price> {
     };
     // Longest ids first, so "claude-opus-5-5" isn't read as "claude-opus-5".
     Some(match model {
+        m if m.starts_with("claude-opus-5-6") => p(4.0, 20.0, 0.20),
         m if m.starts_with("claude-opus-5-5") => p(4.0, 20.0, 0.20),
         m if m.starts_with("claude-sonnet-5-5") => p(2.0, 10.0, 0.10),
         m if m.starts_with("claude-haiku-5-5") && prompt > 100_000 => p(0.50, 2.50, 0.05),
@@ -792,7 +793,7 @@ pub(crate) mod tests {
     #[test]
     fn body_has_model_caching_effort_and_fallbacks() {
         let b = body(&request(Model::Opus));
-        assert_eq!(b["model"], "claude-opus-5-5");
+        assert_eq!(b["model"], "claude-opus-5-6");
         assert_eq!(b["stream"], true);
         assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
         assert_eq!(b["system"][1]["text"], "On screen: an engine.");
@@ -899,6 +900,7 @@ data: {\"type\":\"message_stop\"}\n\n";
         assert_eq!(price("claude-haiku-5-5", 200_000).unwrap().input, 0.50);
         // A fallback is priced as itself, not as the model asked for.
         assert_eq!(price("claude-opus-5", 0).unwrap().input, 5.0);
+        assert_eq!(price("claude-opus-5-6", 0).unwrap().input, 4.0);
         assert_eq!(price("claude-opus-5-5", 0).unwrap().input, 4.0);
         assert_eq!(usage("some-new-model").cost(), None);
         let local = Usage {

@@ -17,6 +17,8 @@ mod engine_captions;
 mod engine_run;
 mod graph;
 mod handout;
+#[cfg(test)]
+mod live_check;
 mod mind_map;
 mod occlude;
 mod palace_view;

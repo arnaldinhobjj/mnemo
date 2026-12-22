@@ -108,6 +108,13 @@ Chat animations, without a window or GPU:
 cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]
 ```
 
+Teaching checked against real Claude (18 paid requests on the user's key, so only when they
+ask; `live_check.rs`):
+
+```bash
+cargo test -p mnemo-app --bin mnemo-app live_check -- --ignored --nocapture
+```
+
 ## Running the app headless (Linux containers)
 
 `source scripts/headless.sh`, then `mnemo_start`, `mnemo_ask`, `mnemo_shot`, `mnemo_frames`
