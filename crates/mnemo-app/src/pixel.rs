@@ -12,10 +12,12 @@ use iced::Color;
 
 use crate::animations::{Geom, Paint, Shape, DESIGN_SIZE};
 
-/// The grid: 160 × 100 pixels over the 320 × 200 design box (two design units a pixel).
+/// The chat card's grid: 160 × 100 pixels over the 320 × 200 design box (two design units a
+/// pixel).
 pub const COLS: usize = 160;
-pub const ROWS: usize = 100;
-const UNIT: f32 = DESIGN_SIZE.0 / COLS as f32;
+/// The board's grid, for a picture shown large: twice as fine, so a pixel is still a clear
+/// square (about 3 points at 900 × 560) but faces, teeth and folds keep their shape.
+pub const BOARD_COLS: usize = 320;
 
 /// Frames a second: pixel-art animation steps rather than glides.
 pub const FPS: f32 = 10.0;
@@ -38,9 +40,9 @@ fn threshold(col: usize, row: usize) -> f32 {
 }
 
 /// Whether the design point (x, y) is inside `geom` painted with `paint`.
-fn covers(geom: &Geom, paint: &Paint, x: f32, y: f32) -> bool {
+fn covers(geom: &Geom, paint: &Paint, x: f32, y: f32, unit: f32) -> bool {
     // Lines are at least one pixel wide, or they would vanish between pixel centres.
-    let half = |w: f32| (w.max(UNIT * 1.05)) / 2.0;
+    let half = |w: f32| (w.max(unit * 1.05)) / 2.0;
     match (geom, paint) {
         (Geom::Circle { c, r }, Paint::Fill) => (x - c.0).hypot(y - c.1) <= *r,
         (Geom::Circle { c, r }, Paint::Stroke { width, .. }) => {
@@ -109,10 +111,10 @@ fn to_segment(a: (f32, f32), b: (f32, f32), x: f32, y: f32) -> (f32, f32) {
 }
 
 /// The design-unit box a shape can touch, padded for line widths.
-fn bounds(geom: &Geom, paint: &Paint) -> (f32, f32, f32, f32) {
+fn bounds(geom: &Geom, paint: &Paint, unit: f32) -> (f32, f32, f32, f32) {
     let pad = match paint {
         Paint::Fill => 0.0,
-        Paint::Stroke { width, .. } => width.max(UNIT) / 2.0 + 0.5,
+        Paint::Stroke { width, .. } => width.max(unit) / 2.0 + 0.5,
     };
     let (x0, y0, x1, y1) = match geom {
         Geom::Circle { c, r } => (c.0 - r, c.1 - r, c.0 + r, c.1 + r),
@@ -137,12 +139,18 @@ struct Px {
 /// The pixel grid of a frame, top row first.
 pub struct Grid {
     px: Vec<Option<Px>>,
+    cols: usize,
+    rows: usize,
+    /// Design units a pixel.
+    unit: f32,
 }
 
 impl Grid {
-    /// Paints `shapes` in order onto an empty grid; text is left out.
-    pub fn paint(shapes: &[Shape]) -> Grid {
-        let mut px: Vec<Option<Px>> = vec![None; COLS * ROWS];
+    /// Paints `shapes` in order onto an empty grid `cols` pixels wide; text is left out.
+    pub fn paint(shapes: &[Shape], cols: usize) -> Grid {
+        let unit = DESIGN_SIZE.0 / cols as f32;
+        let rows = (DESIGN_SIZE.1 / unit).round() as usize;
+        let mut px: Vec<Option<Px>> = vec![None; cols * rows];
         for (k, shape) in shapes.iter().enumerate() {
             let Shape::Path { geom, paint, color } = shape else {
                 continue;
@@ -151,18 +159,18 @@ impl Grid {
                 continue;
             }
             let line = matches!(paint, Paint::Stroke { .. });
-            let (x0, y0, x1, y1) = bounds(geom, paint);
-            let c0 = ((x0 / UNIT).floor().max(0.0)) as usize;
-            let r0 = ((y0 / UNIT).floor().max(0.0)) as usize;
-            let c1 = (((x1 / UNIT).ceil()) as isize).clamp(0, COLS as isize) as usize;
-            let r1 = (((y1 / UNIT).ceil()) as isize).clamp(0, ROWS as isize) as usize;
+            let (x0, y0, x1, y1) = bounds(geom, paint, unit);
+            let c0 = ((x0 / unit).floor().max(0.0)) as usize;
+            let r0 = ((y0 / unit).floor().max(0.0)) as usize;
+            let c1 = (((x1 / unit).ceil()) as isize).clamp(0, cols as isize) as usize;
+            let r1 = (((y1 / unit).ceil()) as isize).clamp(0, rows as isize) as usize;
             for row in r0..r1 {
                 for col in c0..c1 {
-                    let (x, y) = ((col as f32 + 0.5) * UNIT, (row as f32 + 0.5) * UNIT);
-                    if !covers(geom, paint, x, y) {
+                    let (x, y) = ((col as f32 + 0.5) * unit, (row as f32 + 0.5) * unit);
+                    if !covers(geom, paint, x, y, unit) {
                         continue;
                     }
-                    let cell = &mut px[row * COLS + col];
+                    let cell = &mut px[row * cols + col];
                     if color.a >= 0.97 {
                         *cell = Some(Px {
                             color: Color { a: 1.0, ..*color },
@@ -187,21 +195,27 @@ impl Grid {
                 }
             }
         }
-        Grid { px }
+        Grid {
+            px,
+            cols,
+            rows,
+            unit,
+        }
     }
 
     fn at(&self, col: usize, row: usize) -> Option<Px> {
-        self.px[row * COLS + col]
+        self.px[row * self.cols + col]
     }
 
     /// Darkens the pixels on the edge of every thing that stands out from what is beside
     /// it (a different shape and a clearly different colour), giving the one-pixel outline
     /// of pixel art. Pixels next to nothing (the card behind) get it too.
     fn outline(&mut self, from_shape: usize) {
+        let (cols, rows) = (self.cols, self.rows);
         let before = self.px.clone();
-        for row in 0..ROWS {
-            for col in 0..COLS {
-                let Some(p) = before[row * COLS + col] else {
+        for row in 0..rows {
+            for col in 0..cols {
+                let Some(p) = before[row * cols + col] else {
                     continue;
                 };
                 if p.by < from_shape || p.line {
@@ -209,16 +223,16 @@ impl Grid {
                 }
                 let edge = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dc, dr)| {
                     let (c, r) = (col as isize + dc, row as isize + dr);
-                    if c < 0 || r < 0 || c >= COLS as isize || r >= ROWS as isize {
+                    if c < 0 || r < 0 || c >= cols as isize || r >= rows as isize {
                         return false;
                     }
-                    match before[r as usize * COLS + c as usize] {
+                    match before[r as usize * cols + c as usize] {
                         None => true,
                         Some(q) => q.by < p.by && !q.line && contrast(q.color, p.color) > 0.18,
                     }
                 });
                 if edge {
-                    self.px[row * COLS + col] = Some(Px {
+                    self.px[row * cols + col] = Some(Px {
                         color: mix(p.color, Color::from_rgb(0.05, 0.05, 0.12), 0.55),
                         ..p
                     });
@@ -227,35 +241,66 @@ impl Grid {
         }
     }
 
-    /// The grid as rectangles, one per run of equal pixels in a row.
+    /// The grid as rectangles: runs of equal pixels in a row, joined downwards where the
+    /// rows below hold the same run.
     fn to_shapes(&self) -> Vec<Shape> {
+        struct Run {
+            col: usize,
+            end: usize,
+            row: usize,
+            color: Color,
+        }
         let mut out = Vec::new();
-        for row in 0..ROWS {
+        let unit = self.unit;
+        let mut push = |r: &Run, to: usize| {
+            out.push(Shape::Path {
+                geom: Geom::Rect {
+                    x: r.col as f32 * unit,
+                    y: r.row as f32 * unit,
+                    // A hair wider and taller so no seam shows between runs.
+                    w: (r.end - r.col) as f32 * unit + 0.08,
+                    h: (to - r.row) as f32 * unit + 0.08,
+                    radius: 0.0,
+                },
+                paint: Paint::Fill,
+                color: r.color,
+            });
+        };
+        // The runs still open from the row above, left to right.
+        let mut open: Vec<Run> = Vec::new();
+        for row in 0..self.rows {
+            let mut next: Vec<Run> = Vec::new();
+            let mut above = open.into_iter().peekable();
             let mut col = 0;
-            while col < COLS {
+            while col < self.cols {
                 let Some(p) = self.at(col, row) else {
                     col += 1;
                     continue;
                 };
                 let mut end = col + 1;
-                while end < COLS && self.at(end, row).is_some_and(|q| q.color == p.color) {
+                while end < self.cols && self.at(end, row).is_some_and(|q| q.color == p.color) {
                     end += 1;
                 }
-                out.push(Shape::Path {
-                    geom: Geom::Rect {
-                        x: col as f32 * UNIT,
-                        y: row as f32 * UNIT,
-                        // A hair wider and taller so no seam shows between runs.
-                        w: (end - col) as f32 * UNIT + 0.08,
-                        h: UNIT + 0.08,
-                        radius: 0.0,
-                    },
-                    paint: Paint::Fill,
+                let mut start = row;
+                while let Some(a) = above.next_if(|a| a.col <= col) {
+                    if a.col == col && a.end == end && a.color == p.color {
+                        start = a.row;
+                    } else {
+                        push(&a, row);
+                    }
+                }
+                next.push(Run {
+                    col,
+                    end,
+                    row: start,
                     color: p.color,
                 });
                 col = end;
             }
+            above.for_each(|a| push(&a, row));
+            open = next;
         }
+        open.iter().for_each(|a| push(a, self.rows));
         out
     }
 }
@@ -275,7 +320,13 @@ fn contrast(a: Color, b: Color) -> f32 {
 /// A frame in pixel art: the shapes as pixels (outlined from shape `outline_from` on, so a
 /// backdrop drawn first gets no outline), then the text on top unchanged.
 pub fn pixelate(shapes: &[Shape], outline_from: usize) -> Vec<Shape> {
-    let mut grid = Grid::paint(shapes);
+    pixelate_on(shapes, outline_from, COLS)
+}
+
+/// [`pixelate`] on a grid `cols` pixels wide ([`COLS`] in a chat card, [`BOARD_COLS`] when
+/// the picture is shown large).
+pub fn pixelate_on(shapes: &[Shape], outline_from: usize, cols: usize) -> Vec<Shape> {
+    let mut grid = Grid::paint(shapes, cols);
     grid.outline(outline_from);
     let mut out = grid.to_shapes();
     out.extend(
@@ -301,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_disc_becomes_square_pixels_on_the_grid() {
-        let g = Grid::paint(&[disc(100.0, 100.0, 20.0, Color::WHITE)]);
+        let g = Grid::paint(&[disc(100.0, 100.0, 20.0, Color::WHITE)], COLS);
         // Inside, outside, and every pixel solid (no smoothing).
         assert!(g.at(50, 50).is_some());
         assert!(g.at(50, 35).is_none());
@@ -319,7 +370,7 @@ mod tests {
             a: 0.3,
             ..Color::from_rgb(1.0, 0.8, 0.2)
         };
-        let g = Grid::paint(&[disc(160.0, 100.0, 40.0, glow)]);
+        let g = Grid::paint(&[disc(160.0, 100.0, 40.0, glow)], COLS);
         let (mut on, mut off) = (0, 0);
         for row in 40..60 {
             for col in 70..90 {
@@ -336,7 +387,7 @@ mod tests {
         );
         // Over something it is one flat mixed colour instead.
         let back = disc(160.0, 100.0, 60.0, Color::BLACK);
-        let g = Grid::paint(&[back, disc(160.0, 100.0, 40.0, glow)]);
+        let g = Grid::paint(&[back, disc(160.0, 100.0, 40.0, glow)], COLS);
         let c = g.at(80, 50).unwrap().color;
         assert!((c.r - 0.3).abs() < 0.01 && (c.g - 0.24).abs() < 0.01);
         assert_eq!(g.at(81, 50).unwrap().color, c);
@@ -356,7 +407,7 @@ mod tests {
             color: Color::from_rgb(0.1, 0.1, 0.3),
         };
         let ball = disc(160.0, 100.0, 20.0, Color::from_rgb(1.0, 0.8, 0.2));
-        let mut g = Grid::paint(&[back, ball]);
+        let mut g = Grid::paint(&[back, ball], COLS);
         g.outline(1);
         let centre = g.at(80, 50).unwrap().color;
         let edge = g.at(80, 40).unwrap().color; // top row of the ball
@@ -392,5 +443,26 @@ mod tests {
         // About 30 rows with a few runs each (face and its two edge pixels), not 700 pixels.
         assert!(rects < 120, "{rects} rectangles");
         assert!(matches!(out.last(), Some(Shape::Text { .. })));
+    }
+
+    #[test]
+    fn a_finer_grid_covers_the_same_picture() {
+        let ball = [disc(100.0, 80.0, 20.0, Color::WHITE)];
+        let area = |cols| -> f32 {
+            pixelate_on(&ball, usize::MAX, cols)
+                .iter()
+                .map(|s| match s {
+                    Shape::Path {
+                        geom: Geom::Rect { w, h, .. },
+                        ..
+                    } => (w - 0.08) * (h - 0.08),
+                    _ => 0.0,
+                })
+                .sum()
+        };
+        let whole = std::f32::consts::PI * 400.0;
+        for cols in [COLS, BOARD_COLS] {
+            assert!((area(cols) - whole).abs() / whole < 0.05, "{cols}");
+        }
     }
 }

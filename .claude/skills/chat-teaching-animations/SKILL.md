@@ -105,9 +105,18 @@ Rules for scenes:
   `prompt_guide` what it is (a `molecule` is bent, like water).
 - **Labels must not cover each other**: things' labels go below, then above, then beside;
   arrow labels go to the clear side. Look at the frames when changing layout code.
-- New kinds go in `Kind` (name, size, colour, reach, bottom) and `actor`; new verbs in
-  `Scene::action`; describe both in `prompt_guide`.
-- Check with `animation_frames -- <out> 8 scenes` (or `scene:<file>`), then in the app: ask
+- **The picture follows the voice**: one beat for each sentence said aloud. While sentence
+  *k* is spoken draw `scene.hold(k, secs)` (`hold_after` when the sentence before ran long):
+  movement plays once and stays; orbits, spins, glows and streams go on. A new motion must
+  do one or the other: use `Moment::f` (stops at 1) or `Moment::run` (goes on).
+- **Things can be asked about**: `Scene::board` rings the labelled thing under the pointer
+  and publishes its label on a click (`things_at`, `thing_at`, `animations::design_point`).
+- Two grids: 160 pixels across in a chat card (`frame`), 320 on the board (`board_frame`).
+- New kinds go in `Kind` (name, size, colour, reach, bottom, `is_boxy`), `actor` and a page
+  of `gallery()`; new verbs in `Scene::action`; describe both in `prompt_guide`. Label
+  places are chosen once per beat in `place_labels`.
+- Check with `animation_frames -- <out> 8 board scenes kinds` (or `scene:<file>`; `board`
+  also writes each beat at 900 × 560), then in the app: ask
   the mock about the Moon.
 
 ## Adding a new animation, step by step

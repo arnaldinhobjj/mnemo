@@ -9,9 +9,13 @@
 //! Usage: cargo run -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]
 //! (frames defaults to 8; names are those of `Animation::name`, e.g. `cam-valve`, a sample
 //! scene as `scene:<name>` (`scene:photosynthesis`, `scene:moon-phases`, `scene:heart`), or
-//! a file holding a scene block's body as `scene:<path>`; `scenes` renders every sample).
+//! a file holding a scene block's body as `scene:<path>`; `scenes` renders every sample,
+//! `kinds` every kind of thing a scene can show). Add `board` as a name to see the frames
+//! as the board shows them: on its finer pixel grid, and also one PNG a beat at 900 × 560
+//! (`<name>_board_<k>.png`), with the text in the app's font and the first thing ringed.
 
-use mnemo_app::animations::{frame, svg_elements, to_svg, Animation, Shape, DESIGN_SIZE};
+use mnemo_app::animations::{frame, frame_on, svg_elements, to_svg, Animation, Shape, DESIGN_SIZE};
+use mnemo_app::pixel;
 use mnemo_app::scenes::{self, Scene};
 
 /// A named animation or a scene: what the contact sheet needs from either.
@@ -33,8 +37,10 @@ impl Clip {
             Clip::Scene(_, s) => s.period(),
         }
     }
-    fn draw(&self, t: f32) -> Vec<Shape> {
+    fn draw(&self, t: f32, board: bool) -> Vec<Shape> {
         match self {
+            Clip::Named(a) if board => frame_on(*a, t, pixel::BOARD_COLS),
+            Clip::Scene(_, s) if board => s.board_frame(t),
             Clip::Named(a) => frame(*a, t),
             Clip::Scene(_, s) => s.frame(t),
         }
@@ -52,6 +58,13 @@ fn clip(name: &str) -> Vec<Clip> {
         return scenes::SAMPLES
             .iter()
             .map(|(n, _)| Clip::Scene(n.to_string(), Box::new(scenes::sample(n).unwrap())))
+            .collect();
+    }
+    if name == "kinds" {
+        return scenes::gallery()
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| Clip::Scene(format!("kinds-{}", i + 1), Box::new(s)))
             .collect();
     }
     if let Some(s) = name.strip_prefix("scene:") {
@@ -74,13 +87,17 @@ fn clip(name: &str) -> Vec<Clip> {
 use resvg::{tiny_skia, usvg};
 
 const COLUMNS: usize = 4;
+/// The app's own text font.
+const FONT: &str = "Atkinson Hyperlegible Next";
 const CAPTION_H: f32 = 56.0;
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let out = args.next().unwrap_or_else(|| ".".into());
     let frames: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(8).max(1);
-    let names: Vec<String> = args.collect();
+    let mut names: Vec<String> = args.collect();
+    let board = names.iter().any(|n| n == "board");
+    names.retain(|n| n != "board");
     let chosen: Vec<Clip> = if names.is_empty() {
         Animation::ALL.into_iter().map(Clip::Named).collect()
     } else {
@@ -90,6 +107,8 @@ fn main() {
 
     let mut options = usvg::Options::default();
     options.fontdb_mut().load_system_fonts();
+    let font = include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext.ttf");
+    options.fontdb_mut().load_font_data(font.to_vec());
 
     let (w, h) = DESIGN_SIZE;
     for anim in chosen {
@@ -104,7 +123,7 @@ fn main() {
         );
         for k in 0..frames {
             let t = anim.period() * k as f32 / frames as f32;
-            let shapes = anim.draw(t);
+            let shapes = anim.draw(t, board);
             std::fs::write(
                 format!("{out}/{}_{k}.svg", anim.name()),
                 to_svg(&shapes, 1.0),
@@ -158,5 +177,29 @@ fn main() {
         let path = format!("{out}/{}.png", anim.name());
         pixmap.save_png(&path).unwrap();
         println!("{path}  ({frames} frames, {:.1} s loop)", anim.period());
+        if let (true, Clip::Scene(_, s)) = (board, &anim) {
+            for k in 0..s.beats() {
+                // Held a little longer than the beat itself, as a long sentence would.
+                let (start, end) = s.beat_span(k);
+                let t = s.hold(k, end - start + 1.0);
+                let mut shapes = s.board_frame(t);
+                if let Some(thing) = s.things_at(t).iter().find(|t| t.visible && k == 1) {
+                    // Under the words, as the app draws it.
+                    let (words, mut pixels): (Vec<_>, Vec<_>) = shapes
+                        .into_iter()
+                        .partition(|s| matches!(s, Shape::Text { .. }));
+                    pixels.extend(scenes::ring(thing));
+                    pixels.extend(words);
+                    shapes = pixels;
+                }
+                let svg = to_svg(&shapes, 2.8).replace("sans-serif", FONT);
+                let tree = usvg::Tree::from_str(&svg, &options).expect("valid SVG");
+                let mut pixmap = tiny_skia::Pixmap::new(900, 560).unwrap();
+                let place = tiny_skia::Transform::from_translate(2.0, 0.0);
+                resvg::render(&tree, place, &mut pixmap.as_mut());
+                let path = format!("{out}/{}_board_{k}.png", anim.name());
+                pixmap.save_png(&path).unwrap();
+            }
+        }
     }
 }
