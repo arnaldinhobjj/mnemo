@@ -13,6 +13,10 @@ Working list of everything still to build or check. Sections follow the mileston
 - [x] The composer's model list is remembered between launches (`chat_model` in `ai.json`), unless it was the local AI and that has since been disconnected (`ModelChoice::at_launch`).
 - [ ] Local AI: on a real Mac, check the key lands in the Keychain (account `local`).
 
+- [x] The four serious problems from the whole-app test (2026-12-22): a memory card no longer gives away the check on its idea (the check comes first, waits after the card, and is no proof soon after it); no **Hint** once an answer is graded and nothing is asked; a reply cut off partway says so and its cards say they weren't saved; a damaged palace file is kept as a copy like the other learner files, and the learner is told what couldn't be read.
+- [ ] The 22 smaller problems from the same test (list kept in the project, not here): Arnaldo decides which to fix.
+- [ ] Quick match shows fronts and backs of cards, which can also give a quick check away; it doesn't count as showing the idea yet.
+
 - [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
 - [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.
 - [x] Restyle after Garcy Studio (an Awwwards Site of the Day picked at random): paper off-white, black outlines with hard shadows, pill buttons that turn yellow on hover, acid-yellow accent as a fill only (`ON_ACCENT` / `ACCENT_INK` for text), bundled Inter Display ExtraBold for headings.

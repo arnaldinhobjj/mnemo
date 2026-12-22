@@ -363,13 +363,7 @@ impl PalaceView {
     }
 
     pub fn new(dir: PathBuf) -> Self {
-        let (palace, error) = match Palace::load(&dir) {
-            Ok(p) => (p, None),
-            Err(e) => (
-                Palace::default(),
-                Some(format!("Couldn't read the palace: {e}")),
-            ),
-        };
+        let palace = Palace::load(&dir);
         let mut v = Self {
             dir,
             palace,
@@ -392,7 +386,7 @@ impl PalaceView {
             walk_floor: None,
             glide: None,
             framed: None,
-            error,
+            error: None,
             reduce_motion: false,
         };
         v.rebuild();

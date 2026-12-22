@@ -710,6 +710,21 @@ pub fn hint_step(messages: &[ChatMessage]) -> usize {
         .count()
 }
 
+/// Whether the last reply graded an answer and has nothing more to ask: a new situation,
+/// or a teach-back or wrap-up that was right. A hint then would be for no question, and
+/// asking for one would count against an idea just shown to be known.
+pub fn graded_last(messages: &[ChatMessage]) -> bool {
+    messages
+        .last()
+        .filter(|m| m.speaker == Speaker::Mnemo)
+        .is_some_and(|m| {
+            transfer_of(&m.text).is_some()
+                || feedback_of(&m.text)
+                    .is_some_and(|f| f.level == mnemo_core::feedback::Level::Solid)
+                || recall_of(&m.text).is_some_and(|r| r.solid() == r.items.len())
+        })
+}
+
 /// Splits reply text at its ```` ```palace ```` blocks: text pieces, and the lessons the
 /// blocks hold. A block still streaming in is hidden; one that isn't valid is dropped.
 fn split_palace(reply: &str) -> Vec<Result<&str, Lesson>> {
@@ -857,8 +872,10 @@ impl std::fmt::Display for ModelChoice {
     }
 }
 
-/// Starts the note added to a reply that failed.
+/// Starts the note added to a reply that failed before any of it came.
 pub const FAILED: &str = "**Couldn't get a reply.** ";
+/// Starts the note added to a reply that failed partway.
+pub const CUT_OFF: &str = "**This reply was cut off.** ";
 const PLACEHOLDER: &str = "**No AI is connected yet**";
 
 /// The part of a saved reply that the model wrote, to send back as history: placeholder
@@ -867,10 +884,40 @@ pub fn model_text(reply: &str) -> &str {
     if reply.starts_with(PLACEHOLDER) || reply.starts_with(FAILED) {
         return "";
     }
-    match reply.find(&format!("\n\n{FAILED}")) {
+    match failure_at(reply) {
         Some(i) => &reply[..i],
         None => reply,
     }
+}
+
+/// Where the note on a reply that failed partway starts, if there is one.
+fn failure_at(reply: &str) -> Option<usize> {
+    [CUT_OFF, FAILED]
+        .iter()
+        .filter_map(|note| reply.find(&format!("\n\n{note}")))
+        .min()
+}
+
+/// What to add to `reply` when it fails with `message`. A block the reply was cut off in is
+/// closed first: an open one hides everything after it, the note included.
+pub fn failure_note(reply: &str, message: &str) -> String {
+    if reply.trim().is_empty() {
+        return format!("{FAILED}{message}");
+    }
+    let fences = reply
+        .lines()
+        .filter(|l| l.trim_start().starts_with("```"))
+        .count();
+    format!(
+        "{}\n\n{CUT_OFF}{message} Ask again to get all of it.",
+        if fences % 2 == 1 { "\n```" } else { "" }
+    )
+}
+
+/// Whether a reply never finished (it failed partway, or the learner stopped it), so
+/// nothing it made was saved.
+pub fn cut_off(m: &ChatMessage) -> bool {
+    m.stopped || failure_at(&m.text).is_some()
 }
 
 /// What a placeholder reply can mention about the current context.
@@ -1830,6 +1877,7 @@ fn empty_state(app: &App) -> Element<'_, Message> {
             .color(MUTED)
             .align_x(Alignment::Center),
             Space::new().height(8),
+            unreadable_notice(app),
             review_invite(app, due),
             pick_up(app),
             practice_invite(app),
@@ -1842,6 +1890,33 @@ fn empty_state(app: &App) -> Element<'_, Message> {
     )
     .center(Length::Fill)
     .padding(16)
+    .into()
+}
+
+/// Saved work that couldn't be read at the start: what starts empty and where the old file
+/// is, until **OK** is pressed. Without it the learner's progress just looks gone.
+fn unreadable_notice(app: &App) -> Element<'_, Message> {
+    if app.unreadable.is_empty() {
+        return Space::new().height(0).into();
+    }
+    let mut col = column![text("Some saved work couldn't be read")
+        .size(14)
+        .color(ui::BAD)]
+    .spacing(6);
+    for line in &app.unreadable {
+        col = col.push(text(line.as_str()).size(12).color(TEXT));
+    }
+    container(
+        col.push(
+            button(text("OK").size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::UnreadableSeen),
+        ),
+    )
+    .padding([10, 12])
+    .width(Length::Fill)
+    .style(ui::editor_panel)
     .into()
 }
 
@@ -4206,7 +4281,7 @@ fn another_way(app: &App) -> Element<'_, Message> {
     .style(ui::chip)
     .on_press_maybe(notes.last().map(|n| Message::TeachBack(n.concept.clone())));
     // A hint for the question the reply ends with; not while a quick check is open (its
-    // options are the way to answer it), nor once the answer has been shown.
+    // options are the way to answer it), nor once the answer has been shown or graded.
     let step = hint_step(&app.conversation.messages);
     let open_quiz = app.conversation.messages.last().is_some_and(|m| {
         quiz_of(&m.text).is_some()
@@ -4214,7 +4289,8 @@ fn another_way(app: &App) -> Element<'_, Message> {
             || order_of(&m.text).is_some()
             || problem_of(&m.text).is_some()
     });
-    let hint = (!open_quiz && step < HINTS.len()).then(|| {
+    let graded = graded_last(&app.conversation.messages);
+    let hint = (!open_quiz && !graded && step < HINTS.len()).then(|| {
         button(
             row![
                 icon(&ui::BULB, 13.0, ui::BUSY),
@@ -4512,7 +4588,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                                     });
                                 scene_card(sc, clock, i, b, attempt_after_watching(app, i))
                             }
-                            ReplyBlock::Palace(lesson) => palace_card(app, lesson),
+                            ReplyBlock::Palace(lesson) => palace_card(app, lesson, cut_off(m)),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
                             ReplyBlock::Teaching(_) if hide_idea => Space::new().height(0).into(),
                             ReplyBlock::Teaching(note) => teaching_line(note),
@@ -4522,7 +4598,9 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Feedback(f) => feedback_card(f),
                             ReplyBlock::Recall(r) => recall_card(r),
                             ReplyBlock::Transfer(g) => transfer_card(app, i, g),
-                            ReplyBlock::Cards(set) => crate::cards::reply_card(app, set),
+                            ReplyBlock::Cards(set) => {
+                                crate::cards::reply_card(app, set, cut_off(m))
+                            }
                             ReplyBlock::Diagnose(d) => diagnose_card(app, i, d),
                             ReplyBlock::Problem(p) => problem_card(app, i, p),
                             ReplyBlock::Marking(m) => marking_card(app, i, m),
@@ -4649,42 +4727,56 @@ fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
 /// A teaching animation inside a reply: title, controls, drawing and a live caption.
 /// What a lesson put in the memory palace: one row per object, each opening its lesson in
 /// the palace. Rows show the object as it is now (renamed, moved to another house), or that
-/// it was removed.
-fn palace_card<'a>(app: &'a App, lesson: &'a Lesson) -> Element<'a, Message> {
+/// it was removed. The objects of a reply that was `cut_off` were never added.
+fn palace_card<'a>(app: &'a App, lesson: &'a Lesson, cut_off: bool) -> Element<'a, Message> {
     let topic = if lesson.topic.is_empty() {
         "Everything else"
     } else {
         lesson.topic.as_str()
     };
+    let palace = &app.palace.palace;
+    let find = |title: &str| palace.locate(app.chat_id.as_deref(), &lesson.topic, title);
+    let lost = cut_off && !lesson.items.iter().any(|i| find(&i.title).is_some());
     let mut col = column![row![
         icon(&ui::HOUSE, 16.0, ui::ACCENT_INK),
-        text(format!("In your memory palace · {topic} house"))
-            .size(13)
-            .font(Font {
-                weight: Weight::Semibold,
-                ..Font::DEFAULT
-            })
-            .width(Length::Fill),
+        text(if lost {
+            "Not added to your memory palace".to_string()
+        } else {
+            format!("In your memory palace · {topic} house")
+        })
+        .size(13)
+        .font(Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        })
+        .width(Length::Fill),
     ]
     .spacing(8)
     .align_y(Alignment::Center)]
     .spacing(4);
-    let palace = &app.palace.palace;
+    if lost {
+        col = col.push(
+            container(
+                text("The reply was cut off before its objects were saved.")
+                    .size(12)
+                    .color(MUTED),
+            )
+            .padding([2, 8]),
+        );
+    }
     for item in &lesson.items {
-        let now = palace
-            .locate(app.chat_id.as_deref(), &lesson.topic, &item.title)
-            .and_then(|(h, i)| {
-                let house = palace.houses.get(h)?;
-                Some((house, house.items.get(i)?))
-            });
+        let now = find(&item.title).and_then(|(h, i)| {
+            let house = palace.houses.get(h)?;
+            Some((house, house.items.get(i)?))
+        });
         let Some((house, it)) = now else {
             col = col.push(
                 container(
-                    column![
-                        text(&item.title).size(13).color(FAINT),
-                        text("No longer in your palace").size(12).color(FAINT),
-                    ]
-                    .spacing(1),
+                    column![text(&item.title).size(13).color(FAINT)]
+                        .push(
+                            (!lost).then(|| text("No longer in your palace").size(12).color(FAINT)),
+                        )
+                        .spacing(1),
                 )
                 .padding([5, 8]),
             );
@@ -7335,6 +7427,64 @@ come back tomorrow; the other a little later each time."
             "A cam pu"
         );
         assert_eq!(model_text(&format!("{PLACEHOLDER}, so this is…")), "");
+    }
+
+    #[test]
+    fn a_reply_cut_off_anywhere_says_so() {
+        assert_eq!(failure_note("", "No key."), format!("{FAILED}No key."));
+        let reply = "A cam pushes.\n\n```palace\n{\"topic\": \"Cars\", \"items\": [{\"title\": \
+\"Cam lobe\", \"base\": \"bed\"}]}\n```\n\nNow a check.\n\n```quiz\n{\"question\": \"Why?\", \
+\"options\": []}\n```\n\n```cards\n{\"cards\": []}\n```\n\nDone.";
+        for (i, _) in reply.char_indices().skip(1) {
+            let half = &reply[..i];
+            let whole = format!("{half}{}", failure_note(half, "The connection dropped."));
+            let shown = split_palace(&whole)
+                .into_iter()
+                .filter_map(Result::ok)
+                .flat_map(|t| split_fence(t, QUIZ_FENCE, |_| None::<()>))
+                .filter_map(Result::ok)
+                .flat_map(|t| split_fence(t, CARDS_FENCE, |_| None::<()>))
+                .filter_map(Result::ok)
+                .any(|t| t.contains("**This reply was cut off.** The connection dropped."));
+            assert!(shown, "cut at {i}: {whole}");
+            assert!(!model_text(&whole).contains("cut off"));
+        }
+        let mut c = mnemo_core::chat::Conversation::default();
+        c.start_reply();
+        c.append("A cam pushes.");
+        c.end_reply(false);
+        assert!(!cut_off(&c.messages[0]));
+        c.messages[0].stopped = true;
+        assert!(cut_off(&c.messages[0]));
+        c.messages[0].stopped = false;
+        let note = failure_note(&c.messages[0].text, "Dropped.");
+        c.messages[0].text.push_str(&note);
+        assert!(cut_off(&c.messages[0]));
+    }
+
+    #[test]
+    fn no_hint_once_an_answer_is_graded_and_nothing_is_asked() {
+        let graded = |text: &str| {
+            let mut c = mnemo_core::chat::Conversation::default();
+            c.push_user("My answer");
+            c.start_reply();
+            c.append(text);
+            c.end_reply(false);
+            graded_last(&c.messages)
+        };
+        assert!(graded(
+            "```transfer\n{\"concept\": \"Half speed\", \"situation\": \"A bakery\", \"level\": \
+\"solid\", \"shared\": \"Once per two turns.\"}\n```\nWell spotted."
+        ));
+        let feedback = |level: &str| {
+            format!(
+                "```feedback\n{{\"concept\": \"Half speed\", \"level\": \"{level}\", \"right\": \
+[\"Once per cycle\"], \"missing\": [], \"mixed_up\": []}}\n```\nGood."
+            )
+        };
+        assert!(graded(&feedback("solid")));
+        assert!(!graded(&feedback("partial")), "it asks about the gap");
+        assert!(!graded("Why does it turn at half speed?"));
     }
 
     #[test]

@@ -606,8 +606,10 @@ impl Deck {
 
     /// The cards that can be asked now, most overdue first: in reviews and due, leaving
     /// out a card whose sibling ([`Self::siblings`]) was answered right in the last
-    /// [`SIBLING_REST`] (that answer would give it away; a missed one doesn't), and a cloze
-    /// card whose sibling is already on the list (its front shows the other's answer).
+    /// [`SIBLING_REST`] (that answer would give it away; a missed one doesn't), a quick check
+    /// on an idea one of whose memory cards was turned in that time (its back gives the check
+    /// away, however it was marked), and a cloze card whose sibling is already on the list
+    /// (its front shows the other's answer).
     fn available(&self, now: u64) -> Vec<usize> {
         let mut due: Vec<usize> = (0..self.cards.len())
             .filter(|&i| self.cards[i].asked_in_reviews() && self.cards[i].recall.is_due(now))
@@ -616,9 +618,9 @@ impl Deck {
         let rested = |i: usize| {
             !(0..self.cards.len()).any(|k| {
                 k != i
-                    && self.cards[k].recall.last_ok
                     && now.saturating_sub(self.cards[k].recall.last) < SIBLING_REST
-                    && self.siblings(i, k)
+                    && (self.cards[k].recall.last_ok && self.siblings(i, k)
+                        || self.gives_away(k, i))
             })
         };
         let mut out: Vec<usize> = Vec::new();
@@ -655,6 +657,14 @@ impl Deck {
                 !key.is_empty() && key == idea_key(&y.concept)
             }
         }
+    }
+
+    /// Whether turning memory card `card` can give away quick check `check`: both are on the
+    /// same idea.
+    fn gives_away(&self, card: usize, check: usize) -> bool {
+        self.cards[card].check.is_flash()
+            && !self.cards[check].check.is_flash()
+            && self.idea(card) == self.idea(check)
     }
 
     /// After an answer moved card `i`'s next review `interval` ahead: moves it a day or
@@ -720,7 +730,9 @@ impl Deck {
     /// one on the same idea is answered from what was just seen, not from memory; switching
     /// between ideas (interleaving) keeps each recall effortful and helps tell similar
     /// ideas apart. The idea with the most cards left goes next (so none is left bunched
-    /// at the end), the most overdue first on a tie; within an idea the order is kept.
+    /// at the end), the most overdue first on a tie; within an idea the quick checks come
+    /// before the memory cards, whose backs would give them away, and the order is kept
+    /// otherwise.
     fn interleave(&self, cards: Vec<usize>) -> Vec<usize> {
         let mut groups: Vec<(String, std::collections::VecDeque<usize>)> = Vec::new();
         for i in cards {
@@ -729,6 +741,10 @@ impl Deck {
                 Some((_, q)) => q.push_back(i),
                 None => groups.push((key, [i].into())),
             }
+        }
+        for (_, q) in &mut groups {
+            q.make_contiguous()
+                .sort_by_key(|&i| self.cards[i].check.is_flash());
         }
         let mut order = Vec::new();
         let mut last = None;
@@ -1222,6 +1238,38 @@ mod tests {
 
     fn cloze_card(front: &str, back: &str) -> Flash {
         Flash::new(front, back, "", None).unwrap()
+    }
+
+    #[test]
+    fn a_memory_card_never_gives_away_the_check_after_it() {
+        let now = 100 * DAY;
+        let mut d = Deck::default();
+        // The card is the more overdue, yet the check on its idea is asked first.
+        let card = d
+            .add_card(
+                cloze_card("How fast does the camshaft turn?", "Half the crank's speed"),
+                None,
+                "Half speed",
+                now - DAY,
+                now - DAY,
+            )
+            .unwrap();
+        let check = d.add(
+            quiz("Why half speed?"),
+            None,
+            "half speed",
+            Outcome::Missed,
+            now,
+        );
+        let later = now + 2 * RETRY_AFTER;
+        assert_eq!(d.due(later, 10), [check, card]);
+        // Turned in a review of its own, however it was marked: the check waits a day.
+        d.record(card, Outcome::Missed, later);
+        assert!(!d.due(later + 60, 10).contains(&check));
+        assert!(d.due(later + SIBLING_REST, 10).contains(&check));
+        // A card on another idea holds nothing back.
+        d.cards[card].concept = "Valves".into();
+        assert!(d.due(later + 60, 10).contains(&check));
     }
 
     #[test]

@@ -340,6 +340,8 @@ pub enum Message {
     /// Picks a tile: a front, or a back, by pair.
     MatchPick(mnemo_core::matching::Side, usize),
     MatchClose,
+    /// The learner has read which saved work couldn't be read.
+    UnreadableSeen,
     /// A second of a quick match round (the clock moves).
     MatchTick,
     /// Saves a pack as Anki's text notes, for Anki's File → Import.
@@ -896,6 +898,9 @@ pub struct App {
     plan: Option<mnemo_core::plan::Plan>,
     /// The first-run welcome card's answers, while it is showing.
     pub first_run: Option<FirstRunForm>,
+    /// Saved work that couldn't be read at the start, a line each, until the learner has
+    /// seen it.
+    pub unreadable: Vec<String>,
     /// The ready-to-move-on check running in this chat, if any.
     ready_check: Option<mnemo_core::plan::ReadyCheck>,
     /// The course placement running in this chat, if any.
@@ -1184,6 +1189,21 @@ pub struct Review {
     /// About the answer just given: the learner's old mix-up on this check came back, or
     /// was put right (`mnemo_core::mixups`).
     pub hunch: Option<String>,
+}
+
+/// What the learner is told about saved work in `file` that couldn't be read, kept as `kept`.
+fn unreadable_line(file: &str, kept: Option<String>) -> String {
+    let what = match file {
+        "palace.json" => "Your memory palace starts",
+        "concepts.json" => "The record of what you know starts",
+        "checks.json" => "Your quick checks and memory cards start",
+        "learner.json" => "The notes on how you learn best start",
+        _ => "The saved work in it starts",
+    };
+    match kept {
+        Some(kept) => format!("{what} empty. The damaged file is kept as {kept}."),
+        None => format!("{what} empty. The damaged file, {file}, couldn't be copied."),
+    }
 }
 
 /// Said under a right review answer on a check the learner once got wrong by a mix-up: the
@@ -1854,6 +1874,7 @@ impl App {
             ready_check: None,
             placement: None,
             first_run: None,
+            unreadable: Vec::new(),
             display: Default::default(),
             mac_reduces_motion: mac_reduces_motion(),
             plan_form: PlanForm::default(),
@@ -1900,6 +1921,7 @@ impl App {
         app.checks = mnemo_core::checks::Deck::load(&learner_dir(&app.projects_dir));
         app.concepts = mnemo_core::mastery::Concepts::load(&learner_dir(&app.projects_dir));
         app.papers = mnemo_core::paper::Papers::load(&papers_dir(&app.projects_dir));
+        app.note_unreadable();
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
         app.ai = mnemo_core::team::Settings::load(&settings_dir(&app.projects_dir));
@@ -1956,6 +1978,31 @@ impl App {
             app.file_dropped(file);
         }
         app
+    }
+
+    /// Tells the learner which saved work couldn't be read at the start (on the empty chat,
+    /// in Activity and in the palace) and where the old file is.
+    fn note_unreadable(&mut self) {
+        for file in mnemo_core::store::take_unreadable() {
+            let name = |p: &std::path::Path| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            let line = unreadable_line(&name(&file.path), file.kept.as_deref().map(name));
+            let id = self
+                .activity
+                .start(ActivityKind::File, format!("Read {}", name(&file.path)));
+            if let Some(kept) = &file.kept {
+                self.activity
+                    .note(id, format!("Kept as {}", kept.display()));
+            }
+            self.activity.fail(id, line.clone());
+            if name(&file.path) == "palace.json" {
+                self.palace.error = Some(line.clone());
+            }
+            self.unreadable.push(line);
+        }
     }
 
     fn title(&self) -> String {
@@ -4049,6 +4096,7 @@ impl App {
                     }
                 }
             }
+            Message::UnreadableSeen => self.unreadable.clear(),
             Message::FlashHint => {
                 if let Some(r) = &mut self.review {
                     if r.check.is_flash() && !r.answered() {
@@ -4060,6 +4108,15 @@ impl App {
                 if let Some(r) = &mut self.review {
                     if r.check.is_flash() && !r.answered() {
                         r.turned = true;
+                        // The answer is on screen: a quick check on the idea soon after
+                        // shows what is still in mind, not what was learnt.
+                        let idea = r
+                            .card()
+                            .and_then(|i| self.checks.cards.get(i))
+                            .map(|c| c.concept.clone())
+                            .unwrap_or_default();
+                        self.concepts.explained(&idea, chat_store::now_secs());
+                        self.save_concepts();
                     }
                 }
             }
@@ -6159,16 +6216,14 @@ given to the tutor.",
                         self.end_stream(false);
                     }
                     Some(Err(message)) => {
-                        let started = self
-                            .conversation
-                            .messages
-                            .last()
-                            .is_some_and(|m| !m.text.is_empty());
-                        self.append_reply(&format!(
-                            "{}{}{message}",
-                            if started { "\n\n" } else { "" },
-                            chat::FAILED
-                        ));
+                        let note = chat::failure_note(
+                            self.conversation
+                                .messages
+                                .last()
+                                .map_or("", |m| m.text.as_str()),
+                            &message,
+                        );
+                        self.append_reply(&note);
                         if let Some(s) = self.stream.take() {
                             self.team_stage = None;
                             self.reply_wait = None;

@@ -609,7 +609,7 @@ impl Concept {
     }
 
     /// How long the idea has been out of sight at `now`.
-    fn out_of_sight(&self, now: u64) -> u64 {
+    pub(crate) fn out_of_sight(&self, now: u64) -> u64 {
         now.saturating_sub(if self.shown > 0 {
             self.shown
         } else {

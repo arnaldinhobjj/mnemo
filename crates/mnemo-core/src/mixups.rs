@@ -132,9 +132,14 @@ impl Concepts {
 
     /// Notes that the check `question` on idea `name` was answered right without help.
     /// Mix-ups made on it a day or more ago count as put right; returns the latest of those
-    /// that was held and not put right before, to set beside the right answer.
+    /// that was held and not put right before, to set beside the right answer. Nothing is put
+    /// right while the idea was in sight within the day (a lesson, or a memory card's answer):
+    /// that right answer isn't from memory.
     pub fn put_right(&mut self, name: &str, question: &str, now: u64) -> Option<Mixup> {
         let c = self.get_mut(name)?;
+        if c.out_of_sight(now) < LATER {
+            return None;
+        }
         let mut held: Option<Mixup> = None;
         for m in &mut c.mixups {
             if m.fixed > 0 || !same(&m.question, question) || now.saturating_sub(m.last) < LATER {
@@ -224,6 +229,12 @@ mod tests {
             cs.put_right("Half speed", "Another check", T0 + DAY)
                 .is_none(),
             "another question says nothing about it"
+        );
+        let mut told = cs.clone();
+        told.explained("Half speed", T0 + DAY - 9);
+        assert!(
+            told.put_right("Half speed", Q, T0 + DAY).is_none(),
+            "a card showed the answer seconds before"
         );
         let m = cs.put_right("Half speed", Q, T0 + DAY).unwrap();
         assert_eq!(m.words(), "“100”: That opens each valve twice.");
