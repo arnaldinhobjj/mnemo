@@ -297,8 +297,8 @@ impl canvas::Program<Message> for View {
             let (fill, edge, label) = if self.edit {
                 (
                     Color {
-                        a: 0.55,
-                        ..ui::ACCENT
+                        a: 0.8,
+                        ..ui::RAISED
                     },
                     TEXT,
                     format!("{}", i + 1),
@@ -306,7 +306,7 @@ impl canvas::Program<Message> for View {
             } else if asked && self.revealed {
                 (Color::TRANSPARENT, ui::OK, String::new())
             } else if asked {
-                (ui::ACCENT, TEXT, "?".to_string())
+                (ui::ACCENT, ui::ACCENT, "?".to_string())
             } else {
                 (BORDER, FAINT, String::new())
             };
@@ -319,9 +319,14 @@ impl canvas::Program<Message> for View {
             );
             if !label.is_empty() {
                 frame.fill_text(Text {
+                    font: crate::ui::BODY,
                     content: label,
                     position: b.center(),
-                    color: TEXT,
+                    color: if asked && !self.edit {
+                        ui::ON_ACCENT
+                    } else {
+                        TEXT
+                    },
                     size: Pixels((b.height * 0.6).clamp(10.0, 16.0)),
                     align_x: iced::widget::text::Alignment::Center,
                     align_y: alignment::Vertical::Center,
@@ -336,7 +341,7 @@ impl canvas::Program<Message> for View {
                 &path,
                 Color {
                     a: 0.35,
-                    ..ui::ACCENT
+                    ..ui::BLUE
                 },
             );
             frame.stroke(&path, Stroke::default().with_color(TEXT).with_width(1.5));

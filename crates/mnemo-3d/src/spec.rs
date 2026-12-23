@@ -270,6 +270,11 @@ pub enum Shape {
     Sphere {
         radius: f32,
     },
+    /// A ball stretched to its own radius along each axis (organs, bodies, blobs), and the
+    /// smoother choice for big balls: its detail grows with its size.
+    Ellipsoid {
+        radii: [f32; 3],
+    },
     /// Revolve a (radius, y) profile around Y. Walk the profile with the material on the left.
     Lathe {
         profile: Vec<[f32; 2]>,
@@ -487,6 +492,11 @@ impl Shape {
             Shape::Sphere { radius } => size_ok(*radius)
                 .then_some(())
                 .ok_or("sphere radius must be positive"),
+            Shape::Ellipsoid { radii } => radii
+                .iter()
+                .all(|&r| size_ok(r))
+                .then_some(())
+                .ok_or("ellipsoid radii must be positive"),
             Shape::Lathe { profile, segments } => {
                 if !(2..=1024).contains(&profile.len()) {
                     return Err("lathe profile needs 2..=1024 points");

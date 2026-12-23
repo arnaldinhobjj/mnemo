@@ -196,11 +196,11 @@ fn colour(c: [f32; 3]) -> Color {
 
 fn card(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::WHITE)),
+        background: Some(Background::Color(crate::ui::CARD)),
         border: Border {
             color: BORDER,
             width: 1.0,
-            radius: 10.0.into(),
+            radius: 12.0.into(),
         },
         ..container::Style::default()
     }
@@ -371,7 +371,7 @@ pub fn panel(app: &App) -> Option<Element<'_, Message>> {
         .size(13)
         .font(Font {
             weight: iced::font::Weight::Medium,
-            ..Font::DEFAULT
+            ..ui::BODY
         })
         .color(TEXT),
         label(format!(

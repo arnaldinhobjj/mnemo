@@ -51,24 +51,32 @@ marks "está" close (heard "esto"), "la" not heard, and **Help me with these** s
 | `mnemo_type "text"` / `mnemo_key Return` | Types into the focused widget / presses keys. |
 | `mnemo_scroll up\|down [n] [x y]` | Scrolls over the 3D view: up explodes, down reassembles. |
 | `mnemo_ask "question" [wait]` | Types into the chat composer, sends, waits for the streamed reply. |
-| `mnemo_new_chat` | The + at the top of the chat. |
+| `mnemo_new_chat` | The + at the top of the conversation. |
 | `mnemo_chats` | Shows or hides the list of past chats (its search box takes focus, so `mnemo_type` searches). |
-| `mnemo_3d` | Opens or closes the 3D workspace (closed at start). |
-| `mnemo_palace` | Shows the memory palace (opens the workspace). |
-| `mnemo_cards` | Shows or hides the memory cards panel. |
+| `mnemo_go place [wait]` | Opens one of the places listed below. |
+| `mnemo_3d` | Opens the 3D model on the board. |
+| `mnemo_palace` | Shows the memory palace on the board. |
+| `mnemo_cards` | Shows the memory cards on the board. |
 | `mnemo_shot file.png [WxH+X+Y]` | Screenshot, or a crop of it. |
 | `mnemo_frames prefix n interval [crop]` | n shots `interval` s apart plus `prefix_sheet.png`. |
 
-Useful places (1440 × 860). The app **starts in the chat layout**: the chat fills x 0–1110
-(composer around 555, 772; Chats 759, 22; Cards 844, 22; Palace 929, 22; 3D 999, 22; new chat 1042, 22;
-suggestions from y 411) next to the Files/Activity sidebar from x 1110, opened on Activity. After **3D**
-(`mnemo_3d`), the **workspace layout**: the chat is a column x 0–430 (composer 200, 772;
-Chats 115, 22; Cards 200, 22; Palace 286, 22; 3D 356, 22; new chat 399, 22); the 3D view is about x 443–1097, y 52–576;
-"Open editor" and "Reset view" are under it; the engine panel is below them. The helper
-functions track the layout in `MNEMO_LAYOUT`; take a full screenshot first if unsure.
-In the chat layout's list of past chats the first row is at y ≈ 128, with its rename pencil
-at x ≈ 871 and bin at x ≈ 903. Controls that appear on hover (such as a message's Edit
-button) need `xdotool mousemove` onto the element first, then a short wait.
+Useful places (1440 × 860; the helpers know them, `mnemo_go <place>` opens one: `learn`,
+`review`, `cards`, `palace`, `3d`, `map`, `chats`, `files`, `you`, `new`, `composer`):
+
+- **Sidebar** at x 106: Learn 78, Review 116, Cards 154, Memory palace 192, 3D models 230,
+  Mind map 268; Lessons (`chats`) 749, Files 787, You 825 (these three open a drawer beside
+  the sidebar).
+- **Home** (an empty lesson): the composer at 740, 255, with Talk at 1155, 290.
+- **Lesson**: the stage fills x 212–1040 (its tools play, restart, draw and full stage run
+  along y 38 from x 861, 44 apart), the words and steps are at its foot, and the conversation
+  is x 1040–1440 (composer 1240, 748; Talk or Send 1375, 787; new lesson 1409, 25).
+
+The helpers track home and lesson in `MNEMO_LAYOUT`. An open drawer moves the board, not the
+conversation. Take a full screenshot first if unsure. Coordinates further down this file that
+put the chat at the left or the tabs at the right were measured before the board (December
+2026): what to check there still holds, but find the control on a screenshot first. Controls
+that appear on hover (such as a message's Edit button) need `xdotool mousemove` onto the
+element first, then a short wait.
 
 ## Checking AI replies without a key
 
@@ -625,4 +633,8 @@ with the parts of the delay, and the request log has the tutor's spoken-reply no
 composer's controls take two lines (wave about 349, 790 before connecting), the talk line's
 hint sits under it and the card's buttons sit under their lists. Set `MNEMO_TEST_VOICES` to
 a folder holding the unpacked Supertonic voice and `silero_vad.onnx` to run the real-voice and real-detector tests in
-`mnemo-voice`; without it they skip.
+`mnemo-voice`; without it they skip. Several turns are separated by `|` in `MNEMO_VOICE_MOCK`; one that starts
+with `!` breaks in while Mnemo is speaking (`How does the heart pump blood?|!wait, what is a
+valve?`), and the request log then says what the learner had heard ("The learner broke in").
+The board shows the sentence being said, the picture's step for it, and **Pause**, **Say that
+again** and the speed; after 30 s without an answer it offers a hint.

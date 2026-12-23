@@ -19,7 +19,7 @@ use std::f32::consts::PI;
 use iced::alignment;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Geometry, LineDash, Path, Stroke, Text};
-use iced::{Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme};
+use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::stroke::Stroke as EngineStroke;
 
@@ -213,9 +213,13 @@ pub fn prompt_catalog() -> String {
         "Every reply that explains something (a new idea, the same idea explained another \
          way, an answer to how or why) shows exactly one short animation of what it explains: \
          a named animation from the list below when it shows exactly that, otherwise a scene \
-         you write yourself (the ```scene block described after the list). Replies that only \
-         ask, check, mark, plan or chat need none. Put it after the paragraph it illustrates, \
-         and keep the explanation complete in your text.\n\n\
+         you write yourself (the ```scene block described after the list), or, when its shape in \
+         space or the forces on it are the point, a 3D model (the ```model block) in place of \
+         both. Replies that only \
+         ask, check, mark, plan or chat need none, and neither does a short answer about the \
+         picture already on the board: point at that one by its labels instead. Put the block \
+         first in the reply, so the picture is on the board before you speak about it, and \
+         keep the explanation complete in your text.\n\n\
          You can show a short looping animation inside your reply to make a mechanism easier \
          to understand. Put a fenced block on its own lines, with the language `animation` and \
          one name inside:\n\n```animation\nfour-stroke\n```\n\n\
@@ -411,12 +415,12 @@ pub(crate) fn alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }
 
-const INK: Color = Color::from_rgb(0.12, 0.12, 0.11);
-const MUTED: Color = Color::from_rgb(0.45, 0.45, 0.42);
-const METAL: Color = Color::from_rgb(0.62, 0.63, 0.66);
-const DARK_METAL: Color = Color::from_rgb(0.33, 0.34, 0.37);
-const CASTING: Color = Color::from_rgb(0.84, 0.84, 0.82);
-const SPARK: Color = Color::from_rgb(1.0, 0.82, 0.2);
+const INK: Color = Color::from_rgb(0.945, 0.949, 0.953);
+const MUTED: Color = Color::from_rgb(0.651, 0.667, 0.690);
+const METAL: Color = Color::from_rgb(0.70, 0.72, 0.75);
+const DARK_METAL: Color = Color::from_rgb(0.45, 0.475, 0.51);
+const CASTING: Color = Color::from_rgb(0.23, 0.245, 0.26);
+const SPARK: Color = Color::from_rgb(0.89, 0.77, 0.44);
 
 /// How a path is painted.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -564,7 +568,7 @@ pub fn svg_elements(shapes: &[Shape]) -> String {
                         "<rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{:.2}\" height=\"{:.2}\" \
                          rx=\"{radius:.2}\" {paint}/>",
                         w.max(0.0),
-                        h.max(0.0)
+                        h.max(0.0),
                     ),
                 };
                 out.push_str(&el);
@@ -592,11 +596,11 @@ pub fn svg_elements(shapes: &[Shape]) -> String {
     out
 }
 
-/// One frame as a standalone SVG document, `scale` pixels per design unit, on white.
+/// One frame as a standalone SVG document, `scale` pixels per design unit, on the stage's grey.
 pub fn to_svg(shapes: &[Shape], scale: f32) -> String {
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {W} {H}\">\n\
-         <rect width=\"{W}\" height=\"{H}\" fill=\"white\"/>\n{}</svg>\n",
+         <rect width=\"{W}\" height=\"{H}\" fill=\"#141516\"/>\n{}</svg>\n",
         W * scale,
         H * scale,
         svg_elements(shapes)
@@ -745,74 +749,177 @@ impl<Message> canvas::Program<Message> for Diagram {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let s = (bounds.width / W).min(bounds.height / H);
-        let (ox, oy) = ((bounds.width - W * s) / 2.0, (bounds.height - H * s) / 2.0);
-        let pt = |(x, y): (f32, f32)| Point::new(ox + x * s, oy + y * s);
-        for shape in self.shapes.iter().cloned() {
-            match shape {
-                Shape::Path { geom, paint, color } => {
-                    let path = match geom {
-                        Geom::Poly { pts, closed } => Path::new(|b| {
-                            for (i, &p) in pts.iter().enumerate() {
-                                if i == 0 {
-                                    b.move_to(pt(p));
-                                } else {
-                                    b.line_to(pt(p));
-                                }
+        vec![paint(renderer, bounds.size(), &[&self.shapes])]
+    }
+}
+
+/// How the 320 × 200 box sits in a widget of `size`: its scale, and its top left corner.
+/// Everything that draws or reads a picture's coordinates goes through this.
+fn placed(size: Size) -> (f32, (f32, f32)) {
+    let s = (size.width / W).min(size.height / H);
+    (s, ((size.width - W * s) / 2.0, (size.height - H * s) / 2.0))
+}
+
+/// Where `pointer` is in a picture's own 320 × 200 coordinates, when the picture is drawn
+/// in a widget at `bounds` (both in window coordinates). `None` beside the picture.
+pub fn design_point(bounds: Rectangle, pointer: Point) -> Option<(f32, f32)> {
+    let (s, (ox, oy)) = placed(bounds.size());
+    if !(s.is_finite() && s > 0.0) {
+        return None;
+    }
+    let x = (pointer.x - bounds.x - ox) / s;
+    let y = (pointer.y - bounds.y - oy) / s;
+    ((0.0..=W).contains(&x) && (0.0..=H).contains(&y)).then_some((x, y))
+}
+
+/// Where a point of the picture is in the window: the opposite of [`design_point`].
+pub fn window_point(bounds: Rectangle, (x, y): (f32, f32)) -> Point {
+    let (s, (ox, oy)) = placed(bounds.size());
+    Point::new(bounds.x + ox + x * s, bounds.y + oy + y * s)
+}
+
+/// Draws lists of shapes, one on top of the other, scaled to fit `size` and centred.
+fn paint(renderer: &Renderer, size: Size, layers: &[&[Shape]]) -> Geometry {
+    let mut frame = Frame::new(renderer, size);
+    let (s, (ox, oy)) = placed(size);
+    let pt = |(x, y): (f32, f32)| Point::new(ox + x * s, oy + y * s);
+    for shape in layers.iter().flat_map(|l| l.iter()).cloned() {
+        match shape {
+            Shape::Path { geom, paint, color } => {
+                let path = match geom {
+                    Geom::Poly { pts, closed } => Path::new(|b| {
+                        for (i, &p) in pts.iter().enumerate() {
+                            if i == 0 {
+                                b.move_to(pt(p));
+                            } else {
+                                b.line_to(pt(p));
                             }
-                            if closed {
-                                b.close();
-                            }
-                        }),
-                        Geom::Circle { c, r } => Path::circle(pt(c), r * s),
-                        Geom::Rect { x, y, w, h, radius } => Path::rounded_rectangle(
-                            pt((x, y)),
-                            Size::new(w * s, h * s),
-                            (radius * s).into(),
-                        ),
-                    };
-                    match paint {
-                        Paint::Fill => frame.fill(&path, color),
-                        Paint::Stroke { width, dashed } => {
-                            let mut st = Stroke::default()
-                                .with_width((width * s).max(1.0))
-                                .with_color(color)
-                                .with_line_cap(canvas::LineCap::Round)
-                                .with_line_join(canvas::LineJoin::Round);
-                            if dashed {
-                                st.line_dash = LineDash {
-                                    segments: &[4.0, 4.0],
-                                    offset: 0,
-                                };
-                            }
-                            frame.stroke(&path, st);
                         }
+                        if closed {
+                            b.close();
+                        }
+                    }),
+                    Geom::Circle { c, r } => Path::circle(pt(c), r * s),
+                    Geom::Rect { x, y, w, h, radius } => Path::rounded_rectangle(
+                        pt((x, y)),
+                        Size::new(w * s, h * s),
+                        (radius * s).into(),
+                    ),
+                };
+                match paint {
+                    Paint::Fill => frame.fill(&path, color),
+                    Paint::Stroke { width, dashed } => {
+                        let mut st = Stroke::default()
+                            .with_width((width * s).max(1.0))
+                            .with_color(color)
+                            .with_line_cap(canvas::LineCap::Round)
+                            .with_line_join(canvas::LineJoin::Round);
+                        let dash = [4.0 * s, 4.0 * s];
+                        if dashed {
+                            st.line_dash = LineDash {
+                                segments: &dash,
+                                offset: 0,
+                            };
+                        }
+                        frame.stroke(&path, st);
                     }
                 }
-                Shape::Text {
-                    at,
-                    text,
-                    size,
-                    color,
-                    centred,
-                } => frame.fill_text(Text {
-                    content: text,
-                    position: pt(at),
-                    color,
-                    size: Pixels((size * s).max(9.0)),
-                    font: Font::DEFAULT,
-                    align_x: if centred {
-                        iced::widget::text::Alignment::Center
-                    } else {
-                        iced::widget::text::Alignment::Left
-                    },
-                    align_y: alignment::Vertical::Center,
-                    ..Text::default()
-                }),
             }
+            Shape::Text {
+                at,
+                text,
+                size,
+                color,
+                centred,
+            } => frame.fill_text(Text {
+                content: text,
+                position: pt(at),
+                color,
+                size: Pixels((size * s).max(9.0)),
+                font: crate::LABELS,
+                align_x: if centred {
+                    iced::widget::text::Alignment::Center
+                } else {
+                    iced::widget::text::Alignment::Left
+                },
+                align_y: alignment::Vertical::Center,
+                ..Text::default()
+            }),
         }
-        vec![frame.into_geometry()]
+    }
+    frame.into_geometry()
+}
+
+/// A picture whose labelled things can be pointed at: the one under the pointer gets a
+/// ring and a hand cursor, and a click publishes a message with its label. Clicks on
+/// anything else are left for the widgets around it. Made by
+/// [`crate::scenes::Scene::board`].
+pub struct AskDiagram<'a, Message> {
+    pub(crate) shapes: Vec<Shape>,
+    pub(crate) things: Vec<crate::scenes::Thing>,
+    pub(crate) on_ask: Box<dyn Fn(String) -> Message + 'a>,
+}
+
+impl<Message> AskDiagram<'_, Message> {
+    fn under(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<&crate::scenes::Thing> {
+        let at = design_point(bounds, cursor.position_over(bounds)?)?;
+        crate::scenes::pick(&self.things, at)
+    }
+}
+
+impl<Message> canvas::Program<Message> for AskDiagram<'_, Message> {
+    /// The label of the thing under the pointer, to redraw only when it changes.
+    type State = Option<String>;
+
+    fn update(
+        &self,
+        state: &mut Self::State,
+        event: &canvas::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<Message>> {
+        match event {
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let thing = self.under(bounds, cursor)?;
+                Some(canvas::Action::publish((self.on_ask)(thing.label.clone())).and_capture())
+            }
+            canvas::Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let now = self.under(bounds, cursor).map(|t| t.label.clone());
+                (now != *state).then(|| {
+                    *state = now;
+                    canvas::Action::request_redraw()
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let ring = self
+            .under(bounds, cursor)
+            .map(crate::scenes::ring)
+            .unwrap_or_default();
+        vec![paint(renderer, bounds.size(), &[&self.shapes, &ring])]
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &Self::State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if self.under(bounds, cursor).is_some() {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
+        }
     }
 }
 
@@ -1329,6 +1436,62 @@ mod tests {
         let open = (0..360).filter(|d| cam_lift(*d as f32) > 0.0).count();
         assert!(open > 100 && open < 160, "open for {open}°");
     }
+    #[test]
+    fn a_pointer_maps_to_the_picture_it_is_over() {
+        // The board: wider than 320:200, so the picture is centred with room at the sides.
+        let board = Rectangle::new(Point::new(40.0, 20.0), Size::new(1000.0, 500.0));
+        assert_eq!(
+            design_point(board, Point::new(540.0, 270.0)),
+            Some((160.0, 100.0))
+        );
+        assert_eq!(design_point(board, Point::new(60.0, 270.0)), None, "beside");
+        assert_eq!(design_point(board, Point::new(540.0, 10.0)), None, "above");
+        let p = window_point(board, (32.0, 150.0));
+        let (x, y) = design_point(board, p).unwrap();
+        assert!((x - 32.0).abs() < 0.01 && (y - 150.0).abs() < 0.01);
+        let none = Rectangle::new(Point::ORIGIN, Size::ZERO);
+        assert_eq!(design_point(none, Point::ORIGIN), None);
+    }
+
+    #[test]
+    fn a_click_asks_about_the_thing_under_it() {
+        use iced::widget::canvas::Program;
+        let scene = crate::scenes::sample("photosynthesis").unwrap();
+        let board = scene.board(0.5, |label| label);
+        let bounds = Rectangle::new(Point::new(30.0, 10.0), Size::new(960.0, 600.0));
+        let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let mut state = None;
+        let mut click = |at| {
+            let cursor = mouse::Cursor::Available(window_point(bounds, at));
+            let hand = board.mouse_interaction(&state, bounds, cursor);
+            let asked = board
+                .update(&mut state, &press, bounds, cursor)
+                .and_then(|a| a.into_inner().0);
+            (asked, hand)
+        };
+        let (asked, hand) = click((165.0, 100.0));
+        assert_eq!(asked.as_deref(), Some("Leaf"));
+        assert_eq!(hand, mouse::Interaction::Pointer);
+        let (asked, hand) = click((230.0, 30.0));
+        assert_eq!(asked, None);
+        assert_ne!(hand, mouse::Interaction::Pointer);
+    }
+
+    #[test]
+    #[ignore = "prints how long a board frame takes"]
+    fn time_a_board_frame() {
+        for (name, _) in crate::scenes::SAMPLES {
+            let s = crate::scenes::sample(name).unwrap();
+            let start = std::time::Instant::now();
+            let n: usize = (0..50).map(|k| s.frame(k as f32 * 0.2).len()).sum();
+            println!(
+                "{name}: {:?} a frame, {} shapes",
+                start.elapsed() / 50,
+                n / 50
+            );
+        }
+    }
+
     #[test]
     fn split_finds_animation_blocks() {
         let r = "Intro\n\n```animation\nfour-stroke\n```\n\nAfter.";

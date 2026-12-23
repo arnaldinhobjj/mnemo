@@ -8,8 +8,8 @@
 use iced::font::Weight;
 use iced::keyboard::{self, key};
 use iced::widget::{
-    button, canvas, column, container, markdown, mouse_area, pick_list, responsive, row,
-    scrollable, text, text_editor, text_input, tooltip, Column, Space,
+    button, column, container, markdown, mouse_area, pick_list, responsive, row, scrollable, text,
+    text_editor, text_input, tooltip, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Theme};
 use mnemo_core::blank::{self, Blank};
@@ -43,6 +43,8 @@ pub enum ReplyBlock {
     Predict(Animation),
     /// A short animated scene the reply wrote for what it explains.
     Scene(Box<Scene>),
+    /// A 3D model the reply made, which the learner turns, takes apart and runs.
+    Model(Box<mnemo_3d::Model>),
     Palace(Lesson),
     /// A lesson's explainer video (its storyboard; the clips are made in the background).
     Video(Storyboard),
@@ -281,8 +283,20 @@ fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
     );
 }
 
-/// Animations and Markdown.
+/// Models the tutor made, then animations and Markdown.
 fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    fenced(
+        text,
+        MODEL_FENCE,
+        |body| mnemo_3d::Model::parse(body).ok().map(Box::new),
+        ReplyBlock::Model,
+        out,
+        &moving_blocks,
+    );
+}
+
+/// Animations and Markdown.
+fn moving_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
     out.extend(animations::split(text).into_iter().map(|seg| match seg {
         Segment::Text(t) => {
             ReplyBlock::Markdown(Box::new(markdown::Content::parse(&keep_quote_lines(t))))
@@ -308,6 +322,7 @@ const PROBLEM_FENCE: &str = "```problem";
 const STEPCHECK_FENCE: &str = "```stepcheck";
 const PLAN_FENCE: &str = "```plan";
 pub const PLOT_FENCE: &str = "```plot";
+const MODEL_FENCE: &str = "```model";
 const SAY_FENCE: &str = "```say";
 const PLAYGROUND_FENCE: &str = "```playground";
 const RECAP_FENCE: &str = "```recap";
@@ -786,7 +801,7 @@ pub struct AnimClock {
 }
 
 /// Width of the chat column next to the 3D workspace.
-pub const WIDTH: f32 = 430.0;
+pub const WIDTH: f32 = 400.0;
 /// Widest the conversation gets when the chat fills the window, like claude.ai.
 pub const READING_WIDTH: f32 = 760.0;
 
@@ -1203,21 +1218,12 @@ fn composer_keys(
     text_editor::Binding::from_key_press(press)
 }
 
-/// True when the chat fills the window (the 3D workspace is closed).
-fn wide(app: &App) -> bool {
-    !app.workspace_open
-}
-
-/// Centres `content` at reading width when the chat fills the window.
-pub fn reading<'a>(app: &App, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    if wide(app) {
-        container(container(content).max_width(READING_WIDTH))
-            .width(Length::Fill)
-            .center_x(Length::Fill)
-            .into()
-    } else {
-        content.into()
-    }
+/// Centres `content` at reading width, for pages shown across the board.
+pub fn reading<'a>(_app: &App, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(container(content).max_width(READING_WIDTH))
+        .width(Length::Fill)
+        .center_x(Length::Fill)
+        .into()
 }
 
 /// The chat's title in the header, shortened with "…" to the room the buttons leave (the
@@ -1226,7 +1232,7 @@ fn header_title<'a>(title: String) -> Element<'a, Message> {
     const SIZE: f32 = 14.0;
     const FONT: Font = Font {
         weight: Weight::Medium,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     responsive(move |room| {
         let shown = ui::ellipsize(&title, room.width, |s| ui::text_width(s, SIZE, FONT));
@@ -1252,221 +1258,229 @@ fn header_title<'a>(title: String) -> Element<'a, Message> {
     .into()
 }
 
-pub fn view(app: &App) -> Element<'_, Message> {
-    // Quick checks due for review: counted on the Chats button, whose panel offers them.
-    // Memory cards due are counted on the Cards button instead; one review takes both.
-    let (checks_due, cards_due) = app.checks.due_kinds(mnemo_core::chat_store::now_secs());
-    let mut history_label = row![
-        icon(
-            &ui::HISTORY,
-            15.0,
-            if app.history_open { TEXT } else { MUTED }
-        ),
-        text("Chats").size(13),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-    if checks_due > 0 {
-        history_label = history_label.push(ui::count_badge(checks_due));
-    }
-    let history_button: Element<'_, Message> = button(history_label)
-        .padding([5, 10])
-        .style(ui::toggle_chip(app.history_open))
-        .on_press(Message::ToggleHistory)
-        .into();
-    let history_button: Element<'_, Message> = if checks_due > 0 {
-        tooltip(
-            history_button,
-            container(
-                text(format!(
-                    "{} due for review",
-                    mnemo_core::checks::due_words(checks_due, 0)
-                ))
-                .size(12),
-            )
-            .padding([4, 8])
-            .style(ui::tooltip_box),
-            tooltip::Position::Bottom,
-        )
-        .gap(4)
-        .into()
-    } else {
-        history_button
-    };
-    let mut cards_label = row![
-        icon(&ui::CARDS, 15.0, if app.cards_open { TEXT } else { MUTED }),
-        text("Cards").size(13),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-    if cards_due > 0 {
-        cards_label = cards_label.push(ui::count_badge(cards_due));
-    }
-    let cards_button: Element<'_, Message> = button(cards_label)
-        .padding([5, 10])
-        .style(ui::toggle_chip(app.cards_open))
-        .on_press(Message::ToggleCards)
-        .into();
-    let cards_button: Element<'_, Message> = if cards_due > 0 {
-        tooltip(
-            cards_button,
-            container(
-                text(format!(
-                    "{} due for review",
-                    mnemo_core::checks::due_words(0, cards_due)
-                ))
-                .size(12),
-            )
-            .padding([4, 8])
-            .style(ui::tooltip_box),
-            tooltip::Position::Bottom,
-        )
-        .gap(4)
-        .into()
-    } else {
-        cards_button
-    };
-    let palace_on = app.workspace_open && app.palace_shown && app.active.is_none();
-    let due = app.palace.due_now();
-    let mut palace_label = row![
-        icon(&ui::HOUSE, 15.0, if palace_on { TEXT } else { MUTED }),
-        text("Palace").size(13),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-    if due > 0 {
-        palace_label = palace_label.push(ui::count_badge(due));
-    }
-    let palace_button: Element<'_, Message> = button(palace_label)
-        .padding([5, 10])
-        .style(ui::toggle_chip(palace_on))
-        .on_press(Message::ShowPalace)
-        .into();
-    let palace_button: Element<'_, Message> = if due > 0 {
-        tooltip(
-            palace_button,
-            container(
-                text(format!(
-                    "{due} object{} due for review",
-                    if due == 1 { "" } else { "s" }
-                ))
-                .size(12),
-            )
-            .padding([4, 8])
-            .style(ui::tooltip_box),
-            tooltip::Position::Bottom,
-        )
-        .gap(4)
-        .into()
-    } else {
-        palace_button
-    };
-    let workspace_button = button(text("3D").size(13).font(Font {
-        weight: Weight::Semibold,
-        ..Font::DEFAULT
-    }))
-    .padding([5, 14])
-    .style(ui::toggle_chip(app.workspace_open))
-    .on_press(Message::ToggleWorkspace);
-    let title = if app.history_open {
-        "Past chats".to_string()
-    } else if app.cards_open {
-        "Memory cards".to_string()
-    } else if app.occlude.is_some() {
-        "Picture cards".to_string()
-    } else if app.map_open {
-        "Mind map".to_string()
-    } else {
-        app.chat_title
-            .clone()
-            .unwrap_or_else(|| app.conversation.title())
-    };
-    let mut header = row![
+/// The conversation, at the window's right: its title, everything said, and the composer.
+pub fn panel(app: &App) -> Element<'_, Message> {
+    let title = app
+        .chat_title
+        .clone()
+        .unwrap_or_else(|| app.conversation.title());
+    let header = row![
         header_title(title),
-        history_button,
-        cards_button,
-        palace_button,
-        workspace_button,
-        button(icon(&ui::PLUS, 17.0, MUTED))
-            .padding(6)
-            .style(ui::icon_button)
-            .on_press(Message::ChatNew),
+        tooltip(
+            button(icon(&ui::PLUS, 17.0, MUTED))
+                .padding(6)
+                .style(ui::icon_button)
+                .on_press(Message::ChatNew),
+            container(text("New lesson").size(12)).padding([4, 8]),
+            tooltip::Position::Bottom,
+        )
+        .style(ui::tooltip_box),
     ]
     .spacing(6)
     .align_y(Alignment::Center)
-    .padding([8, 16]);
-    if wide(app) {
-        // The workspace's top bar (with the sidebar toggle) is hidden, so offer it here.
-        header = header.push(
-            button(icon(&ui::PANEL, 18.0, MUTED))
-                .padding(6)
-                .style(ui::icon_button)
-                .on_press(Message::ToggleSidebar),
-        );
-    }
-
-    let body: Element<'_, Message> = if app.history_open {
-        history(app)
-    } else if app.cards_open {
-        crate::cards::panel(app)
-    } else if let Some(ed) = &app.occlude {
-        crate::occlude::panel(ed)
-    } else if app.map_open {
-        crate::mind_map::panel(app)
-    } else if app.conversation.is_empty() && app.research.is_some() {
-        research_screen(app)
-    } else if app.conversation.is_empty() {
-        reading(app, empty_state(app))
-    } else {
+    .padding([10, 16]);
+    let body: Element<'_, Message> = if !app.conversation.is_empty() {
         messages(app)
-    };
-
-    column![
-        header,
-        ui::line(Length::Fill, Length::Fixed(1.0), BORDER),
-        container(body).height(Length::Fill),
-        reading(
-            app,
-            container(
-                column![
-                    connect_card(app),
-                    ai_ui::card(app),
-                    voice_ui::card(app),
-                    composer(app)
-                ]
-                .spacing(8)
-            )
-            .padding(Padding {
-                top: 6.0,
-                right: 16.0,
-                bottom: 4.0,
-                left: 16.0
-            })
-        ),
-        container(footer(app))
-            .width(Length::Fill)
-            .align_x(Alignment::Center),
-        Space::new().height(8),
-    ]
-    .width(if wide(app) {
-        Length::Fill
+    } else if app.research.is_some() {
+        research_screen(app)
     } else {
-        Length::Fixed(WIDTH)
-    })
+        let mut col = column![text("Ask about what you see here, or anything else.")
+            .size(15)
+            .color(MUTED)]
+        .spacing(8);
+        if app.model_on_board() {
+            for s in suggestions(app) {
+                col = col.push(
+                    button(text(s.clone()).size(14))
+                        .width(Length::Fill)
+                        .padding([9, 14])
+                        .style(ui::chip)
+                        .on_press(Message::ChatSuggest(s)),
+                );
+            }
+        }
+        container(col).center(Length::Fill).padding(28).into()
+    };
+    let side = container(
+        column![
+            header,
+            ui::line(Length::Fill, Length::Fixed(1.0), BORDER),
+            container(body).height(Length::Fill),
+            container(ask_area(app)).padding(Padding {
+                top: 6.0,
+                right: 14.0,
+                bottom: 6.0,
+                left: 14.0
+            }),
+            container(footer(app))
+                .width(Length::Fill)
+                .padding([0, 14])
+                .align_x(Alignment::Center),
+            Space::new().height(8),
+        ]
+        .height(Length::Fill),
+    )
+    .width(WIDTH)
     .height(Length::Fill)
+    .style(ui::page);
+    row![ui::line(Length::Fixed(1.0), Length::Fill, BORDER), side].into()
+}
+
+/// Where the learner asks: the cards that set Mnemo up, when open, and the composer.
+fn ask_area(app: &App) -> Element<'_, Message> {
+    column![
+        connect_card(app),
+        ai_ui::card(app),
+        voice_ui::card(app),
+        composer(app)
+    ]
+    .spacing(8)
     .into()
+}
+
+/// The start of a lesson, across the whole board: Mnemo asks what the learner wants to
+/// understand, with talking first and typing just as good. A review, the first-run
+/// welcome and a research run take the same place.
+pub fn home(app: &App) -> Element<'_, Message> {
+    let foot = container(footer(app))
+        .width(Length::Fill)
+        .align_x(Alignment::Center)
+        .padding([8, 16]);
+    let middle: Element<'_, Message> = if app.research.is_some() {
+        container(research_screen(app))
+            .max_width(READING_WIDTH)
+            .height(Length::Fill)
+            .style(ui::page)
+            .into()
+    } else if let Some(r) = &app.review {
+        scrollable(
+            container(container(review_card(app, r)).max_width(720))
+                .center_x(Length::Fill)
+                .padding([28, 24]),
+        )
+        .into()
+    } else if let Some(form) = &app.first_run {
+        scrollable(
+            container(
+                column![welcome_card(app, form), ask_cards(app),]
+                    .spacing(10)
+                    .max_width(520),
+            )
+            .center_x(Length::Fill)
+            .padding(24),
+        )
+        .into()
+    } else {
+        scrollable(
+            container(start(app))
+                .center_x(Length::Fill)
+                .padding(Padding {
+                    top: 120.0,
+                    right: 32.0,
+                    bottom: 28.0,
+                    left: 32.0,
+                }),
+        )
+        .into()
+    };
+    // The question and the composer keep their place whatever is waiting under them, and
+    // so does a review's question from card to card.
+    let middle = if app.research.is_none() && app.first_run.is_none() {
+        container(middle)
+            .center_x(Length::Fill)
+            .height(Length::Fill)
+    } else {
+        container(middle).center(Length::Fill)
+    };
+    column![middle, foot].height(Length::Fill).into()
+}
+
+/// The set-up cards without the composer (the welcome card asks its own question).
+fn ask_cards(app: &App) -> Element<'_, Message> {
+    column![connect_card(app), ai_ui::card(app), voice_ui::card(app)]
+        .spacing(8)
+        .into()
+}
+
+/// The opening question, the composer with its Talk key, questions to start from and what
+/// is waiting.
+fn start(app: &App) -> Element<'_, Message> {
+    let mut starters = Column::new();
+    for (s, subject) in starters_for(app) {
+        starters = starters
+            .push(ui::line(Length::Fill, Length::Fixed(1.0), BORDER))
+            .push(
+                button(
+                    row![
+                        text(s.clone()).size(15).width(Length::Fill),
+                        text(subject).size(14).color(MUTED),
+                    ]
+                    .spacing(16)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([12, 8])
+                .style(ui::plain_row)
+                .on_press(Message::ChatSuggest(s)),
+            );
+    }
+    starters = starters.push(ui::line(Length::Fill, Length::Fixed(1.0), BORDER));
+    let due = app.checks.due_count(mnemo_core::chat_store::now_secs());
+    column![
+        text("What do you want to understand?")
+            .size(42)
+            .font(ui::DISPLAY)
+            .line_height(1.1),
+        text(
+            "Say it out loud or type it. Mnemo draws while it explains, and you can stop it \
+             with a question at any time."
+        )
+        .size(16)
+        .color(MUTED),
+        Space::new().height(8),
+        ask_area(app),
+    ]
+    .push(crate::board::talk_controls(app))
+    .push(Space::new().height(4))
+    .push(starters)
+    .push(Space::new().height(4))
+    .push(unreadable_notice(app))
+    .push(review_invite(app, due))
+    .push(pick_up(app))
+    .push(practice_invite(app))
+    .push(situation_invite(app))
+    .spacing(12)
+    .max_width(760)
+    .into()
+}
+
+/// Questions to start from, each with its subject: two that show what a lesson looks like,
+/// and one about the model in the 3D view.
+fn starters_for(app: &App) -> Vec<(String, &'static str)> {
+    let mut v = vec![
+        ("How does the heart pump blood?".to_string(), "Biology"),
+        ("Why do we have seasons?".to_string(), "Astronomy"),
+    ];
+    v.extend(
+        suggestions(app)
+            .into_iter()
+            .take(1)
+            .map(|s| (s, "Your 3D model")),
+    );
+    v
 }
 
 /// The line under the composer: which AI answers, with a link to connect or manage it.
 fn footer(app: &App) -> Element<'_, Message> {
-    let link_to = |label: &'static str, to: Message| {
-        button(text(label).size(11).color(ui::ACCENT_INK))
+    let (ink, quiet) = (ui::ACCENT_INK, FAINT);
+    let link_to = move |label: &'static str, to: Message| {
+        button(text(label).size(12).color(ink))
             .padding([0, 2])
             .style(ui::icon_button)
             .on_press(to)
     };
     let link = |label: &'static str| link_to(label, Message::ToggleConnect);
-    let note = |s: String| text(s).size(11).color(FAINT);
+    let note = move |s: String| text(s).size(12).color(quiet);
     let line = match (&app.api_key, app.model.claude()) {
         (_, None) if app.ai.local_ready() => row![note(format!(
             "Local AI · {} · runs on this computer and can make mistakes, so check \
@@ -1479,7 +1493,7 @@ fn footer(app: &App) -> Element<'_, Message> {
         ],
         (Some(_), Some(_)) => row![
             note(format!(
-                "{} · Claude can make mistakes, so check important facts{} ·",
+                "{} can make mistakes, so check important facts{} ·",
                 app.model,
                 app.spending
                     .monthly_cap
@@ -1518,8 +1532,8 @@ fn footer(app: &App) -> Element<'_, Message> {
                     app.focus_started(),
                     mnemo_core::chat_store::now_secs(),
                 ))
-                .size(11)
-                .color(ui::ACCENT_INK),
+                .size(12)
+                .color(ink),
             )
             .padding([0, 2])
             .style(ui::icon_button)
@@ -1542,7 +1556,7 @@ fn connect_card(app: &App) -> Element<'_, Message> {
     let title = |s: &'static str| {
         text(s).size(14).font(Font {
             weight: Weight::Semibold,
-            ..Font::DEFAULT
+            ..ui::BODY
         })
     };
     let close = button(icon(&ui::CLOSE, 15.0, MUTED))
@@ -1675,10 +1689,10 @@ hard stop."
 }
 
 /// The list of past chats: search, open, rename (pencil) or delete (asks once more).
-fn history(app: &App) -> Element<'_, Message> {
+pub fn history(app: &App) -> Element<'_, Message> {
     use mnemo_core::chat_store::Match;
     let now = mnemo_core::chat_store::now_secs();
-    let search = text_input("Search chats", &app.chat_search)
+    let search = text_input("Search lessons", &app.chat_search)
         .id(SEARCH)
         .on_input(Message::ChatSearch)
         .padding([8, 12])
@@ -1798,7 +1812,7 @@ fn history(app: &App) -> Element<'_, Message> {
         if confirming {
             row = row
                 .push(
-                    button(text("Delete").size(12).color(Color::WHITE))
+                    button(text("Delete").size(12).color(ui::on(ui::BAD)))
                         .padding([5, 10])
                         .style(ui::round(ui::BAD, true))
                         .on_press(Message::DeleteChat(c.id.clone())),
@@ -1836,61 +1850,10 @@ fn history(app: &App) -> Element<'_, Message> {
             .padding([8, 6]),
         );
     }
-    scrollable(reading(app, list)).height(Length::Fill).into()
-}
-
-fn empty_state(app: &App) -> Element<'_, Message> {
-    if let Some(r) = &app.review {
-        return container(container(review_card(app, r)).max_width(520))
-            .center(Length::Fill)
-            .padding(16)
-            .into();
-    }
-    if let Some(form) = &app.first_run {
-        return container(container(welcome_card(app, form)).max_width(480))
-            .center(Length::Fill)
-            .padding(16)
-            .into();
-    }
-    let due = app.checks.due_count(mnemo_core::chat_store::now_secs());
-    let mut chips = Column::new().spacing(8).width(Length::Fill);
-    for s in suggestions(app) {
-        chips = chips.push(
-            button(text(s.clone()).size(14))
-                .width(Length::Fill)
-                .padding([9, 14])
-                .style(ui::chip)
-                .on_press(Message::ChatSuggest(s)),
-        );
-    }
-    container(
-        column![
-            text("What do you want to learn?")
-                .size(36)
-                .font(ui::DISPLAY)
-                .align_x(Alignment::Center),
-            text(
-                "Ask about anything, or about a file in your project. Press 3D to explore \
-                 the model, and Chats to go back to a past conversation."
-            )
-            .size(14)
-            .color(MUTED)
-            .align_x(Alignment::Center),
-            Space::new().height(8),
-            unreadable_notice(app),
-            review_invite(app, due),
-            pick_up(app),
-            practice_invite(app),
-            situation_invite(app),
-            chips,
-        ]
-        .spacing(10)
-        .align_x(Alignment::Center)
-        .max_width(370),
-    )
-    .center(Length::Fill)
-    .padding(16)
-    .into()
+    scrollable(reading(app, list))
+        .direction(ui::slim_scroll())
+        .height(Length::Fill)
+        .into()
 }
 
 /// Saved work that couldn't be read at the start: what starts empty and where the old file
@@ -1924,7 +1887,7 @@ fn unreadable_notice(app: &App) -> Element<'_, Message> {
 fn welcome_card<'a>(app: &App, form: &'a crate::FirstRunForm) -> Element<'a, Message> {
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let whys = mnemo_core::welcome::WHYS
         .iter()
@@ -1971,7 +1934,8 @@ fn welcome_card<'a>(app: &App, form: &'a crate::FirstRunForm) -> Element<'a, Mes
         .on_input(Message::FirstSubject)
         .on_submit(Message::FirstStart)
         .padding([8, 10])
-        .size(14),
+        .size(14)
+        .style(ui::filter_input),
         text("Why? (optional)").size(14).font(semibold),
         whys,
         text("Days a week you'd like to study")
@@ -2062,7 +2026,7 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     let left = left_behind(messages, msg) && chosen.is_none() && !passed;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![
         row![
@@ -2076,26 +2040,11 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     .spacing(8);
     // While it is open: how sure are you? (optional), then the options.
     if open {
-        let mut sure = sure_row(app)
-            .push(Space::new().width(Length::Fill))
-            .push(keys_hint(q.options.len()));
-        // A hint that rules a wrong option out, until two are left.
-        if q.rule_out(&app.quiz_ruled, 0).is_some() {
-            sure = sure.push(
-                button(
-                    row![
-                        icon(&ui::CLOSE, 12.0, MUTED),
-                        text("Rule one out").size(12).color(MUTED)
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                )
-                .padding([3, 10])
-                .style(ui::pill(false))
-                .on_press(Message::QuizRuleOut),
-            );
-        }
-        col = col.push(sure);
+        col = col.push(
+            sure_row(app)
+                .push(Space::new().width(Length::Fill))
+                .push(keys_hint(q.options.len())),
+        );
     }
     let pick = |k: usize| {
         Message::ChatSuggest(q.answer_message_full(k, app.quiz_sure, app.quiz_ruled.len()))
@@ -2150,7 +2099,7 @@ fn diagnose_card<'a>(app: &'a App, msg: usize, d: &'a Diagnosis) -> Element<'a, 
         && !messages[msg].stopped;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let many = d.questions.len() > 1;
     let mut col = column![row![
@@ -2316,7 +2265,7 @@ fn blank_card<'a>(app: &'a App, msg: usize, b: &'a Blank) -> Element<'a, Message
         && !messages[msg].stopped;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![row![
         icon(&ui::PENCIL, 16.0, ui::ACCENT_INK),
@@ -2592,7 +2541,7 @@ fn order_card<'a>(app: &'a App, msg: usize, o: &'a Order) -> Element<'a, Message
         && !messages[msg].stopped;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![
         row![
@@ -2783,7 +2732,7 @@ fn sure_row(app: &App) -> iced::widget::Row<'_, Message> {
         sure = sure.push(
             button(text(s.label()).size(12))
                 .padding([3, 10])
-                .style(ui::pill(app.quiz_sure == Some(s)))
+                .style(ui::choice(app.quiz_sure == Some(s)))
                 .on_press(Message::QuizSure(s)),
         );
     }
@@ -2854,7 +2803,7 @@ fn quiz_options<'a>(
         .align_y(Alignment::Start);
         line = line.push(
             text(option.text.clone())
-                .size(14)
+                .size(15)
                 .color(colour)
                 .width(Length::Fill),
         );
@@ -2874,13 +2823,13 @@ fn quiz_options<'a>(
             Some(pick) if !answered => Element::from(
                 button(body)
                     .width(Length::Fill)
-                    .padding([7, 10])
+                    .padding([10, 12])
                     .style(ui::chip)
                     .on_press(pick(k)),
             ),
             _ => container(body)
                 .width(Length::Fill)
-                .padding([7, 10])
+                .padding([10, 12])
                 .style(move |_: &Theme| quiz_option(tint))
                 .into(),
         });
@@ -3005,7 +2954,7 @@ fn pick_up(app: &App) -> Element<'_, Message> {
     }
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![row![
         icon(&ui::BULB, 15.0, ui::ACCENT_INK),
@@ -3137,44 +3086,58 @@ part of it."
 fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let total = r.first;
-    let mut head = row![
-        icon(&ui::RETRY, 16.0, ui::ACCENT_INK),
-        text(if r.finished() {
-            "Review finished".to_string()
-        } else if r.retry() {
+    let mut col = Column::new().spacing(14);
+    if r.finished() {
+        col = col.push(text("Review finished").size(32).font(ui::DISPLAY));
+    } else {
+        // One bar a question, filled as they are done.
+        let mut bars = row![].spacing(4).width(Length::Fill);
+        for k in 0..total {
+            bars = bars.push(ui::swatch(
+                if k < r.done() || k == r.at {
+                    ui::ACCENT
+                } else {
+                    ui::LINE
+                },
+                Length::Fill,
+                4.0,
+                2.0.into(),
+            ));
+        }
+        let place = if r.retry() {
             format!(
-                "Try again · {} of {}",
+                "Try again, {} of {}",
                 r.at - r.first + 1,
                 r.queue.len() - r.first
             )
         } else {
-            format!("Review · {} of {total}", r.at + 1)
-        })
-        .size(13)
-        .font(semibold)
-        .width(Length::Fill),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    if !r.finished() {
-        head = head.push(
-            button(icon(&ui::CLOSE, 14.0, MUTED))
-                .padding(4)
-                .style(ui::icon_button)
-                .on_press(Message::ReviewEnd),
-        );
+            format!("{} of {total}", r.at + 1)
+        };
+        col = col
+            .push(
+                row![
+                    bars,
+                    text(place).size(14).color(MUTED),
+                    button(text("Finish later").size(14))
+                        .padding([7, 14])
+                        .style(ui::quiet_button(false))
+                        .on_press(Message::ReviewEnd),
+                ]
+                .spacing(16)
+                .align_y(Alignment::Center),
+            )
+            .push(Space::new().height(28));
     }
-    let mut col = column![head].spacing(10);
     if r.finished() {
         let helped = if r.helped > 0 {
             format!(" ({} with a hint)", r.helped)
         } else {
             String::new()
         };
-        col = col.push(text(format!("You got {} of {total} right{helped}.", r.right)).size(15));
+        col = col.push(text(format!("You got {} of {total} right{helped}.", r.right)).size(17));
         if r.relearnt > 0 {
             let missed = total - r.right;
             col = col.push(
@@ -3269,7 +3232,12 @@ yourself, then turn the card."
         }
         match &r.check {
             Check::Choice(q) => {
-                col = col.push(text(q.question.clone()).size(15).color(TEXT));
+                col = col.push(
+                    text(q.question.clone())
+                        .size(30)
+                        .line_height(1.2)
+                        .font(ui::DISPLAY),
+                );
                 if !r.answered() {
                     // How sure they are is asked on a first try only: after seeing the
                     // answer it says nothing about how well they judge what they know.
@@ -3320,7 +3288,7 @@ yourself, then turn the card."
             },
             Check::Flash(f) => col = col.push(crate::cards::face(app, r, card, f)),
             Check::Order(o) => {
-                col = col.push(text(o.prompt.clone()).size(15).color(TEXT));
+                col = col.push(text(o.prompt.clone()).size(20).font(semibold));
                 col = col.push(match &r.ordered {
                     None => order_input(
                         app,
@@ -3410,11 +3378,7 @@ again unchanged won't help. Have it taught another way instead.",
             col = col.extend(report_line(app, app.checks.cards[i].check.question()));
         }
     }
-    container(col)
-        .padding(14)
-        .width(Length::Fill)
-        .style(ui::editor_panel)
-        .into()
+    col.width(Length::Fill).into()
 }
 
 /// An answered (or closed) quiz option: tinted when it is the right or the picked one.
@@ -3424,7 +3388,7 @@ fn quiz_option(tint: Option<Color>) -> container::Style {
         border: Border {
             color: tint.map_or(BORDER, |c| Color { a: 0.45, ..c }),
             width: 1.0,
-            radius: 10.0.into(),
+            radius: 8.0.into(),
         },
         ..container::Style::default()
     }
@@ -3435,7 +3399,7 @@ fn quiz_option(tint: Option<Color>) -> container::Style {
 fn feedback_card(f: &Feedback) -> Element<'_, Message> {
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let level = match f.level {
         feedback::Level::Solid => ui::OK,
@@ -3511,7 +3475,7 @@ fn problem_card<'a>(app: &'a App, msg: usize, p: &'a Problem) -> Element<'a, Mes
         && !messages[msg].stopped;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![
         row![
@@ -3557,7 +3521,7 @@ fn problem_card<'a>(app: &'a App, msg: usize, p: &'a Problem) -> Element<'a, Mes
 fn plan_card<'a>(app: &'a App, steps: &'a [String]) -> Element<'a, Message> {
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![row![
         icon(&ui::BULB, 16.0, ui::ACCENT_INK),
@@ -3619,7 +3583,7 @@ fn marking_card<'a>(app: &'a App, msg: usize, m: &'a Marking) -> Element<'a, Mes
     };
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let (badge, colour) = match m.outcome() {
         steps::Outcome::Solved => ("Solved".to_string(), ui::OK),
@@ -3727,7 +3691,7 @@ fn marking_card<'a>(app: &'a App, msg: usize, m: &'a Marking) -> Element<'a, Mes
 fn recall_card(r: &Recall) -> Element<'_, Message> {
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![row![
         icon(&ui::CHECK, 16.0, ui::ACCENT_INK),
@@ -3783,7 +3747,7 @@ fn transfer_card<'a>(app: &'a App, msg: usize, g: &'a transfer::Graded) -> Eleme
     };
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![
         row![
@@ -3833,7 +3797,7 @@ its own."
 fn lesson_summary<'a>(app: &'a App, recalled: &Recall) -> Element<'a, Message> {
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let now = mnemo_core::chat_store::now_secs();
     // The ideas the chat taught and the ones its wrap-up graded, in order, once each.
@@ -4430,13 +4394,14 @@ impl<'a> markdown::Viewer<'a, Message> for PaperCode {
 
 pub fn markdown_settings() -> markdown::Settings {
     let mut style = markdown::Style::from_palette(ui::theme().palette());
+    style.font = ui::BODY;
     style.inline_code_color = TEXT;
     style.inline_code_highlight = markdown::Highlight {
         background: Background::Color(ui::USER_BUBBLE),
         border: iced::border::rounded(4),
     };
     style.link_color = ui::LINK;
-    let mut settings = markdown::Settings::with_text_size(15, style);
+    let mut settings = markdown::Settings::with_text_size(16, style);
     settings.spacing = 12.into();
     settings
 }
@@ -4509,7 +4474,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                         .style(|_: &Theme| container::Style {
                             background: Some(Background::Color(ui::USER_BUBBLE)),
                             border: Border {
-                                radius: 14.0.into(),
+                                radius: 12.0.into(),
                                 ..Border::default()
                             },
                             text_color: Some(TEXT),
@@ -4563,30 +4528,27 @@ fn messages(app: &App) -> Element<'_, Message> {
                                 markdown_settings(),
                                 &PaperCode,
                             ),
-                            ReplyBlock::Animation(a) => {
-                                let clock =
-                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or(AnimClock {
-                                        t: 0.0,
-                                        paused: app.reduce_motion(),
-                                    });
-                                animation_card(*a, clock, i, b, attempt_after_watching(app, i))
+                            // Pictures are shown on the board; here each leaves a line that
+                            // puts it back there.
+                            ReplyBlock::Predict(a) if predicting(app, i, b) => {
+                                predict_card(*a, i, b)
                             }
-                            ReplyBlock::Predict(a) if !predicting(app, i, b) => {
-                                let clock =
-                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or(AnimClock {
-                                        t: 0.0,
-                                        paused: app.reduce_motion(),
-                                    });
-                                animation_card(*a, clock, i, b, None)
-                            }
-                            ReplyBlock::Predict(a) => predict_card(*a, i, b),
-                            ReplyBlock::Scene(sc) => {
-                                let clock =
-                                    app.anim_clocks.get(&(i, b)).copied().unwrap_or(AnimClock {
-                                        t: 0.0,
-                                        paused: app.reduce_motion(),
-                                    });
-                                scene_card(sc, clock, i, b, attempt_after_watching(app, i))
+                            ReplyBlock::Animation(_)
+                            | ReplyBlock::Predict(_)
+                            | ReplyBlock::Scene(_)
+                            | ReplyBlock::Model(_)
+                            | ReplyBlock::Plot(_) => {
+                                let line = crate::board::shelf_line(app, i, b, block);
+                                match block {
+                                    ReplyBlock::Animation(_)
+                                    | ReplyBlock::Scene(_)
+                                    | ReplyBlock::Model(_) => Column::new()
+                                        .push(line)
+                                        .extend(attempt_after_watching(app, i).map(attempt_row))
+                                        .spacing(8)
+                                        .into(),
+                                    _ => line,
+                                }
                             }
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson, cut_off(m)),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
@@ -4605,9 +4567,6 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Problem(p) => problem_card(app, i, p),
                             ReplyBlock::Marking(m) => marking_card(app, i, m),
                             ReplyBlock::Plan(steps) => plan_card(app, steps),
-                            ReplyBlock::Plot(p) => {
-                                crate::graph::card(p, app.plots.get(&(i, b)), i, b)
-                            }
                             ReplyBlock::Say(say) => say_card(app, say, i, b),
                             ReplyBlock::Playground(code) => {
                                 crate::playground_ui::card(code, app.plays.get(&(i, b)), i, b)
@@ -4660,7 +4619,8 @@ fn messages(app: &App) -> Element<'_, Message> {
             }
         }
     }
-    scrollable(reading(app, col))
+    scrollable(col)
+        .direction(ui::slim_scroll())
         .anchor_bottom()
         .height(Length::Fill)
         .into()
@@ -4692,8 +4652,8 @@ fn edit_box(content: &text_editor::Content) -> Element<'_, Message> {
             placeholder: FAINT,
             value: TEXT,
             selection: Color {
-                a: 0.9,
-                ..ui::ACCENT
+                a: 0.45,
+                ..ui::BLUE
             },
         });
     container(
@@ -4747,7 +4707,7 @@ fn palace_card<'a>(app: &'a App, lesson: &'a Lesson, cut_off: bool) -> Element<'
         .size(13)
         .font(Font {
             weight: Weight::Semibold,
-            ..Font::DEFAULT
+            ..ui::BODY
         })
         .width(Length::Fill),
     ]
@@ -4828,7 +4788,7 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         .all(|s| s.as_ref().is_some_and(SceneState::is_ready));
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let settings_open = app.video_connect == Some(msg);
     let mut col = column![row![
@@ -5449,86 +5409,6 @@ fn video_settings(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-fn animation_card(
-    a: Animation,
-    clock: AnimClock,
-    msg: usize,
-    block: usize,
-    attempt: Option<Message>,
-) -> Element<'static, Message> {
-    moving_card(
-        a.title().to_string(),
-        a.diagram(clock.t),
-        a.caption(clock.t),
-        clock,
-        (msg, block),
-        attempt,
-    )
-}
-
-/// A scene the reply wrote: the same card as a named animation, with its beat's caption.
-fn scene_card(
-    sc: &Scene,
-    clock: AnimClock,
-    msg: usize,
-    block: usize,
-    attempt: Option<Message>,
-) -> Element<'static, Message> {
-    moving_card(
-        sc.heading().to_string(),
-        sc.diagram(clock.t),
-        sc.caption(clock.t),
-        clock,
-        (msg, block),
-        attempt,
-    )
-}
-
-/// Title with Pause/Play and Restart, the drawing, its caption, and the attempt line.
-fn moving_card(
-    title: String,
-    diagram: animations::Diagram,
-    caption: String,
-    clock: AnimClock,
-    (msg, block): (usize, usize),
-    attempt: Option<Message>,
-) -> Element<'static, Message> {
-    let control = |label: &'static str, m: Message| {
-        button(text(label).size(12))
-            .padding([3, 10])
-            .style(ui::chip)
-            .on_press(m)
-    };
-    container(
-        column![
-            row![
-                text(title).size(14).font(Font {
-                    weight: Weight::Semibold,
-                    ..Font::DEFAULT
-                }),
-                Space::new().width(Length::Fill),
-                control(
-                    if clock.paused { "Play" } else { "Pause" },
-                    Message::AnimToggle(msg, block)
-                ),
-                control("Restart", Message::AnimRestart(msg, block)),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-            canvas(diagram)
-                .width(Length::Fill)
-                .height(Length::Fixed(210.0)),
-            text(caption).size(13).color(MUTED),
-        ]
-        .extend(attempt.map(attempt_row))
-        .spacing(8),
-    )
-    .padding(12)
-    .width(Length::Fill)
-    .style(ui::editor_panel)
-    .into()
-}
-
 /// Whether the predict-first animation at (`msg`, `block`) is still covered: nothing has
 /// been said since its reply, and **Show it** hasn't been pressed.
 pub fn predicting(app: &App, msg: usize, block: usize) -> bool {
@@ -5544,7 +5424,7 @@ fn predict_card(a: Animation, msg: usize, block: usize) -> Element<'static, Mess
                 icon(&ui::BULB, 16.0, ui::BUSY),
                 text(a.title()).size(14).font(Font {
                     weight: Weight::Semibold,
-                    ..Font::DEFAULT
+                    ..ui::BODY
                 }),
             ]
             .spacing(8)
@@ -5586,7 +5466,7 @@ the animation plays as soon as you do. A wrong guess helps too: it makes the ans
 fn slash_menu(app: &App) -> Option<Element<'_, Message>> {
     const NAME: Font = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let entries = app.slash_entries()?;
     let q = slash::query(&app.composer.text()).unwrap_or_default();
@@ -5704,16 +5584,12 @@ fn composer(app: &App) -> Element<'_, Message> {
             placeholder: FAINT,
             value: TEXT,
             selection: Color {
-                a: 0.9,
-                ..ui::ACCENT
+                a: 0.45,
+                ..ui::BLUE
             },
         });
 
-    // In a narrow chat (beside the 3D workspace) the controls take two lines, so the
-    // microphone, the wave and Send are never pushed out of sight.
-    let controls =
-        iced::widget::responsive(move |size| composer_controls(app, size.width < NARROW_CONTROLS))
-            .height(Length::Shrink);
+    let controls = composer_controls(app);
 
     // What sits above the text (the teach-back banner, the slash-command menu) shares one
     // wrapper that is always there, so the editor keeps its place in the widget tree and
@@ -5901,7 +5777,7 @@ fn say_card<'a>(
     let mut col = column![row![
         column![text(say.phrase.clone()).size(18).font(Font {
             weight: Weight::Semibold,
-            ..Font::DEFAULT
+            ..ui::BODY
         }),]
         .extend(
             (!say.meaning.is_empty())
@@ -6026,7 +5902,7 @@ fn recap_card<'a>(
     let mut col = column![
         text(title).size(14).font(Font {
             weight: Weight::Semibold,
-            ..Font::DEFAULT
+            ..ui::BODY
         }),
         button_row,
     ]
@@ -6054,7 +5930,7 @@ fn recap_card<'a>(
             .padding([3, 6])
             .width(Length::Fill)
             .style(move |_: &Theme| container::Style {
-                background: now.then_some(Background::Color(ui::ACCENT)),
+                background: now.then_some(Background::Color(ui::SELECTED)),
                 border: iced::border::rounded(6),
                 ..container::Style::default()
             }),
@@ -6127,17 +6003,13 @@ fn photo_thumb(path: &str, size: f32) -> Element<'static, Message> {
     }
 }
 
-/// Below 620 px the composer's controls don't fit on one line (the depth, Research first,
-/// Guide me and model lists take about 470 px, the round buttons 120 more).
-const NARROW_CONTROLS: f32 = 620.0;
-
 /// The composer's controls: how deep, Research first, the model, the microphone, the wave
 /// (talk) and Send / Stop. `narrow` puts them on two lines.
-fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
+fn composer_controls(app: &App) -> Element<'_, Message> {
     let streaming = app.conversation.is_streaming();
     let typed = !app.composer.text().trim().is_empty() || app.photo.is_some();
-    let send = button(icon(&ui::ARROW_UP, 16.0, ui::ON_ACCENT))
-        .padding(8)
+    let send = button(icon(&ui::ARROW_UP, 18.0, ui::ON_ACCENT))
+        .padding([8, 12])
         .style(ui::round(ui::ACCENT, typed))
         .on_press_maybe(typed.then_some(Message::ChatSubmit));
     // While a reply streams, a message typed meanwhile can still be sent: it waits its
@@ -6160,15 +6032,18 @@ fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
         }
         if streaming {
             both = both.push(
-                button(icon(&ui::STOP, 16.0, ui::on(TEXT)))
+                button(icon(&ui::STOP, 18.0, ui::on(TEXT)))
                     .padding(8)
                     .style(ui::round(TEXT, true))
                     .on_press(Message::ChatStop),
             );
         }
         both.into()
-    } else {
+    } else if typed {
         send.into()
+    } else {
+        // Nothing typed: the main thing to do is talk.
+        voice_ui::talk_button(app)
     };
 
     let depth = pick_list(&Depth::ALL[..], Some(app.depth), Message::SetDepth)
@@ -6181,46 +6056,45 @@ fn composer_controls(app: &App, narrow: bool) -> Element<'_, Message> {
         .padding([5, 8])
         .style(ui::quiet_pick)
         .menu_style(ui::quiet_menu);
-    let voice = (
-        voice_ui::mic_button(app, mnemo_app::voice::Target::Composer),
-        voice_ui::talk_button(app),
-    );
-    if narrow {
-        return column![
+    // How Mnemo answers is a press away rather than always in view.
+    let more = tooltip(
+        button(icon(
+            &ui::TUNE,
+            16.0,
+            if app.composer_more { TEXT } else { MUTED },
+        ))
+        .padding(8)
+        .style(ui::pill(app.composer_more))
+        .on_press(Message::ComposerMore),
+        container(text("How Mnemo answers").size(12)).padding([4, 8]),
+        tooltip::Position::Top,
+    )
+    .style(ui::tooltip_box);
+    let mut col = Column::new().spacing(8);
+    if app.composer_more {
+        col = col.push(
             row![
-                depth,
                 research_toggle(app),
                 guide_toggle(app),
-                sources_toggle(app)
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-            row![
+                sources_toggle(app),
                 model,
-                Space::new().width(Length::Fill),
-                voice.0,
-                voice.1,
-                action
             ]
             .spacing(6)
-            .align_y(Alignment::Center),
+            .wrap()
+            .vertical_spacing(6),
+        );
+    }
+    col.push(
+        row![
+            depth,
+            more,
+            Space::new().width(Length::Fill),
+            voice_ui::mic_button(app, mnemo_app::voice::Target::Composer),
+            action,
         ]
         .spacing(6)
-        .into();
-    }
-    row![
-        depth,
-        research_toggle(app),
-        guide_toggle(app),
-        sources_toggle(app),
-        Space::new().width(Length::Fill),
-        model,
-        voice.0,
-        voice.1,
-        action,
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center)
+        .align_y(Alignment::Center),
+    )
     .into()
 }
 
@@ -6308,7 +6182,7 @@ fn queue_list(app: &App) -> Option<Element<'_, Message>> {
                 border: Border {
                     color: BORDER,
                     width: 1.0,
-                    radius: 10.0.into(),
+                    radius: 8.0.into(),
                 },
                 ..container::Style::default()
             }),
@@ -6321,9 +6195,7 @@ fn queue_list(app: &App) -> Option<Element<'_, Message>> {
 fn queued_text<'a>(shown: String) -> Element<'a, Message> {
     const SIZE: f32 = 13.0;
     responsive(move |room| {
-        let cut = ui::ellipsize(&shown, room.width, |s| {
-            ui::text_width(s, SIZE, Font::DEFAULT)
-        });
+        let cut = ui::ellipsize(&shown, room.width, |s| ui::text_width(s, SIZE, ui::BODY));
         let label = text(cut.clone())
             .size(SIZE)
             .color(TEXT)
@@ -6503,7 +6375,7 @@ fn research_card(r: &crate::Research) -> Element<'_, Message> {
     use mnemo_core::paper::MAX_REVISIONS;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let running = r.ended.is_none();
     let mut head = row![
@@ -6656,7 +6528,7 @@ fn paper_card(app: &App) -> Option<Element<'_, Message>> {
     let p = app.shown_paper()?;
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     let mut col = column![
         row![
@@ -7337,6 +7209,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Predict(_) => "predict",
                 ReplyBlock::Scene(_) => "scene",
+                ReplyBlock::Model(_) => "model",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
@@ -7370,6 +7243,20 @@ come back tomorrow; the other a little later each time."
     }
 
     #[test]
+    fn a_model_the_tutor_made_goes_on_the_board() {
+        let model = |body: &str| format!("Look:\n\n```model\n{body}\n```\n\nWhich legs move?");
+        let made = blocks(&model(mnemo_3d::maker::samples::SPIDER));
+        assert!(matches!(&made[1], ReplyBlock::Model(m) if m.can_run()));
+        assert_eq!(made.len(), 3);
+        // Half written it is hidden; with nothing in it to build it is dropped.
+        let half = model(mnemo_3d::maker::samples::SPIDER);
+        assert_eq!(blocks(&half[..half.len() / 2]).len(), 1);
+        assert!(!blocks(&model("nothing here"))
+            .iter()
+            .any(|b| matches!(b, ReplyBlock::Model(_))));
+    }
+
+    #[test]
     fn video_blocks_become_cards_but_not_for_english() {
         let video = "```video\n{\"subject\": \"Physics\", \"title\": \"Why the sky is blue\", \
                      \"scenes\": [{\"visual\": \"Sunlight hits air\", \"narration\": \"Blue \
@@ -7384,6 +7271,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Predict(_) => "predict",
                 ReplyBlock::Scene(_) => "scene",
+                ReplyBlock::Model(_) => "model",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",

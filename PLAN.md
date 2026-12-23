@@ -816,9 +816,7 @@ mic ──► 5 s rolling buffer (RAM only) ──► energy gate ──► VAD 
   concepts it produced (not built yet).
 - **Editing a message (built):** hover one of your messages and press Edit; sending the
   edited text replaces it, drops the replies after it and asks again, as on claude.ai.
-- **Layout (built):** the app opens on the chat, filling the window at reading width, next
-  to the Activity panel. The **3D** button in the chat header opens the 3D workspace
-  (viewer, run panel, editor, file tabs) and narrows the chat to a column beside it.
+- **Layout (built):** a sidebar on the left names the places (Learn, Review, Cards, Memory palace, 3D models, Mind map; Lessons, Files and You open a drawer beside it). The stage fills the middle and always shows the picture the lesson is on, with its steps, the words being said and drawing tools. The conversation is a column on the right, spoken or typed. A new lesson opens on one question, the message box with **Talk**, and three starters.
 
 ### 11.1 Projects and the Files sidebar
 
@@ -826,7 +824,7 @@ A **project** is one topic the user is learning ("How engines work"), stored as 
 
 - **Creating one:** the user names it in the sidebar (or from the main chat: "start a project on engines"). Mnemo creates `~/Mnemo/Projects/<name>/` with `notes/`, `models/`, `media/` and `sources/`, a `mnemo-project.json` metadata file and a starter `notes/README.md`. Names are sanitised and an existing project is never overwritten (`<name> 2`, `<name> 3`…).
 - **What goes in it:** lesson notes (Markdown), 3D models (`*.assembly.json` and `.glb`), generated images and videos, Blender files, and anything the user drops in.
-- **Look:** the app's style follows Garcy Studio's site, picked at random from the Awwwards Sites of the Day: warm paper off-white, black ink and outlines, hard unblurred offset shadows that sink in when pressed, fully rounded pill buttons, one acid-yellow highlight (`#F9FC50`, only ever a fill, with black on it) and a heavy display face (Inter Display ExtraBold) for big headings. (It replaced an earlier light theme like claude.ai's.) The 3D viewer sits in a matching light studio with a soft floor shadow. A dark theme that follows the macOS setting is on the to-do list.
+- **Look:** Graphite, chosen from three directions after the first rebuild (navy, gold, pixel lettering) was turned down as cheap. Neutral greys from `#141516` (the stage and the sidebar) to `#242628` (cards), words in `#F1F2F3`, and one near-white button (`#E9EBED`) for the thing to press next. The picture is the only strong colour in the window; green, amber and red only mean right, waiting and wrong. One typeface, Hanken Grotesk. Lesson pictures are smooth shapes, not pixels.
 - **Files sidebar (right side, styled like claude.ai's file browser):** a "Filter files…" box and a collapse-all button on top, then a tree whose top-level folders are all projects in `~/Mnemo/Projects`. The open project expands to its files (folders first); clicking another project opens it. Rows use chevrons for folders, coloured file-type icons (3D, notes, code, data, image, video, audio, PDF), indent guide lines and a rounded highlight on the file that is showing. Filtering keeps the matching files and the folders that hold them. "+ New project" at the bottom opens the name field. The list refreshes every 2 seconds (moving to file-system events, see the to-do list).
 - **Opening a file** opens it in its own tab above the main area, next to the 3D tab; tabs can be closed and an open file is never opened twice. Under the tabs, a path bar shows "Project / folder / file". 3D models load into the explorer; text, Markdown and code show with line numbers and syntax highlighting (first 3,000 lines); images show as images; videos play in the tab with the in-app player; audio and PDF get a card with "Open in default app" until in-app players exist (§9). Switching project closes the file tabs.
 - **Safety:** only files inside the project folder can be opened from the sidebar (paths are resolved first, so `..` and symlinks cannot escape). Symlinked folders are not followed, and listing stops after 5,000 entries.
@@ -953,3 +951,5 @@ Rough scale: an MVP that covers milestones 1–4 is the point where the product'
 | 2026-12-03 | Light theme like claude.ai across the app, the code view and the 3D studio background (§11.1). |
 | 2026-12-03 | Restyled the Files sidebar and Activity panel after claude.ai: filter, project roots, file tabs with path bar and highlighted text; Activity sections with a kind bar, groups and Outputs. |
 | 2026-12-09 | Restyled the whole app after Garcy Studio (Awwwards Site of the Day): paper, black outlines, hard shadows, acid yellow, display headings (§11.1). |
+| 2026-12-22 | Rebuilt the window around a board and a conversation (§11, §11.1): talking first, a picture always in view, drawing on it, Mnemo as a character, and 3D models the tutor makes with real physics. |
+| 2026-12-23 | New look, Graphite (§11.1): neutral greys, one near-white action, Hanken Grotesk, named places in a sidebar, smooth lesson pictures instead of pixel art, no mascot. |

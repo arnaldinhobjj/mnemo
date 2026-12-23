@@ -13,11 +13,12 @@ struct Globals {
     key_dir: vec4<f32>,   // xyz = direction towards the key light
     ground: vec4<f32>,    // xyz = centre of the ground disc, w = radius
     cut: vec4<f32>,       // cutaway plane: xyz = normal (zero = off), w = offset
+    floor: vec4<f32>,     // rgb = ground colour (sRGB)
 };
 
 struct Part {
     model: mat4x4<f32>,
-    n0: vec4<f32>,
+    n0: vec4<f32>,        // w: this part's own cutaway offset
     n1: vec4<f32>,
     n2: vec4<f32>,
     color: vec4<f32>,
@@ -67,7 +68,7 @@ fn vs_shadow(@location(0) pos: vec3<f32>) -> ShadowOut {
 
 // True where the cutaway plane removes this part's material.
 fn cut_away(world: vec3<f32>) -> bool {
-    return p.extra.z > 0.5 && dot(g.cut.xyz, g.cut.xyz) > 0.5 && dot(world, g.cut.xyz) > g.cut.w;
+    return p.extra.z > 0.5 && dot(g.cut.xyz, g.cut.xyz) > 0.5 && dot(world, g.cut.xyz) > p.n0.w;
 }
 
 @fragment
@@ -241,17 +242,18 @@ fn fs_main(i: VOut, @builtin(front_facing) front: bool) -> FOut {
     let v = normalize(g.eye.xyz - i.world);
 
     if (p.params.x > 2.5) {
-        // Ground: a paper floor that catches shadows, with an ink grid like graph paper,
-        // fading out. Its HDR value is chosen so that after tone mapping it meets the paper
-        // background (composite.wgsl).
+        // Ground: a dark floor with a soft pool of light and faint lines that catches the
+        // shadow and fades into the background (composite.wgsl).
         let d = length(i.world.xz - g.ground.xz) / g.ground.w;
-        let fade = 1.0 - smoothstep(0.35, 1.0, d);
+        let fade = 1.0 - smoothstep(0.25, 0.85, d);
         let sh = shadow_factor(i.world, vec3<f32>(0.0, 1.0, 0.0));
         let cell = g.ground.w * 0.08;
         let gp = abs(fract(i.world.xz / cell - 0.5) - 0.5) / fwidth(i.world.xz / cell);
         let line = 1.0 - min(min(gp.x, gp.y), 1.0);
-        let base = vec3<f32>(1.62, 1.24, 0.87) * (0.5 + 0.5 * sh) - vec3<f32>(0.2, 0.17, 0.12) * line;
-        let a = fade * 0.92;
+        let pool = 1.0 - smoothstep(0.0, 0.75, d);
+        let lit = pow(g.floor.rgb, vec3<f32>(2.2)) * (0.6 + 0.6 * pool);
+        let base = lit * (0.22 + 0.78 * sh) + vec3<f32>(0.013) * line * (0.4 + 0.6 * sh);
+        let a = fade;
         o.color = vec4<f32>(base * a, a);
         o.mask = vec4<f32>(0.0);
         o.nd = view_nd(i.world, vec3<f32>(0.0, 1.0, 0.0));
@@ -283,10 +285,10 @@ fn fs_main(i: VOut, @builtin(front_facing) front: bool) -> FOut {
     var metal = p.params.z;
     var rough_in = p.params.w;
     if (section) {
-        // Section faces: a warm red, matte, with fine 45° hatching.
+        // Section faces: the part's own colour, a little paler, matte, with fine 45° hatching.
         let q = dot(i.world, vec3<f32>(0.7071, 0.7071, 0.0)) + dot(i.world, vec3<f32>(0.0, 0.0, 0.7071));
         let hatch = smoothstep(0.42, 0.5, abs(fract(q * 1.2) - 0.5));
-        base = mix(vec3<f32>(0.86, 0.33, 0.24), vec3<f32>(0.66, 0.2, 0.15), hatch);
+        base = mix(p.color.rgb, vec3<f32>(1.0), 0.38 - 0.1 * hatch);
         metal = 0.0;
         rough_in = 0.7;
     }
@@ -302,7 +304,7 @@ fn fs_main(i: VOut, @builtin(front_facing) front: bool) -> FOut {
 
     var c = direct_light(n, v, key_l, base, f0, metal, rough, vec3<f32>(3.2, 3.05, 2.85) * sh);
     c += direct_light(n, v, fill_l, base, f0, metal, rough, vec3<f32>(0.55, 0.62, 0.75));
-    c += direct_light(n, v, rim_l, base, f0, metal, rough, vec3<f32>(0.9, 0.9, 1.0));
+    c += direct_light(n, v, rim_l, base, f0, metal, rough, vec3<f32>(1.7, 1.75, 1.85));
 
     // Image-based ambient from the procedural environment.
     let hemi = mix(vec3<f32>(0.06, 0.06, 0.065), vec3<f32>(0.32, 0.34, 0.38), n.y * 0.5 + 0.5);
@@ -311,18 +313,20 @@ fn fs_main(i: VOut, @builtin(front_facing) front: bool) -> FOut {
     let r = reflect(-v, n);
     c += environment(r, rough) * env_brdf(f0, rough, nv) * mix(0.6, 1.0, sh);
 
-    // Selected: a highlighter wash of the theme's acid yellow; hovered: a little warmer.
+    // Selected or hovered: a little brighter. The outline and the dimmed neighbours do most
+    // of it, so colours stay true.
     if (p.params.x > 1.5) {
-        // Blend toward the yellow (linear #f9fc50), keeping the part's light and shade.
-        let shade = clamp(dot(c, vec3<f32>(0.3, 0.6, 0.1)) * 2.5, 0.25, 1.0);
-        c = mix(c, vec3<f32>(0.947, 0.973, 0.08) * (0.35 + 0.65 * shade), 0.55);
+        c = c * 1.15 + vec3<f32>(0.03);
     } else if (p.params.x > 0.5) {
-        c = c * 1.06 + vec3<f32>(0.014, 0.014, 0.0);
+        c = c * 1.06 + vec3<f32>(0.012);
     }
     // Combustion glow: hot gas is self-lit, white-yellow at the core fading to orange.
     let e = p.extra.w;
     if (e > 0.0) {
-        let hot = mix(vec3<f32>(3.2, 0.75, 0.08), vec3<f32>(5.0, 2.4, 0.45), e * e);
+        var hot = mix(vec3<f32>(3.2, 0.75, 0.08), vec3<f32>(5.0, 2.4, 0.45), e * e);
+        if (g.floor.w > 0.5) {
+            hot = base * 3.2; // a made model's lamp or star shines in its own colour
+        }
         c = mix(c, hot * (0.35 + 0.65 * e), min(e * 1.6, 1.0));
     }
     // Fade other parts back when something is selected.

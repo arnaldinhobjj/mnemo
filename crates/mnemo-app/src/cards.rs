@@ -7,7 +7,7 @@ use iced::font::Weight;
 use iced::widget::{
     button, column, container, pick_list, row, scrollable, text, text_input, Column, Space,
 };
-use iced::{Alignment, Color, Element, Font, Length, Padding};
+use iced::{Alignment, Element, Font, Length, Padding};
 use mnemo_core::checks::{Card, Check};
 use mnemo_core::flash::{Flash, Hint, Place, Set};
 use mnemo_core::palace::Grade;
@@ -17,7 +17,7 @@ use crate::{App, Message, Review};
 
 const SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
-    ..Font::DEFAULT
+    ..ui::BODY
 };
 
 /// The marks on a turned card, in the order of their buttons and of the keys 1 to 3.
@@ -129,22 +129,13 @@ pub fn panel(app: &App) -> Element<'_, Message> {
         left: 16.0,
     });
     col = col.push(
-        column![
-            row![
-                icon(&ui::CARDS, 18.0, ui::ACCENT_INK),
-                text("Memory cards").size(18).font(SEMIBOLD),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            text(
-                "A question on the front, the answer on the back. Your own, and the ones Mnemo \
-                 writes as it teaches. Each one comes back just before you would \
-                 forget it."
-            )
-            .size(13)
-            .color(MUTED),
-        ]
-        .spacing(6),
+        text(
+            "A question on the front, the answer on the back. Your own, and the ones Mnemo \
+             writes as it teaches. Each one comes back just before you would \
+             forget it.",
+        )
+        .size(13)
+        .color(MUTED),
     );
     col = col.push(crate::chat::review_invite(app, app.checks.due_count(now)));
     let tab = app.card_tab;
@@ -287,7 +278,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
             col = col.push(card_row(app, i, &app.checks.cards[i], now));
         }
     }
-    scrollable(crate::chat::reading(app, col))
+    scrollable(container(col).max_width(crate::chat::READING_WIDTH))
         .height(Length::Fill)
         .into()
 }
@@ -297,7 +288,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
 /// A quick match round: fronts on the left, backs shuffled on the right; pick one of
 /// each that belong together.
 fn match_board<'a>(
-    app: &'a App,
+    _app: &'a App,
     round: &'a mnemo_core::matching::Round,
     now: u64,
 ) -> Element<'a, Message> {
@@ -411,7 +402,7 @@ fn match_board<'a>(
             .spacing(8),
         );
     }
-    scrollable(crate::chat::reading(app, col))
+    scrollable(container(col).max_width(crate::chat::READING_WIDTH))
         .height(Length::Fill)
         .into()
 }
@@ -625,7 +616,7 @@ fn card_row<'a>(app: &'a App, i: usize, card: &'a Card, now: u64) -> Element<'a,
     if app.card_form.deleting == Some(i) {
         line = line
             .push(
-                button(text("Delete").size(12).color(Color::WHITE))
+                button(text("Delete").size(12).color(ui::on(ui::BAD)))
                     .padding([5, 10])
                     .style(ui::round(ui::BAD, true))
                     .on_press(msg(FormMsg::DeleteConfirm)),
@@ -710,7 +701,11 @@ fn hint_box<'a>(hint: Hint) -> Element<'a, Message> {
 /// A memory card in a review: its front with **Hint** and **Show answer**; once turned,
 /// its back and the three marks. A missed card stays up with its answer.
 pub fn face<'a>(app: &'a App, r: &'a Review, card: &'a Card, f: &'a Flash) -> Column<'a, Message> {
-    let mut col = column![text(f.front.clone()).size(16).color(TEXT)].spacing(10);
+    let mut col = column![text(f.front.clone())
+        .size(30)
+        .line_height(1.2)
+        .font(ui::DISPLAY)]
+    .spacing(16);
     if let Some(p) = &f.picture {
         col = col.push(crate::occlude::picture(p, r.turned));
     }
@@ -724,8 +719,8 @@ pub fn face<'a>(app: &'a App, r: &'a Review, card: &'a Card, f: &'a Flash) -> Co
         col = col.push(hint_box(h));
     }
     if !r.turned {
-        let mut actions = row![button(text("Show answer").size(14).color(ui::ON_ACCENT))
-            .padding([7, 16])
+        let mut actions = row![button(text("Show answer").size(15).color(ui::ON_ACCENT))
+            .padding([10, 18])
             .style(ui::round(ui::ACCENT, true))
             .on_press(Message::FlashShow)]
         .spacing(8)
@@ -750,7 +745,7 @@ pub fn face<'a>(app: &'a App, r: &'a Review, card: &'a Card, f: &'a Flash) -> Co
     }
     col = col
         .push(ui::line(Length::Fill, Length::Fixed(1.0), ui::BORDER))
-        .push(text(f.back.clone()).size(16).color(TEXT));
+        .push(text(f.back.clone()).size(20).line_height(1.4).color(TEXT));
     if r.grade.is_some() {
         return col;
     }
@@ -763,29 +758,48 @@ pub fn face<'a>(app: &'a App, r: &'a Review, card: &'a Card, f: &'a Flash) -> Co
         .size(12)
         .color(MUTED),
     );
-    let mut marks = row![].spacing(8).align_y(Alignment::Center);
-    for (k, g) in GRADES.into_iter().enumerate() {
+    let now = mnemo_core::chat_store::now_secs();
+    let mut marks = row![].spacing(8);
+    for g in GRADES {
         let label = match g {
             Grade::Remembered => "I remembered it",
             Grade::Half => "Half",
             Grade::Missed => "I missed it",
         };
-        let b = if k == 0 {
-            button(text(label).size(14).color(ui::ON_ACCENT))
-                .padding([7, 16])
-                .style(ui::round(ui::ACCENT, true))
-        } else {
-            button(text(label).size(13))
-                .padding([6, 12])
-                .style(ui::chip)
+        // When it comes back if marked so. Another try in the same review leaves the
+        // schedule as it is, so it says nothing.
+        let back = match (g, r.card()) {
+            (Grade::Missed, _) => "Again today".to_string(),
+            (_, Some(i)) if !r.retry() => {
+                let due = app.checks.back_after(i, g, r.hinted, now);
+                sentence(&mnemo_core::stats::due_words(due, now))
+            }
+            _ => String::new(),
         };
-        marks = marks.push(b.on_press(Message::FlashGrade(g)));
+        marks = marks.push(
+            button(
+                column![text(label).size(15).font(SEMIBOLD)]
+                    .push((!back.is_empty()).then(|| text(back).size(13).color(MUTED)))
+                    .spacing(3)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([10, 12])
+            .style(ui::quiet_button(false))
+            .on_press(Message::FlashGrade(g)),
+        );
     }
-    col.push(
-        marks
-            .push(Space::new().width(Length::Fill))
-            .push(text("Keys 1–3").size(11).color(FAINT)),
-    )
+    col.push(marks)
+        .push(text("Keys 1 to 3").size(12).color(FAINT))
+}
+
+/// The words with a capital first letter.
+fn sentence(words: &str) -> String {
+    let mut c = words.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 /// Under a reply that made cards: what was kept, and the way to the cards panel. The cards

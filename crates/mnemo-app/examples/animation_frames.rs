@@ -9,7 +9,10 @@
 //! Usage: cargo run -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]
 //! (frames defaults to 8; names are those of `Animation::name`, e.g. `cam-valve`, a sample
 //! scene as `scene:<name>` (`scene:photosynthesis`, `scene:moon-phases`, `scene:heart`), or
-//! a file holding a scene block's body as `scene:<path>`; `scenes` renders every sample).
+//! a file holding a scene block's body as `scene:<path>`; `scenes` renders every sample,
+//! `kinds` every kind of thing a scene can show). Add `board` as a name to also
+//! write one PNG a beat at 900 × 560
+//! (`<name>_board_<k>.png`), with the text in the app's font and the first thing ringed.
 
 use mnemo_app::animations::{draw, svg_elements, to_svg, Animation, Shape, DESIGN_SIZE};
 use mnemo_app::scenes::{self, Scene};
@@ -36,7 +39,7 @@ impl Clip {
     fn draw(&self, t: f32) -> Vec<Shape> {
         match self {
             Clip::Named(a) => draw(*a, t),
-            Clip::Scene(_, s) => s.draw(t),
+            Clip::Scene(_, s) => s.frame(t),
         }
     }
     fn caption(&self, t: f32) -> String {
@@ -52,6 +55,13 @@ fn clip(name: &str) -> Vec<Clip> {
         return scenes::SAMPLES
             .iter()
             .map(|(n, _)| Clip::Scene(n.to_string(), Box::new(scenes::sample(n).unwrap())))
+            .collect();
+    }
+    if name == "kinds" {
+        return scenes::gallery()
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| Clip::Scene(format!("kinds-{}", i + 1), Box::new(s)))
             .collect();
     }
     if let Some(s) = name.strip_prefix("scene:") {
@@ -74,13 +84,17 @@ fn clip(name: &str) -> Vec<Clip> {
 use resvg::{tiny_skia, usvg};
 
 const COLUMNS: usize = 4;
+/// The app's own text font.
+const FONT: &str = "Hanken Grotesk";
 const CAPTION_H: f32 = 56.0;
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let out = args.next().unwrap_or_else(|| ".".into());
     let frames: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(8).max(1);
-    let names: Vec<String> = args.collect();
+    let mut names: Vec<String> = args.collect();
+    let board = names.iter().any(|n| n == "board");
+    names.retain(|n| n != "board");
     let chosen: Vec<Clip> = if names.is_empty() {
         Animation::ALL.into_iter().map(Clip::Named).collect()
     } else {
@@ -90,6 +104,8 @@ fn main() {
 
     let mut options = usvg::Options::default();
     options.fontdb_mut().load_system_fonts();
+    let font = include_bytes!("../assets/fonts/HankenGrotesk-Regular.ttf");
+    options.fontdb_mut().load_font_data(font.to_vec());
 
     let (w, h) = DESIGN_SIZE;
     for anim in chosen {
@@ -98,7 +114,7 @@ fn main() {
         let cell_h = h + CAPTION_H;
         let mut sheet = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{sw}\" height=\"{sh}\">\n\
-             <rect width=\"{sw}\" height=\"{sh}\" fill=\"white\"/>\n",
+             <rect width=\"{sw}\" height=\"{sh}\" fill=\"#141516\"/>\n",
             sw = w * cols as f32,
             sh = cell_h * rows as f32,
         );
@@ -113,7 +129,7 @@ fn main() {
             let (x, y) = ((k % cols) as f32 * w, (k / cols) as f32 * cell_h);
             sheet.push_str(&format!(
                 "<g transform=\"translate({x},{y})\">\n\
-                 <rect x=\"0.5\" y=\"0.5\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#ddd\"/>\n{}",
+                 <rect x=\"0.5\" y=\"0.5\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#34373a\"/>\n{}",
                 w - 1.0,
                 cell_h - 1.0,
                 svg_elements(&shapes)
@@ -133,7 +149,7 @@ fn main() {
             lines.push(line);
             for (i, l) in lines.iter().take(5).enumerate() {
                 sheet.push_str(&format!(
-                    "<text x=\"6\" y=\"{}\" font-family=\"sans-serif\" font-size=\"8.5\" fill=\"#555\">{}</text>\n",
+                    "<text x=\"6\" y=\"{}\" font-family=\"sans-serif\" font-size=\"8.5\" fill=\"#a6aab0\">{}</text>\n",
                     h + 10.0 + i as f32 * 10.5,
                     l.replace('&', "&amp;").replace('<', "&lt;")
                 ));
@@ -158,5 +174,29 @@ fn main() {
         let path = format!("{out}/{}.png", anim.name());
         pixmap.save_png(&path).unwrap();
         println!("{path}  ({frames} frames, {:.1} s loop)", anim.period());
+        if let (true, Clip::Scene(_, s)) = (board, &anim) {
+            for k in 0..s.beats() {
+                // Held a little longer than the beat itself, as a long sentence would.
+                let (start, end) = s.beat_span(k);
+                let t = s.hold(k, end - start + 1.0);
+                let mut shapes = s.frame(t);
+                if let Some(thing) = s.things_at(t).iter().find(|t| t.visible && k == 1) {
+                    // Under the words, as the app draws it.
+                    let (words, mut picture): (Vec<_>, Vec<_>) = shapes
+                        .into_iter()
+                        .partition(|s| matches!(s, Shape::Text { .. }));
+                    picture.extend(scenes::ring(thing));
+                    picture.extend(words);
+                    shapes = picture;
+                }
+                let svg = to_svg(&shapes, 2.8).replace("sans-serif", FONT);
+                let tree = usvg::Tree::from_str(&svg, &options).expect("valid SVG");
+                let mut pixmap = tiny_skia::Pixmap::new(900, 560).unwrap();
+                let place = tiny_skia::Transform::from_translate(2.0, 0.0);
+                resvg::render(&tree, place, &mut pixmap.as_mut());
+                let path = format!("{out}/{}_board_{k}.png", anim.name());
+                pixmap.save_png(&path).unwrap();
+            }
+        }
     }
 }

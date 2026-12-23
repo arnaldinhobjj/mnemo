@@ -248,6 +248,55 @@ pub fn remove(voice: SpeechVoice, dir: &Path) -> Result<(), String> {
     }
 }
 
+/// How quickly Mnemo talks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pace {
+    Slower,
+    #[default]
+    Normal,
+    Faster,
+}
+
+impl Pace {
+    pub const ALL: [Pace; 3] = [Pace::Slower, Pace::Normal, Pace::Faster];
+
+    /// How many times the usual speed.
+    pub fn times(self) -> f32 {
+        match self {
+            Pace::Slower => 0.8,
+            Pace::Normal => 1.0,
+            Pace::Faster => 1.25,
+        }
+    }
+
+    /// One step slower, down to the slowest.
+    pub fn slower(self) -> Pace {
+        match self {
+            Pace::Faster => Pace::Normal,
+            _ => Pace::Slower,
+        }
+    }
+
+    /// One step faster, up to the fastest.
+    pub fn faster(self) -> Pace {
+        match self {
+            Pace::Slower => Pace::Normal,
+            _ => Pace::Faster,
+        }
+    }
+}
+
+impl std::fmt::Display for Pace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Pace::Slower => "Slower",
+            Pace::Normal => "Normal",
+            Pace::Faster => "Faster",
+        })
+    }
+}
+
 /// Sound to play: mono samples at `rate` Hz.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Audio {
@@ -302,9 +351,13 @@ impl Speaker {
     pub fn say_as(&self, text: &str, language: &str, voice: SpeechVoice) -> Result<Audio, String> {
         match &self.engine {
             #[cfg(feature = "speech")]
-            Engine::Sherpa { tts, speaker } => {
-                sherpa_say(tts, voice.speaker().unwrap_or(*speaker), text, language)
-            }
+            Engine::Sherpa { tts, speaker } => sherpa_say(
+                tts,
+                voice.speaker().unwrap_or(*speaker),
+                text,
+                language,
+                Pace::Normal,
+            ),
             _ => {
                 let _ = voice;
                 self.say(text, language)
@@ -316,12 +369,17 @@ impl Speaker {
     /// sound. Takes about a quarter of the sound's own length on a 4-core computer; call
     /// it off the UI thread.
     pub fn say(&self, text: &str, language: &str) -> Result<Audio, String> {
+        self.say_at(text, language, Pace::Normal)
+    }
+
+    /// As [`Speaker::say`], at `pace`.
+    pub fn say_at(&self, text: &str, language: &str, pace: Pace) -> Result<Audio, String> {
         match &self.engine {
             #[cfg(feature = "speech")]
-            Engine::Sherpa { tts, speaker } => sherpa_say(tts, *speaker, text, language),
+            Engine::Sherpa { tts, speaker } => sherpa_say(tts, *speaker, text, language, pace),
             Engine::Mac => {
                 let _ = language;
-                mac_say(text)
+                mac_say(text, pace)
             }
         }
     }
@@ -361,9 +419,12 @@ fn load_sherpa(voice: SpeechVoice, speaker: i32, dir: &Path) -> Result<Engine, S
     Ok(Engine::Sherpa { tts, speaker })
 }
 
+/// About how fast the Mac's voices talk when left alone.
+const MAC_WORDS_A_MINUTE: f32 = 175.0;
+
 /// The Mac's own voice: `say` writes the sentence to a WAV file, which is read back so it
 /// plays (and can be interrupted) like the others.
-fn mac_say(text: &str) -> Result<Audio, String> {
+fn mac_say(text: &str, pace: Pace) -> Result<Audio, String> {
     let dir = std::env::temp_dir().join(format!("mnemo-say-{}", std::process::id()));
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let n = std::time::SystemTime::now()
@@ -372,7 +433,13 @@ fn mac_say(text: &str) -> Result<Audio, String> {
     let input = dir.join(format!("{n}.txt"));
     let output = dir.join(format!("{n}.wav"));
     fs::write(&input, text).map_err(|e| e.to_string())?;
-    let status = std::process::Command::new("say")
+    let mut say = std::process::Command::new("say");
+    if pace != Pace::Normal {
+        // At the usual pace the Mac's own setting stands.
+        say.arg("-r")
+            .arg(format!("{:.0}", MAC_WORDS_A_MINUTE * pace.times()));
+    }
+    let status = say
         .arg("-f")
         .arg(&input)
         .arg("-o")
@@ -399,6 +466,7 @@ fn sherpa_say(
     speaker: i32,
     text: &str,
     language: &str,
+    pace: Pace,
 ) -> Result<Audio, String> {
     let lang = if speaks(language) { language } else { "en" };
     let extra =
@@ -409,7 +477,7 @@ fn sherpa_say(
         // to start speaking, for a voice that still sounds whole (a guess,
         // judged by numbers, not by ear).
         num_steps: STEPS,
-        speed: SPEED,
+        speed: SPEED * pace.times(),
         extra: Some(extra),
         ..Default::default()
     };
@@ -475,6 +543,16 @@ pub fn read_wav(bytes: &[u8]) -> Result<Audio, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pace_moves_one_step_at_a_time() {
+        assert_eq!(Pace::Normal.slower(), Pace::Slower);
+        assert_eq!(Pace::Slower.slower(), Pace::Slower);
+        assert_eq!(Pace::Slower.faster(), Pace::Normal);
+        assert_eq!(Pace::Faster.faster(), Pace::Faster);
+        assert_eq!(serde_json::to_string(&Pace::Slower).unwrap(), "\"slower\"");
+        assert!(Pace::Slower.times() < 1.0 && Pace::Faster.times() > 1.0);
+    }
     use std::io::Write;
 
     fn scratch(name: &str) -> PathBuf {

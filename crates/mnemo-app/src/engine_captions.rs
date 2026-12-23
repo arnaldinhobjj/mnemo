@@ -237,7 +237,7 @@ pub fn card(c: &Caption) -> Element<'_, Message> {
             header,
             text(c.title.clone()).size(17).font(Font {
                 weight: iced::font::Weight::Semibold,
-                ..Font::DEFAULT
+                ..ui::BODY
             }),
             text(c.body.clone()).size(14).color(TEXT),
         ]
@@ -248,7 +248,7 @@ pub fn card(c: &Caption) -> Element<'_, Message> {
     .style(|_: &Theme| container::Style {
         background: Some(Background::Color(Color {
             a: 0.94,
-            ..Color::WHITE
+            ..crate::ui::CARD
         })),
         border: Border {
             color: BORDER,
@@ -256,7 +256,7 @@ pub fn card(c: &Caption) -> Element<'_, Message> {
             radius: 12.0.into(),
         },
         shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.08),
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
             offset: Vector::new(0.0, 2.0),
             blur_radius: 10.0,
         },

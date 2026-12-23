@@ -48,12 +48,15 @@ struct Globals {
     /// Cutaway plane: xyz = normal, w = offset. Parts marked `cutaway` lose everything on
     /// the side the normal points to. A zero normal turns the cut off.
     cut: [f32; 4],
+    /// Ground colour (sRGB).
+    floor: [f32; 4],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct PartUniform {
     model: [[f32; 4]; 4],
+    /// xyz = normal matrix column, w = this part's cutaway offset.
     n0: [f32; 4],
     n1: [f32; 4],
     n2: [f32; 4],
@@ -69,8 +72,32 @@ struct PartUniform {
 struct PostParams {
     /// xy = 1 / size, z = 1 if the output is sRGB, w = AO radius (view units)
     texel: [f32; 4],
-    /// x = proj[0][0], y = proj[1][1], z = AO strength, w = unused
+    /// x = proj[0][0], y = proj[1][1], z = AO strength
     proj: [f32; 4],
+    /// The colour behind the model (sRGB).
+    backdrop: [f32; 4],
+}
+
+/// What a model stands in front of: one flat colour, and a ground that catches its shadow
+/// and fades into that colour. All sRGB 0..=1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Backdrop {
+    pub colour: [f32; 3],
+    pub floor: [f32; 3],
+}
+
+impl Backdrop {
+    /// The app's stage (`ui::STAGE`).
+    pub const STAGE: Backdrop = Backdrop {
+        colour: [20.0 / 255.0, 21.0 / 255.0, 22.0 / 255.0],
+        floor: [0.135, 0.14, 0.146],
+    };
+}
+
+impl Default for Backdrop {
+    fn default() -> Self {
+        Backdrop::STAGE
+    }
 }
 
 /// How a part is highlighted.
@@ -95,6 +122,8 @@ pub struct PartDraw {
     pub dim: f32,
     /// Sliced open by the frame's cutaway plane.
     pub cutaway: bool,
+    /// Where the plane cuts this part (its offset along the plane's normal).
+    pub cut_offset: f32,
     /// Self-lit glow 0..1 (combustion).
     pub emissive: f32,
     /// False skips the part entirely (a glow outside its moment).
@@ -116,6 +145,7 @@ pub struct Frame<'a> {
     /// Cutaway plane (normal, offset): parts with `cutaway` lose the side the normal points
     /// to. `None` draws everything whole.
     pub cut: Option<(Vec3, f32)>,
+    pub backdrop: Backdrop,
 }
 
 struct DrawRange {
@@ -626,6 +656,7 @@ impl SceneRenderer {
             cut: frame
                 .cut
                 .map_or([0.0; 4], |(n, d)| n.normalize_or_zero().extend(d).into()),
+            floor: Vec3::from(frame.backdrop.floor).extend(0.0).into(),
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -649,11 +680,12 @@ impl SceneRenderer {
                      model: Mat4,
                      color: [f32; 3],
                      params: [f32; 4],
-                     extra: [f32; 4]| {
+                     extra: [f32; 4],
+                     cut_offset: f32| {
             let nm = model.inverse().transpose();
             let u = PartUniform {
                 model: model.to_cols_array_2d(),
-                n0: nm.x_axis.truncate().extend(0.0).into(),
+                n0: nm.x_axis.truncate().extend(cut_offset).into(),
                 n1: nm.y_axis.truncate().extend(0.0).into(),
                 n2: nm.z_axis.truncate().extend(0.0).into(),
                 color: [color[0], color[1], color[2], 1.0],
@@ -681,6 +713,7 @@ impl SceneRenderer {
                     if p.cutaway { 1.0 } else { 0.0 },
                     p.emissive.clamp(0.0, 1.0),
                 ],
+                p.cut_offset,
             );
         }
         let ground_model = Mat4::from_translation(Vec3::new(c.x, frame.ground_y, c.z))
@@ -692,6 +725,7 @@ impl SceneRenderer {
             [0.0; 3],
             [3.0, 0.0, 0.0, 1.0],
             [0.0; 4],
+            0.0,
         );
         queue.write_buffer(&self.part_buf, 0, &bytes);
         self.frame_parts = n;
@@ -709,6 +743,7 @@ impl SceneRenderer {
                 r * 0.06,
             ],
             proj: [frame.proj.x_axis.x, frame.proj.y_axis.y, 1.0, 0.0],
+            backdrop: Vec3::from(frame.backdrop.colour).extend(0.0).into(),
         };
         queue.write_buffer(&self.post_buf, 0, bytemuck::bytes_of(&params));
     }
@@ -950,11 +985,24 @@ pub fn frame_parts(
     hovered: Option<usize>,
     selected: Option<usize>,
 ) -> Vec<PartDraw> {
+    frame_parts_moved(scene, pose, &[], hovered, selected)
+}
+
+/// [`frame_parts`] for a scene a simulation has moved: `moved[i]` is where part `i` is now
+/// (see [`Scene::part_matrix_moved`]).
+pub fn frame_parts_moved(
+    scene: &Scene,
+    pose: &Pose,
+    moved: &[Mat4],
+    hovered: Option<usize>,
+    selected: Option<usize>,
+) -> Vec<PartDraw> {
     (0..scene.parts.len())
         .map(|i| {
             let p = &scene.parts[i];
+            let model = scene.part_matrix_moved(i, pose, moved);
             PartDraw {
-                model: scene.part_matrix_at(i, pose),
+                model,
                 color: p.color,
                 metallic: p.metallic,
                 roughness: p.roughness,
@@ -972,6 +1020,9 @@ pub fn frame_parts(
                     0.0
                 },
                 cutaway: p.cutaway,
+                cut_offset: pose
+                    .cut
+                    .map_or(0.0, |plane| scene.cut_offset(i, &model, plane)),
                 emissive: scene.glow(i, pose.crank_deg),
                 visible: scene.shown(i, pose),
             }

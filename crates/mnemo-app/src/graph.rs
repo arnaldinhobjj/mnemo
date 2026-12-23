@@ -3,12 +3,11 @@
 //! calculator). Pointing at the graph reads off x and y.
 
 use iced::alignment;
-use iced::font::Weight;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, Text};
 use iced::widget::{button, canvas as canvas_widget, container, row, text, text_input};
 use iced::widget::{Column, Space};
-use iced::{Alignment, Color, Element, Font, Length, Pixels, Point, Rectangle, Renderer, Theme};
+use iced::{Alignment, Color, Element, Length, Pixels, Point, Rectangle, Renderer, Theme};
 use mnemo_core::plot::Plot;
 
 use crate::ui::{self, icon, FAINT, MUTED, TEXT};
@@ -27,7 +26,7 @@ pub fn input_id(msg: usize, block: usize) -> String {
     format!("graph-input-{msg}-{block}")
 }
 
-/// The colours of the curves, in order (the code colours: distinct on the cream page).
+/// The colours of the curves, in order (the code colours: distinct on paper).
 const CURVES: [Color; 4] = [
     ui::CODE_FUNCTION,
     ui::CODE_VARIABLE,
@@ -57,22 +56,13 @@ pub fn card<'a>(
         })
         .collect();
     let mut col = Column::new().spacing(10);
-    let title = if plot.title.is_empty() {
-        "Graph"
-    } else {
-        plot.title.as_str()
-    };
-    col = col.push(text(title).size(14).font(Font {
-        weight: Weight::Semibold,
-        ..Font::DEFAULT
-    }));
     col = col.push(
         canvas_widget(Graph {
             plot: plot.clone(),
             values: values.clone(),
         })
         .width(Length::Fill)
-        .height(Length::Fixed(260.0)),
+        .height(Length::Fill),
     );
     // The curves, each removable.
     if !plot.curves.is_empty() {
@@ -240,7 +230,7 @@ impl<Message> canvas::Program<Message> for Graph {
                 position: at,
                 color: colour,
                 size: Pixels(11.0),
-                font: Font::DEFAULT,
+                font: ui::BODY,
                 align_x: if centred {
                     iced::widget::text::Alignment::Center
                 } else {
@@ -279,6 +269,7 @@ impl<Message> canvas::Program<Message> for Graph {
                 grid,
             );
             frame.fill_text(Text {
+                font: crate::ui::BODY,
                 content: short(y),
                 position: Point::new(left - 4.0, p),
                 color: FAINT,
@@ -416,6 +407,7 @@ impl<Message> canvas::Program<Message> for Graph {
                 .unwrap_or_else(|| spot(tries[k % tries.len()]));
             placed.push(rect);
             frame.fill_text(Text {
+                font: crate::ui::BODY,
                 content: name,
                 position: Point::new(rect.x, rect.y + rect.height / 2.0),
                 color: curve_colour(k),
@@ -447,6 +439,7 @@ impl<Message> canvas::Program<Message> for Graph {
                 }
                 let right_side = at.x < left + w * 0.6;
                 frame.fill_text(Text {
+                    font: crate::ui::BODY,
                     content: line,
                     position: Point::new(
                         if right_side { at.x + 8.0 } else { at.x - 8.0 },

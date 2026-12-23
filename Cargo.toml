@@ -27,6 +27,12 @@ bytemuck = { version = "1", features = ["derive"] }
 [profile.dev]
 opt-level = 1
 
+# The physics runs 240 steps a second: keep it quick in debug builds too.
+[profile.dev.package.rapier3d]
+opt-level = 3
+[profile.dev.package.parry3d]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

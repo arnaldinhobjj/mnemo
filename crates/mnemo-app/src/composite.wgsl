@@ -1,9 +1,10 @@
-// Final pass: studio background, depth-aware blurred ambient occlusion, filmic tone mapping of
+// Final pass: flat background, depth-aware blurred ambient occlusion, filmic tone mapping of
 // the HDR scene, and selection outlines.
 
 struct Params {
     texel: vec4<f32>, // xy = 1 / size, z = 1 if the target is sRGB, w = AO radius
     proj: vec4<f32>,
+    backdrop: vec4<f32>, // the flat colour behind the model (sRGB)
 };
 
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -27,11 +28,13 @@ fn vs(@builtin(vertex_index) i: u32) -> VOut {
     return o;
 }
 
-/// A per-pixel hash in [0, 1): the paper grain behind the model.
-fn grain(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(0.1031, 0.1030));
-    let r = q + dot(q, q.yx + 33.33);
-    return fract((r.x + r.y) * r.x);
+/// A colour of the app's palette as linear light, so that behind the model it comes out
+/// exactly as the widgets around it show it.
+fn linear(c: vec3<f32>) -> vec3<f32> {
+    if (u.texel.z < 0.5) {
+        return pow(c, vec3<f32>(2.2)); // undone by the manual encode at the end
+    }
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
@@ -69,16 +72,7 @@ fn blurred_ao(uv: vec2<f32>) -> f32 {
 fn fs(i: VOut) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(hdr, samp, i.uv, 0.0);
 
-    // Background: a paper sweep matching the app's paper-and-ink theme (linear values; sRGB
-    // #fbf8f4 at the top to #ece5d8 at the bottom), a faint vignette and a fine paper grain.
-    let top = vec3<f32>(0.965, 0.939, 0.905);
-    let bottom = vec3<f32>(0.839, 0.784, 0.687);
-    var bg = mix(top, bottom, smoothstep(0.0, 1.0, i.uv.y));
-    let vig = 1.0 - 0.1 * pow(length((i.uv - 0.5) * vec2<f32>(1.2, 1.0)), 2.0);
-    bg *= vig;
-    let px = floor(i.uv / u.texel.xy);
-    bg *= 1.0 + (grain(px) - 0.5) * 0.035;
-
+    let bg = linear(u.backdrop.rgb);
     let a = scene.a;
     let ao = blurred_ao(i.uv);
     let lit = aces(scene.rgb / max(a, 1e-4) * 0.9 * ao);
@@ -93,8 +87,8 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         mmax = max(mmax, textureSampleLevel(mask, samp, i.uv + off, 0.0).r);
     }
     let edge = clamp((mmax - m0) * 3.0, 0.0, 1.0);
-    // Selected: black ink; hovered: deep olive (the theme's link colour). Linear values.
-    let outline = select(vec3<f32>(0.102, 0.107, 0.001), vec3<f32>(0.0033), mmax > 0.75);
+    // Selected: near-white; hovered: the pictures' blue.
+    let outline = linear(select(vec3<f32>(0.435, 0.624, 0.847), vec3<f32>(0.914, 0.922, 0.929), mmax > 0.75));
     c = mix(c, outline, edge);
 
     if (u.texel.z < 0.5) {

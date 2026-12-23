@@ -11,6 +11,7 @@
 //! like the model), [`listen`] hears when the learner stops talking or talks over the
 //! voice, and [`sentences`] cuts a streaming reply into sentences to say.
 
+pub mod intent;
 pub mod listen;
 pub mod sentences;
 pub mod speech;
@@ -178,6 +179,9 @@ pub struct VoiceSettings {
     /// The language spoken: a [`Language`] code, `auto` (the default) to detect it.
     #[serde(default = "auto")]
     pub language: String,
+    /// How quickly Mnemo talks.
+    #[serde(default)]
+    pub pace: speech::Pace,
 }
 
 fn auto() -> String {
@@ -190,6 +194,7 @@ impl Default for VoiceSettings {
             model: Model::default(),
             speech: speech::SpeechVoice::default(),
             language: auto(),
+            pace: speech::Pace::default(),
         }
     }
 }
@@ -633,6 +638,7 @@ mod tests {
             model: Model::Small,
             speech: speech::SpeechVoice::Male2,
             language: "pt".into(),
+            pace: speech::Pace::Slower,
         };
         s.save(&dir).unwrap();
         assert_eq!(VoiceSettings::load(&dir), s);

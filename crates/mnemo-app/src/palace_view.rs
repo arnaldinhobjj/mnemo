@@ -983,7 +983,7 @@ impl PalaceView {
             column![
                 text(title).size(14).font(Font {
                     weight: Weight::Semibold,
-                    ..Font::DEFAULT
+                    ..ui::BODY
                 }),
                 text(sub).size(12).color(MUTED),
             ]
@@ -1012,7 +1012,7 @@ impl PalaceView {
     ) -> Option<Element<'a, Message>> {
         let semibold = Font {
             weight: Weight::Semibold,
-            ..Font::DEFAULT
+            ..ui::BODY
         };
         let close = button(icon(&ui::CLOSE, 14.0, MUTED))
             .padding(4)
@@ -1041,7 +1041,7 @@ impl PalaceView {
                 if !i.image.is_empty() {
                     col = col.push(text(&i.image).size(13).color(MUTED).font(Font {
                         style: iced::font::Style::Italic,
-                        ..Font::DEFAULT
+                        ..ui::BODY
                     }));
                 }
                 col = col
@@ -1198,7 +1198,7 @@ impl PalaceView {
     ) -> Option<Element<'a, Message>> {
         let semibold = Font {
             weight: Weight::Semibold,
-            ..Font::DEFAULT
+            ..ui::BODY
         };
         let close = button(icon(&ui::CLOSE, 14.0, MUTED))
             .padding(4)
@@ -1303,7 +1303,7 @@ impl PalaceView {
                 if !it.image.is_empty() {
                     col = col.push(text(&it.image).size(13).color(MUTED).font(Font {
                         style: iced::font::Style::Italic,
-                        ..Font::DEFAULT
+                        ..ui::BODY
                     }));
                 }
                 col = col.push(
@@ -1434,7 +1434,7 @@ impl PalaceView {
                         .size(22)
                         .font(ui::DISPLAY),
                     text(
-                        "Ask Claude to teach you something. Each lesson adds strange, \
+                        "Ask Mnemo to teach you something. Each lesson adds strange, \
                          memorable objects to a house for its topic, and the houses grow \
                          as you learn. Hover an object for its title; click it for the lesson."
                     )
@@ -1558,7 +1558,7 @@ pub fn due_label(due: u64, new: bool, now: u64) -> String {
 fn edit_form<'a>(e: &'a Editing, palace: &'a Palace) -> Element<'a, Message> {
     let semibold = Font {
         weight: Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     };
     fn msg(m: PalaceMsg) -> Message {
         Message::Palace(m)

@@ -23,18 +23,18 @@ const GAP_Y: f32 = 18.0;
 
 fn fill(s: Option<Status>) -> Color {
     match s {
-        Some(Status::Mastered) => ui::ACCENT,
-        Some(Status::Solid) => Color::from_rgb8(0xc9, 0xe8, 0xd3),
-        Some(Status::Landed) => Color::from_rgb8(0xe3, 0xf3, 0xe8),
-        Some(Status::Shaky) => Color::from_rgb8(0xfb, 0xe9, 0xc6),
-        Some(Status::Learning) => ui::EDITOR_BG,
+        Some(Status::Mastered) => Color::from_rgb8(0x3a, 0x5c, 0x4c),
+        Some(Status::Solid) => Color::from_rgb8(0x2d, 0x42, 0x39),
+        Some(Status::Landed) => Color::from_rgb8(0x25, 0x2e, 0x2b),
+        Some(Status::Shaky) => Color::from_rgb8(0x3a, 0x33, 0x26),
+        Some(Status::Learning) => ui::CARD,
         None => ui::BG,
     }
 }
 
 fn edge(s: Option<Status>) -> Color {
     match s {
-        Some(Status::Mastered) => ui::ACCENT_INK,
+        Some(Status::Mastered) => ui::OK,
         Some(Status::Solid) | Some(Status::Landed) => ui::OK,
         Some(Status::Shaky) => ui::BUSY,
         Some(Status::Learning) => MUTED,
@@ -101,7 +101,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
                 .size(14)
                 .font(Font {
                     weight: iced::font::Weight::Semibold,
-                    ..Font::DEFAULT
+                    ..ui::BODY
                 })
                 .width(Length::Fill),
             text(status_words(status)).size(12).color(MUTED),
@@ -358,6 +358,7 @@ impl canvas::Program<Message> for MapView {
             let first = r.y + r.height / 2.0 - lh * (lines.len() as f32 - 1.0) / 2.0;
             for (k, l) in lines.into_iter().enumerate() {
                 frame.fill_text(Text {
+                    font: crate::ui::BODY,
                     content: l,
                     position: Point::new(r.x + r.width / 2.0, first + k as f32 * lh),
                     color: if n.status.is_none() { MUTED } else { TEXT },
@@ -386,6 +387,7 @@ impl canvas::Program<Message> for MapView {
             frame.fill(&sq, fill(st));
             frame.stroke(&sq, Stroke::default().with_width(1.0).with_color(edge(st)));
             frame.fill_text(Text {
+                font: crate::ui::BODY,
                 content: label.to_string(),
                 position: Point::new(x + 17.0, bounds.height - 16.0),
                 color: MUTED,

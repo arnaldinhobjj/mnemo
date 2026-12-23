@@ -1,8 +1,8 @@
 //! Mnemo desktop app (Milestone 0 spike + project workspace).
 //!
-//! Layout, like a claude.ai project: the main chat on the left (`chat.rs`), the main work
-//! area in the middle (the 3D explorer, or a file opened from the project) and a sidebar on
-//! the right with three tabs:
+//! Layout: a rail at the left, the board (`board.rs`: the lesson's pictures, the 3D model,
+//! the palace, cards, the map or an open file) and the conversation at the right
+//! (`chat.rs`). The rail also opens a drawer beside it: past chats, or the sidebar with
 //! - Files: the project's folder tree; click a file to open it.
 //! - Activity: every step Mnemo takes (loading models, writing files, chat replies…).
 //! - Part: the isolated side chat for the selected 3D part.
@@ -10,6 +10,7 @@
 //! Usage: mnemo-app [--project <folder>] [--projects-dir <folder>] [model.glb]
 
 mod ai_ui;
+mod board;
 mod cards;
 mod chat;
 mod editor;
@@ -44,8 +45,11 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
+use mnemo_app::model_view::{self, ModelView};
+use mnemo_app::narration::{Driver, Narration};
 use mnemo_app::notify;
 use mnemo_app::research;
+use mnemo_app::sketch;
 use mnemo_app::talk::{self, Talk};
 use mnemo_app::team;
 use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
@@ -115,6 +119,14 @@ pub enum VoiceMsg {
     Talk,
     /// Stop what Mnemo is saying aloud.
     TalkSkip,
+    /// Hold the voice where it is, or carry on.
+    TalkPause,
+    /// Say the last sentence again.
+    TalkAgain,
+    /// The learner has finished what they were saying: don't wait for a pause.
+    TalkDone,
+    /// How quickly Mnemo talks.
+    TalkPace(mnemo_voice::speech::Pace),
     PickSpeech(mnemo_voice::speech::SpeechVoice),
     /// Download the chosen speaking voice.
     SetUpSpeech,
@@ -132,10 +144,15 @@ const DEFAULT_YAW: f32 = -0.75;
 const DEFAULT_PITCH: f32 = 0.32;
 
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
+    let mut app = iced::application(App::new, App::update, App::view)
         .title(App::title)
-        .theme(|_: &App| ui::theme())
-        .font(ui::DISPLAY_BYTES)
+        .theme(|_: &App| ui::theme());
+    for file in ui::FONT_FILES {
+        app = app.font(file);
+    }
+    app.default_font(ui::BODY)
+        // Smooth edges on the pictures, which are drawn as filled shapes.
+        .antialiasing(true)
         .subscription(App::subscription)
         .scale_factor(|app: &App| app.display.text.scale())
         .window_size((1440.0, 860.0))
@@ -149,6 +166,16 @@ pub enum Tab {
     Part,
     /// What the learner knows, and which ways of explaining work for them.
     You,
+}
+
+/// What was open before a message, to see what it opened (`App::settle`).
+struct Places {
+    workspace: Option<(Option<usize>, bool, bool)>,
+    page: board::Stage,
+    reviewing: bool,
+    drawer: Option<Tab>,
+    chats: bool,
+    picture: Option<(usize, usize)>,
 }
 
 /// The collapsible step lists in the Activity panel.
@@ -506,6 +533,26 @@ pub enum Message {
     EditCancel,
     /// Show or hide the 3D workspace (viewer, editor and file tabs).
     ToggleWorkspace,
+    /// The rail: back to the lesson's pictures, the memory cards, the mind map, or a
+    /// drawer (pressed again, it closes).
+    RailLearn,
+    RailCards,
+    RailMap,
+    RailDrawer(Tab),
+    /// Puts picture (message, block) on the board.
+    BoardShow(usize, usize),
+    /// Goes to step `.2` of the scene on the board.
+    BoardBeat(usize, usize, usize),
+    /// Drawing on the board.
+    Sketch(sketch::Msg),
+    /// A named thing in the board's picture was pressed (nothing: put it away), and one of
+    /// the questions about it was picked.
+    PointAt(String),
+    AskAbout(String),
+    /// The model on the board: turning it, running it, its sliders and its parts.
+    Model(model_view::Msg),
+    /// Shows or hides how Mnemo answers (research, sources, the model…) in the composer.
+    ComposerMore,
     /// The memory palace: show it in the workspace, act on it, open one item's lesson
     /// (by topic and title, as a reply names it).
     ShowPalace,
@@ -597,6 +644,15 @@ pub enum TeamStage {
 }
 
 /// A reply streaming into the main chat.
+/// The picture held on one of its steps: which, for how long, and how long the step
+/// before it was on (so nothing jumps between them).
+struct Beat {
+    key: (usize, usize),
+    k: usize,
+    secs: f32,
+    before: f32,
+}
+
 struct Stream {
     source: StreamSource,
     /// The Activity step for this reply.
@@ -762,6 +818,25 @@ pub struct App {
     /// The 3D workspace (viewer, run panel, editor, file tabs) is showing. Hidden at start:
     /// the chat and the Activity panel are the default; the 3D button opens it.
     workspace_open: bool,
+    /// The picture the learner put back on the board (`None`: the latest).
+    pub board_pick: Option<(usize, usize)>,
+    /// What the learner has drawn over the picture on the board.
+    pub sketch: sketch::Sketch,
+    /// The thing in the picture the learner pressed, waiting for them to pick a question.
+    pub pointed_at: Option<String>,
+    /// The reply being said aloud, line by line: its place in the conversation, and where
+    /// the voice is in it.
+    pub narration: Option<(usize, Narration)>,
+    /// A question has gone unanswered for a while: a hint is offered on the board.
+    pub offer_help: bool,
+    /// The models the tutor made in this chat, as the learner has left them.
+    pub models: std::collections::HashMap<(usize, usize), ModelView>,
+    /// The step the board's picture is held on, by the voice or by the learner.
+    beat: Option<Beat>,
+    /// The next message is a drawing made on the board.
+    drawing_sent: bool,
+    /// How Mnemo answers is shown in the composer.
+    pub composer_more: bool,
     // Main chat
     chat_open: bool,
     /// Where past chats are saved (`~/Mnemo/Chats`).
@@ -1789,12 +1864,21 @@ impl App {
             new_project_name: String::new(),
             creating_project: false,
             tab: Tab::Activity,
-            sidebar_open: true,
+            sidebar_open: false,
             activity,
             expanded_activity: HashSet::new(),
             open_groups: HashSet::from([Group::All]),
             outputs: Vec::new(),
             workspace_open: false,
+            board_pick: None,
+            sketch: Default::default(),
+            pointed_at: None,
+            narration: None,
+            offer_help: false,
+            models: Default::default(),
+            beat: None,
+            drawing_sent: false,
+            composer_more: false,
             chat_open: true,
             chats_dir: PathBuf::new(),
             chat_id: None,
@@ -2124,6 +2208,26 @@ impl App {
         } else {
             Subscription::none()
         };
+        let model = match board::current(self).and_then(|k| self.models.get(&k)) {
+            Some(v) if board::stage(self) == board::Stage::Lesson => {
+                v.subscription().map(Message::Model)
+            }
+            _ => Subscription::none(),
+        };
+        // Undo, redo and Esc while the learner draws on the board.
+        let drawing = if self.sketch.is_drawing() {
+            iced::event::listen_with(|event, status, _| match (event, status) {
+                (
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key, modifiers, ..
+                    }),
+                    iced::event::Status::Ignored,
+                ) => sketch::key(&key, modifiers).map(Message::Sketch),
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
         // The microphone's clock and level, the model download and Whisper at work.
         let voice = if self.voice.busy() || self.talk.is_some() {
             iced::time::every(Duration::from_millis(150)).map(|_| Message::Voice(VoiceMsg::Tick))
@@ -2156,6 +2260,8 @@ impl App {
             shortcuts::listen(self.shortcuts_open || self.search_all.is_some()),
             focus_clock,
             match_clock,
+            drawing,
+            model,
             voice,
             tick,
             stream,
@@ -2227,6 +2333,30 @@ impl App {
                     self.end_talk(None);
                 } else {
                     self.start_talk();
+                }
+            }
+            VoiceMsg::TalkPause => {
+                if let Some(t) = &self.talk {
+                    if t.paused() {
+                        t.resume();
+                    } else {
+                        t.pause();
+                    }
+                }
+            }
+            VoiceMsg::TalkAgain => {
+                if let Some(t) = &self.talk {
+                    t.say_again();
+                }
+            }
+            VoiceMsg::TalkDone => {
+                if let Some(t) = &self.talk {
+                    t.done();
+                }
+            }
+            VoiceMsg::TalkPace(pace) => {
+                if let Some(t) = &self.talk {
+                    t.set_pace(pace);
                 }
             }
             VoiceMsg::TalkSkip => {
@@ -2355,6 +2485,34 @@ impl App {
         )));
     }
 
+    /// Holds the picture at `key` on step `k`, from the step's start.
+    fn hold_beat(&mut self, key: (usize, usize), k: usize) {
+        let before = match &self.beat {
+            Some(b) if b.key == key && b.k == k => return,
+            Some(b) if b.key == key => b.secs,
+            _ => 0.0,
+        };
+        self.beat = Some(Beat {
+            key,
+            k,
+            secs: 0.0,
+            before,
+        });
+    }
+
+    /// Sets the clock of the picture at `key` to the step it is held on.
+    fn show_beat(&mut self, key: (usize, usize)) {
+        let (Some(b), Some(chat::ReplyBlock::Scene(s))) = (
+            self.beat.as_ref().filter(|b| b.key == key),
+            self.chat_blocks.get(key.0).and_then(|bs| bs.get(key.1)),
+        ) else {
+            return;
+        };
+        let t = s.hold_after(b.k, b.secs, b.before);
+        let fresh = self.fresh_clock();
+        self.anim_clocks.entry(key).or_insert(fresh).t = t;
+    }
+
     /// Less motion: the learner's choice, or the Mac's.
     pub fn reduce_motion(&self) -> bool {
         self.display.reduce_motion(self.mac_reduces_motion)
@@ -2439,6 +2597,7 @@ impl App {
         };
         match Talk::start(setup) {
             Ok(t) => {
+                t.set_pace(self.voice.settings.pace);
                 self.activity.record(
                     ActivityKind::Voice,
                     format!("Start talking with Mnemo (voice: {})", voice.name()),
@@ -2460,6 +2619,8 @@ impl App {
     fn end_talk(&mut self, why: Option<String>) {
         let Some(t) = self.talk.take() else { return };
         t.stop();
+        self.narration = None;
+        self.offer_help = false;
         match why {
             None => {
                 self.activity
@@ -2496,6 +2657,7 @@ impl App {
                         t.turn = Some((stopped, whisper));
                         t.awaiting = true;
                     }
+                    self.offer_help = false;
                     self.begin(text);
                     self.follow_reply();
                 }
@@ -2518,7 +2680,7 @@ impl App {
                         continue;
                     };
                     let total = at.saturating_duration_since(stopped);
-                    let pause = Duration::from_secs_f32(mnemo_voice::listen::PAUSE);
+                    let pause = self.talk.as_ref().map(Talk::waited).unwrap_or_default();
                     self.activity.record(
                         ActivityKind::Voice,
                         format!(
@@ -2544,11 +2706,63 @@ impl App {
                 talk::Event::Ended(e) => self.end_talk(Some(e)),
             }
         }
+        self.narrate();
         let busy = self.busy();
+        // A quick check on screen is a question too: thinking time, not a missed turn.
+        let checking = !busy && self.answer_target().is_some();
+        if let Some(t) = &self.talk {
+            t.expect_answer(checking);
+        }
         if let Some(t) = &mut self.talk {
             if t.awaiting && t.following().is_none() && !t.speaking() && !busy {
                 t.awaiting = false;
             }
+        }
+    }
+
+    /// Follows the voice through the reply: the words under the board and the picture's
+    /// step are the ones being said.
+    fn narrate(&mut self) {
+        let Some(t) = &mut self.talk else { return };
+        let moments = t.moments();
+        for m in &moments {
+            match m {
+                talk::Moment::Unanswered => self.offer_help = true,
+                talk::Moment::Pace(pace) => {
+                    if let Err(e) = self.voice.pick_pace(*pace) {
+                        let id = self
+                            .activity
+                            .start(ActivityKind::Voice, "Save voice settings");
+                        self.activity.fail(id, e);
+                    }
+                }
+                _ => {}
+            }
+            if let Some((_, n)) = &mut self.narration {
+                n.hear(m);
+            }
+        }
+        let Some((msg, n)) = &mut self.narration else {
+            return;
+        };
+        n.tick(std::time::Instant::now());
+        if n.line().is_none() {
+            return;
+        }
+        let msg = *msg;
+        // Only the reply's own picture: one put back on the board keeps its own time.
+        let Some(key) = board::current(self).filter(|k| k.0 == msg) else {
+            return;
+        };
+        if let Some(chat::ReplyBlock::Scene(s)) =
+            self.chat_blocks.get(key.0).and_then(|bs| bs.get(key.1))
+        {
+            let beats = s.beats();
+            let k = self
+                .narration
+                .as_ref()
+                .map_or(0, |(_, n)| n.beat_for(beats));
+            self.hold_beat(key, k);
         }
     }
 
@@ -2560,6 +2774,7 @@ impl App {
             if let Some(i) = messages.len().checked_sub(1) {
                 if messages[i].speaker == Speaker::Mnemo && messages[i].streaming {
                     t.read_reply(i);
+                    self.narration = Some((i, Narration::new(Driver::Voice)));
                 }
             }
         }
@@ -2573,7 +2788,11 @@ impl App {
             t.forget_reply();
             return;
         }
-        t.follow(chat::model_text(&m.text), !m.streaming);
+        let words = chat::model_text(&m.text);
+        t.follow(words, !m.streaming);
+        if let Some((_, n)) = self.narration.as_mut().filter(|(at, _)| *at == i) {
+            n.follow(words, !m.streaming, std::time::Instant::now());
+        }
     }
 
     /// Puts what the learner said into the box they spoke into, after anything already
@@ -3255,7 +3474,9 @@ impl App {
                 .map(|ed| occlude::label_id(ed.boxes.len())),
             _ => None,
         };
+        let before = self.open_places();
         self.apply(message);
+        self.settle(before);
         if let Some(id) = focus_plot {
             return iced::widget::operation::focus(id);
         }
@@ -3283,8 +3504,190 @@ impl App {
         }
     }
 
+    /// What is open, to tell after a message what it opened.
+    fn open_places(&self) -> Places {
+        Places {
+            workspace: self.workspace_open.then_some((
+                self.active,
+                self.palace_shown,
+                self.editor_shown,
+            )),
+            page: board::stage(self),
+            reviewing: self.review.is_some(),
+            drawer: self.sidebar_open.then_some(self.tab),
+            chats: self.history_open,
+            picture: board::current(self),
+        }
+    }
+
+    /// The board shows one thing, and there is one drawer: whatever the last message
+    /// opened closes what was there. Kept in one place, since many paths open them.
+    fn settle(&mut self, before: Places) {
+        let now = self.open_places();
+        if now.workspace.is_some() && now.workspace != before.workspace {
+            self.cards_open = false;
+            self.map_open = false;
+            self.occlude = None;
+        } else if self.workspace_open
+            && ((now.page != before.page && now.page != board::Stage::Workspace)
+                || (now.reviewing && !before.reviewing))
+        {
+            self.close_workspace();
+        }
+        if now.chats && !before.chats {
+            self.sidebar_open = false;
+        } else if now.drawer.is_some() && now.drawer != before.drawer {
+            self.history_open = false;
+        }
+        // A drawing belongs to the picture under it.
+        if now.picture != before.picture {
+            self.sketch.new_board(board::ASPECT);
+        }
+        // A model the tutor made is set up the first time it is on the board.
+        let blocks = &self.chat_blocks;
+        self.models.retain(|k, view| {
+            matches!(
+                blocks.get(k.0).and_then(|bs| bs.get(k.1)),
+                Some(chat::ReplyBlock::Model(m)) if m.title == view.model().title
+            )
+        });
+        if let Some(k) = now.picture {
+            if let Some(chat::ReplyBlock::Model(m)) =
+                self.chat_blocks.get(k.0).and_then(|bs| bs.get(k.1))
+            {
+                self.models.entry(k).or_insert_with(|| ModelView::new(m));
+            }
+        }
+        // Mnemo's opening question needs the conversation's composer back.
+        if self.conversation.is_empty() && board::stage(self) == board::Stage::Lesson {
+            self.chat_open = true;
+        }
+    }
+
+    /// Takes the 3D model, palace or file off the board. Nothing keeps running out of sight.
+    fn close_workspace(&mut self) {
+        self.workspace_open = false;
+        if self.engine.running {
+            // Paused the usual way, so Activity records it.
+            self.apply(Message::EngineToggle);
+        }
+    }
+
+    /// Sends what was drawn on the board, over its picture, with what is typed (or a plain
+    /// "look at this"). It breaks in on a reply under way, like speaking would.
+    fn send_drawing(&mut self) {
+        let shapes = board::shapes(self);
+        let under = match &shapes {
+            Some(s) => sketch::Background::Shapes(s),
+            None => sketch::Background::Night,
+        };
+        let dir = self.chats_dir.join("drawings");
+        let kept = self
+            .sketch
+            .to_png(under, iced::Size::new(1120.0, 700.0))
+            .and_then(|png| {
+                let to = unused_name(&dir, "drawing.png");
+                std::fs::create_dir_all(&dir)
+                    .and_then(|_| std::fs::write(&to, png))
+                    .map(|_| to)
+                    .map_err(|e| e.to_string())
+            });
+        match kept {
+            Ok(path) => {
+                self.photo = Some(path);
+                self.drawing_sent = true;
+                let _ = self.sketch.update(sketch::Msg::Close);
+                if self.conversation.is_streaming() {
+                    self.end_stream(true);
+                }
+                if self.composer.text().trim().is_empty() {
+                    self.begin(board::ABOUT_DRAWING.to_string());
+                } else {
+                    self.send_composer();
+                }
+            }
+            Err(e) => {
+                let id = self
+                    .activity
+                    .start(ActivityKind::File, "Send your drawing to Mnemo");
+                self.activity.fail(id, e);
+            }
+        }
+    }
+
+    /// The 3D model is on the board.
+    pub fn model_on_board(&self) -> bool {
+        self.workspace_open && self.active.is_none() && !self.palace_shown && !self.editor_shown
+    }
+
     fn apply(&mut self, message: Message) {
         match message {
+            Message::RailLearn => {
+                self.close_workspace();
+                self.cards_open = false;
+                self.map_open = false;
+                self.occlude = None;
+                self.history_open = false;
+                self.sidebar_open = false;
+                self.chat_open = true;
+            }
+            Message::RailCards => {
+                if !self.cards_open {
+                    self.apply(Message::ToggleCards);
+                }
+            }
+            Message::RailMap => {
+                if !self.map_open {
+                    self.apply(Message::ToggleMap);
+                }
+            }
+            Message::RailDrawer(tab) => {
+                if self.sidebar_open && !self.history_open && self.tab == tab {
+                    self.sidebar_open = false;
+                } else {
+                    self.apply(Message::SetTab(tab));
+                    self.history_open = false;
+                }
+            }
+            Message::BoardShow(m, b) => {
+                self.apply(Message::RailLearn);
+                self.board_pick = Some((m, b));
+                self.anim_last = None;
+            }
+            Message::BoardBeat(m, b, k) => {
+                self.hold_beat((m, b), k);
+                self.show_beat((m, b));
+            }
+            Message::PointAt(thing) => {
+                self.pointed_at = (!thing.is_empty()).then_some(thing);
+            }
+            Message::AskAbout(question) => {
+                self.pointed_at = None;
+                self.apply(Message::ChatSuggest(question));
+            }
+            Message::Model(m) => {
+                let asked = board::current(self)
+                    .and_then(|k| self.models.get_mut(&k))
+                    .and_then(|v| v.update(m));
+                if let Some(model_view::Event::Ask { name, .. }) = asked {
+                    self.apply(Message::ChatSuggest(format!(
+                        "Tell me more about the {} in this model.",
+                        name.to_lowercase()
+                    )));
+                }
+            }
+            Message::Sketch(m) => {
+                // The picture holds still while it is drawn on.
+                if matches!(m, sketch::Msg::Open) {
+                    if let Some(k) = board::current(self) {
+                        self.anim_clocks.entry(k).or_default().paused = true;
+                    }
+                }
+                if self.sketch.update(m) {
+                    self.send_drawing();
+                }
+            }
+            Message::ComposerMore => self.composer_more = !self.composer_more,
             Message::Viewer(m) => match m {
                 ViewerMessage::Orbit(d) => {
                     self.yaw -= d.x * 0.008;
@@ -3630,8 +4033,15 @@ impl App {
                 let fresh = self.fresh_clock();
                 for key in self.animation_keys() {
                     let clock = self.anim_clocks.entry(key).or_insert(fresh);
-                    if !clock.paused {
-                        clock.t += dt;
+                    if clock.paused {
+                        continue;
+                    }
+                    match &mut self.beat {
+                        Some(b) if b.key == key => {
+                            b.secs += dt;
+                            self.show_beat(key);
+                        }
+                        _ => clock.t += dt,
                     }
                 }
             }
@@ -3647,6 +4057,7 @@ impl App {
                 self.anim_clocks.insert((m, b), fresh);
             }
             Message::AnimRestart(m, b) => {
+                self.beat = None;
                 self.anim_clocks.insert((m, b), chat::AnimClock::default());
                 self.anim_last = None;
             }
@@ -4355,18 +4766,18 @@ impl App {
                 }
             }
             Message::ToggleWorkspace => {
-                self.workspace_open = !self.workspace_open;
-                if !self.workspace_open {
-                    // Nothing keeps running out of sight, and the chat is never hidden
-                    // together with the workspace.
-                    if self.engine.running {
-                        // Paused the usual way, so Activity records it.
-                        self.apply(Message::EngineToggle);
-                    }
+                if self.workspace_open {
+                    self.close_workspace();
                     self.chat_open = true;
+                } else {
+                    self.workspace_open = true;
                 }
             }
             Message::ChatNew => {
+                self.close_workspace();
+                self.board_pick = None;
+                self.beat = None;
+                self.pointed_at = None;
                 self.recap = None;
                 self.recap_note = None;
                 self.map_open = false;
@@ -5533,6 +5944,14 @@ check it again later without help.",
         if self.research.as_ref().is_some_and(|r| r.ended.is_some()) {
             self.research = None;
         }
+        // Something typed or pressed during a spoken conversation breaks in like words do,
+        // and is answered aloud.
+        if let Some(t) = self.talk.as_mut().filter(|t| t.turn.is_none()) {
+            t.interrupt();
+            t.forget_reply();
+            t.awaiting = true;
+        }
+        self.offer_help = false;
         self.teach_back = None;
         self.attempting = false;
         self.steps_for = None;
@@ -5717,14 +6136,18 @@ check it again later without help.",
                         // A photo of a problem: say what's in it, then guide.
                         if photos.is_empty() {
                             String::new()
+                        } else if std::mem::take(&mut self.drawing_sent) {
+                            tutor::DRAWING.to_string()
                         } else {
                             tutor::PHOTO.to_string()
                         },
                         // Talking out loud: replies written for the ear.
-                        if self.talk.is_some() {
-                            tutor::SPOKEN.to_string()
-                        } else {
-                            String::new()
+                        match &self.talk {
+                            Some(t) => match t.take_interruption() {
+                                Some(cut) => format!("{}\n\n{}", tutor::SPOKEN, cut.context()),
+                                None => tutor::SPOKEN.to_string(),
+                            },
+                            None => String::new(),
                         },
                         // Teach from my sources: the project's own files, to cite.
                         match (&self.project, self.use_sources && self.source_count > 0) {
@@ -5812,6 +6235,15 @@ check it again later without help.",
             }
         };
 
+        // The board goes to the pictures of the answer.
+        self.board_pick = None;
+        self.pointed_at = None;
+        self.map_open = false;
+        self.occlude = None;
+        // The composer moves from the middle of the board to the conversation.
+        if self.conversation.is_empty() && self.talk.is_none() {
+            self.focus_after = Some(chat::COMPOSER);
+        }
         // User messages show as plain bubbles, so they need no blocks.
         self.conversation.push_user_with(question, photos);
         self.chat_blocks.push(Vec::new());
@@ -8767,28 +9199,20 @@ pick that file; the cards go into the deck “{pack}”.",
                 })
                 .into();
         }
-        let mut layout = Row::new();
-        if self.workspace_open {
-            let main = column![self.top_bar(), self.main_area()]
-                .spacing(10)
-                .padding(12)
-                .width(Length::Fill);
-            if self.chat_open {
-                layout = layout.push(chat::view(self)).push(ui::line(
-                    Length::Fixed(1.0),
-                    Length::Fill,
-                    ui::BORDER,
-                ));
-            }
-            layout = layout.push(main);
+        let home = self.conversation.is_empty() && board::stage(self) == board::Stage::Lesson;
+        let mut layout = Row::new().push(board::rail(self)).push(board::drawer(self));
+        if home {
+            layout = layout.push(
+                container(chat::home(self))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(ui::page),
+            );
         } else {
-            // Default: the chat fills the window, next to the Activity panel.
-            layout = layout.push(chat::view(self));
-        }
-        if self.sidebar_open {
-            layout = layout
-                .push(ui::line(Length::Fixed(1.0), Length::Fill, ui::BORDER))
-                .push(sidebar::view(self));
+            layout = layout.push(container(board::view(self)).width(Length::Fill));
+            if self.chat_open {
+                layout = layout.push(chat::panel(self));
+            }
         }
         if self.search_all.is_some() {
             return iced::widget::stack![layout, shortcuts::search(self)].into();
@@ -8812,7 +9236,7 @@ pick that file; the cards go into the deck “{pack}”.",
             lead,
             text(label)
                 .size(13)
-                .color(if active { TEXT } else { MUTED })
+                .color(if active { TEXT } else { ui::MUTED })
                 .wrapping(text::Wrapping::None)
         ]
         .spacing(8)
@@ -8835,15 +9259,29 @@ pick that file; the cards go into the deck “{pack}”.",
             .into()
     }
 
+    /// The 3D model, the palace, the editor or an open file, on the board.
+    pub fn workspace(&self) -> Element<'_, Message> {
+        container(
+            column![
+                self.top_bar(),
+                container(self.main_area())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            ]
+            .spacing(12)
+            .padding([14, 20]),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(ui::stage)
+        .into()
+    }
+
     fn top_bar(&self) -> Element<'_, Message> {
-        let chat_toggle = button(icon(
-            &ui::CHAT,
-            18.0,
-            if self.chat_open { TEXT } else { MUTED },
-        ))
-        .padding(6)
-        .style(ui::icon_button)
-        .on_press(Message::ToggleChat);
+        let chat_toggle = button(icon(&ui::CHAT, 18.0, ui::TEXT))
+            .padding(8)
+            .style(ui::quiet_button(!self.chat_open))
+            .on_press(Message::ToggleChat);
         let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
         tabs = tabs.push(Self::tab(
             icon(&ui::CUBE, 15.0, ui::file_icon(Path::new("x.glb")).1),
@@ -8885,18 +9323,10 @@ pick that file; the cards go into the deck “{pack}”.",
                 None,
             ));
         }
-        let toggle = button(icon(&ui::PANEL, 18.0, MUTED))
-            .padding(6)
-            .style(ui::icon_button)
-            .on_press(Message::ToggleSidebar);
-        row![
-            chat_toggle,
-            container(tabs).width(Length::Fill).clip(true),
-            toggle
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .into()
+        row![container(tabs).width(Length::Fill).clip(true), chat_toggle]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// "Project / notes / file.md" above an open file, the file name brightest.
@@ -8920,7 +9350,7 @@ pick that file; the cards go into the deck “{pack}”.",
             r = r.push(if i == last {
                 text(part).size(13).color(TEXT).font(Font {
                     weight: Weight::Medium,
-                    ..Font::DEFAULT
+                    ..ui::BODY
                 })
             } else {
                 text(part).size(13).color(MUTED)
@@ -9058,6 +9488,7 @@ pick that file; the cards go into the deck “{pack}”.",
                                     .color(MUTED),
                                 button(text("Open in default app").size(14))
                                     .padding([7, 14])
+                                    .style(ui::chip)
                                     .on_press(Message::OpenExternally(path.clone())),
                             ]
                             .spacing(10)

@@ -407,7 +407,7 @@ MOON_LESSON = ("The Moon makes no light of its own: the Sun always lights the ha
 MOON_SCENE = """title: Why the Moon has phases
 sun = sun "Sun" at 32,100 size 18
 earth = planet blue "Earth" at 190,100 size 16
-moon = moon "Moon" at 250,100 size 8
+moon = moon "Moon" at 250,100 size 10
 beat: The Sun always lights the half of the Moon that faces it.
 sun glow
 sun emit yellow to moon 5
@@ -417,6 +417,68 @@ beat: From Earth we see a different share of its lit half, so its shape seems to
 moon orbit earth 0.5
 arrow earth moon "we look"
 """
+
+
+# A lesson the way a turn should go: one beat for each sentence, then one question.
+HEART_SCENE = """title: How the heart pumps
+lungs = cloud sky "Lungs" at 160,34 size 20
+right = heart blue "Right side" at 118,104 size 24
+left = heart red "Left side" at 202,104 size 24
+body = person orange "Body" at 160,172 size 16
+beat: Blood that has given up its oxygen comes back into the right side.
+body emit blue to right 6
+right pulse
+beat: The right side squeezes and sends it up to the lungs.
+right pulse
+right emit blue to lungs 6
+beat: There it picks up oxygen and drops into the left side.
+lungs glow
+lungs emit red to left 6
+beat: The left side squeezes hardest, because it pushes blood round the whole body.
+left pulse
+left emit red to body 8
+"""
+HEART = ("```scene\n" + HEART_SCENE + "```\n\n"
+         "Your heart is two pumps side by side: tired blood comes back into the **right side**. "
+         "The right side squeezes and sends it up to the **lungs**. "
+         "There it picks up oxygen and drops into the **left side**. "
+         "The left side squeezes hardest, because it pushes blood round your whole body.\n\n"
+         "Which side do you think has the thicker wall of muscle, and why?"
+         '\n\n```teaching\n{"concept": "The heart is two pumps", "approach": "picture", '
+         '"learner": "new", "subject": "Biology"}\n```')
+MODEL_WORDS = {
+    "spider": ("A spider walks on two sets of four legs. While one set pushes, the other swings "
+               "forward, so it always has four feet down.\n\nPress Run, then slow it down. "
+               "Which legs move together?"),
+    "drone": ("A drone stays up because its rotors push air down. Each pair spins the opposite "
+              "way, so the body doesn't twist round.\n\nWhat do you think happens if the "
+              "thrust is less than its weight? Try the slider."),
+    "pendulum": ("A pendulum trades height for speed and back.\n\nWill a longer one swing "
+                 "faster or slower? Guess, then move the slider."),
+}
+
+
+def model_reply(name):
+    """A 3D model the tutor makes: one of the samples kept with the reader."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    at = os.path.join(here, "..", "crates", "mnemo-3d", "src", "maker", "samples")
+    with open(os.path.join(at, name + ".model"), encoding="utf-8") as f:
+        body = f.read().strip()
+    return "```model\n" + body + "\n```\n\n" + MODEL_WORDS[name]
+
+
+HEART_ASIDE = ("A valve is a one-way door made of thin flaps: blood pushes it open one way and "
+               "slams it shut if it tries to go back. That shutting is the thump you hear.\n\n"
+               "We had got to the left side squeezing. Carry on?")
+HEART_CHECK = ("Right, the left side. Pushing further takes more muscle.\n\n```quiz\n"
+               + json.dumps({"question": "A hole lets blood leak from the left side into the right. What happens?",
+                             "options": [
+                                 {"text": "Blood with oxygen goes round the lungs again", "why": "Right: it leaks to the side that feeds the lungs, so some of the work is wasted."},
+                                 {"text": "The lungs stop getting any blood", "why": "The right side still pumps to the lungs, with even more blood than before."},
+                                 {"text": "Nothing changes, the sides are the same", "why": "They hold different blood: one is full of oxygen, the other is not."}],
+                             "answer": 0})
+               + '\n```\n\n```teaching\n{"concept": "The heart is two pumps", "approach": "picture", '
+               '"learner": "understood", "subject": "Biology"}\n```')
 
 
 def chat_reply(body, system=''):
@@ -430,6 +492,10 @@ def chat_reply(body, system=''):
         body = dict(body, messages=body['messages'][:-2])
         last = asked[-1] if asked else ''
     content = body['messages'][-1]['content']
+    if (isinstance(content, list) and any(x.get('type') == 'image' for x in content)
+            and 'their own drawing over the picture' in context_of(body)):
+        return ("You circled that part. It pushes the blood on to the next place in the loop. "
+                "Follow the dots out of it: where do they go?")
     if isinstance(content, list) and any(x.get('type') == 'image' for x in content):
         # A photo of a problem: say what it shows, then ask for the first step.
         size = sum(len(x['source']['data']) for x in content if x.get('type') == 'image')
@@ -449,6 +515,15 @@ def chat_reply(body, system=''):
         return ("Adding a number to x² lifts the whole curve by that much: every point moves "
                 "up by **c**. Before you drag the slider, predict: where will the vertex be "
                 "when c = -2?\n\n```plot\n" + json.dumps(plot) + "\n```")
+    for name in MODEL_WORDS:
+        if name in last.lower():
+            return model_reply(name)
+    if 'heart' in last.lower():
+        return HEART
+    if 'valve' in last.lower() and any('heart' in said(m['content']).lower() for m in body['messages'][:-1]):
+        return HEART_ASIDE
+    if 'left side' in last.lower() or 'the left' in last.lower():
+        return HEART_CHECK
     if 'octane' in last.lower():
         return OCTANE_WRONG + TEACH % ('analogy', 'new')
     if 'moon' in last.lower():

@@ -509,6 +509,20 @@ impl Deck {
         (due.len() - cards, cards)
     }
 
+    /// When card `i` would come back if the learner marked it `grade` now (with a hint or
+    /// not), without recording anything.
+    pub fn back_after(&self, i: usize, grade: Grade, hinted: bool, now: u64) -> u64 {
+        let outcome = match grade {
+            Grade::Missed => Outcome::Missed,
+            Grade::Half => Outcome::Helped,
+            Grade::Remembered if hinted => Outcome::Helped,
+            Grade::Remembered => Outcome::Right,
+        };
+        let mut deck = self.clone();
+        deck.record(i, outcome, now);
+        deck.cards.get(i).map_or(now, |c| c.recall.due)
+    }
+
     /// Records an answer: right moves it up the ladder, right with help brings it back after
     /// the same wait without moving up, a miss brings it back in [`RETRY_AFTER`]. A miss on
     /// the [`HARD_AFTER`]th different day takes the card out of reviews as a hard card;

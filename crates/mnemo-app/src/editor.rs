@@ -900,7 +900,7 @@ impl Editor {
                         text(if open { "▾" } else { "▸" }).size(12).color(FAINT),
                         text(category).size(13).font(Font {
                             weight: iced::font::Weight::Semibold,
-                            ..Font::DEFAULT
+                            ..ui::BODY
                         }),
                         text(entries.len().to_string()).size(12).color(FAINT),
                     ]
@@ -1288,7 +1288,7 @@ fn label(s: &'static str) -> iced::widget::Text<'static> {
 fn heading<'a>(s: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(s).size(14).font(Font {
         weight: iced::font::Weight::Semibold,
-        ..Font::DEFAULT
+        ..ui::BODY
     })
 }
 

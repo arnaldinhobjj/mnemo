@@ -70,6 +70,15 @@ approach (`mnemo_core::teaching`); the `picture` approach is where an animation 
 so a new animation also widens what "explain it with a picture" can show. Keep the
 animation's caption plain enough to work after an analogy or a story has failed.
 
+## The look: smooth shapes on the dark stage
+
+Animations and scenes are drawn as smooth vector shapes on the stage colour (`STAGE`,
+`#141516`, the same as `ui::STAGE`), with no backdrop, texture or pixel grid. The colours are
+calm and mid-toned (`scenes.rs`'s hues, `stroke.rs` for the engine), so two or three things
+can stand out against grey; labels are near-white. Colour tells things apart or shows a
+state, never decorates. Look at the result with `animation_frames`. (`pixel.rs` and
+`mascot.rs` hold an earlier pixel-art look; nothing on screen uses them, keep it so.)
+
 ## Scenes: an animation for every explanation
 
 Every reply that explains something carries one animation (the rule is in
@@ -79,9 +88,9 @@ writes itself in a ```` ```scene ```` block (`crates/mnemo-app/src/scenes.rs`;
 A scene declares up to 14 things (`id = kind [colour] ["label"] at x,y [size n] [hidden]`)
 and two to six beats (`beat[ secs]: caption`), each followed by what changes in it (`to`,
 `size`, `show`, `hide`, `colour`, `label`, `value`, `orbit`, `spin`, `pulse`, `shake`,
-`glow`, `emit … to …`, `arrow a b "label"`, `link`/`unlink`). The app draws it in a flat,
-bright explainer look: deep blue-violet backdrop with drifting dust, shapes without
-outlines with a darker crescent and a small highlight, soft glows, particle streams.
+`glow`, `emit … to …`, `arrow a b "label"`, `link`/`unlink`). The app draws it flat on
+the dark stage: shapes without outlines with a darker crescent and a small highlight, soft
+glows, particle streams.
 
 Rules for scenes:
 
@@ -94,9 +103,17 @@ Rules for scenes:
   `prompt_guide` what it is (a `molecule` is bent, like water).
 - **Labels must not cover each other**: things' labels go below, then above, then beside;
   arrow labels go to the clear side. Look at the frames when changing layout code.
-- New kinds go in `Kind` (name, size, colour, reach, bottom) and `actor`; new verbs in
-  `Scene::action`; describe both in `prompt_guide`.
-- Check with `animation_frames -- <out> 8 scenes` (or `scene:<file>`), then in the app: ask
+- **The picture follows the voice**: one beat for each sentence said aloud. While sentence
+  *k* is spoken draw `scene.hold(k, secs)` (`hold_after` when the sentence before ran long):
+  movement plays once and stays; orbits, spins, glows and streams go on. A new motion must
+  do one or the other: use `Moment::f` (stops at 1) or `Moment::run` (goes on).
+- **Things can be asked about**: `Scene::board` rings the labelled thing under the pointer
+  and publishes its label on a click (`things_at`, `thing_at`, `animations::design_point`).
+- New kinds go in `Kind` (name, size, colour, reach, bottom, `is_boxy`), `actor` and a page
+  of `gallery()`; new verbs in `Scene::action`; describe both in `prompt_guide`. Label
+  places are chosen once per beat in `place_labels`.
+- Check with `animation_frames -- <out> 8 board scenes kinds` (or `scene:<file>`; `board`
+  also writes each beat at 900 × 560), then in the app: ask
   the mock about the Moon.
 
 ## Adding a new animation, step by step

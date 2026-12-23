@@ -194,6 +194,9 @@ pub fn rounded_box_mesh(size: [f32; 3], radius: f32) -> Mesh {
         (r - bevel).max(1e-3),
         6,
     );
+    if inner.len() != outline.len() {
+        return box_mesh(size); // the bevel would swallow a corner this small
+    }
     let h = size[1] * 0.5;
     let mut m = Mesh::default();
     // Side wall.
@@ -242,6 +245,20 @@ pub fn sphere_mesh(radius: f32, rings: u32, segments: u32) -> Mesh {
         })
         .collect();
     lathe_mesh(&profile, segments, 60.0)
+}
+
+/// A ball with its own radius along each axis, centred on the origin. Bigger ones get more
+/// triangles, so a large organ stays round and fifty small dots stay cheap.
+pub fn ellipsoid_mesh(radii: [f32; 3]) -> Mesh {
+    let r = Vec3::from(radii);
+    let (rings, segments) = match r.max_element() {
+        big if big > 7.0 => (44, 88),
+        mid if mid > 2.0 => (24, 48),
+        small if small > 0.6 => (14, 24),
+        _ => (8, 14),
+    };
+    let ball = sphere_mesh(1.0, rings, segments);
+    ball.transformed(Mat4::from_scale(r))
 }
 
 /// Surface of revolution around the Y axis. `profile` is a list of (radius, y) points,
