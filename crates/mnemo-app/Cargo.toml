@@ -20,6 +20,8 @@ resvg = "0.45"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 png = "0.17"
+# The system's own dialogs for choosing a folder or files (projects_ui.rs).
+rfd = "0.18"
 
 [dev-dependencies]
 pollster = "0.4"

@@ -24,6 +24,7 @@ mod mind_map;
 mod occlude;
 mod palace_view;
 mod playground_ui;
+mod projects_ui;
 mod shortcuts;
 mod sidebar;
 mod slash;
@@ -176,6 +177,8 @@ struct Places {
     drawer: Option<Tab>,
     chats: bool,
     picture: Option<(usize, usize)>,
+    /// The cards, the mind map and the picture card editor.
+    pages: (bool, bool, bool),
 }
 
 /// The collapsible step lists in the Activity panel.
@@ -272,10 +275,8 @@ pub enum Message {
     // Sidebar
     SetTab(Tab),
     ToggleSidebar,
-    ProjectNameInput(String),
-    ToggleNewProject,
-    CreateProject,
-    OpenProject(PathBuf),
+    /// The projects page (`projects_ui.rs`).
+    Projects(projects_ui::Msg),
     ToggleRoot,
     FilterInput(String),
     CollapseAll,
@@ -800,7 +801,7 @@ pub struct App {
     // Project + sidebar
     projects_dir: PathBuf,
     project: Option<Project>,
-    /// Every project in `projects_dir`, shown as top-level folders in the Files tree.
+    /// Every project Mnemo knows, archived ones included.
     projects: Vec<Project>,
     tree: Vec<FileNode>,
     expanded: HashSet<PathBuf>,
@@ -809,8 +810,11 @@ pub struct App {
     /// Open file tabs, and which one is showing (`None` = the 3D explorer).
     opened: Vec<OpenedFile>,
     active: Option<usize>,
-    new_project_name: String,
-    creating_project: bool,
+    /// The folders chosen as projects, and the project open last.
+    project_list: mnemo_core::project_list::ProjectList,
+    projects_ui: projects_ui::State,
+    /// What the open lesson is filed under (name, id) when that project can't be found.
+    filed: Option<(String, Option<String>)>,
     tab: Tab,
     sidebar_open: bool,
     activity: ActivityLog,
@@ -1866,8 +1870,9 @@ impl App {
             filter: String::new(),
             opened: Vec::new(),
             active: None,
-            new_project_name: String::new(),
-            creating_project: false,
+            project_list: Default::default(),
+            projects_ui: Default::default(),
+            filed: None,
             tab: Tab::Activity,
             sidebar_open: false,
             activity,
@@ -2003,7 +2008,9 @@ impl App {
             video_key_draft: String::new(),
             video_key_error: None,
         };
-        app.projects = Project::list(&app.projects_dir);
+        app.project_list =
+            mnemo_core::project_list::ProjectList::load(&settings_dir(&app.projects_dir));
+        app.projects = app.project_list.all(&app.projects_dir);
         app.chats_dir = chats_dir(&app.projects_dir);
         app.palace = PalaceView::new(palace_dir(&app.projects_dir));
         app.reminders = Reminders::load(&palace_dir(&app.projects_dir));
@@ -2054,6 +2061,7 @@ impl App {
                         vec![format!("Folder: {}", p.root.display())],
                     );
                     app.set_project(p);
+                    app.apply(Message::SetTab(Tab::Files));
                 }
                 Err(e) => {
                     let id = app.activity.start(
@@ -2063,6 +2071,16 @@ impl App {
                     app.activity.fail(id, e.to_string());
                 }
             }
+        } else if let Some(p) = app
+            .project_list
+            .last
+            .as_ref()
+            .and_then(|last| app.projects.iter().find(|p| p.root == *last))
+            .filter(|p| !p.meta.archived)
+            .cloned()
+        {
+            // Back in the project the learner was in.
+            app.set_project(p);
         }
         if let Some(file) = args.drop {
             app.file_dropped(file);
@@ -3118,7 +3136,19 @@ impl App {
         }
     }
 
-    fn set_project(&mut self, project: Project) {
+    fn set_project(&mut self, mut project: Project) {
+        projects_ui::give_id(&mut project);
+        self.filed = None;
+        // Projects given on the command line are remembered too, once they have a file.
+        let added = project
+            .root
+            .join(mnemo_core::project::PROJECT_FILE)
+            .is_file()
+            && self.project_list.add(&self.projects_dir, &project.root);
+        if added || self.project_list.last.as_ref() != Some(&project.root) {
+            self.project_list.last = Some(project.root.clone());
+            self.save_project_list();
+        }
         self.expanded.clear();
         for folder in ["notes", "models"] {
             self.expanded.insert(project.root.join(folder));
@@ -3134,27 +3164,39 @@ impl App {
             ));
         }
         self.root_collapsed = false;
-        self.creating_project = false;
         self.filter.clear();
         self.refresh_tree();
-        self.tab = Tab::Files;
-        self.sidebar_open = true;
+    }
+
+    /// No project open: lessons are kept on their own.
+    fn leave_project(&mut self) {
+        self.filed = None;
+        if self.project.take().is_none() {
+            return;
+        }
+        self.project_list.last = None;
+        self.save_project_list();
+        self.expanded.clear();
+        self.opened.clear();
+        self.active = None;
+        if let Some(ed) = self.editor.as_mut() {
+            ed.set_designs_dir(designs_dir(&self.projects_dir));
+        }
+        self.refresh_tree();
     }
 
     fn refresh_tree(&mut self) {
         self.tree = self.project.as_ref().map(Project::tree).unwrap_or_default();
-        self.source_count = self
-            .project
-            .as_ref()
-            .map_or(0, |p| mnemo_core::sources::files(&p.root).len());
-        self.projects = Project::list(&self.projects_dir);
+        self.source_count = self.project.as_ref().map_or(0, |p| p.sources().len());
+        self.projects = self.project_list.all(&self.projects_dir);
         self.outputs.retain(|p| p.exists());
     }
 
-    /// Top-level folders of the Files tree: every project, including the open one even if
-    /// it lives outside the projects folder.
+    /// Top-level folders of the Files tree: every project but the archived ones, and the
+    /// open one even when it isn't on the list.
     pub fn project_roots(&self) -> Vec<Project> {
         let mut roots = self.projects.clone();
+        roots.retain(|p| !p.meta.archived);
         if let Some(p) = &self.project {
             if !roots.iter().any(|r| r.root == p.root) {
                 roots.push(p.clone());
@@ -3180,26 +3222,6 @@ impl App {
                 .filter(|o| o.starts_with(&p.root))
                 .collect(),
             None => Vec::new(),
-        }
-    }
-
-    fn open_project(&mut self, dir: PathBuf) {
-        match Project::open(&dir) {
-            Ok(p) => {
-                self.activity.record(
-                    ActivityKind::File,
-                    format!("Open project “{}”", p.meta.name),
-                    vec![format!("Folder: {}", p.root.display())],
-                );
-                self.set_project(p);
-            }
-            Err(e) => {
-                let id = self.activity.start(
-                    ActivityKind::File,
-                    format!("Open project {}", dir.display()),
-                );
-                self.activity.fail(id, e.to_string());
-            }
         }
     }
 
@@ -3265,42 +3287,6 @@ impl App {
             Tab::Files
         } else {
             Tab::Activity
-        }
-    }
-
-    fn create_project(&mut self) {
-        let name = self.new_project_name.trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        let id = self
-            .activity
-            .start(ActivityKind::File, format!("Create project “{name}”"));
-        match Project::create(&self.projects_dir, &name) {
-            Ok(project) => {
-                self.activity
-                    .note(id, format!("Folder: {}", project.root.display()));
-                // Save the model on screen into the project, as the AI would after building it.
-                let file = format!("engine{ASSEMBLY_SUFFIX}");
-                let spec_path = project.root.join("models").join(&file);
-                let saved = serde_json::to_vec_pretty(&templates::engine_demo())
-                    .map_err(|e| e.to_string())
-                    .and_then(|json| std::fs::write(&spec_path, json).map_err(|e| e.to_string()));
-                match saved {
-                    Ok(()) => {
-                        self.activity.note(id, format!("Saved models/{file}"));
-                        self.outputs.push(spec_path.clone());
-                        self.model_path = Some(spec_path);
-                    }
-                    Err(e) => self
-                        .activity
-                        .note(id, format!("Could not save the model: {e}")),
-                }
-                self.activity.finish(id);
-                self.new_project_name.clear();
-                self.set_project(project);
-            }
-            Err(e) => self.activity.fail(id, e.to_string()),
         }
     }
 
@@ -3439,8 +3425,12 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        // Opening the new-project form puts the cursor straight into its name field.
-        let focus_name = matches!(message, Message::ToggleNewProject) && !self.creating_project;
+        // The system's folder and file dialogs answer later, with a message of their own.
+        if let Message::Projects(m) = &message {
+            if let Some(task) = projects_ui::task(m) {
+                return task;
+            }
+        }
         // A playground run happens on its own thread; its result comes back as PlayDone.
         if let Message::PlayRun(m, b) = message {
             return self.play_run(m, b);
@@ -3503,8 +3493,6 @@ impl App {
             iced::widget::operation::focus(chat::KEY)
         } else if focus_video_key {
             iced::widget::operation::focus(chat::VIDEO_KEY)
-        } else if focus_name {
-            iced::widget::operation::focus(sidebar::NEW_PROJECT_INPUT)
         } else if focus_walk && self.palace.walk.is_some() {
             iced::widget::operation::focus(palace_view::WALK_INPUT)
         } else if focus_composer {
@@ -3527,13 +3515,24 @@ impl App {
             drawer: self.sidebar_open.then_some(self.tab),
             chats: self.history_open,
             picture: board::current(self),
+            pages: (self.cards_open, self.map_open, self.occlude.is_some()),
         }
     }
 
     /// The board shows one thing, and there is one drawer: whatever the last message
     /// opened closes what was there. Kept in one place, since many paths open them.
     fn settle(&mut self, before: Places) {
-        let now = self.open_places();
+        let mut now = self.open_places();
+        // The projects page gives way to anything else opened on the board.
+        if self.projects_ui.open
+            && before.page == board::Stage::Projects
+            && ((now.workspace.is_some() && now.workspace != before.workspace)
+                || (now.pages != before.pages && now.pages != (false, false, false))
+                || (now.reviewing && !before.reviewing))
+        {
+            self.projects_ui.open = false;
+            now.page = board::stage(self);
+        }
         if now.workspace.is_some() && now.workspace != before.workspace {
             self.cards_open = false;
             self.map_open = false;
@@ -3634,6 +3633,7 @@ impl App {
         match message {
             Message::RailLearn => {
                 self.close_workspace();
+                self.projects_ui.open = false;
                 self.cards_open = false;
                 self.map_open = false;
                 self.occlude = None;
@@ -4117,14 +4117,7 @@ impl App {
                 self.sidebar_open = true;
             }
             Message::ToggleSidebar => self.sidebar_open = !self.sidebar_open,
-            Message::ProjectNameInput(s) => self.new_project_name = s,
-            Message::ToggleNewProject => {
-                self.creating_project = !self.creating_project;
-                self.tab = Tab::Files;
-                self.sidebar_open = true;
-            }
-            Message::CreateProject => self.create_project(),
-            Message::OpenProject(p) => self.open_project(p),
+            Message::Projects(m) => self.projects_message(m),
             Message::ToggleRoot => self.root_collapsed = !self.root_collapsed,
             Message::FilterInput(s) => self.filter = s,
             Message::CollapseAll => self.expanded.clear(),
@@ -4786,6 +4779,8 @@ impl App {
             }
             Message::ChatNew => {
                 self.close_workspace();
+                self.projects_ui.open = false;
+                self.filed = None;
                 self.board_pick = None;
                 self.beat = None;
                 self.pointed_at = None;
@@ -6119,6 +6114,11 @@ check it again later without help.",
                             .zip(self.plan.as_ref())
                             .map(|(p, plan)| p.context(&plan.goal))
                             .unwrap_or_default(),
+                        // What the project is for, and the learner's instructions in it.
+                        self.project
+                            .as_ref()
+                            .map(|p| p.meta.context())
+                            .unwrap_or_default(),
                         // The tone picked for this project (You tab, Mnemo's character).
                         self.project
                             .as_ref()
@@ -6166,9 +6166,9 @@ check it again later without help.",
                         },
                         // Teach from my sources: the project's own files, to cite.
                         match (&self.project, self.use_sources && self.source_count > 0) {
-                            (Some(p), true) => {
-                                mnemo_core::sources::context(&mnemo_core::sources::load(&p.root))
-                            }
+                            (Some(p), true) => mnemo_core::sources::context(
+                                &mnemo_core::sources::load(&p.root, &p.sources()),
+                            ),
                             _ => String::new(),
                         },
                         // The reviewed paper this chat teaches from, when there is one.
@@ -6254,6 +6254,7 @@ check it again later without help.",
         self.close_chat_player();
         self.board_pick = None;
         self.pointed_at = None;
+        self.projects_ui.open = false;
         self.map_open = false;
         self.occlude = None;
         // The composer moves from the middle of the board to the conversation.
@@ -7669,28 +7670,37 @@ pick that file; the cards go into the deck “{pack}”.",
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else {
+        let Some(mut project) = self.project.clone() else {
             let id = self.activity.start(ActivityKind::File, "Add a source");
             self.activity
                 .fail(id, "Open a project to add sources to it.");
             return;
         };
-        match mnemo_core::sources::add(&root, from) {
+        // A file already in the project's folder is read where it is; others are copied in.
+        let added = match project.local(from) {
+            Some(here) if mnemo_core::sources::readable(&here) => Ok(here),
+            _ => mnemo_core::sources::add(&project.root, from),
+        }
+        .and_then(|to| {
+            if !project.reads(&to) {
+                project.set_reads(&to, true);
+                project.save()?;
+            }
+            Ok(to)
+        });
+        match added {
             Ok(to) => {
-                let kept = to
-                    .strip_prefix(&root)
-                    .unwrap_or(&to)
-                    .to_string_lossy()
-                    .into_owned();
                 self.activity.record(
                     ActivityKind::File,
                     format!("Added a source: {name}"),
                     vec![
-                        kept,
+                        project.inside(&to).unwrap_or_default(),
                         "Mnemo teaches from it and cites its pages".to_string(),
                     ],
                 );
-                self.expanded.insert(root.join(mnemo_core::sources::FOLDER));
+                self.expanded
+                    .insert(project.root.join(mnemo_core::sources::FOLDER));
+                self.project = Some(project);
                 self.refresh_tree();
             }
             Err(e) => {
@@ -7698,6 +7708,7 @@ pick that file; the cards go into the deck “{pack}”.",
                     .activity
                     .start(ActivityKind::File, format!("Add {name}"));
                 self.activity.fail(id, e.to_string());
+                self.projects_ui.error = Some(format!("Couldn't add {name}: {e}"));
             }
         }
     }
@@ -9084,7 +9095,16 @@ pick that file; the cards go into the deck “{pack}”.",
             id,
             created: self.chat_created,
             updated: 0,
-            project: self.project.as_ref().map(|p| p.meta.name.clone()),
+            project: match (&self.project, &self.filed) {
+                (Some(p), _) => Some(p.meta.name.clone()),
+                (None, Some((name, _))) => Some(name.clone()),
+                (None, None) => None,
+            },
+            project_id: match (&self.project, &self.filed) {
+                (Some(p), _) => Some(p.meta.id.clone()).filter(|id| !id.is_empty()),
+                (None, Some((_, id))) => id.clone(),
+                (None, None) => None,
+            },
             title: self.chat_title.clone(),
             conversation: self.conversation.clone(),
         };
@@ -9133,6 +9153,8 @@ pick that file; the cards go into the deck “{pack}”.",
                         Speaker::Mnemo => chat::blocks(&m.text),
                     })
                     .collect();
+                self.projects_ui.open = false;
+                self.follow_lesson(saved.project, saved.project_id);
                 self.conversation = saved.conversation;
                 self.chat_title = saved.title;
                 self.editing = None;

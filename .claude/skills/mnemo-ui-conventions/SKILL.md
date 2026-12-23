@@ -106,6 +106,12 @@ at the right and the learner can still speak, type or click to ask.
 - `cards.rs`: the memory cards panel (a page on the board, from the sidebar's **Cards**), a card's faces in a review, and the card under a
   reply that made some. A panel with a form keeps its text in one `Form` struct on `App`
   and one wrapped message enum (`Message::Card(FormMsg)`).
+- `projects_ui.rs`: the Projects page (list, new-project form, one project's page), the home
+  screen's project picker and moving a lesson, with their state in `State` and messages in
+  `Msg`. The system's folder and file choosers (`rfd`) answer later: a message that opens one
+  returns its `Task` from `projects_ui::task`, before `App::apply`. Open or leave a project
+  with `App::switch_project`, never by setting `App::project`: a lesson stays in the
+  project it was started in.
 - `slash.rs`: the composer's slash commands as a pure list (`slash::matches` over a
   `Ctx`); `chat::slash_menu` draws them inside the composer, above the text.
 - Anything that spends the learner's money (paid video clips today) shows its estimate in

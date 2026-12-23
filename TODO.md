@@ -78,7 +78,9 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Quality setting (SSAO samples, shadow-map size, MSAA) and a GPU timing check on a real Mac.
 - [ ] Exploded view still leaves empty space around the model; fit the camera to the projected bounds instead of the bounding sphere.
 - [ ] Files sidebar: replace the 2-second rescan with file-system events (`notify` crate).
-- [ ] Files sidebar: rename, delete to Trash, reveal a file in Finder, drag files in, recent projects outside `~/Mnemo/Projects`.
+- [x] Projects like claude.ai's: a **Projects** page in the sidebar, each project with its lessons, what the learner is working towards, their instructions to Mnemo and the files it teaches from. A project is a new folder in `~/Mnemo/Projects` or any folder the learner chooses (only the files they pick in it are read). The home screen's picker switches project, a lesson reopens its own project, lessons can be moved, projects archived and restored, and the app starts in the last one (`projects_ui.rs`, `mnemo_core::{project, project_list}`).
+- [ ] Projects: check the folder and file choosers on a real Mac; delete a project (to the Trash); memory cards, the palace and what the learner knows are still shared by all projects.
+- [ ] Files sidebar: rename, delete to Trash, reveal a file in Finder.
 - [ ] Files sidebar: right-click menu (open, rename, reveal, copy path); keyboard navigation.
 - [ ] Opened files: rendered Markdown view (it shows highlighted source now), editing and saving notes, tab overflow scrolling.
 - [ ] Theme: add the dark theme back as an option and follow the macOS appearance setting (light is the only theme now).

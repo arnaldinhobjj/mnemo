@@ -61,10 +61,10 @@ marks "está" close (heard "esto"), "la" not heard, and **Help me with these** s
 | `mnemo_frames prefix n interval [crop]` | n shots `interval` s apart plus `prefix_sheet.png`. |
 
 Useful places (1440 × 860; the helpers know them, `mnemo_go <place>` opens one: `learn`,
-`review`, `cards`, `palace`, `3d`, `map`, `chats`, `files`, `you`, `new`, `composer`):
+`review`, `cards`, `palace`, `3d`, `map`, `projects`, `chats`, `files`, `you`, `new`, `composer`):
 
 - **Sidebar** at x 106: Learn 78, Review 116, Cards 154, Memory palace 192, 3D models 230,
-  Mind map 268; Lessons (`chats`) 749, Files 787, You 825 (these three open a drawer beside
+  Mind map 268; Projects 711, Lessons (`chats`) 749, Files 787, You 825 (these three open a drawer beside
   the sidebar).
 - **Home** (an empty lesson): the composer at 740, 255, with Talk at 1155, 290.
 - **Lesson**: the stage fills x 212–1040 (its tools play, restart, draw and full stage run
@@ -77,6 +77,10 @@ put the chat at the left or the tabs at the right were measured before the board
 2026): what to check there still holds, but find the control on a screenshot first. Controls
 that appear on hover (such as a message's Edit button) need `xdotool mousemove` onto the
 element first, then a short wait.
+
+The system's folder and file choosers can't open here: start the app with `MNEMO_PICK` set
+to the paths they should answer with (separated by `:`; the folder chooser takes the first),
+then press **A folder I already have…** or **Add files** on the Projects page.
 
 ## Checking AI replies without a key
 

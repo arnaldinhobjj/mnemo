@@ -24,7 +24,7 @@ pub const SECTION_CHARS: usize = 2_500;
 /// One source, read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
-    /// Its path under `sources/`, with "/" between folders.
+    /// Its path under `sources/`, or in the project when it is elsewhere, with "/" between folders.
     pub name: String,
     /// Its pages (a PDF) or sections (anything else), in order.
     pub parts: Vec<String>,
@@ -91,6 +91,7 @@ pub fn files(root: &Path) -> Vec<PathBuf> {
 pub fn read(root: &Path, path: &Path) -> Option<Source> {
     let name = path
         .strip_prefix(root.join(FOLDER))
+        .or_else(|_| path.strip_prefix(root))
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/");
@@ -123,19 +124,18 @@ pub fn read(root: &Path, path: &Path) -> Option<Source> {
         .then_some(Source { name, parts, paged })
 }
 
-/// Every source in the project.
-pub fn load(root: &Path) -> Vec<Source> {
-    files(root).iter().filter_map(|p| read(root, p)).collect()
+/// The project's sources ([`crate::project::Project::sources`]), read.
+pub fn load(root: &Path, files: &[PathBuf]) -> Vec<Source> {
+    files.iter().filter_map(|p| read(root, p)).collect()
 }
 
 /// Copies `from` into the project's `sources/`, keeping its name (with " 2", " 3"… added
 /// when one is already there). Returns where it went.
 pub fn add(root: &Path, from: &Path) -> io::Result<PathBuf> {
     if !readable(from) {
-        return Err(io::Error::other(format!(
-            "Mnemo reads {} files as sources",
-            KINDS.join(", ")
-        )));
+        return Err(io::Error::other(
+            "Mnemo can teach from PDFs, text and Markdown notes, saved web pages and CSV files",
+        ));
     }
     let dir = root.join(FOLDER);
     std::fs::create_dir_all(&dir)?;
@@ -332,7 +332,7 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join("photo.jpg"), "not text").unwrap();
         std::fs::write(dir.join(".hidden.md"), "secret").unwrap();
-        let all = load(&root);
+        let all = load(&root, &files(&root));
         let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["cams.md", "week 1/valves.txt"]);
         assert_eq!(

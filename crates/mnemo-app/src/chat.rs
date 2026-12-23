@@ -1427,6 +1427,7 @@ fn start(app: &App) -> Element<'_, Message> {
     starters = starters.push(ui::line(Length::Fill, Length::Fixed(1.0), BORDER));
     let due = app.checks.due_count(mnemo_core::chat_store::now_secs());
     column![
+        crate::projects_ui::picker(app),
         text("What do you want to understand?")
             .size(42)
             .font(ui::DISPLAY)
@@ -1825,6 +1826,7 @@ pub fn history(app: &App) -> Element<'_, Message> {
                 );
         } else {
             row = row
+                .push(crate::projects_ui::move_button(&c.id))
                 .push(
                     button(icon(&ui::PENCIL, 15.0, FAINT))
                         .padding(6)
@@ -1838,7 +1840,7 @@ pub fn history(app: &App) -> Element<'_, Message> {
                         .on_press(Message::DeleteChat(c.id.clone())),
                 );
         }
-        list = list.push(row);
+        list = list.push(row).push(crate::projects_ui::move_to(app, c));
     }
     if shown == 0 && !app.chat_history.is_empty() {
         list = list.push(
