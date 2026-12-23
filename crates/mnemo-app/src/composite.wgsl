@@ -3,7 +3,9 @@
 
 struct Params {
     texel: vec4<f32>, // xy = 1 / size, z = 1 if the target is sRGB, w = AO radius
-    proj: vec4<f32>,
+    proj: vec4<f32>,   // w = 1 for the night look
+    top: vec4<f32>,    // night backdrop (sRGB)
+    bottom: vec4<f32>,
 };
 
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -74,10 +76,16 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     let top = vec3<f32>(0.965, 0.939, 0.905);
     let bottom = vec3<f32>(0.839, 0.784, 0.687);
     var bg = mix(top, bottom, smoothstep(0.0, 1.0, i.uv.y));
+    let night = u.proj.w > 0.5;
+    if (night) {
+        let s = mix(u.top.rgb, u.bottom.rgb, smoothstep(0.0, 1.0, i.uv.y));
+        bg = pow(s, vec3<f32>(2.2));
+    }
     let vig = 1.0 - 0.1 * pow(length((i.uv - 0.5) * vec2<f32>(1.2, 1.0)), 2.0);
     bg *= vig;
     let px = floor(i.uv / u.texel.xy);
-    bg *= 1.0 + (grain(px) - 0.5) * 0.035;
+    // Paper has a grain; the night only enough of one to keep its gradient from banding.
+    bg *= 1.0 + (grain(px) - 0.5) * select(0.035, 0.05, night);
 
     let a = scene.a;
     let ao = blurred_ao(i.uv);
@@ -94,7 +102,11 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     }
     let edge = clamp((mmax - m0) * 3.0, 0.0, 1.0);
     // Selected: black ink; hovered: deep olive (the theme's link colour). Linear values.
-    let outline = select(vec3<f32>(0.102, 0.107, 0.001), vec3<f32>(0.0033), mmax > 0.75);
+    // At night: the board's gold and its pale cyan.
+    var outline = select(vec3<f32>(0.102, 0.107, 0.001), vec3<f32>(0.0033), mmax > 0.75);
+    if (night) {
+        outline = select(vec3<f32>(0.2, 0.87, 1.0), vec3<f32>(1.0, 0.578, 0.047), mmax > 0.75);
+    }
     c = mix(c, outline, edge);
 
     if (u.texel.z < 0.5) {

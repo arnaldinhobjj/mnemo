@@ -30,6 +30,9 @@ pub struct ScenePart {
     pub motion: Option<Motion>,
     /// Sliced open in the cutaway view.
     pub cutaway: bool,
+    /// Sliced through its own origin, wherever it is, rather than at the pose's plane (made
+    /// models: every organelle of a cell can be cut open where it lies).
+    pub cut_own: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +91,7 @@ pub fn build_shape(shape: &Shape) -> Mesh {
             segments,
         } => mesh::cylinder_mesh(*radius, *height, *segments),
         Shape::Sphere { radius } => mesh::sphere_mesh(*radius, 16, 32),
+        Shape::Ellipsoid { radii } => mesh::ellipsoid_mesh(*radii),
         Shape::Lathe { profile, segments } => mesh::lathe_mesh(profile, *segments, 30.0),
         Shape::Extrude {
             outline,
@@ -156,6 +160,7 @@ impl ScenePart {
             stage: p.explode.stage,
             motion: p.motion.clone(),
             cutaway: p.cutaway,
+            cut_own: false,
         }
     }
 }
@@ -354,17 +359,46 @@ impl Scene {
         self.pick_at(ray, &Pose::new(t, distance, 0.0))
     }
 
+    /// Like [`Scene::part_matrix_at`], for a scene whose parts a simulation has moved:
+    /// `moved[i]` is part `i`'s own local-to-world matrix and replaces its rest placement.
+    /// Parts past the end of `moved` (an empty slice for a still model) stay where they are.
+    pub fn part_matrix_moved(&self, index: usize, pose: &Pose, moved: &[Mat4]) -> Mat4 {
+        match moved.get(index) {
+            Some(m) => {
+                Mat4::from_translation(self.part_offset(index, pose.explode, pose.distance)) * *m
+            }
+            None => self.part_matrix_at(index, pose),
+        }
+    }
+
+    /// Where a cutaway part placed by `world` is sliced: the pose's plane, or a parallel one
+    /// through the part's own origin.
+    pub fn cut_offset(&self, index: usize, world: &Mat4, plane: (Vec3, f32)) -> f32 {
+        if self.parts[index].cut_own {
+            world.w_axis.truncate().dot(plane.0)
+        } else {
+            plane.1
+        }
+    }
+
     /// Nearest visible part under `ray` in a pose.
     pub fn pick_at(&self, ray: &Ray, pose: &Pose) -> Option<PickHit> {
+        self.pick_moved(ray, pose, &[])
+    }
+
+    /// [`Scene::pick_at`] for parts a simulation has moved (see [`Scene::part_matrix_moved`]).
+    pub fn pick_moved(&self, ray: &Ray, pose: &Pose, moved: &[Mat4]) -> Option<PickHit> {
         let mut best: Option<PickHit> = None;
         for (index, part) in self.parts.iter().enumerate() {
             if !self.shown(index, pose) {
                 continue;
             }
+            let world = self.part_matrix_moved(index, pose, moved);
             // Through a cut-open part the ray starts where it crosses the cut plane.
             let mut ray = *ray;
             let mut skipped = 0.0;
             if let (true, Some((n, d))) = (part.cutaway, pose.cut) {
+                let d = self.cut_offset(index, &world, (n, d));
                 let side = ray.origin.dot(n) - d;
                 if side > 0.0 {
                     let towards = ray.dir.dot(n);
@@ -375,7 +409,6 @@ impl Scene {
                     ray.origin += ray.dir * skipped;
                 }
             }
-            let world = self.part_matrix_at(index, pose);
             // Cheap reject with the world-space box before testing triangles.
             let Some(box_t) = part.bounds.transformed(world).intersect(&ray) else {
                 continue;

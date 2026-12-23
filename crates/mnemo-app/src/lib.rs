@@ -3,6 +3,7 @@
 pub mod animations;
 pub mod engine_sound;
 pub mod marking;
+pub mod model_view;
 pub mod notify;
 pub mod pixel;
 pub mod recap_play;

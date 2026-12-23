@@ -1,0 +1,28 @@
+title: Four-rotor drone
+units: cm
+note: Hovers when the lift of the four rotors equals its weight. Idealised: each rotor is a steady push that needs no air model, and a simple controller keeps it level.
+ground: 0
+view: 35 20
+slider throttle 0 100 50 % | Throttle
+slider tilt -20 20 0 deg | Tilt forward
+
+part Landing pad | cylinder 22 1.2 | at 0 0.6 0 | darkgrey concrete | note: Where it lands when the throttle is too low to carry its weight.
++ ring 19 0.35 | at 0 0.5 0 | yellow
++ box 2 0.3 11 | at 4 0.55 0 | yellow | mirror x
++ box 7 0.3 2 | at 0 0.55 0 | yellow
+part Body | box 9 3.4 13 round 1.6 | at 0 34 0 | moving 1kg | steady tilt 0 0 | drag 0.9 | white glossy | note: Carries the battery and the flight controller. It weighs 1 kg with everything on it.
++ ellipsoid 3.6 1.7 5 | at 0 1.7 -0.4 | blue glossy
++ box 6.4 1.4 9 round 0.6 | at 0 -2 0 | darkgrey plastic
++ box 0.8 0.5 1.6 | at 2.6 0.2 6.2 | cyan | mirror x
+part Camera | ball 1.5 | at 0 -1.7 6.6 | of Body | black glossy | note: Looks ahead and down.
++ cylinder 0.8 0.7 | at 0 -0.2 1.4 | turn 90 0 0 | navy glossy
++ box 0.5 2 1.4 | at 1.7 0.5 0 | steel | mirror x
+part Arm | cone 1.25 0.85 14 | at 8.4 0.3 8.4 | turn 90 45 0 | of Body | mirror x z | carbon | note: Stiff and light, to hold the rotors well apart.
+part Motor | cylinder 1.9 2.8 | at 13.2 1 13.2 | of Body | mirror x z | steel | note: Turns its rotor hundreds of times a second.
++ cylinder 2 0.7 | at 0 -0.9 0 | orange plastic
++ cylinder 0.4 1.6 | at 0 2 0 | steel
++ box 1 0.5 1 | at 0 -1.8 0 | cyan
+part Rotor | cylinder 0.9 0.8 | at 0 2.4 0 | of Motor | spin y throttle*9rpm | lift throttle*0.04905 | blue plastic | note: Throws air down, and the air pushes back up. At half throttle the four together push up with 9.8 N, just the weight of the drone.
++ prism 0.22 0.4 -0.45, 3 -1, 8.6 -0.75, 9.3 -0.2, 9.2 0.3, 3 0.5, 0.4 0.45 | turn 9 0 0 | blue plastic | repeat 2 around y
+part Leg | tube 0.45 2.6 -1.6 3, 4.4 -4.4 3.4, 5.2 -7 3.6 | of Body | mirror x z | darkgrey plastic | note: Takes the bump of landing.
+part Skid | capsule 0.55 13 | at 5.2 -7.2 0 | turn 90 0 0 | of Body | mirror x | rubber | note: Spreads the weight on the ground.
