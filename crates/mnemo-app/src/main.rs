@@ -52,7 +52,7 @@ use mnemo_app::research;
 use mnemo_app::sketch;
 use mnemo_app::talk::{self, Talk};
 use mnemo_app::team;
-use mnemo_app::video_jobs::{self, JoinState, News, SceneState};
+use mnemo_app::video_jobs::{self, FilmState, JoinState, News, SceneState};
 use mnemo_app::video_player::{self, skip_target, Player, PlayerKey, SKIP_SECONDS};
 use mnemo_app::viewer::{self, Viewer, ViewerMessage};
 use mnemo_app::voice::{self, Voice};
@@ -60,7 +60,7 @@ use mnemo_core::activity::{ActivityKind, ActivityLog};
 use mnemo_core::chat::{word_chunks, Conversation, Speaker};
 use mnemo_core::chat_store::{self, ChatSummary, SavedChat};
 use mnemo_core::reminders::Reminders;
-use mnemo_core::video::{Storyboard, VideoSettings};
+use mnemo_core::video::{Maker, Storyboard, VideoSettings};
 use mnemo_core::Depth;
 use mnemo_llm::anthropic;
 use mnemo_llm::keys::{self, KeyStore};
@@ -494,6 +494,8 @@ pub enum Message {
     VideoAuto(bool),
     /// Clips speak the narration (true) or have music only.
     VideoNarration(bool),
+    /// Who makes the videos: Mnemo (8-bit, free) or the paid video AI.
+    VideoMaker(Maker),
     /// Set the monthly video spending limit in whole dollars (`None`: no limit).
     VideoCap(Option<u32>),
     /// Collect news from the background video jobs.
@@ -689,7 +691,8 @@ pub struct Chunk {
 /// Where the video player is showing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlayerPlace {
-    /// In the video card of this chat message.
+    /// The video of this chat message: on the board, or in its card when the board shows
+    /// something else.
     Chat(usize),
     /// In this video file's tab.
     File(PathBuf),
@@ -988,6 +991,8 @@ pub struct App {
     plan_form: PlanForm,
     video_key: Option<(String, keys::Source)>,
     video_states: HashMap<(String, usize), SceneState>,
+    /// The 8-bit videos drawn this session, by storyboard id.
+    films: HashMap<String, FilmState>,
     /// The Activity entry of each storyboard being made.
     video_activity: HashMap<String, u64>,
     /// Storyboard id → the flag that cancels its running clips.
@@ -1964,6 +1969,7 @@ impl App {
             plan_form: PlanForm::default(),
             video_key: None,
             video_states: HashMap::new(),
+            films: HashMap::new(),
             video_activity: HashMap::new(),
             video_cancels: HashMap::new(),
             video_tx,
@@ -2154,6 +2160,10 @@ impl App {
         // News from video jobs; they poll the provider every few seconds themselves.
         let videos = if self.video_states.values().any(|s| !s.is_done())
             || self.video_joins.values().any(|j| *j == JoinState::Joining)
+            || self
+                .films
+                .values()
+                .any(|f| matches!(f, FilmState::Making(_)))
         {
             iced::time::every(Duration::from_millis(500)).map(|_| Message::VideoTick)
         } else {
@@ -3651,6 +3661,7 @@ impl App {
             }
             Message::BoardShow(m, b) => {
                 self.apply(Message::RailLearn);
+                self.close_chat_player();
                 self.board_pick = Some((m, b));
                 self.anim_last = None;
             }
@@ -4987,6 +4998,10 @@ impl App {
                 self.video_settings.narration = on;
                 self.save_video_settings();
             }
+            Message::VideoMaker(maker) => {
+                self.video_settings.maker = maker;
+                self.save_video_settings();
+            }
             Message::VideoCap(cap) => {
                 self.video_settings.monthly_cap = cap.map(f64::from);
                 self.save_video_settings();
@@ -6080,7 +6095,7 @@ check it again later without help.",
             }
             let request = anthropic::Request {
                 model: seat.model,
-                system: tutor::system_prompt(),
+                system: tutor::system_prompt(self.video_settings.maker),
                 context: tutor::context(&tutor::Context {
                     depth: self.depth,
                     scene: &self.scene.name,
@@ -6236,6 +6251,7 @@ check it again later without help.",
         };
 
         // The board goes to the pictures of the answer.
+        self.close_chat_player();
         self.board_pick = None;
         self.pointed_at = None;
         self.map_open = false;
@@ -6979,13 +6995,12 @@ given to the tutor.",
         }
         self.activity.finish(stream.activity);
         self.save_chat();
-        if !stopped
-            && self.video_settings.automatic
-            && self.video_key.is_some()
-            && self.video_price_agreed()
-        {
+        if !stopped && self.video_settings.automatic {
             if let Some(i) = self.conversation.messages.len().checked_sub(1) {
-                self.make_video(i);
+                let free = self.board_in(i).is_some_and(|b| b.film.is_some());
+                if free || (self.video_key.is_some() && self.video_price_agreed()) {
+                    self.make_video(i);
+                }
             }
         }
         // The next queued message goes once a reply has finished; a stop holds the queue.
@@ -8008,12 +8023,98 @@ pick that file; the cards go into the deck “{pack}”.",
             .map(|b| self.as_set(&b))
     }
 
-    /// `board` as the learner's settings make it (spoken or music only).
+    /// `board` as the learner's settings make it (spoken or music only). An 8-bit video is
+    /// spoken only once a voice is on this computer, so one made before then is drawn again
+    /// with the voice.
     pub fn as_set(&self, board: &Storyboard) -> Storyboard {
         Storyboard {
-            narrated: self.video_settings.narration,
+            narrated: self.video_settings.narration
+                && (board.film.is_none() || self.film_reader().is_some()),
             ..board.clone()
         }
+    }
+
+    /// Who reads an 8-bit video's captions: the voice Mnemo talks with, if it is on this
+    /// computer and speaks the learner's language.
+    fn film_reader(&self) -> Option<video_jobs::Reader> {
+        let dir = self.voice.voices_dir();
+        let voice = self
+            .project_voice()
+            .filter(|v| v.installed(dir))
+            .unwrap_or(self.voice.settings.speech);
+        let language = self.voice.settings.language();
+        let language = if language == mnemo_voice::Language::AUTO {
+            "en"
+        } else {
+            language.code
+        };
+        (voice.installed(dir) && voice.speaks(language)).then(|| video_jobs::Reader {
+            voice,
+            voices_dir: dir.to_path_buf(),
+            language: language.to_string(),
+        })
+    }
+
+    /// Where an 8-bit video stands: from a job this session, else ready if its file is
+    /// there, else `None`.
+    pub fn film_state(&self, board: &Storyboard) -> Option<FilmState> {
+        if let Some(f) = self.films.get(&board.id()) {
+            return Some(f.clone());
+        }
+        let (_, out) = self.video_files_for(board);
+        out.is_file().then_some(FilmState::Ready(out))
+    }
+
+    /// Starts drawing an 8-bit video, unless it is made or being made. It costs nothing, so
+    /// there is no price to agree to.
+    fn make_film(&mut self, board: &Storyboard) {
+        if matches!(
+            self.film_state(board),
+            Some(FilmState::Making(_) | FilmState::Ready(_))
+        ) {
+            return;
+        }
+        let id = board.id();
+        let reader = self.film_reader().filter(|_| board.narrated);
+        let a = self
+            .activity
+            .start(ActivityKind::Tool, format!("Make video “{}”", board.title));
+        self.activity.note(
+            a,
+            match &reader {
+                Some(r) => format!(
+                    "8-bit, drawn on this computer, free · voice: {}",
+                    r.voice.name()
+                ),
+                None => "8-bit, drawn on this computer, free · captions and music".into(),
+            },
+        );
+        self.video_activity.insert(id.clone(), a);
+        self.films.insert(id.clone(), FilmState::Making(0));
+        let (_, out) = self.video_files_for(board);
+        let cancel = video_jobs::spawn_film(board, out, reader, self.video_tx.clone());
+        self.video_cancels.insert(id, cancel);
+    }
+
+    /// Takes in how far an 8-bit video is, and closes its Activity entry when it is done.
+    fn film_news(&mut self, board: String, state: FilmState) {
+        if !matches!(state, FilmState::Making(_)) {
+            self.video_cancels.remove(&board);
+            if let Some(a) = self.video_activity.remove(&board) {
+                match &state {
+                    FilmState::Failed(e) => self.activity.fail(a, e.clone()),
+                    FilmState::Ready(p) => {
+                        self.activity.note(a, format!("Saved to {}", p.display()));
+                        self.activity.finish(a);
+                    }
+                    _ => {
+                        self.activity.note(a, "Cancelled by the user");
+                        self.activity.finish(a);
+                    }
+                }
+            }
+        }
+        self.films.insert(board, state);
     }
 
     /// The whole video (scenes joined): being joined or failed this session, else ready if
@@ -8058,6 +8159,10 @@ pick that file; the cards go into the deck “{pack}”.",
         let Some(board) = self.board_in(i) else {
             return;
         };
+        if board.film.is_some() {
+            self.make_film(&board);
+            return;
+        }
         let Some((key, _)) = self.video_key.clone() else {
             self.video_connect = Some(i);
             return;
@@ -8162,6 +8267,10 @@ pick that file; the cards go into the deck “{pack}”.",
         while let Ok(news) = self.video_rx.try_recv() {
             let u = match news {
                 News::Scene(u) => u,
+                News::Film { board, state } => {
+                    self.film_news(board, state);
+                    continue;
+                }
                 News::Joined { board, result } => {
                     let a = self.video_join_activity.remove(&board);
                     let state = match result {
@@ -8198,6 +8307,7 @@ pick that file; the cards go into the deck “{pack}”.",
         let finished: Vec<String> = self
             .video_activity
             .keys()
+            .filter(|b| !self.films.contains_key(*b))
             .filter(|b| {
                 self.video_states
                     .iter()
@@ -9189,7 +9299,7 @@ pick that file; the cards go into the deck “{pack}”.",
 
     fn view(&self) -> Element<'_, Message> {
         if let Some(p) = self.player.as_ref().filter(|p| p.full) {
-            return container(chat::player_view(p))
+            return container(chat::player_view(p, true))
                 .padding(12)
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -9443,7 +9553,7 @@ pick that file; the cards go into the deck “{pack}”.",
                     == Some(&PlayerPlace::File(path.clone())) =>
             {
                 let p = self.player.as_ref().expect("checked above");
-                container(container(chat::player_view(p)).max_width(960))
+                container(container(chat::player_view(p, false)).max_width(960))
                     .padding(16)
                     .center_x(Length::Fill)
                     .into()

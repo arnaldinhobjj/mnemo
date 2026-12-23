@@ -11,7 +11,8 @@ conversation sits beside it on a slightly lighter page. One typeface (Hanken Gro
 few sizes does the work that decoration would do elsewhere, and the one main action on a
 screen is a near-white button. The learner turned down the look before this one (navy,
 gold, pixel lettering, a mascot) as cheap, so add no pixel art, mascots, bright accents,
-textures, gradients or shadows for effect. Follow this so new screens look like they belong.
+textures, gradients or shadows for effect. Only the 8-bit lesson videos (`eightbit`) are
+pixel art, which the learner asked for there. Follow this so new screens look like they belong.
 
 What the look is for: a lesson is a conversation. Whatever you add, the conversation stays
 at the right and the learner can still speak, type or click to ask.

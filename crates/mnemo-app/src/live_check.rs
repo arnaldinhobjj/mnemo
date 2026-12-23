@@ -137,7 +137,7 @@ impl Run {
             teaching,
         });
         let reply = self.send(
-            tutor::system_prompt(),
+            tutor::system_prompt(mnemo_core::video::Maker::EightBit),
             context,
             turns.to_vec(),
             tutor::effort(Depth::Working),

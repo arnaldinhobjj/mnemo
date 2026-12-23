@@ -443,7 +443,14 @@ The due badge sits on the chat's Palace button (it widens the button: Palace is 
 915, 22 in the chat layout) and on the Memory palace tab; hover the button with two
 `xdotool mousemove` calls and wait ~2 s for its tooltip.
 
-Explainer videos (the mock reply's storyboard is Design and Technology, three scenes): also
+8-bit videos: ask the mock "Why is thunder late?" (needs ffmpeg, no video key). The card
+under the reply counts up while the film is drawn (about 5 s in all), then shows **Play video**
+(about 1360, 397), which plays it on the board; with another page open (3D, Cards) it plays in
+the card. Press **Cancel** in the same place while it counts: no file may be left in
+`<projects-dir>/../Videos/<chat>/`. **Settings** (1378, 322) switches new videos to the paid
+video AI. To look at the picture itself, use `--example film`.
+
+Paid explainer videos (the mock's camshaft reply; its storyboard is Design and Technology, three scenes): also
 export `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` and `MNEMO_VIDEO_POLL_MS=1000` before
 `mnemo_start`, and put a fake `xdg-open` first on `PATH` that logs its arguments (Play opens
 clips with it). With no video key the card ends in **Connect**; the key box then has focus:

@@ -8,7 +8,8 @@ appended to the log file as JSON (path, headers, body) so you can check what the
 The reply streams slowly (SSE, like the real API) and includes an animation block, a
 memory palace and an explainer video storyboard. A question about the Moon gets a lesson
 with a scene the tutor drew itself (a ```scene block: the Sun, the Earth and the Moon going
-round it).
+round it). A question about thunder gets a lesson with an 8-bit video the app draws itself
+(no video key, no cost).
 
 Before a lesson: when the app's context says "This message opens a new chat at" Working
 depth or deeper and names no Engineering ideas, the reply is two questions in a `diagnose`
@@ -404,6 +405,51 @@ def context_of(body):
 MOON_LESSON = ("The Moon makes no light of its own: the Sun always lights the half of it "
                "that faces the Sun. As the Moon goes round the Earth, about once a month, we "
                "see more or less of that lit half, so its shape seems to change.")
+# A lesson with an 8-bit video the app draws itself (the same film as
+# crates/mnemo-app/src/eightbit/thunder.film).
+THUNDER = """Light reaches you almost at once, but sound takes about three seconds for every kilometre. Lightning makes both at the same moment, so the further away it is, the later you hear it.
+
+If you count nine seconds between the flash and the thunder, how far away was it?
+
+```video
+subject: Physics
+title: Why is thunder late?
+part: Which comes first?
+land = ground green at 160,166
+storm = cloud grey "Storm" at 74,48 size 30
+flash = bolt yellow at 74,118 size 24 hidden
+you = person orange "You" at 254,128 size 24
+beat: You see a flash of lightning, and only later you hear the thunder.
+flash show
+flash glow
+beat: So it seems that the thunder happens after the lightning.
+storm shake
+storm emit sky wave to you 4
+beat: But both happen at the same moment, in the same place.
+flash glow
+storm shake
+part: A race over 1 km
+light = ball yellow "Light" at 44,62 size 15
+sound = ball sky "Sound" at 44,124 size 15
+end1 = flag red at 290,58 size 17
+end2 = flag red at 290,120 size 17
+fast = text yellow "0.000003 seconds" at 152,32 size 8 hidden
+slow = text sky "3 seconds" at 152,98 size 8 hidden
+beat: Light and sound set off from the storm together.
+light pulse
+sound pulse
+beat: Light covers a kilometre in about three millionths of a second.
+light to 254,62
+sound to 45,124
+fast show
+beat: Sound needs about three seconds for the same kilometre.
+sound to 254,124
+slow show
+recap: The flash and the bang happen together.
+recap: Light arrives almost at once. Sound is far slower.
+recap: Count the seconds and divide by 3: that is how many km away it is.
+```"""
+
 MOON_SCENE = """title: Why the Moon has phases
 sun = sun "Sun" at 32,100 size 18
 earth = planet blue "Earth" at 190,100 size 16
@@ -526,6 +572,9 @@ def chat_reply(body, system=''):
         return HEART_CHECK
     if 'octane' in last.lower():
         return OCTANE_WRONG + TEACH % ('analogy', 'new')
+    if 'thunder' in last.lower():
+        # A lesson with an 8-bit video (```video holding a film, not JSON).
+        return THUNDER + TEACH.replace('Why the camshaft turns at half speed', 'Why thunder is late') % ('steps', 'new')
     if 'moon' in last.lower():
         # Any explanation carries a scene the tutor draws itself (```scene).
         return (MOON_LESSON + "\n\n```scene\n" + MOON_SCENE + "\n```\n\n"

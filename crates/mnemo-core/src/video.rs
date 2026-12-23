@@ -7,6 +7,9 @@
 //!
 //! The style is described in words rather than by naming any studio, so clips get the look
 //! without copying anyone's characters, logos or branding.
+//!
+//! By default the app draws the video itself instead, in 8-bit pixel art and at no cost: the
+//! block then holds a [`Film`] in plain lines (see [`parse_film`]), not JSON.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -181,7 +184,33 @@ pub struct Storyboard {
     /// Whether the clips speak the narration (the learner can turn it off). Parsed boards
     /// start narrated; the app applies the learner's setting.
     pub narrated: bool,
+    /// An 8-bit video the app draws itself. `scenes` is then empty and nothing is paid for.
+    pub film: Option<Film>,
 }
+
+/// One part of an 8-bit video: a heading over one drawn scene.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub heading: String,
+    /// The drawing, in the scene language of `mnemo-app`'s `scenes`: things, then beats
+    /// whose captions are shown and spoken.
+    pub drawing: String,
+}
+
+/// A video the app draws in 8-bit pixel art: the title, one to [`MAX_PARTS`] parts, then a
+/// recap that types itself out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Film {
+    pub parts: Vec<Part>,
+    pub recap: Vec<String>,
+}
+
+/// Most parts an 8-bit video has.
+pub const MAX_PARTS: usize = 4;
+/// Most lines its recap has.
+pub const MAX_RECAP: usize = 3;
+/// Longest recap line kept, in characters.
+const MAX_RECAP_CHARS: usize = 80;
 
 #[derive(Deserialize)]
 struct RawBoard {
@@ -201,8 +230,12 @@ pub const MAX_CAST: usize = 300;
 /// Reads the JSON inside a ```` ```video ```` block:
 /// `{"subject": "Biology", "title": "...", "scenes": [{"visual": "...", "narration": "..."}]}`.
 /// `None` when it isn't valid, has no scenes, or its subject doesn't get videos (English, or
-/// anything not on the list). Keeps at most [`MAX_SCENES`] scenes.
+/// anything not on the list). Keeps at most [`MAX_SCENES`] scenes. A block that isn't JSON is
+/// read as an 8-bit video ([`parse_film`]).
 pub fn parse_block(json: &str) -> Option<Storyboard> {
+    if !json.trim_start().starts_with('{') {
+        return parse_film(json);
+    }
     let raw: RawBoard = serde_json::from_str(json.trim()).ok()?;
     let subject = video_subject(&raw.subject)?;
     let scenes: Vec<Scene> = raw
@@ -221,7 +254,85 @@ pub fn parse_block(json: &str) -> Option<Storyboard> {
         scenes,
         cast: raw.cast.trim().chars().take(MAX_CAST).collect(),
         narrated: true,
+        film: None,
     })
+}
+
+/// Reads an 8-bit video, one instruction per line:
+///
+/// ```text
+/// subject: Geography
+/// title: What causes seasons?
+/// part: Not the distance
+/// sun = sun at 160,100
+/// beat: Many people think summer is when Earth is closer to the Sun.
+/// recap: The cause is the tilt, not the distance.
+/// ```
+///
+/// Every line between one `part:` and the next (or the `recap:`) belongs to that part's
+/// drawing. `None` when the subject gets no video or no part has a beat.
+pub fn parse_film(text: &str) -> Option<Storyboard> {
+    let mut subject = String::new();
+    let mut title = String::new();
+    let mut film = Film {
+        parts: Vec::new(),
+        recap: Vec::new(),
+    };
+    for raw in text.lines() {
+        let line = raw.trim();
+        let (key, value) = line
+            .split_once(':')
+            .map(|(k, v)| (k.trim().to_lowercase(), v.trim()))
+            .unwrap_or_default();
+        match key.as_str() {
+            "subject" => subject = value.to_string(),
+            "title" if film.parts.is_empty() => title = value.to_string(),
+            "part" => film.parts.push(Part {
+                heading: value.to_string(),
+                drawing: String::new(),
+            }),
+            "recap" if !value.is_empty() => film
+                .recap
+                .push(value.chars().take(MAX_RECAP_CHARS).collect()),
+            _ => {
+                if let Some(p) = film.parts.last_mut() {
+                    p.drawing.push_str(line);
+                    p.drawing.push('\n');
+                }
+            }
+        }
+    }
+    film.parts.retain(|p| {
+        p.drawing
+            .lines()
+            .any(|l| l.to_lowercase().starts_with("beat") && l.contains(':'))
+    });
+    film.parts.truncate(MAX_PARTS);
+    film.recap.truncate(MAX_RECAP);
+    let subject = video_subject(&subject)?;
+    (!film.parts.is_empty()).then(|| Storyboard {
+        subject,
+        title: if title.is_empty() {
+            subject.to_string()
+        } else {
+            title
+        },
+        scenes: Vec::new(),
+        cast: String::new(),
+        narrated: true,
+        film: Some(film),
+    })
+}
+
+/// Who makes a lesson's video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Maker {
+    /// Drawn on this computer in 8-bit pixel art. Costs nothing.
+    #[default]
+    EightBit,
+    /// Clips from the learner's video AI, charged to their account.
+    VideoAi,
 }
 
 /// Which video AI to use, whether to make videos without asking, the prices the learner
@@ -229,6 +340,10 @@ pub fn parse_block(json: &str) -> Option<Storyboard> {
 /// folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VideoSettings {
+    /// Who makes the videos: Mnemo, in 8-bit pixel art and for free (the default), or the
+    /// paid video AI.
+    #[serde(default)]
+    pub maker: Maker,
     /// The chosen model's id (e.g. `gemini-omni-1.2-flash`); empty or retired means the
     /// default.
     #[serde(default)]
@@ -260,6 +375,7 @@ fn yes() -> bool {
 impl Default for VideoSettings {
     fn default() -> Self {
         Self {
+            maker: Maker::default(),
             model: String::new(),
             automatic: true,
             narration: true,
@@ -357,6 +473,13 @@ impl Storyboard {
             eat(&s.visual);
             eat(&s.narration);
         }
+        if let Some(film) = &self.film {
+            for p in &film.parts {
+                eat(&p.heading);
+                eat(&p.drawing);
+            }
+            film.recap.iter().for_each(|l| eat(l));
+        }
         // Only a cast or the silent version changes the id, so clips made before narration became
         // optional keep theirs.
         if !self.cast.is_empty() {
@@ -399,6 +522,35 @@ pub fn video_path(videos_dir: &Path, chat: &str, board: &Storyboard) -> PathBuf 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_an_eight_bit_film() {
+        let text = "subject: Geography\ntitle: What causes seasons?\npart: Not the distance\n\
+                    sun = sun at 160,100\nbeat: Is summer closer?\nsun glow\npart: Empty\n\
+                    part: Tilt\ne = planet at 90,90\nbeat 4: Earth leans.\n\
+                    recap: Tilt, not distance.\nrecap:";
+        let b = parse_block(text).unwrap();
+        assert_eq!(
+            (b.subject, b.title.as_str()),
+            ("Geography", "What causes seasons?")
+        );
+        assert!(b.scenes.is_empty(), "nothing for a paid video AI to make");
+        let film = b.film.clone().unwrap();
+        assert_eq!(film.parts.len(), 2, "a part with no beat is dropped");
+        assert_eq!(film.parts[1].heading, "Tilt");
+        assert!(film.parts[0].drawing.contains("sun glow"));
+        assert_eq!(film.recap, ["Tilt, not distance."]);
+        let other = parse_block(&text.replace("leans", "tips")).unwrap();
+        assert_ne!(b.id(), other.id());
+        assert!(parse_block(&text.replace("Geography", "English Literature")).is_none());
+        assert!(parse_block("subject: Physics\ntitle: Nothing").is_none());
+    }
+
+    #[test]
+    fn older_settings_get_the_free_maker() {
+        let s: VideoSettings = serde_json::from_str("{\"model\": \"x\"}").unwrap();
+        assert_eq!(s.maker, Maker::EightBit);
+    }
 
     #[test]
     fn every_listed_subject_but_english_gets_videos() {
