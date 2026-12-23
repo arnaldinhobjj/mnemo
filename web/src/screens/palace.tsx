@@ -2,12 +2,14 @@ import { useState } from "preact/hooks";
 import { act, call, go, openLesson, palaceStage } from "../engine";
 import type { House } from "../types";
 import { Button, Icon } from "../ui";
+import { palaceVr, useHeadset } from "../xr";
 import { ThreeD } from "./three";
 
 export function Palace() {
   const { houses, due } = call<{ houses: House[]; due: [number, number][] }>("palace");
   const [at, setAt] = useState<{ house: number | null; item: number | null }>({ house: null, item: null });
   const [told, setTold] = useState(false);
+  const vr = useHeadset();
   const move = (house: number | null, item: number | null) => {
     setTold(false);
     setAt({ house, item });
@@ -80,6 +82,7 @@ export function Palace() {
             {due.length > 0 && (
               <Button kind="main" onClick={nextDue}>{due.length === 1 ? "Revisit 1 object" : `Revisit ${due.length} objects`}</Button>
             )}
+            {vr && <Button onClick={() => void palaceVr(at.house)}>{house ? "Walk in it in VR" : "Walk there in VR"}</Button>}
             <div class="lines">
               {house
                 ? house.items.map((i, k) => (

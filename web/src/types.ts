@@ -214,8 +214,14 @@ export type StageInfo = {
     moves: boolean;
     house: number | null;
     item: number | null;
+    /** Where to stand to look at it (palace objects). */
+    stand: [number, number, number] | null;
   }[];
   min: [number, number, number];
   max: [number, number, number];
   view: [number, number] | null;
+  /** The palace: from one floor to the next, and the ground floor above the lawn. */
+  floors: [number, number] | null;
+  /** The middle of each house's sign. */
+  signs: [number, number, number][];
 };

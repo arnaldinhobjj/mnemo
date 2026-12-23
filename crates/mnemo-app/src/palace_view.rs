@@ -308,6 +308,7 @@ pub fn houses(palace: &Palace) -> Vec<PalaceHouse> {
                     base: i.object.base.clone(),
                     covering: i.object.covering.clone(),
                     on_top: i.object.on_top.clone(),
+                    model: i.object.model.clone(),
                 })
                 .collect(),
         })
@@ -325,6 +326,7 @@ pub fn example_item() -> (String, Item) {
                 base: "bed".into(),
                 covering: Some("chocolate".into()),
                 on_top: Some("radio".into()),
+                model: None,
             },
             content: "Radio waves are one of the kinds of **electromagnetic radiation**, like \
 light, but with much longer wavelengths: from about a millimetre to many kilometres. They \
@@ -885,6 +887,10 @@ impl PalaceView {
             PalaceMsg::EditText(field, value) => match self.editing.as_mut()? {
                 Editing::Item { edit, error, .. } => {
                     let piece = (value != NOTHING).then(|| value.clone());
+                    // Picking a piece puts the catalogue's object in place of a made one.
+                    if matches!(field, Field::Base | Field::Covering | Field::OnTop) {
+                        edit.object.model = None;
+                    }
                     match field {
                         Field::Title => edit.title = value,
                         Field::Image => edit.image = value,
@@ -1644,6 +1650,13 @@ fn edit_form<'a>(e: &'a Editing, palace: &'a Palace) -> Element<'a, Message> {
                 ),
             ]
             .spacing(5);
+            if edit.object.model.is_some() {
+                body = body.push(
+                    text("This one was made for its idea. Picking a piece replaces it.")
+                        .size(11)
+                        .color(FAINT),
+                );
+            }
             // The pieces changed: offer to rewrite the words to match.
             let words = edit.object.describe();
             if edit.object != *was && edit.image != words {
@@ -1710,11 +1723,15 @@ fn edit_form<'a>(e: &'a Editing, palace: &'a Palace) -> Element<'a, Message> {
             close
         ]
         .align_y(Alignment::Center),
-        scrollable(container(body).padding(Padding {
-            right: 12.0,
-            ..Padding::ZERO
-        }))
-        .height(Length::Shrink),
+        // Leaves room under it for the error and the buttons, however long the form is.
+        container(
+            scrollable(container(body).padding(Padding {
+                right: 12.0,
+                ..Padding::ZERO
+            }))
+            .height(Length::Shrink)
+        )
+        .max_height(430),
     ]
     .spacing(8);
     if let Some(e) = error {

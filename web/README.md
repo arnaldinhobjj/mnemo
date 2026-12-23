@@ -41,6 +41,15 @@ cargo test -p mnemo-web # the engine alone
 To try lessons by hand without a real key: `python3 scripts/mock_claude.py 8765 /tmp/mock.log`,
 then `VITE_CLAUDE_URL=/claude npm run dev` and connect with `sk-ant-test-key-1234`.
 
+## VR
+
+In a headset's own browser (Meta Quest first), **Memory palace** has **Walk there in VR** and
+every 3D model has **See it in VR**. The buttons show only where the browser says it can do VR,
+and VR needs the page on https.
+
+To try it without a headset, add Meta's Immersive Web Emulator to Chrome, turn it on for the
+page and reload. `npm test -- "in VR"` does the same with the emulator's own code (`iwer`).
+
 ## Keep it safe
 
 - Claude's words are shown through `src/md.ts` only (DOMPurify); never set HTML any other way.

@@ -230,7 +230,7 @@ mod engine;
 mod palace;
 pub use engine::engine_demo;
 pub use palace::{
-    demo_houses, item_facing, item_floor, item_view, items_through_floor, lookup, object_shapes,
-    palace, palace_with_roofs, rooms_for, PalaceHouse, PalaceObject, PalacePick, BASES, COVERINGS,
-    STYLES, TOPPERS,
+    demo_houses, item_facing, item_floor, item_stand, item_view, items_through_floor, lookup,
+    object_shapes, palace, palace_with_roofs, rooms_for, sign_faces, PalaceHouse, PalaceObject,
+    PalacePick, BASES, COVERINGS, FLOORS, STYLES, TOPPERS,
 };

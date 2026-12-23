@@ -534,7 +534,9 @@ holding JSON, and nothing else in it:
 ```palace
 {{\"topic\": \"Physics\", \"items\": [{{\"title\": \"Radio waves\", \"image\": \"A bed covered in \
 chocolate with a radio on top of it\", \"base\": \"bed\", \"covering\": \"chocolate\", \"on_top\": \
-\"radio\", \"content\": \"Radio waves are one of the ...\"}}]}}
+\"radio\", \"content\": \"Radio waves are one of the ...\"}}, {{\"title\": \"Cam lobe\", \"image\": \
+\"A giant egg on a spit, kicking a trapdoor open\", \"model\": {:?}, \"base\": \"table\", \
+\"content\": \"A cam lobe is ...\"}}]}}
 ```
 - `topic`: a broad subject in one or two words (Physics, Biology, World history, Cars), \
 the same each time for the same subject, so its ideas share one house.
@@ -543,8 +545,16 @@ for it. `title`: the idea in a few words, shown when the learner hovers the \
 object. `image`: the object in one sentence. `content`: the lesson for that idea in \
 Markdown, 40 to 120 words, complete on its own (it is read later, away from this chat), \
 ending with one line that ties the image to the idea.
-- Build each object from these lists only, choosing pieces that fit the idea or make it \
-memorable. `base` (furniture): {}. `covering` (what covers it, or null): {}. `on_top` (what \
+- Make each object with the app's 3D builder whenever its picture is not simply a piece \
+of furniture from the lists below: `model` holds the lines of a model, one string each, \
+written as MAKING A 3D MODEL says. Keep it to 4 to 14 lines, one bold thing (or two that \
+meet) that is recognised across a room by its shape and colour, standing on the floor with \
+its front towards z. It is shown still and scaled to fill its place in the room, so leave \
+out title, note, units, ground, view, sliders, links and anything that moves it. Draw what \
+`image` says, never words. Always give `base` as well, the nearest piece of furniture, \
+which stands in if the model can't be built.
+- Or build it from these lists only, without `model`, choosing pieces that fit the idea \
+or make it memorable. `base` (furniture): {}. `covering` (what covers it, or null): {}. `on_top` (what \
 sits on top, or null): {}.
 - The app shows the block as a card listing the stored objects; do not mention the block \
 or the JSON in your text.
@@ -621,6 +631,7 @@ an idea feel clearer than it is.
 
 {}",
         approaches(),
+        MADE_OBJECT,
         list(templates::BASES),
         list(templates::COVERINGS),
         list(templates::TOPPERS),
@@ -631,6 +642,16 @@ an idea feel clearer than it is.
         mnemo_3d::maker::prompt_guide()
     )
 }
+
+/// The palace object made with the 3D builder in the prompt's example.
+const MADE_OBJECT: [&str; 6] = [
+    "part Egg | ellipsoid 5 7 5 | at 0 13 0 | turn 0 0 60 | gold glossy",
+    "part Spit | cylinder 0.6 22 | at 0 13 0 | turn 90 0 0 | steel",
+    "part Stand | cone 2.5 0.8 13 | at 0 6.5 -9 | repeat 2 by 0 0 18 | wood",
+    "part Trapdoor | box 9 0.8 9 | at 9 5 0 | turn 0 0 -50 | red | glossy",
+    "+ ring 1.2 0.3 | at 0 0.8 0 | brass",
+    "part Frame | box 12 1.5 12 | at 9 0.75 0 | wood",
+];
 
 /// Each teaching approach with what it means, for the prompt.
 fn approaches() -> String {
@@ -758,6 +779,13 @@ mod tests {
         );
         assert!(p.contains("```palace"), "asks for the palace block");
         assert!(p.contains("grandfather clock") && p.contains("whipped cream"));
+        let start = p.find("```palace\n").unwrap() + 10;
+        let end = start + p[start..].find("\n```").unwrap();
+        let lesson = mnemo_core::palace::parse_block(&p[start..end]).expect("the palace example");
+        let made = lesson.items[1].object.model.as_deref().unwrap();
+        let model = mnemo_3d::Model::parse(made).expect("the made object");
+        assert_eq!(model.problems, Vec::<String>::new());
+        assert_eq!(model.spec.parts.len(), 6, "every line is drawn, two stands");
         assert!(p.contains("```video"), "asks for the video block");
         let start = p.find("```cards\n").unwrap() + 9;
         let end = start + p[start..].find("\n```").unwrap();

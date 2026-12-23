@@ -4,8 +4,8 @@
 
 use glam::{Mat4, Vec3};
 use mnemo_3d::templates::{
-    item_floor, item_view, items_through_floor, palace_with_roofs, PalaceHouse, PalaceObject,
-    PalacePick,
+    item_floor, item_stand, item_view, items_through_floor, palace_with_roofs, sign_faces,
+    PalaceHouse, PalaceObject, PalacePick, FLOORS,
 };
 use mnemo_3d::{Model, Pose, Scene, Sim};
 use mnemo_core::palace::Palace;
@@ -28,6 +28,8 @@ pub struct Stage {
     /// What each part of the palace stands for: (house, object), or a house alone.
     picks: Vec<(usize, Option<usize>)>,
     view: Option<(f32, f32)>,
+    /// The front of each house's sign.
+    signs: Vec<Vec3>,
 }
 
 impl Stage {
@@ -40,6 +42,7 @@ impl Stage {
             explode: 0.0,
             picks: Vec::new(),
             view: None,
+            signs: Vec::new(),
         }
     }
 
@@ -81,6 +84,7 @@ impl Stage {
                         base: i.object.base.clone(),
                         covering: i.object.covering.clone(),
                         on_top: i.object.on_top.clone(),
+                        model: i.object.model.clone(),
                     })
                     .collect(),
             })
@@ -96,6 +100,7 @@ impl Stage {
                 })
                 .collect(),
             view: item.filter(|_| house.is_some()).map(item_view),
+            signs: sign_faces(&houses),
             ..Stage::still(Scene::from_spec(&spec))
         }
     }
@@ -130,6 +135,10 @@ impl Stage {
                     "moves": self.sim.as_ref().is_some_and(|s| s.speed(i).is_some()),
                     "house": self.picks.get(i).map(|p| p.0),
                     "item": self.picks.get(i).and_then(|p| p.1),
+                    // Where to stand to look at this object, in VR.
+                    "stand": self.picks.get(i).and_then(|p| p.1).map(|item| {
+                        (p.rest.w_axis.truncate() + item_stand(item)).to_array()
+                    }),
                 })
             })
             .collect();
@@ -147,6 +156,9 @@ impl Stage {
             "min": b.min.to_array(),
             "max": b.max.to_array(),
             "view": self.view.map(|v| [v.0, v.1]),
+            // The palace's floors, for walking on them in VR.
+            "floors": (!self.picks.is_empty()).then_some([FLOORS.0, FLOORS.1]),
+            "signs": self.signs.iter().map(|s| s.to_array()).collect::<Vec<_>>(),
         })
     }
 
@@ -314,6 +326,13 @@ mod tests {
         }
         let street = Stage::palace(&p, None, None);
         assert!(street.picks.contains(&(1, Some(1))));
+        // What VR needs: where to stand for each object, the floors and the signs.
+        let info = street.info();
+        for part in info["parts"].as_array().unwrap() {
+            assert_eq!(part["stand"].is_array(), part["item"].is_u64());
+        }
+        assert_eq!(info["signs"].as_array().unwrap().len(), 2);
+        assert!(info["floors"].is_array() && Stage::engine().info()["floors"].is_null());
         let house = Stage::palace(&p, Some(1), Some(0));
         assert!(house.picks.iter().all(|(h, _)| *h == 1));
         assert!(house.view.is_some());

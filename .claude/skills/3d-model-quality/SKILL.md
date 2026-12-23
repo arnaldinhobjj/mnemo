@@ -337,6 +337,10 @@ object is furniture + a covering + a thing on top, chosen by name. The method:
   the whole object down to its slot only if it is too big.
 - Vary repeated detail (drips, spots, blobs) with a stable hash of the item's title, never a
   random generator, so the same palace looks the same every run.
+- An object can also be made for its idea with the 3D builder (`maker.rs`): the palace item's
+  `model` lines. `Model::as_one` merges it into one still part, scaled to fill the slot, so
+  picking, walks and VR treat it like any other. The catalogue's pieces stand in when it
+  can't be read. One part has one material, so its colours carry the look.
 - Test every combination: it validates, fits its slot and stays above the floor. Look at the
   `object` snapshot (every piece on a grid) and the `palace` snapshot after each change.
 - Leave open the sides the camera looks through (a doll's house), keep props that would

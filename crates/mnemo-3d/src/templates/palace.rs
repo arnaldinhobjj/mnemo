@@ -4,7 +4,9 @@
 //! catalogue: a piece of **furniture** ([`BASES`]), something it is **covered in**
 //! ([`COVERINGS`]) and something **on top** ([`TOPPERS`]), e.g. "a bed covered in chocolate
 //! with a radio on top". The AI chooses the picks by name; unknown names fall back to a
-//! default so a reply can never break the palace.
+//! default so a reply can never break the palace. Or it is an object the tutor made for the
+//! idea with the same 3D builder as every other model ([`crate::maker`]), stood in the same
+//! place at the same size.
 //!
 //! Houses grow: four objects per room, rooms fill a 2 × 2 floor, then a new floor goes on
 //! top. Every topic gets its own house in one of several styles (candy cottage, mushroom,
@@ -107,6 +109,9 @@ pub struct PalaceObject {
     pub base: String,
     pub covering: Option<String>,
     pub on_top: Option<String>,
+    /// The lines of a ```` ```model ```` block, drawn instead of the pieces above when they
+    /// can be read.
+    pub model: Option<String>,
 }
 
 /// One topic's house.
@@ -1398,8 +1403,47 @@ fn scale_shape(shape: Shape, k: f32) -> Shape {
     }
 }
 
+/// Tallest a made object stands: well under the ceiling.
+const MADE_HEIGHT: f32 = 19.0;
+/// Most triangles one made object may have, so that a full street still runs smoothly.
+const MADE_TRIANGLES: usize = 40_000;
+
+/// An object made with the 3D builder: scaled to fill its slot, standing on the floor.
+/// `None` when there is none, or nothing in it can be read.
+fn made(o: &PalaceObject) -> Option<(Vec<SubShape>, Material)> {
+    let model = crate::Model::parse(o.model.as_deref()?).ok()?;
+    let (shapes, material) = model.as_one(crate::spec::MAX_SUBSHAPES, MADE_TRIANGLES);
+    let part = PartBuilder::new("made", "made", "", &MAT_PAINT)
+        .with_all(shapes.clone())
+        .explode([0.0; 3], 0, 0.0);
+    let b = crate::Scene::from_spec(&AssemblySpec {
+        name: String::new(),
+        parts: vec![part],
+        mechanism: None,
+    })
+    .bounds();
+    let size = b.max - b.min;
+    let k = (SLOT / size.x.max(size.z).max(1e-3)).min(MADE_HEIGHT / size.y.max(1e-3));
+    if !k.is_finite() || shapes.is_empty() {
+        return None;
+    }
+    let mid = (b.min + b.max) * 0.5;
+    let shift = -Vec3::new(mid.x, b.min.y, mid.z) * k;
+    Some((transform(shapes, k, shift), material))
+}
+
 /// The sub-shapes of one object in its own frame, already scaled to fit a room slot.
 pub fn object_shapes(o: &PalaceObject) -> Vec<SubShape> {
+    object_look(o).0
+}
+
+/// An object's shapes and what it is made of.
+fn object_look(o: &PalaceObject) -> (Vec<SubShape>, Material) {
+    made(o).unwrap_or_else(|| (catalogue_shapes(o), object_material(o)))
+}
+
+/// An object built from the catalogue's pieces.
+fn catalogue_shapes(o: &PalaceObject) -> Vec<SubShape> {
     let base_name = lookup(BASES, &o.base).unwrap_or("bed");
     let built = base(base_name);
     let mut shapes = built.shapes;
@@ -1852,6 +1896,34 @@ pub fn item_facing(i: usize) -> f32 {
     slot(i).1.to_radians()
 }
 
+/// Where someone looking at item `i` stands, measured from the object: on the room's middle
+/// line, clear of the other objects, with the whole of this one in view.
+pub fn item_stand(i: usize) -> Vec3 {
+    let (at, _) = slot(i);
+    let back_wall = i % ITEMS_PER_ROOM < 2;
+    Vec3::new(0.0, 0.0, if back_wall { 7.0 } else { -1.0 }) - at
+}
+
+/// (Height from one floor to the next, height of the ground floor above the lawn).
+pub const FLOORS: (f32, f32) = (STOREY, SLAB);
+
+/// Where a house's sign stands, from the house's front left corner: the middle of its board,
+/// just in front of it and its post.
+const SIGN: Vec3 = Vec3::new(-6.0, 12.0, 14.0);
+
+/// The front of every house's sign, for writing its name there.
+pub fn sign_faces(houses: &[PalaceHouse]) -> Vec<Vec3> {
+    let mut x0 = 0.0;
+    houses
+        .iter()
+        .map(|h| {
+            let at = Vec3::new(x0, 0.0, 0.0) + SIGN + Vec3::new(0.0, 0.0, 0.7);
+            x0 += footprint(rooms_for(h.objects.len())).0 + GAP;
+            at
+        })
+        .collect()
+}
+
 /// Which floor item `i` is on (0 = ground).
 pub fn item_floor(i: usize) -> usize {
     room_cell(i / ITEMS_PER_ROOM).0
@@ -1921,16 +1993,21 @@ pub fn palace_with_roofs(houses: &[PalaceHouse], roofs: bool) -> (AssemblySpec, 
                 UP,
                 rgb(215, 200, 170),
             ),
-            painted(cyl(0.6, 12.0), p(-6.0, 6.0, 14.0), UP, DARK_WOOD),
+            painted(
+                cyl(0.6, 12.0),
+                p(SIGN.x, SIGN.y / 2.0, SIGN.z),
+                UP,
+                DARK_WOOD,
+            ),
             painted(
                 rbox([12.0, 5.0, 0.8], 0.4),
-                p(-6.0, 12.0, 14.0),
+                p(SIGN.x, SIGN.y, SIGN.z),
                 UP,
                 lk.trim,
             ),
             painted(
                 rbox([10.6, 3.6, 0.9], 0.3),
-                p(-6.0, 12.0, 14.05),
+                p(SIGN.x, SIGN.y, SIGN.z + 0.05),
                 UP,
                 lk.roof,
             ),
@@ -1992,12 +2069,13 @@ pub fn palace_with_roofs(houses: &[PalaceHouse], roofs: bool) -> (AssemblySpec, 
             let (f, ..) = room_cell(k);
             let (offset, yaw) = slot(i);
             let pos = off + room_centre(k) + offset + Vec3::new(0.0, SLAB, 0.0);
+            let (shapes, material) = object_look(o);
             let mut part =
                 PartBuilder::new(format!("h{h}-item{i}"), o.title.clone(), "", &MAT_PAINT)
-                    .with_all(object_shapes(o))
+                    .with_all(shapes)
                     .placed(pos.to_array(), [0.0, yaw, 0.0])
                     .explode([0.0, 1.0, 0.0], 1, f as f32 * 0.15);
-            part.material = object_material(o);
+            part.material = material;
             parts.push(part);
             picks.push(PalacePick::Item { house: h, item: i });
         }
@@ -2058,6 +2136,8 @@ pub fn demo_houses() -> Vec<PalaceHouse> {
                         base: BASES[n % BASES.len()].into(),
                         covering: Some(COVERINGS[n % COVERINGS.len()].into()),
                         on_top: Some(TOPPERS[n % TOPPERS.len()].into()),
+                        // One made with the 3D builder, among the catalogue's.
+                        model: (n == 17).then(|| crate::maker::samples::SPIDER.into()),
                     };
                     n += 1;
                     o
@@ -2085,6 +2165,7 @@ mod tests {
             base: base.into(),
             covering: Some(covering.into()),
             on_top: Some(on_top.into()),
+            model: None,
         }
     }
 
@@ -2242,5 +2323,79 @@ mod tests {
         let (spec, picks) = palace(&[]);
         spec.validate().unwrap();
         assert_eq!(picks.len(), 1);
+    }
+
+    #[test]
+    fn an_object_made_with_the_3d_builder_fits_its_place() {
+        use crate::maker::samples;
+        let texts = [
+            samples::SPIDER,
+            samples::PENDULUM,
+            "units: km\npart Pole | cylinder 0.1 900 | steel",
+            "part Coin | cylinder 40 0.2 | at 900 -70 3 | gold",
+        ];
+        for text in texts {
+            let mut o = object("Idea", "bed", "snow", "radio");
+            o.model = Some(text.into());
+            let (spec, picks) = palace(&[PalaceHouse {
+                topic: "T".into(),
+                style: 0,
+                objects: vec![o.clone()],
+            }]);
+            spec.validate().unwrap();
+            // Still one part to an object, so picking and walking work as before.
+            let item = PalacePick::Item { house: 0, item: 0 };
+            assert_eq!(picks.iter().filter(|p| **p == item).count(), 1);
+            let one = AssemblySpec {
+                name: "t".into(),
+                parts: vec![PartBuilder::new("o", "o", "", &MAT_PAINT)
+                    .with_all(object_shapes(&o))
+                    .explode([0.0; 3], 0, 0.0)],
+                mechanism: None,
+            };
+            let b = Scene::from_spec(&one).bounds();
+            let size = b.max - b.min;
+            assert!(b.min.y.abs() < 0.05, "stands on the floor: {}", b.min.y);
+            assert!(size.x.max(size.z) <= SLOT * 1.01 && size.y <= MADE_HEIGHT * 1.01);
+            assert!(size.max_element() > SLOT * 0.95, "fills its place: {size}");
+        }
+        // A model that can't be read leaves the pieces standing in for it.
+        let mut o = object("Idea", "bed", "snow", "radio");
+        let pieces = object_shapes(&o);
+        o.model = Some("nothing like a model".into());
+        assert_eq!(object_shapes(&o), pieces);
+    }
+
+    #[test]
+    fn there_is_room_to_stand_in_front_of_every_object() {
+        let (spec, picks) = palace(&demo_houses());
+        let scene = Scene::from_spec(&spec);
+        let boxes: Vec<_> = (0..picks.len())
+            .filter(|i| matches!(picks[*i], PalacePick::Item { .. }))
+            .map(|i| {
+                let one = AssemblySpec {
+                    parts: vec![spec.parts[i].clone()],
+                    ..spec.clone()
+                };
+                Scene::from_spec(&one).bounds()
+            })
+            .collect();
+        for (i, pick) in picks.iter().enumerate() {
+            let PalacePick::Item { item, .. } = pick else {
+                continue;
+            };
+            let at = scene.parts[i].rest.w_axis.truncate();
+            let me = at + item_stand(*item);
+            assert!((10.0..26.0).contains(&(me - at).length()));
+            // A person is about 5 dm across.
+            assert!(
+                !boxes
+                    .iter()
+                    .any(|b| (b.min.x - 1.0..b.max.x + 1.0).contains(&me.x)
+                        && (b.min.z - 1.0..b.max.z + 1.0).contains(&me.z)
+                        && (b.min.y..b.max.y).contains(&(me.y + 1.0))),
+                "in front of item {item}"
+            );
+        }
     }
 }

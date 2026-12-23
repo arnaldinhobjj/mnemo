@@ -11,6 +11,11 @@ Working list of everything still to build or check. Sections follow the mileston
 
 - [x] Web version (2026-12-23): Mnemo in a browser beside the Mac app, with the learner's own Claude key and no server (`crates/mnemo-lesson`, `crates/mnemo-web`, `web/`). Lessons with moving pictures, every kind of check, reviews, cards, the memory palace and 3D models in Three.js, the mind map, talking.
 - [?] Web version: only checked in Chromium against `scripts/mock_claude.py`. Try a real key; a real microphone and speakers (whether Mnemo hears itself: `isEcho` in `web/src/talk.ts`); Safari and Firefox; a slow laptop's frame rate with the engine running.
+- [x] VR (2026-12-23), in the web version through the headset's own browser (WebXR), made for Meta Quest, the most used headset: **Walk there in VR** puts the learner in the palace at life size (press the floor to go there, an object to look at it, a wall or the sky for the menu; the thumbstick turns and steps; Revisit asks what each due object stands for and grades it), and **See it in VR** on any 3D model puts it within reach, to pick up, stretch with both hands, run, cut open, pull apart and read about. Controllers and bare hands (`web/src/vr.ts`).
+- [?] VR: only checked in Meta's emulator. Try a real Quest: how smooth it is with a big palace, how readable the panel is, comfort, and that the page opens there (it needs hosting on https). Not in VR yet: talking to Mnemo, lessons and their pictures.
+- [x] Palace objects made for their idea with the 3D builder (2026-12-23): an item of a ```` ```palace ```` block can carry a `model`, drawn in its slot instead of the catalogue's pieces on the Mac and the web (`Model::as_one`, `templates::palace::made`). Picking a piece in the edit form replaces it.
+- [?] Palace objects made by real Claude: the prompt is only checked with its own example and the stand-in. Look at a few, and at how much longer a lesson takes with them.
+- [ ] Palace objects from the 3D builder stand still, and the houses still come from the catalogue.
 - [ ] Web version: where to host it (any static host works; Arnaldo decides).
 - [ ] Web version: not there yet: explainer videos, a local AI, the AI team, Research first, projects and files, photos and drawing on the picture, the study plan, roleplay set-up, picture cards, moving lessons between the Mac app and the browser.
 

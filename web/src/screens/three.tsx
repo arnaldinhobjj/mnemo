@@ -5,6 +5,7 @@ import type { Stage } from "../engine/mnemo.js";
 import { ask, toast } from "../engine";
 import type { Stage3D } from "../stage3d";
 import { Button } from "../ui";
+import { modelVr, useHeadset } from "../xr";
 
 export function ThreeD({ make, bare, onPick, focus }: {
   make: () => Stage | undefined;
@@ -16,11 +17,10 @@ export function ThreeD({ make, bare, onPick, focus }: {
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<Stage3D | null>(null);
+  const vr = useHeadset();
   const [, draw] = useState(0);
   const redraw = () => draw((n) => n + 1);
   const [part, setPart] = useState<number | null>(null);
-  const [apart, setApart] = useState(0);
-  const [values, setValues] = useState<Record<string, number>>({});
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
 
@@ -39,7 +39,6 @@ export function ThreeD({ make, bare, onPick, focus }: {
           pickRef.current?.(p, mine);
         };
         v.onTick = redraw;
-        setValues(Object.fromEntries(v.info.sliders.map((s) => [s.name, s.value])));
         focus?.(v);
         setView(v);
       })
@@ -81,16 +80,17 @@ export function ThreeD({ make, bare, onPick, focus }: {
             {info.parts.length > 1 && (
               <label class="slider">
                 <span>Pull apart</span>
-                <input type="range" min={0} max={1} step="any" value={apart} onInput={(e) => { const t = +e.currentTarget.value; setApart(t); view.explode(t); }} />
+                <input type="range" min={0} max={1} step="any" value={view.apart} onInput={(e) => { view.explode(+e.currentTarget.value); redraw(); }} />
               </label>
             )}
             {info.sliders.map((s) => (
               <label class="slider">
-                <span>{s.label} {+(values[s.name] ?? s.value).toPrecision(3)}{s.unit && ` ${s.unit}`}</span>
-                <input type="range" min={s.min} max={s.max} step="any" value={values[s.name] ?? s.value}
-                  onInput={(e) => { const v = +e.currentTarget.value; setValues({ ...values, [s.name]: v }); view.setSlider(s.name, v); }} />
+                <span>{s.label} {+view.values[s.name].toPrecision(3)}{s.unit && ` ${s.unit}`}</span>
+                <input type="range" min={s.min} max={s.max} step="any" value={view.values[s.name]}
+                  onInput={(e) => { view.setSlider(s.name, +e.currentTarget.value); redraw(); }} />
               </label>
             ))}
+            {vr && <Button kind="quiet" onClick={() => void modelVr(view)}>See it in VR</Button>}
           </div>
         </>
       )}
