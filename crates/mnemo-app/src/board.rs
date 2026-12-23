@@ -17,7 +17,7 @@ use mnemo_voice::speech::Pace;
 
 use crate::chat::{self, AnimClock, ReplyBlock};
 use crate::ui::{self, icon, ON_NIGHT, ON_NIGHT_MUTED};
-use crate::{App, Message, Tab, VoiceMsg};
+use crate::{App, Message, PlayerPlace, Playing, Tab, VoiceMsg};
 
 /// Width over height of the scenes and animations.
 pub const ASPECT: f32 = 1.6;
@@ -53,6 +53,14 @@ pub fn stage(app: &App) -> Stage {
     } else {
         Stage::Lesson
     }
+}
+
+/// The lesson's video playing on the board, if one is. On any other page it plays in its
+/// card in the conversation instead.
+pub fn playing(app: &App) -> Option<&Playing> {
+    app.player
+        .as_ref()
+        .filter(|p| matches!(p.place, PlayerPlace::Chat(_)) && stage(app) == Stage::Lesson)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -306,7 +314,11 @@ pub fn shelf_line<'a>(app: &App, msg: usize, b: usize, block: &ReplyBlock) -> El
 /// far along the bottom.
 fn lesson(app: &App) -> Element<'_, Message> {
     let key = current(app);
-    let shown = key.and_then(|k| block(app, k).map(|b| (k, b)));
+    // A video has the board to itself while it is open.
+    let video = playing(app);
+    let shown = key
+        .filter(|_| video.is_none())
+        .and_then(|k| block(app, k).map(|b| (k, b)));
 
     let mut head = Row::new().spacing(8).align_y(Alignment::Center).push(
         text(shown.map(|(_, b)| title_of(b)).unwrap_or_default())
@@ -382,7 +394,13 @@ fn lesson(app: &App) -> Element<'_, Message> {
                 .into(),
             _ => Space::new().into(),
         },
-        None => container(mascot(app, 300.0)).center(Length::Fill).into(),
+        None => match video {
+            Some(p) => container(chat::player_view(p, true))
+                .padding(12)
+                .style(ui::editor_panel)
+                .into(),
+            None => container(mascot(app, 300.0)).center(Length::Fill).into(),
+        },
     };
 
     // The learner's drawing lies over a scene or animation, and the tools under it.

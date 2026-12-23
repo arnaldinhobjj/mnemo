@@ -54,6 +54,7 @@ the result, and the mistakes made before.
 | `cargo run -p mnemo-app` | The app (`--project <dir>`, `--projects-dir <dir>`, or a `.glb` path). |
 | `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>` | PNG renders of the 3D engine (assembled, half and fully exploded, close-up, rear, cutaway, running) without a window. Add `palace` for a sample memory palace (four houses of different sizes) or `object` for every palace object on a grid. |
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. Names may be `scene:<sample or file>` or `scenes`. |
+| `cargo run -q -p mnemo-app --example film -- <out_dir> [film file]` | An 8-bit lesson video (`film.mp4`) and a sheet of its frames (`frames.png`), without a window, a key or a voice. Needs ffmpeg. |
 | `cargo run -q -p mnemo-app --example engine_sound -- <out.wav>` | The synthesised engine sound as a WAV file. |
 | `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API and Google's Interactions API (video): start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. For videos also set `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` (key `test-gemini-key`) and `MNEMO_VIDEO_POLL_MS=1000`; clips are ffmpeg test patterns, odd jobs inline and even ones by link. |
 | `python3 scripts/age_learner.py <Learner folder> <seconds>` | Moves a throwaway learner's saved times into the past (172800 = two days), to check what only shows on a later day: a landed idea turning solid, quick checks coming due. Stop the app first. |
@@ -299,6 +300,13 @@ Functions in code meant to be reused:
   `mnemo_app::video_player::Player::{open, tick, frame, play, pause, position, duration}`
   plays an MP4 (RGBA frames of `FRAME_W` × `FRAME_H`, sound on the default device); the app
   wraps it in `Playing` and shows it with `chat::player_view`.
+- `mnemo_core::video::{parse_film, Film, Part, Maker}`: read an 8-bit video written as plain
+  lines (`subject:`, `title:`, `part:`, the part's scene, `recap:`) from a ```` ```video ````
+  block, and who makes the videos. `mnemo_app::eightbit::{Reel, can_write, prompt_guide,
+  SAMPLE}` lays it out in time and draws any frame of it (320×180, a small fixed palette, its
+  own pixel font in `eightbit::font` and music in `eightbit::tune`);
+  `mnemo_app::video_jobs::{film, spawn_film, Reader, FilmState}` make the MP4 with ffmpeg on a
+  background thread, spoken by an installed voice if there is one.
 - `mnemo_app::notify::{send, command}`: show a system notification through `osascript`
   (macOS) or `notify-send` (Linux) without waiting; `command_for(os, …)` builds each
   system's command for tests.
@@ -316,8 +324,9 @@ Functions in code meant to be reused:
 
 ## Paid APIs (videos)
 
-Explainer videos (`video_jobs.rs`, the video card in `chat.rs`) call Gemini Omni
-Flash, which charges the user per second of video. Nothing paid may start before the learner
+Explainer videos are drawn on the computer in 8-bit pixel art by default (`eightbit`), at no
+cost. When the learner picks **Video AI** in the card's settings, they (`video_jobs.rs`, the
+video card in `chat.rs`) call Gemini Omni Flash instead, which charges the user per second of video. Nothing paid may start before the learner
 has pressed **Make video** at the current price (`App::video_price_agreed`). Test them only against
 `scripts/mock_claude.py` (see the `headless-app-verification` skill). Describe the art style
 in words, never by a studio's name, and keep English Language and English Literature off

@@ -1280,6 +1280,11 @@ impl Scene {
         )
     }
 
+    /// [`Scene::draw`] without its night sky, for a picture that brings its own.
+    pub fn draw_things(&self, t: f32) -> Vec<Shape> {
+        self.draw(t).split_off(BACKDROP_SHAPES)
+    }
+
     /// Every labelled thing at `t`, hidden ones too, in the order they were declared.
     pub fn things_at(&self, t: f32) -> Vec<Thing> {
         let m = self.moment(stepped(t));

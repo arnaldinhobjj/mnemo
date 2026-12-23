@@ -29,7 +29,7 @@ use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
-use crate::{ai_ui, slash, voice_ui, AiMsg, App, Message, PlayerPlace, Playing, VoiceMsg};
+use crate::{ai_ui, board, slash, voice_ui, AiMsg, App, Message, PlayerPlace, Playing, VoiceMsg};
 use mnemo_app::animations::{self, Animation, Segment};
 use mnemo_app::research;
 use mnemo_app::scenes::Scene;
@@ -4764,6 +4764,9 @@ fn palace_card<'a>(app: &'a App, lesson: &'a Lesson, cut_off: bool) -> Element<'
 /// ones, and the button that starts it or connects a video AI first.
 fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> {
     let board = &board;
+    if let Some(film) = &board.film {
+        return film_card(app, msg, board, film);
+    }
     use mnemo_app::video_jobs::SceneState;
     let ai = app.video_ai();
     let states: Vec<Option<SceneState>> = (0..board.scenes.len())
@@ -4823,7 +4826,11 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         .as_ref()
         .filter(|p| p.place == PlayerPlace::Chat(msg))
     {
-        col = col.push(player_view(p));
+        col = col.push(if board::playing(app).is_some() {
+            text("Playing on the board").size(12).color(MUTED).into()
+        } else {
+            player_view(p, false)
+        });
     }
     for (s, (scene, state)) in board.scenes.iter().zip(&states).enumerate() {
         let line = if scene.narration.trim().is_empty() {
@@ -4871,7 +4878,7 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         col = col.push(whole_video_row(app.full_video(board), msg, board));
     }
     if settings_open {
-        col = col.push(video_settings(app));
+        col = col.push(video_settings(app, true));
     } else if app.video_key.is_none() && !all_ready {
         col = col.push(
             row![
@@ -4986,6 +4993,136 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         .into()
 }
 
+/// The card of an 8-bit video Mnemo draws itself: its parts, how far it is, and Play.
+fn film_card<'a>(
+    app: &'a App,
+    msg: usize,
+    board: &Storyboard,
+    film: &video::Film,
+) -> Element<'a, Message> {
+    use mnemo_app::video_jobs::FilmState;
+    let state = app.film_state(board);
+    let settings_open = app.video_connect == Some(msg);
+    let mut col = column![row![
+        icon(&ui::VIDEO, 16.0, ui::ACCENT_INK),
+        text(format!("Video · {}", board.title))
+            .size(14)
+            .font(Font {
+                weight: Weight::Semibold,
+                ..ui::BODY
+            })
+            .width(Length::Fill),
+        button(text("Settings").size(12).wrapping(text::Wrapping::None))
+            .padding([3, 10])
+            .style(ui::toggle_chip(settings_open))
+            .on_press(Message::VideoConnect(msg)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(6);
+    let playing = app
+        .player
+        .as_ref()
+        .filter(|p| p.place == PlayerPlace::Chat(msg));
+    if let Some(p) = playing {
+        col = col.push(if board::playing(app).is_some() {
+            text("Playing on the board").size(12).color(MUTED).into()
+        } else {
+            player_view(p, false)
+        });
+    } else {
+        for (i, part) in film.parts.iter().enumerate() {
+            col = col.push(
+                row![
+                    text(format!("{}", i + 1))
+                        .size(12)
+                        .color(FAINT)
+                        .width(Length::Fixed(14.0)),
+                    text(part.heading.clone()).size(13).color(TEXT),
+                ]
+                .spacing(6),
+            );
+        }
+    }
+    if settings_open {
+        col = col.push(video_settings(app, false));
+    }
+    let note = |s: String, c: Color| text(s).size(12).color(c).width(Length::Fill);
+    let make = |label: &'static str| {
+        button(text(label).size(12).color(ui::ON_ACCENT))
+            .padding([5, 12])
+            .style(ui::round(ui::ACCENT, true))
+            .on_press(Message::VideoMake(msg))
+    };
+    let foot = match state {
+        Some(FilmState::Ready(_)) if playing.is_some() => None,
+        Some(FilmState::Ready(path)) => Some(row![
+            note(
+                if board.narrated {
+                    "8-bit, read aloud with captions".into()
+                } else {
+                    "8-bit, with captions and music".into()
+                },
+                MUTED
+            ),
+            button(
+                row![
+                    icon(&ui::VIDEO, 14.0, ui::ON_ACCENT),
+                    text("Play video").size(12).color(ui::ON_ACCENT)
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([5, 12])
+            .style(ui::round(ui::ACCENT, true))
+            .on_press(Message::PlayerOpen(
+                PlayerPlace::Chat(msg),
+                path,
+                board.title.clone(),
+            )),
+        ]),
+        Some(FilmState::Making(done)) => {
+            let cancelling = app.video_cancelling(board);
+            let mut stop = button(
+                text(if cancelling {
+                    "Cancelling…"
+                } else {
+                    "Cancel"
+                })
+                .size(12),
+            )
+            .padding([5, 12])
+            .style(ui::chip);
+            if !cancelling {
+                stop = stop.on_press(Message::VideoCancel(msg));
+            }
+            Some(row![
+                note(format!("Mnemo is drawing the video… {done}%"), MUTED),
+                stop
+            ])
+        }
+        Some(FilmState::Failed(e)) => Some(row![note(e, ui::BAD), make("Try again")]),
+        Some(FilmState::Cancelled) => {
+            Some(row![note("Cancelled".into(), MUTED), make("Try again")])
+        }
+        None => Some(row![
+            note("Drawn on this computer, free".into(), MUTED),
+            make("Make video")
+        ]),
+    };
+    if let Some(foot) = foot {
+        col = col.push(foot.spacing(8).align_y(Alignment::Center));
+    }
+    if let Some(m) = attempt_after_watching(app, msg) {
+        col = col.push(attempt_row(m));
+    }
+    container(col)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ui::editor_panel)
+        .into()
+}
+
 /// After an animation or a video: a quick check on the idea straight away, on the latest
 /// finished reply when it has no check of its own. Watching a demonstration makes an idea
 /// feel clear without making it more usable; an attempt shows which it is.
@@ -5034,11 +5171,11 @@ fn attempt_row(on_press: Message) -> Element<'static, Message> {
 
 /// The in-app video player: the picture, then play/pause, the time, a slider to seek,
 /// open in the system's player, and close.
-pub fn player_view(p: &Playing) -> Element<'_, Message> {
+pub fn player_view(p: &Playing, fill: bool) -> Element<'_, Message> {
     use mnemo_app::video_player::clock_text;
     let player = &p.player;
-    // Full window: the picture takes all the height the controls leave.
-    let tall = if p.full { Length::Fill } else { Length::Shrink };
+    // `fill`: the picture takes all the height the controls leave.
+    let tall = if fill { Length::Fill } else { Length::Shrink };
     let picture: Element<'_, Message> = match &p.image {
         Some(handle) => iced::widget::image(handle.clone())
             .width(Length::Fill)
@@ -5047,7 +5184,7 @@ pub fn player_view(p: &Playing) -> Element<'_, Message> {
             .into(),
         None => container(text("Loading…").size(12).color(FAINT))
             .center_x(Length::Fill)
-            .center_y(if p.full {
+            .center_y(if fill {
                 Length::Fill
             } else {
                 Length::Fixed(160.0)
@@ -5224,8 +5361,6 @@ fn whole_video_row<'a>(
         .into()
 }
 
-/// Inside a video card: which video AI makes the videos, its API key, and whether videos
-/// start on their own.
 /// "about $1.68 for 24 s of video" for `scenes` scenes.
 fn cost_line(ai: mnemo_llm::video::VideoAi, scenes: usize) -> String {
     let seconds = scenes as u32 * video::SCENE_SECONDS;
@@ -5235,7 +5370,79 @@ fn cost_line(ai: mnemo_llm::video::VideoAi, scenes: usize) -> String {
     )
 }
 
-fn video_settings(app: &App) -> Element<'_, Message> {
+/// Inside a video card: who makes the videos (Mnemo in 8-bit, or a video AI with its API key
+/// and limit), and whether they start on their own. `clips`: the card is for a video AI's
+/// clips, so its settings show whoever makes new videos.
+fn video_settings(app: &App, clips: bool) -> Element<'_, Message> {
+    use video::Maker;
+    let maker = app.video_settings.maker;
+    let mut choices = row![text("New videos").size(12).color(MUTED)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for (m, label) in [
+        (Maker::EightBit, "8-bit by Mnemo, free"),
+        (Maker::VideoAi, "Video AI, paid"),
+    ] {
+        choices = choices.push(
+            button(text(label).size(12).wrapping(text::Wrapping::None))
+                .padding([3, 10])
+                .style(ui::toggle_chip(m == maker))
+                .on_press(Message::VideoMaker(m)),
+        );
+    }
+    let mut body = column![choices].spacing(8);
+    if clips || maker == Maker::VideoAi {
+        body = body.push(video_ai_settings(app));
+    }
+    let auto = app.video_settings.automatic;
+    let narration = app.video_settings.narration;
+    body = body.push(
+        row![
+            button(
+                text(if auto {
+                    "Make videos automatically: on"
+                } else {
+                    "Make videos automatically: off"
+                })
+                .size(12),
+            )
+            .padding([3, 10])
+            .style(ui::toggle_chip(auto))
+            .on_press(Message::VideoAuto(!auto)),
+            button(
+                text(if narration {
+                    "Narration: on"
+                } else {
+                    "Narration: off (music only)"
+                })
+                .size(12),
+            )
+            .padding([3, 10])
+            .style(ui::toggle_chip(narration))
+            .on_press(Message::VideoNarration(!narration)),
+        ]
+        .spacing(6),
+    );
+    if maker == Maker::EightBit && narration && !app.voice.speech_ready() {
+        body = body.push(
+            text(
+                "Captions and music until Mnemo has a voice: set one up in Voice input, under \
+                 the message box.",
+            )
+            .size(12)
+            .color(FAINT),
+        );
+    }
+    container(body)
+        .padding([10, 12])
+        .width(Length::Fill)
+        .style(ui::composer_box)
+        .into()
+}
+
+/// The paid video AI's part of the settings: its price, this month's spending, the API key
+/// and the monthly limit.
+fn video_ai_settings(app: &App) -> Element<'_, Message> {
     use mnemo_llm::keys::{masked, Source};
     let ai = app.video_ai();
     let spent = app.video_spent_this_month();
@@ -5337,35 +5544,6 @@ fn video_settings(app: &App) -> Element<'_, Message> {
     if let Some(e) = &app.video_key_error {
         body = body.push(text(e.clone()).size(12).color(ui::BAD));
     }
-    let auto = app.video_settings.automatic;
-    let narration = app.video_settings.narration;
-    body = body.push(
-        row![
-            button(
-                text(if auto {
-                    "Make videos automatically: on"
-                } else {
-                    "Make videos automatically: off"
-                })
-                .size(12),
-            )
-            .padding([3, 10])
-            .style(ui::toggle_chip(auto))
-            .on_press(Message::VideoAuto(!auto)),
-            button(
-                text(if narration {
-                    "Narration: on"
-                } else {
-                    "Narration: off (music only)"
-                })
-                .size(12),
-            )
-            .padding([3, 10])
-            .style(ui::toggle_chip(narration))
-            .on_press(Message::VideoNarration(!narration)),
-        ]
-        .spacing(6),
-    );
     let cap = app.video_settings.monthly_cap;
     let mut caps = row![text("Monthly limit").size(12).color(MUTED)]
         .spacing(6)
@@ -5390,11 +5568,7 @@ fn video_settings(app: &App) -> Element<'_, Message> {
             .color(FAINT),
         );
     }
-    container(body)
-        .padding([10, 12])
-        .width(Length::Fill)
-        .style(ui::composer_box)
-        .into()
+    body.into()
 }
 
 /// Whether the predict-first animation at (`msg`, `block`) is still covered: nothing has

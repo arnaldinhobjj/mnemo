@@ -1,0 +1,36 @@
+subject: Physics
+title: Why is thunder late?
+part: Which comes first?
+land = ground green at 160,166
+storm = cloud grey "Storm" at 74,48 size 30
+flash = bolt yellow at 74,118 size 24 hidden
+you = person orange "You" at 254,128 size 24
+beat: You see a flash of lightning, and only later you hear the thunder.
+flash show
+flash glow
+beat: So it seems that the thunder happens after the lightning.
+storm shake
+storm emit sky wave to you 4
+beat: But both happen at the same moment, in the same place.
+flash glow
+storm shake
+part: A race over 1 km
+light = ball yellow "Light" at 44,62 size 15
+sound = ball sky "Sound" at 44,124 size 15
+end1 = flag red at 290,58 size 17
+end2 = flag red at 290,120 size 17
+fast = text yellow "0.000003 seconds" at 152,32 size 8 hidden
+slow = text sky "3 seconds" at 152,98 size 8 hidden
+beat: Light and sound set off from the storm together.
+light pulse
+sound pulse
+beat: Light covers a kilometre in about three millionths of a second.
+light to 254,62
+sound to 45,124
+fast show
+beat: Sound needs about three seconds for the same kilometre.
+sound to 254,124
+slow show
+recap: The flash and the bang happen together.
+recap: Light arrives almost at once. Sound is far slower.
+recap: Count the seconds and divide by 3: that is how many km away it is.

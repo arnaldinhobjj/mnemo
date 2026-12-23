@@ -189,3 +189,16 @@ own, the card ends with **Try a question on it** (`chat::attempt_after_watching`
 asks for a quick check on the reply's idea. Watching makes an idea feel clearer than it
 is, so keep that line when changing the card, and don't let an animation stand in for the
 explanation.
+
+## 8-bit videos
+
+A lesson's video (a `video` block that isn't JSON) is made of the same scenes, so a new kind
+of thing or movement in `scenes.rs` works in videos too: check it with
+`cargo run -q -p mnemo-app --example film -- <out_dir> [film file]` and look at `frames.png`.
+
+- Each part is one scene; labels are drawn in the video's own pixel font by `eightbit`, so
+  look for labels that touch another thing or the caption.
+- Don't copy a channel's characters, tune, logo or wording. The method is free to use:
+  the wrong guess first, the real cause with one number, a short recap.
+- `eightbit::prompt_guide()` tells the tutor how to write one. Its example is
+  `eightbit/thunder.film`, which the tests draw.

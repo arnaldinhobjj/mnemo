@@ -629,7 +629,18 @@ Two-tier pipeline so video always works, even without paid APIs:
 3. **Tier 2, generative video (optional, built-in adapters using the user's own API keys)**: send scene prompts to Veo/Runway/Luma/Kling-style APIs for cinematic clips and composite them in the same timeline.
 4. **Output**: in-app player, saved to the lesson, exportable as MP4. Jobs run in the background with progress and cost estimate shown before starting.
 
-**Built (generative explainer videos):** lessons in school subjects (every subject except
+**Built (8-bit explainer videos, Tier 1, the default):** the tutor writes a film in plain
+lines: a title, up to four parts (each a heading over a drawing in the scene language, whose
+beats are the captions) and a recap. Mnemo draws every frame itself (`mnemo_app::eightbit`) in
+8-bit pixel art: a starry night, a few bright flat colours, its own capital-letter pixel font,
+hard cuts, a recap that types itself out, and the dragon presenting. The music is made in code
+too, and the captions are read aloud when a speaking voice is installed. It is encoded with
+ffmpeg, costs nothing and sends nothing anywhere, so it starts on its own after a lesson, or
+when the learner asks for a video. It plays on the board. The method (code, not AI; a wrong
+guess first, one number as proof, a typed recap) comes from studying two 8-bit science
+channels Arnaldo named; no character, clip, tune or branding of theirs is used.
+
+**Built (generative explainer videos, a choice in the card's settings):** lessons in school subjects (every subject except
 English Language and English Literature; list in `mnemo_core::video::SUBJECTS`) at Overview
 depth or deeper end with a ```` ```video ```` storyboard of up to three scenes. Each scene
 becomes one 8-second clip from Gemini Omni 1.2 Flash (Google's Interactions API; Veo's old
@@ -651,8 +662,7 @@ included. Narration can be turned off: the clips then have music only and their 
 To keep one look, each storyboard names its recurring character and colours (`cast`), repeated
 in every prompt, and with ffmpeg the first scene is made first and a still from it is sent
 with the others as a reference image (falling back to words alone if that is refused).
-Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, checking the API and price against Google's own docs with a real key, and the local Tier 1
-renderer for learners without a video key.
+Next: a bundled ffmpeg (or AVFoundation) so joining and playing need no install, checking the API and price against Google's own docs with a real key.
 
 ---
 

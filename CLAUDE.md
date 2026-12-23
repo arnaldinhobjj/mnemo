@@ -55,7 +55,14 @@ read its two tables before adding or changing a way Mnemo teaches).
   at local servers and set `MNEMO_VOICE_MOCK` (see the `headless-app-verification` skill).
   Its build downloads sherpa-onnx's shared libraries from GitHub; where a proxy breaks that,
   curl the archive into a folder and set `SHERPA_ONNX_ARCHIVE_DIR`.
-- Explainer videos: `video_jobs.rs` (background clips) and the video card in `chat.rs`.
+- Explainer videos: `video_jobs.rs` (background work) and the video cards in `chat.rs`; a
+  video plays on the board (`board::playing`).
+  8-bit videos (the default, free): `eightbit` in `mnemo-app` draws a film (a title, one to
+  four parts in the scene language, a typed recap) on a 320×180 grid with its own font and
+  chiptune, narrated by the installed speaking voice if there is one;
+  `video_jobs::spawn_film` makes the MP4 with ffmpeg and `film_card` in `chat.rs` shows it.
+  Look at one with `cargo run -p mnemo-app --example film -- <out_dir> [film file]`.
+  Paid clips from a video AI are the other choice in the card's settings.
   Test them only against `scripts/mock_claude.py` (see the `headless-app-verification`
   skill); real clips cost the user money, and nothing paid may start before the learner agrees to
   the price shown on the card. Describe the art style in words, never by a

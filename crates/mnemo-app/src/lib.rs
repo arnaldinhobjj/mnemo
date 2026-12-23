@@ -1,6 +1,7 @@
 //! Mnemo desktop app: renderer, 3D viewer widget and UI.
 
 pub mod animations;
+pub mod eightbit;
 pub mod engine_sound;
 pub mod marking;
 pub mod mascot;

@@ -3,11 +3,12 @@
 
 use mnemo_3d::templates;
 use mnemo_core::teaching::Approach;
+use mnemo_core::video::Maker;
 use mnemo_core::Depth;
 use mnemo_llm::anthropic::Effort;
 
 /// How to teach. Kept the same between requests so it can be cached.
-pub fn system_prompt() -> String {
+pub fn system_prompt(maker: Maker) -> String {
     format!(
         "You are Mnemo, a patient tutor inside a desktop app. A lesson is a conversation in \
 front of a board: the board fills most of the window and shows one picture at a time (your \
@@ -583,39 +584,7 @@ before the block are enough; no lesson and no quick check.
 - The app shows the block as a card listing the fronts; do not mention the block or the \
 JSON in your text, and do not list the cards' answers anywhere else.
 
-Explainer videos:
-- When a lesson at Overview depth or deeper teaches one of these school subjects, the app \
-makes a short animated explainer video for it: {}. Never for English Language or English \
-Literature. For those lessons, end the reply (after the check question) with a fenced \
-block with the language `video` holding JSON, and nothing else in it:
-```video
-{{\"subject\": \"Biology\", \"title\": \"How a cell divides\", \"cast\": \"A round teal cell \
-with two small dot eyes and a soft glow; deep navy background with orange and pink \
-accents\", \"scenes\": [{{\"visual\": \"The round \
-teal cell floats in a dark blue space; its DNA coils into X-shaped chromosomes that line \
-up across the middle\", \"narration\": \"Before a cell splits, it copies every chromosome \
-and lines the copies up.\"}}]}}
-```
-- `subject`: exactly one of the subjects above. `title`: the idea in a few words. \
-`scenes`: 1 to {} scenes, about {} seconds each, in teaching order, building one idea.
-- `cast`: one sentence (under 40 words) describing the one recurring character or object \
-that carries the idea through every scene (its simple shape, colour and one feature) and \
-the two or three main colours. The app repeats it word for word in every scene so the \
-clips match; in `visual`, call it by the same short name (\"the teal cell\") rather than \
-describing it again.
-- `visual`: one or two sentences of what is seen and how it moves, as simple shapes, \
-objects, diagrams-without-words and small cute characters. No written words, numbers, \
-labels or logos on screen, and no real or famous people. The app adds the art style \
-itself, so do not describe it.
-- Every scene shows only what carries the idea: no decorative scenes, scenery or extra \
-characters, and in each `visual` say which part to look at and make it stand out (it \
-glows, grows or is the only thing moving). Details that are only there to be interesting \
-pull attention away from the idea.
-- `narration`: one or two short spoken sentences (under 25 words) said over that scene.
-- The app shows the block as a video card; do not mention the block or the JSON in your \
-text. A video or an animation adds to your explanation, never replaces it; after one, ask \
-the learner to use what it showed (predict, explain why, apply it), since watching makes \
-an idea feel clearer than it is.
+{}
 
 {}
 
@@ -624,9 +593,7 @@ an idea feel clearer than it is.
         list(templates::BASES),
         list(templates::COVERINGS),
         list(templates::TOPPERS),
-        list(mnemo_core::video::SUBJECTS),
-        mnemo_core::video::MAX_SCENES,
-        mnemo_core::video::SCENE_SECONDS,
+        video_guide(maker),
         mnemo_app::animations::prompt_catalog(),
         mnemo_3d::maker::prompt_guide()
     )
@@ -742,13 +709,68 @@ pub fn effort(depth: Depth) -> Effort {
     }
 }
 
+/// How to ask for a lesson's explainer video, for whoever makes it: Mnemo itself draws
+/// 8-bit videos (free), the learner's video AI makes clips from a storyboard (paid).
+fn video_guide(maker: Maker) -> String {
+    let subjects = list(mnemo_core::video::SUBJECTS);
+    let block = match maker {
+        Maker::EightBit => format!(
+            "For those lessons, end the reply (after the check question) with one fenced block \
+with the language `video`. The app draws it as an 8-bit pixel-art film with music, and reads \
+the captions aloud when it has a voice. Like this:\n{}",
+            mnemo_app::eightbit::prompt_guide()
+        ),
+        Maker::VideoAi => format!(
+            "For those lessons, end the reply (after the check question) with a fenced \
+block with the language `video` holding JSON, and nothing else in it:
+```video
+{{\"subject\": \"Biology\", \"title\": \"How a cell divides\", \"cast\": \"A round teal cell \
+with two small dot eyes and a soft glow; deep navy background with orange and pink \
+accents\", \"scenes\": [{{\"visual\": \"The round \
+teal cell floats in a dark blue space; its DNA coils into X-shaped chromosomes that line \
+up across the middle\", \"narration\": \"Before a cell splits, it copies every chromosome \
+and lines the copies up.\"}}]}}
+```
+- `subject`: exactly one of the subjects above. `title`: the idea in a few words. \
+`scenes`: 1 to {} scenes, about {} seconds each, in teaching order, building one idea.
+- `cast`: one sentence (under 40 words) describing the one recurring character or object \
+that carries the idea through every scene (its simple shape, colour and one feature) and \
+the two or three main colours. The app repeats it word for word in every scene so the \
+clips match; in `visual`, call it by the same short name (\"the teal cell\") rather than \
+describing it again.
+- `visual`: one or two sentences of what is seen and how it moves, as simple shapes, \
+objects, diagrams-without-words and small cute characters. No written words, numbers, \
+labels or logos on screen, and no real or famous people. The app adds the art style \
+itself, so do not describe it.
+- Every scene shows only what carries the idea: no decorative scenes, scenery or extra \
+characters, and in each `visual` say which part to look at and make it stand out (it \
+glows, grows or is the only thing moving). Details that are only there to be interesting \
+pull attention away from the idea.
+- `narration`: one or two short spoken sentences (under 25 words) said over that scene.
+",
+            mnemo_core::video::MAX_SCENES,
+            mnemo_core::video::SCENE_SECONDS
+        ),
+    };
+    format!(
+        "Explainer videos:
+- When a lesson at Overview depth or deeper teaches one of these school subjects, the app \
+makes a short animated explainer video for it: {subjects}. Never for English Language or \
+English Literature. When the learner asks for a video on one of these subjects, make it at \
+any depth, and keep the text short. {block}- The app shows the block as a video card; do not mention the block or what is in it in your \
+text. A video or an animation adds to your explanation, never replaces it; after one, ask \
+the learner to use what it showed (predict, explain why, apply it), since watching makes \
+an idea feel clearer than it is."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn prompt_teaches_memory_palaces_and_animations() {
-        let p = system_prompt();
+        let p = system_prompt(Maker::EightBit);
         assert!(p.contains("Memory palace"));
         assert!(p.contains("```animation"), "lists the animations");
         assert!(p.contains("```scene"), "explains how to draw a scene");
@@ -836,14 +858,22 @@ mod tests {
         // The example block in the prompt is one the app accepts.
         let start = p.find("```video\n").unwrap() + 9;
         let end = start + p[start..].find("\n```").unwrap();
-        assert!(mnemo_core::video::parse_block(&p[start..end]).is_some());
+        let board = mnemo_core::video::parse_block(&p[start..end]).unwrap();
+        let film = board.film.expect("a film the app draws");
+        assert!(mnemo_app::eightbit::can_write(&board.title, &film));
+        // With a video AI chosen, the example is a storyboard for its clips instead.
+        let ai = system_prompt(Maker::VideoAi);
+        let start = ai.find("```video\n").unwrap() + 9;
+        let end = start + ai[start..].find("\n```").unwrap();
+        let board = mnemo_core::video::parse_block(&ai[start..end]).unwrap();
+        assert!(board.film.is_none() && !board.scenes.is_empty());
         // Stable text only: nothing that changes between requests.
-        assert_eq!(p, system_prompt());
+        assert_eq!(p, system_prompt(Maker::EightBit));
     }
 
     #[test]
     fn the_prompt_says_how_to_teach_from_a_paper() {
-        let p = system_prompt();
+        let p = system_prompt(Maker::EightBit);
         assert!(p.contains(mnemo_core::paper::CONTEXT_HEADING));
         assert!(p.contains("Teaching from a research paper:"));
         assert!(p.contains("never give a number the paper does not have"));

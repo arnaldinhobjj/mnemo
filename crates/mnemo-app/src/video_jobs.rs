@@ -4,15 +4,18 @@
 //! is there, [`spawn_join`] joins them into one MP4 with ffmpeg. Progress comes back over a
 //! channel as [`News`], so the window never waits on the network or on ffmpeg.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::eightbit;
 use mnemo_core::video::{self as plan, Storyboard};
 use mnemo_llm::video::{self, Clip, Patience, Poll, Retry, VideoAi, VideoError};
+use mnemo_voice::speech::{Speaker, SpeechVoice};
 
 /// Where one scene's clip stands.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,10 +94,34 @@ pub enum JoinState {
     Failed(String),
 }
 
+/// Where a video Mnemo draws itself (see [`crate::eightbit`]) stands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FilmState {
+    /// Being made: how much is done, in percent.
+    Making(u8),
+    Ready(PathBuf),
+    Failed(String),
+    /// Stopped by the learner.
+    Cancelled,
+}
+
+/// Who reads a film's captions aloud: a speaking voice already on this computer.
+#[derive(Debug, Clone)]
+pub struct Reader {
+    pub voice: SpeechVoice,
+    pub voices_dir: PathBuf,
+    pub language: String,
+}
+
 /// What a background job reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum News {
     Scene(Update),
+    /// A drawn video got further, by [`Storyboard::id`].
+    Film {
+        board: String,
+        state: FilmState,
+    },
     /// Joining a storyboard's scenes into one video finished: the file, or why not.
     Joined {
         board: String,
@@ -415,6 +442,157 @@ pub fn ffmpeg() -> Option<PathBuf> {
 pub const NO_FFMPEG: &str = "Install ffmpeg to join the scenes into one video \
 (on macOS: brew install ffmpeg). Each scene still plays on its own.";
 
+/// What to tell the learner when ffmpeg is missing and Mnemo would draw a video.
+pub const FILM_NEEDS_FFMPEG: &str =
+    "Install ffmpeg to make videos (on macOS: brew install ffmpeg), then try again.";
+
+/// Draws `board`'s 8-bit film into `out` on a background thread, with `reader` speaking its
+/// captions if there is one. Nothing leaves this computer and nothing is paid for. Setting
+/// the returned flag stops it.
+pub fn spawn_film(
+    board: &Storyboard,
+    out: PathBuf,
+    reader: Option<Reader>,
+    tx: Sender<News>,
+) -> Arc<AtomicBool> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    let board = board.clone();
+    std::thread::spawn(move || {
+        let id = board.id();
+        let tell = |state| {
+            let _ = tx.send(News::Film {
+                board: id.clone(),
+                state,
+            });
+        };
+        let mut last = 0;
+        let made = ffmpeg()
+            .ok_or_else(|| FILM_NEEDS_FFMPEG.to_string())
+            .and_then(|f| {
+                film(&f, &board, &out, reader.as_ref(), &flag, &mut |done| {
+                    let pc = (done * 100.0) as u8;
+                    if pc > last {
+                        last = pc;
+                        tell(FilmState::Making(pc.min(99)));
+                    }
+                })
+            });
+        tell(match made {
+            _ if flag.load(Ordering::Relaxed) => FilmState::Cancelled,
+            Ok(()) => FilmState::Ready(out.clone()),
+            Err(e) => FilmState::Failed(e),
+        });
+    });
+    cancel
+}
+
+/// Makes `board`'s film into `out` (written to a temporary file first, so `out` only ever
+/// holds a whole video). `progress` hears how much is done (0 to 1).
+pub fn film(
+    ffmpeg: &Path,
+    board: &Storyboard,
+    out: &Path,
+    reader: Option<&Reader>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<(), String> {
+    let plan = board
+        .film
+        .as_ref()
+        .ok_or("This video has nothing to draw.")?;
+    if !eightbit::can_write(&board.title, plan) {
+        return Err("Mnemo's 8-bit videos can only be written in the Latin alphabet.".into());
+    }
+    let stopped = || cancel.load(Ordering::Relaxed);
+    // Without a voice that works, the film has captions and music only.
+    let speaker = reader.and_then(|r| Some((Speaker::load(r.voice, &r.voices_dir).ok()?, r)));
+    const VOICES: f32 = 0.3;
+    let share = if speaker.is_some() { VOICES } else { 0.0 };
+    let reel = eightbit::Reel::new(
+        &board.title,
+        plan,
+        |line| {
+            let (s, r) = speaker.as_ref().filter(|_| !stopped())?;
+            s.say(line, &r.language).ok()
+        },
+        |done| progress(done * share),
+    )
+    .ok_or("Mnemo couldn't read this video's drawings.")?;
+    if stopped() {
+        return Err("Stopped.".into());
+    }
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let (sound, tmp) = (out.with_extension("wav"), out.with_extension("part"));
+    let result = std::fs::write(&sound, eightbit::tune::wav(&reel.sound()))
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            encode(ffmpeg, &reel, &sound, &tmp, cancel, &mut |done| {
+                progress(share + done * (1.0 - share))
+            })
+        })
+        .and_then(|()| std::fs::rename(&tmp, out).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(&sound);
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
+/// Hands every frame of `reel` to ffmpeg, which enlarges it with hard square pixels and
+/// joins it to `sound`.
+fn encode(
+    ffmpeg: &Path,
+    reel: &eightbit::Reel,
+    sound: &Path,
+    out: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<(), String> {
+    let (w, h, k) = (eightbit::W, eightbit::H, eightbit::SCALE);
+    let mut child = Command::new(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24"])
+        .args(["-s", &format!("{w}x{h}"), "-r", &eightbit::FPS.to_string()])
+        .args(["-i", "pipe:0", "-i"])
+        .arg(sound)
+        .args(["-vf", &format!("scale={}:{}:flags=neighbor", w * k, h * k)])
+        .args(["-c:v", "libx264", "-preset", "fast", "-crf", "16"])
+        .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k"])
+        .args(["-shortest", "-movflags", "+faststart", "-f", "mp4"])
+        .arg(out)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Couldn't start ffmpeg: {e}"))?;
+    let mut pipe = child.stdin.take().ok_or("Couldn't talk to ffmpeg.")?;
+    let frames = reel.frames();
+    for i in 0..frames {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            break;
+        }
+        let frame = reel.frame(i as f32 / eightbit::FPS as f32);
+        // ffmpeg stopped early: what it says below is the reason.
+        if pipe.write_all(&frame.bytes()).is_err() {
+            break;
+        }
+        progress((i + 1) as f32 / frames as f32);
+    }
+    drop(pipe);
+    let o = child.wait_with_output().map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        let why = String::from_utf8_lossy(&o.stderr);
+        Err(format!(
+            "ffmpeg couldn't make the video: {}",
+            why.lines().last().unwrap_or("no reason given")
+        ))
+    }
+}
+
 /// The list file ffmpeg's concat demuxer reads: one `file '…'` line per clip, with single
 /// quotes in paths escaped the way it expects.
 pub fn concat_list(clips: &[PathBuf]) -> String {
@@ -525,6 +703,7 @@ mod tests {
             scenes: vec![s],
             cast: "A round blue planet with a ring".into(),
             narrated: true,
+            film: None,
         };
         let c = clip(&board, 0).unwrap();
         assert!(c.prompt.contains("flat 2D vector"));
@@ -589,6 +768,32 @@ mod tests {
         let png = still(&ffmpeg, &clip).expect("a still");
         assert!(png.starts_with(b"\x89PNG"));
         assert!(still(&ffmpeg, &dir.join("missing.mp4")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn draws_a_film_into_a_playable_file() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = std::env::temp_dir().join(format!("mnemo-film-{}", std::process::id()));
+        // One short beat, so the test stays quick.
+        let board = plan::parse_block(
+            "subject: Physics\ntitle: Spin\npart: One\nb = ball at 100,100\nbeat: It moves.\n\
+             b to 200,100",
+        )
+        .unwrap();
+        let out = plan::video_path(&dir, "chat", &board);
+        let mut heard = Vec::new();
+        let go = AtomicBool::new(false);
+        film(&ffmpeg, &board, &out, None, &go, &mut |p| heard.push(p)).unwrap();
+        assert!(std::fs::metadata(&out).unwrap().len() > 10_000);
+        assert!(heard.windows(2).all(|w| w[0] <= w[1]) && heard.last() == Some(&1.0));
+        let kept: Vec<_> = std::fs::read_dir(out.parent().unwrap()).unwrap().collect();
+        assert_eq!(kept.len(), 1, "no temporary files left");
+        // Stopped: nothing is kept.
+        std::fs::remove_file(&out).unwrap();
+        let stop = AtomicBool::new(true);
+        assert!(film(&ffmpeg, &board, &out, None, &stop, &mut |_| {}).is_err());
+        assert!(!out.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
