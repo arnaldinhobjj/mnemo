@@ -16,13 +16,17 @@ export class Stage3D {
   onPick: (part: number | null) => void = () => {};
   /** Called a few times a second while it runs. */
   onTick: () => void = () => {};
-  private renderer: THREE.WebGLRenderer;
-  private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
+  /** How far it is pulled apart, 0 to 1. */
+  apart = 0;
+  /** Where each slider is. */
+  values: Record<string, number>;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
+  readonly floor: THREE.Mesh;
   private controls: OrbitControls;
   private meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>[] = [];
   private planes: THREE.Plane[] = [];
-  private floor: THREE.Mesh;
   private key: THREE.DirectionalLight;
   private env: THREE.Texture;
   private frame = 0;
@@ -39,6 +43,7 @@ export class Stage3D {
   ) {
     this.info = JSON.parse(stage.info());
     this.cut = this.info.startCut;
+    this.values = Object.fromEntries(this.info.sliders.map((s) => [s.name, s.value]));
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }));
     r.setPixelRatio(Math.min(2, devicePixelRatio));
     r.localClippingEnabled = true;
@@ -159,7 +164,12 @@ export class Stage3D {
     this.dirty = true;
   }
 
-  private bounds(of?: (part: number) => boolean): THREE.Box3 {
+  /** The paint of what isn't an object: houses and lawns. */
+  painted() {
+    return this.meshes.filter((_, i) => this.info.parts[i].item === null).map((m) => m.material);
+  }
+
+  bounds(of?: (part: number) => boolean): THREE.Box3 {
     const box = new THREE.Box3();
     this.scene.updateMatrixWorld();
     this.meshes.forEach((m, i) => {
@@ -184,11 +194,17 @@ export class Stage3D {
     this.camera.position.copy(ball.center).addScaledVector(dir, far);
     this.controls.minDistance = ball.radius * 0.4;
     this.controls.maxDistance = far * 4;
-    const all = of ? this.bounds() : box;
-    const whole = all.getBoundingSphere(new THREE.Sphere());
+    const whole = this.light(of ? this.bounds() : box);
     this.camera.near = Math.max(0.01, far / 200);
     this.camera.far = far * 6 + whole.radius * 4;
     this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.dirty = true;
+  }
+
+  /** Points the light and its shadow at everything in `all`. Returns the ball round it. */
+  private light(all: THREE.Box3): THREE.Sphere {
+    const whole = all.getBoundingSphere(new THREE.Sphere());
     this.key.position.copy(whole.center).add(new THREE.Vector3(2.2, 4, 2.6).normalize().multiplyScalar(whole.radius * 3));
     this.key.target.position.copy(whole.center);
     const s = this.key.shadow.camera;
@@ -199,13 +215,12 @@ export class Stage3D {
     s.updateProjectionMatrix();
     this.floor.position.set(whole.center.x, all.min.y - whole.radius * 0.002, whole.center.z);
     this.floor.scale.setScalar(whole.radius * 8);
-    this.controls.update();
-    this.dirty = true;
+    return whole;
   }
 
   private fit() {
     const { clientWidth: w, clientHeight: h } = this.box;
-    if (!w || !h) return;
+    if (!w || !h || this.renderer.xr.isPresenting) return;
     const first = this.camera.aspect === 1;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
@@ -219,13 +234,19 @@ export class Stage3D {
     const at = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(at, this.camera);
-    const hit = ray.intersectObjects(this.meshes.filter((m) => m.visible)).find((h) => {
-      const i = this.meshes.indexOf(h.object as (typeof this.meshes)[number]);
-      return !(this.cut && this.info.parts[i].cut && h.point.z > this.planes[i].constant);
-    });
-    const part = hit ? this.meshes.indexOf(hit.object as (typeof this.meshes)[number]) : null;
+    const part = this.hit(ray)?.part ?? null;
     this.pick(part);
     this.onPick(part);
+  }
+
+  /** The first part a ray meets, leaving out what is cut away. */
+  hit(ray: THREE.Raycaster): { part: number; point: THREE.Vector3; normal: THREE.Vector3 } | null {
+    for (const h of ray.intersectObjects(this.meshes.filter((m) => m.visible))) {
+      const part = this.meshes.indexOf(h.object as (typeof this.meshes)[number]);
+      if (this.cut && this.info.parts[part].cut && h.point.z > this.planes[part].constant) continue;
+      return { part, point: h.point, normal: h.face!.normal.clone().transformDirection(h.object.matrixWorld) };
+    }
+    return null;
   }
 
   pick(part: number | null) {
@@ -234,9 +255,11 @@ export class Stage3D {
   }
 
   explode(t: number) {
+    this.apart = t;
     this.stage.explode(t);
     this.place();
-    this.frameAll(true);
+    if (this.renderer.xr.isPresenting) this.light(this.bounds());
+    else this.frameAll(true);
   }
 
   setCut(on: boolean) {
@@ -245,6 +268,7 @@ export class Stage3D {
   }
 
   setSlider(name: string, value: number) {
+    this.values[name] = value;
     if (this.stage.set(name, value)) {
       // Its parts were made again; the sliders are as they were.
       (this.info as StageInfo).parts = (JSON.parse(this.stage.info()) as StageInfo).parts;
@@ -259,9 +283,9 @@ export class Stage3D {
     this.place();
   }
 
-  /** Knocks a part away from the viewer. */
-  nudge(part: number) {
-    const d = this.camera.position.clone().sub(this.controls.target).setY(0).normalize();
+  /** Knocks a part away from the viewer, or from where they stand in VR. */
+  nudge(part: number, from = this.camera.position, to = this.controls.target) {
+    const d = from.clone().sub(to).setY(0).normalize();
     this.running = true;
     this.stage.nudge(part, -d.x, 0.12, -d.z);
   }
@@ -270,8 +294,60 @@ export class Stage3D {
     return this.stage.speed(part);
   }
 
+  /**
+   * Draws in a headset until its session ends. The headset's own space is `rig`, in metres:
+   * its scale says how many of the model's units one metre is. `each` runs before a picture.
+   */
+  async present(session: XRSession, rig: THREE.Group, each: (dt: number) => void): Promise<void> {
+    const r = this.renderer;
+    cancelAnimationFrame(this.frame);
+    this.controls.enabled = false;
+    const before = this.camera.clone();
+    const ended = new Promise<void>((done) => {
+      const end = () => {
+        r.xr.removeEventListener("sessionend", end);
+        r.setAnimationLoop(null);
+        r.xr.enabled = false;
+        rig.removeFromParent();
+        rig.remove(this.camera);
+        this.camera.copy(before, false);
+        this.controls.enabled = true;
+        this.last = performance.now();
+        this.fit();
+        this.frameAll();
+        this.loop();
+        this.onTick();
+        done();
+      };
+      r.xr.addEventListener("sessionend", end);
+    });
+    this.scene.add(rig);
+    rig.add(this.camera);
+    // Between the headset and the model everything is measured in metres.
+    this.camera.near = 0.05;
+    this.camera.far = 500;
+    r.xr.enabled = true;
+    r.xr.setReferenceSpaceType("local-floor");
+    r.setAnimationLoop(() => {
+      each(this.advance());
+      this.renderer.render(this.scene, this.camera);
+    });
+    await r.xr.setSession(session);
+    return ended;
+  }
+
   private loop = () => {
     this.frame = requestAnimationFrame(this.loop);
+    this.advance();
+    this.controls.update();
+    if (this.dirty) {
+      this.dirty = false;
+      this.renderer.render(this.scene, this.camera);
+    }
+  };
+
+  /** Runs what moves up to now. Returns the seconds since the last picture. */
+  private advance(): number {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
@@ -283,14 +359,12 @@ export class Stage3D {
         this.onTick();
       }
     }
-    this.controls.update();
-    if (this.dirty) {
-      this.dirty = false;
-      this.renderer.render(this.scene, this.camera);
-    }
-  };
+    return dt;
+  }
 
   close() {
+    void this.renderer.xr.getSession()?.end().catch(() => {});
+    this.renderer.setAnimationLoop(null);
     cancelAnimationFrame(this.frame);
     this.size.disconnect();
     this.controls.dispose();

@@ -520,7 +520,7 @@ pub fn palace(e: &Engine) -> Value {
                 "items": h.items.iter().map(|i| json!({
                     "title": i.title,
                     "image": i.image,
-                    "object": i.object.describe(),
+                    "object": i.looks(),
                     "content": i.content,
                     "due": i.recall.is_due(now),
                     "chat": i.chat.as_ref().filter(|c| e.chats.contains_key(*c)),

@@ -19,7 +19,8 @@ use crate::chat_store::now_secs;
 const FILE: &str = "palace.json";
 
 /// The object that stands for an idea: a piece of furniture, what covers it and what sits
-/// on top, chosen by name from the 3D catalogue (unknown names are drawn as a default).
+/// on top, chosen by name from the 3D catalogue (unknown names are drawn as a default); or
+/// one the tutor made for it with the 3D builder.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Object {
     pub base: String,
@@ -27,10 +28,14 @@ pub struct Object {
     pub covering: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_top: Option<String>,
+    /// The object as the lines of a ```` ```model ```` block. Drawn instead of the pieces,
+    /// which stand in for it if it can't be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl Object {
-    /// The object in words: "A bed covered in snow with a magnet on top".
+    /// The object's pieces in words: "A bed covered in snow with a magnet on top".
     pub fn describe(&self) -> String {
         let a = |noun: &str| {
             let n = noun.trim();
@@ -83,6 +88,19 @@ pub struct Item {
     /// How walks through the palace went for this item.
     #[serde(default, skip_serializing_if = "Recall::is_new")]
     pub recall: Recall,
+}
+
+impl Item {
+    /// The object in words, without saying what it stands for. The picture's own words when
+    /// it was made for the idea, since its pieces are only a stand-in.
+    pub fn looks(&self) -> String {
+        let image = self.image.trim();
+        if self.object.model.is_some() && !image.is_empty() {
+            image.to_string()
+        } else {
+            self.object.describe()
+        }
+    }
 }
 
 /// Days until the next review after 1, 2, 3… remembered answers in a row; the last one
@@ -431,6 +449,7 @@ impl Palace {
             base: edit.object.base.trim().to_string(),
             covering: edit.object.covering.filter(|c| !c.trim().is_empty()),
             on_top: edit.object.on_top.filter(|c| !c.trim().is_empty()),
+            model: edit.object.model.filter(|c| !c.trim().is_empty()),
         };
         if stays {
             return Ok((house, item));
@@ -527,14 +546,41 @@ struct RawItem {
     #[serde(default)]
     on_top: Option<String>,
     #[serde(default)]
+    model: Option<Lines>,
+    #[serde(default)]
     content: String,
+}
+
+/// A model's lines as a list, or as one text. Anything else is passed over, so one odd value
+/// never loses a whole lesson.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Lines {
+    List(Vec<String>),
+    Text(String),
+    Other(serde::de::IgnoredAny),
+}
+
+/// Longest model kept with an object, in characters.
+const MAX_MODEL: usize = 12_000;
+
+impl Lines {
+    fn text(self) -> Option<String> {
+        let text = match self {
+            Lines::List(l) => l.join("\n"),
+            Lines::Text(t) => t,
+            Lines::Other(_) => return None,
+        };
+        let text = text.trim();
+        (!text.is_empty() && text.len() <= MAX_MODEL).then(|| text.to_string())
+    }
 }
 
 /// Most items one reply may add, so a runaway reply cannot flood the palace.
 pub const MAX_ITEMS_PER_LESSON: usize = 12;
 
 /// Reads the JSON inside a ```` ```palace ```` block:
-/// `{"topic": "...", "items": [{"title", "image", "base", "covering", "on_top", "content"}]}`.
+/// `{"topic": "...", "items": [{"title", "image", "base", "covering", "on_top", "model", "content"}]}`.
 /// Items without a title are dropped; `None` when nothing usable is left.
 pub fn parse_block(json: &str) -> Option<Lesson> {
     let raw: RawBlock = serde_json::from_str(json.trim()).ok()?;
@@ -554,6 +600,7 @@ pub fn parse_block(json: &str) -> Option<Lesson> {
                 base: i.base.trim().to_string(),
                 covering: clean(i.covering),
                 on_top: clean(i.on_top),
+                model: i.model.and_then(Lines::text),
             },
             content: i.content.trim().to_string(),
             created: 0,
@@ -660,6 +707,7 @@ mod tests {
             base: b.into(),
             covering: c.map(Into::into),
             on_top: t.map(Into::into),
+            model: None,
         };
         assert_eq!(
             o("bed", Some("snow"), Some("magnet")).describe(),
@@ -823,5 +871,39 @@ mod tests {
         assert_eq!(lesson.items[1].object.covering, None);
         assert!(parse_block("not json").is_none());
         assert!(parse_block(r#"{"topic":"x","items":[]}"#).is_none());
+    }
+
+    #[test]
+    fn an_object_can_be_made_by_the_3d_builder() {
+        let read = |model: &str| {
+            let json = format!(
+                r#"{{"topic":"Cars","items":[{{"title":"Lobe","image":"An egg on a spit","base":"table","model":{model},"content":"x"}}]}}"#
+            );
+            parse_block(&json).unwrap().items.remove(0)
+        };
+        let made = read(r#"["part Egg | ball 1", "part Spit | rod 0.1 4"]"#);
+        assert_eq!(
+            made.object.model.as_deref(),
+            Some("part Egg | ball 1\npart Spit | rod 0.1 4")
+        );
+        assert_eq!(made.looks(), "An egg on a spit");
+        assert_eq!(
+            read(r#""part Egg | ball 1""#).object.model.as_deref(),
+            Some("part Egg | ball 1")
+        );
+        for odd in ["null", "7", "[]", r#"" ""#, "[1, 2]"] {
+            let i = read(odd);
+            assert_eq!(
+                (i.object.model.as_ref(), i.looks().as_str()),
+                (None, "A table")
+            );
+        }
+        // It is saved, and an edit keeps it.
+        let mut p = Palace::default();
+        p.add("Cars", made);
+        let mut p: Palace = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        let e = ItemEdit::of(&p.houses[0].items[0], "Cars");
+        p.edit_item((0, 0), e).unwrap();
+        assert!(p.houses[0].items[0].object.model.is_some());
     }
 }

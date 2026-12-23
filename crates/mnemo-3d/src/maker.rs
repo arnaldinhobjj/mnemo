@@ -221,6 +221,66 @@ impl Model {
         scene
     }
 
+    /// The whole model as the sub-shapes of one part, still and in its modelled place, for
+    /// putting it in another scene (an object in the memory palace). When there are more
+    /// than `most` shapes, or more triangles than `triangles`, the smallest are left out.
+    pub fn as_one(&self, most: usize, budget: usize) -> (Vec<SubShape>, Material) {
+        let mut all: Vec<(f32, Material, SubShape)> = Vec::new();
+        for p in &self.spec.parts {
+            let part = crate::mesh::transform(p.position, p.rotation_deg)
+                * Mat4::from_scale(Vec3::splat(p.scale));
+            let own = p.shape.iter().map(|s| SubShape {
+                shape: s.clone(),
+                position: [0.0; 3],
+                rotation_deg: [0.0; 3],
+                color: None,
+            });
+            for mut s in own.chain(p.shapes.iter().cloned()) {
+                let at = part * crate::mesh::transform(s.position, s.rotation_deg);
+                let (_, turn, place) = at.to_scale_rotation_translation();
+                s.position = place.into();
+                s.rotation_deg = turn_deg(turn);
+                s.color = s.color.or(Some(p.color));
+                let (min, max) = build_shape(&s.shape)
+                    .positions
+                    .iter()
+                    .map(|q| Vec3::from(*q))
+                    .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), q| {
+                        (lo.min(q), hi.max(q))
+                    });
+                all.push(((max - min).length(), p.material, s));
+            }
+        }
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // One part has one material: the one that covers most of it.
+        let mut cover: Vec<(Material, f32)> = Vec::new();
+        for (size, m, _) in &all {
+            match cover.iter_mut().find(|c| c.0 == *m) {
+                Some(c) => c.1 += size * size,
+                None => cover.push((*m, size * size)),
+            }
+        }
+        let material = cover
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or_else(Material::default, |c| c.0);
+        let mut left = budget;
+        let shapes = all
+            .into_iter()
+            .map(|a| a.2)
+            .filter(|s| {
+                let cost = triangles(&s.shape);
+                let fits = cost <= left;
+                if fits {
+                    left -= cost;
+                }
+                fits
+            })
+            .take(most)
+            .collect();
+        (shapes, material)
+    }
+
     /// True if anything moves when the model is run.
     pub fn can_run(&self) -> bool {
         self.moves.iter().any(|m| m.is_body() || m.show.is_some())

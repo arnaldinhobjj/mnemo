@@ -30,6 +30,7 @@ fn catalogue() -> mnemo_3d::AssemblySpec {
                 base: BASES[i % BASES.len()].into(),
                 covering: Some(COVERINGS[i % COVERINGS.len()].into()),
                 on_top: Some(TOPPERS[i].into()),
+                model: None,
             };
             let mut shapes = object_shapes(&o);
             for s in &mut shapes {

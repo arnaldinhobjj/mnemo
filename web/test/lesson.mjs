@@ -6,7 +6,7 @@
  */
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -49,6 +49,7 @@ async function learner({ key = KEY, days = 0, init, ...options } = {}) {
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("console", (m) => process.env.LOUD && console.log(m.text().slice(0, 400)));
   page.on("pageerror", (e) => errors.push(String(e.stack ?? e)));
   if (key) await page.addInitScript((k) => window === top && localStorage.setItem("mnemo-claude-key", k), key);
   if (init) await page.addInitScript(init);
@@ -88,7 +89,176 @@ const drawn = (page, selector) =>
     return x.getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0);
   });
 
+/** An emulated Meta Quest 3 (Meta's own emulator), with a right hand to point and press. */
+async function headset(me) {
+  const { page } = me;
+  const point = (at) =>
+    page.evaluate(([x, y, z]) => {
+      const c = window.quest.controllers.right;
+      c.position.set(0.18, 1.3, -0.15);
+      // Turn the controller's beam (its -z) towards the point: up or down first, then round.
+      const [dx, dy, dz] = [x - 0.18, y - 1.3, z + 0.15];
+      const [yaw, pitch] = [Math.atan2(-dx, -dz) / 2, Math.atan2(dy, Math.hypot(dx, dz)) / 2];
+      const [sy, cy, sp, cp] = [Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch)];
+      c.quaternion.set(cy * sp, sy * cp, -sy * sp, cy * cp);
+    }, at);
+  const press = async (on) => {
+    await page.evaluate((v) => window.quest.controllers.right.updateButtonValue("trigger", v), on ? 1 : 0);
+    await page.waitForTimeout(250);
+  };
+  const vr = {
+    point,
+    press,
+    said: () => page.evaluate(() => window.mnemoVr?.said() ?? null),
+    ask: (name, ...args) => page.evaluate(([n, a]) => window.mnemoVr[n](...a), [name, args]),
+    async see(title) {
+      await page.waitForFunction((t) => window.mnemoVr?.said()?.title === t, title);
+      await page.waitForTimeout(500);
+    },
+    /** Points at a place, presses and lets go. */
+    async click(at) {
+      await point(at);
+      await page.waitForTimeout(250);
+      await press(true);
+      await press(false);
+      await page.waitForTimeout(500);
+    },
+    async button(label) {
+      const at = await vr.ask("button", label);
+      assert(at, `no button "${label}" on ${JSON.stringify(await vr.said())}`);
+      await vr.click(at);
+    },
+    async stick(x, y) {
+      for (const v of [[x, y], [0, 0]]) {
+        await page.evaluate(([a, b]) => window.quest.controllers.right.updateAxes("thumbstick", a, b), v);
+        await page.waitForTimeout(400);
+      }
+    },
+  };
+  return vr;
+}
+const QUEST = readFileSync(join(web, "node_modules/iwer/build/iwer.min.js"), "utf8") + `
+;if (window === top) {
+  window.quest = new IWER.XRDevice(IWER.metaQuest3);
+  window.quest.installRuntime({ forceInstall: true });
+  window.quest.position.set(0, 1.6, 0);
+  window.quest.controllers.left.connected = false;
+}`;
+
 const tests = {
+  async "in VR the palace is walked at life size, and an object remembered"() {
+    const me = await learner({ init: QUEST, ...(shots ? {} : { viewport: { width: 960, height: 600 } }) });
+    await me.ask("How does a camshaft work?");
+    await me.at("palace");
+    await me.button("Walk there in VR").click();
+    const vr = await headset(me);
+    await vr.see("Your memory palace");
+    assert.equal(await vr.ask("size"), 10, "ten decimetres to the metre");
+    await vr.point([0.5, 0.2, -2]);
+    await me.page.waitForTimeout(600);
+    await me.shot("vr-1-outside");
+    // On foot: a press on the lawn goes there, the thumbstick turns and steps.
+    await vr.button("Look around");
+    assert.equal(await vr.said(), null);
+    const before = await vr.ask("eye");
+    await vr.click([0.6, 0, -1.4]);
+    const after = await vr.ask("eye");
+    assert(Math.abs(after[2] - before[2] + 14) < 2.5, `walked ${before} to ${after}`);
+    assert(Math.abs(after[1] - 16) < 1.5, `eyes at a person's height: ${after}`);
+    await vr.stick(0, 1);
+    const back = await vr.ask("eye");
+    assert(Math.abs(back[2] - after[2] - 8) < 0.5, `a step back: ${after} to ${back}`);
+    await vr.stick(1, 0);
+    await vr.stick(-1, 0);
+    // The sky brings the menu back.
+    await vr.click([0, 9, -3]);
+    await vr.see("Your memory palace");
+    await vr.button("Revisit 3 objects");
+    await vr.see("What does this stand for?");
+    const clue = await vr.said();
+    assert(!clue.text.includes("cam lobe") && clue.text.startsWith("A grandfather clock"), "only the picture is told");
+    await me.shot("vr-2-object");
+    await vr.button("Show me");
+    await vr.see("Cam lobe");
+    await me.shot("vr-3-told");
+    await vr.button("I remembered it");
+    await vr.see("What does this stand for?");
+    await vr.button("Show me");
+    await vr.see("Valve spring");
+    await vr.button("I missed it");
+    await vr.button("Show me");
+    await vr.see("Half speed");
+    await vr.button("Partly");
+    await vr.see("What does this stand for?");
+    await vr.button("Close");
+    // Indoors a wall does what the sky does outside.
+    await vr.click([0, 9, -3]);
+    await vr.see("Your memory palace");
+    await vr.button("Leave VR");
+    await me.page.waitForFunction(() => !window.mnemoVr);
+    await me.button("Revisit 1 object").waitFor();
+    return me;
+  },
+
+  async "in VR a model is run, picked up, taken apart and read about"() {
+    const me = await learner({ init: QUEST, ...(shots ? {} : { viewport: { width: 960, height: 600 } }) });
+    await me.at("models");
+    await me.button("See it in VR").click();
+    const vr = await headset(me);
+    await me.page.waitForFunction(() => window.mnemoVr?.said());
+    await me.page.waitForTimeout(600);
+    const { title } = await vr.said();
+    await me.shot("vr-4-model");
+    const size = await vr.ask("size");
+    await vr.button("Bigger");
+    assert((await vr.ask("size")) < size, "the learner is smaller beside it");
+    await vr.button("Bring it back");
+    // Held, it goes where the hand goes.
+    const [x, y, z] = await vr.ask("part", 0);
+    await vr.point([x, y, z]);
+    await vr.press(true);
+    await me.page.evaluate(() => (window.quest.controllers.right.position.x += 0.3));
+    await me.page.waitForTimeout(300);
+    const moved = await vr.ask("part", 0);
+    assert(Math.abs(moved[0] - x - 0.3) < 0.02 && Math.abs(moved[1] - y) < 0.02, `carried ${[x, y, z]} to ${moved}`);
+    await vr.press(false);
+    assert.equal((await vr.said()).title, title, "carrying it is not a press");
+    await vr.button("Bring it back");
+    await vr.button("Cut it open");
+    await vr.button("Run");
+    await me.page.waitForTimeout(700);
+    await me.shot("vr-5-cut");
+    await vr.button("Pause");
+    let part = await vr.said();
+    for (let i = 0; i < 8 && part.title === title; i++) {
+      await vr.click(await vr.ask("part", i));
+      part = await vr.said();
+    }
+    assert(part.title !== title && part.text, `a press reads about the part: ${JSON.stringify(part)}`);
+    await vr.button("Pull it apart");
+    await me.page.waitForTimeout(500);
+    await me.shot("vr-6-apart");
+    // Bare hands: a pinch is a press.
+    const leave = await vr.ask("button", "Leave VR");
+    await me.page.evaluate(() => (window.quest.primaryInputMode = "hand"));
+    await me.page.waitForTimeout(400);
+    await me.page.evaluate(([x, y, z]) => {
+      const hand = window.quest.hands.right;
+      hand.position.set(x, y, z + 0.5);
+      hand.quaternion.set(0, 0, 0, 1);
+    }, leave);
+    await me.page.waitForTimeout(400);
+    for (const v of [1, 0]) {
+      await me.page.evaluate((v) => window.quest.hands.right.updatePinchValue(v), v);
+      await me.page.waitForTimeout(400);
+    }
+    await me.button("See it in VR").waitFor();
+    assert.equal(await me.page.getByLabel("Pull apart").inputValue(), "0.7", "the page shows it as it was left");
+    await me.page.waitForTimeout(500);
+    await me.shot("vr-7-after");
+    return me;
+  },
+
   async "a first lesson: connect, ask, see the picture, and find it again"() {
     const me = await learner({ key: null });
     await me.see("What do you want to understand?");

@@ -70,6 +70,10 @@ read its two tables before adding or changing a way Mnemo teaches).
   `web/src/style.css`). No server: everything is kept in the browser, and the learner's
   Claude key goes from the page straight to Anthropic, never into the engine. Code from a
   lesson runs only in `web/public/sandbox.html`. Build and check it: `web/README.md`.
+- **VR** (`web/src/vr.ts`, opened by `xr.ts`): the palace at life size and any 3D model in the
+  hands, through the browser's WebXR, made for Meta Quest. One press does everything, so
+  controllers and bare hands both work. Checked in Meta's own emulator (`iwer`, only in
+  `web/test/`): `npm test -- "in VR"`.
 - Before finishing: `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
   `cargo test --workspace`; and for anything the web version uses, `npm run engine`,
   `npm run check` and `npm test` in `web/`.
