@@ -107,7 +107,7 @@ fn main() {
 
     let mut options = usvg::Options::default();
     options.fontdb_mut().load_system_fonts();
-    let font = include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext.ttf");
+    let font = include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf");
     options.fontdb_mut().load_font_data(font.to_vec());
 
     let (w, h) = DESIGN_SIZE;

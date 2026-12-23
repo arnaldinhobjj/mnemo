@@ -1434,7 +1434,7 @@ impl PalaceView {
                         .size(22)
                         .font(ui::DISPLAY),
                     text(
-                        "Ask Claude to teach you something. Each lesson adds strange, \
+                        "Ask Mnemo to teach you something. Each lesson adds strange, \
                          memorable objects to a house for its topic, and the houses grow \
                          as you learn. Hover an object for its title; click it for the lesson."
                     )

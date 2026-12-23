@@ -2021,26 +2021,11 @@ fn quiz_card<'a>(app: &'a App, msg: usize, q: &'a Quiz) -> Element<'a, Message> 
     .spacing(8);
     // While it is open: how sure are you? (optional), then the options.
     if open {
-        let mut sure = sure_row(app)
-            .push(Space::new().width(Length::Fill))
-            .push(keys_hint(q.options.len()));
-        // A hint that rules a wrong option out, until two are left.
-        if q.rule_out(&app.quiz_ruled, 0).is_some() {
-            sure = sure.push(
-                button(
-                    row![
-                        icon(&ui::CLOSE, 12.0, MUTED),
-                        text("Rule one out").size(12).color(MUTED)
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                )
-                .padding([3, 10])
-                .style(ui::pill(false))
-                .on_press(Message::QuizRuleOut),
-            );
-        }
-        col = col.push(sure);
+        col = col.push(
+            sure_row(app)
+                .push(Space::new().width(Length::Fill))
+                .push(keys_hint(q.options.len())),
+        );
     }
     let pick = |k: usize| {
         Message::ChatSuggest(q.answer_message_full(k, app.quiz_sure, app.quiz_ruled.len()))
@@ -2728,7 +2713,7 @@ fn sure_row(app: &App) -> iced::widget::Row<'_, Message> {
         sure = sure.push(
             button(text(s.label()).size(12))
                 .padding([3, 10])
-                .style(ui::pill(app.quiz_sure == Some(s)))
+                .style(ui::choice(app.quiz_sure == Some(s)))
                 .on_press(Message::QuizSure(s)),
         );
     }
