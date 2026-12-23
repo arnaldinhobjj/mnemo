@@ -19,7 +19,7 @@ use std::f32::consts::PI;
 use iced::alignment;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Geometry, LineDash, Path, Stroke, Text};
-use iced::{Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme};
+use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::stroke::Stroke as EngineStroke;
 
@@ -222,8 +222,10 @@ pub fn prompt_catalog() -> String {
          way, an answer to how or why) shows exactly one short animation of what it explains: \
          a named animation from the list below when it shows exactly that, otherwise a scene \
          you write yourself (the ```scene block described after the list). Replies that only \
-         ask, check, mark, plan or chat need none. Put it after the paragraph it illustrates, \
-         and keep the explanation complete in your text.\n\n\
+         ask, check, mark, plan or chat need none, and neither does a short answer about the \
+         picture already on the board: point at that one by its labels instead. Put the block \
+         first in the reply, so the picture is on the board before you speak about it, and \
+         keep the explanation complete in your text.\n\n\
          You can show a short looping animation inside your reply to make a mechanism easier \
          to understand. Put a fenced block on its own lines, with the language `animation` and \
          one name inside:\n\n```animation\nfour-stroke\n```\n\n\
@@ -527,8 +529,8 @@ pub fn frame_on(anim: Animation, t: f32, cols: usize) -> Vec<Shape> {
     crate::pixel::pixelate_on(&shapes, 1, cols)
 }
 
-/// The warm paper the engine animations are drawn on.
-const PAPER: Color = Color::from_rgb(0.96, 0.94, 0.89);
+/// The sheet of paper the engine animations are drawn on.
+const PAPER: Color = Color::from_rgb(0.965, 0.969, 0.988);
 
 /// Draws `anim` as it looks `t` seconds into its loop.
 pub fn draw(anim: Animation, t: f32) -> Vec<Shape> {
@@ -885,7 +887,7 @@ fn paint(renderer: &Renderer, size: Size, layers: &[&[Shape]]) -> Geometry {
                 position: pt(at),
                 color,
                 size: Pixels((size * s).max(9.0)),
-                font: Font::DEFAULT,
+                font: crate::LABELS,
                 align_x: if centred {
                     iced::widget::text::Alignment::Center
                 } else {

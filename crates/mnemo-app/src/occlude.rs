@@ -319,6 +319,7 @@ impl canvas::Program<Message> for View {
             );
             if !label.is_empty() {
                 frame.fill_text(Text {
+                    font: crate::ui::BODY,
                     content: label,
                     position: b.center(),
                     color: TEXT,

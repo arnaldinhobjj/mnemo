@@ -1269,9 +1269,15 @@ impl Scene {
         pixel::pixelate(&self.draw(stepped(t)), BACKDROP_SHAPES)
     }
 
-    /// [`Scene::frame`] on the finer grid, for showing it large.
+    /// [`Scene::frame`] on the finer grid and without its night sky's plain part, for
+    /// showing it large on the board, which is that sky.
     pub fn board_frame(&self, t: f32) -> Vec<Shape> {
-        pixel::pixelate_on(&self.draw(stepped(t)), BACKDROP_SHAPES, pixel::BOARD_COLS)
+        pixel::cut_out(
+            &self.draw(stepped(t)),
+            BACKDROP_SHAPES,
+            BACKDROP_PLAIN,
+            pixel::BOARD_COLS,
+        )
     }
 
     /// Every labelled thing at `t`, hidden ones too, in the order they were declared.
@@ -2210,6 +2216,8 @@ fn noise(i: u32) -> f32 {
 
 /// How many shapes [`backdrop`] draws (the pixel look outlines only what comes after).
 const BACKDROP_SHAPES: usize = 32;
+/// How many of those come before the stars (the sky's bands and its two faint glows).
+const BACKDROP_PLAIN: usize = 10;
 
 /// The deep blue-violet backdrop: bands from dark to lighter, two faint large circles, and
 /// dust that twinkles and drifts.

@@ -259,7 +259,7 @@ pub fn shapes(app: &App) -> Option<Vec<mnemo_app::animations::Shape>> {
         ReplyBlock::Animation(a) | ReplyBlock::Predict(a) => {
             Some(mnemo_app::animations::frame(*a, t))
         }
-        ReplyBlock::Scene(s) => Some(s.frame(t)),
+        ReplyBlock::Scene(s) => Some(s.board_frame(t)),
         _ => None,
     }
 }
@@ -361,12 +361,12 @@ fn lesson(app: &App) -> Element<'_, Message> {
         Some(((m, b), kind)) => match kind {
             ReplyBlock::Predict(a) if covered => covered_picture(a.title(), m, b),
             ReplyBlock::Animation(a) | ReplyBlock::Predict(a) => {
-                canvas(a.diagram(clock(app, (m, b)).t))
+                canvas(a.board_diagram(clock(app, (m, b)).t))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into()
             }
-            ReplyBlock::Scene(s) => canvas(s.diagram(clock(app, (m, b)).t))
+            ReplyBlock::Scene(s) => canvas(s.board(clock(app, (m, b)).t, Message::PointAt))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
@@ -472,11 +472,42 @@ fn speech<'a>(
     if let Some(line) = line {
         col = col.push(text(line).size(21).line_height(1.3).color(ON_NIGHT));
     }
+    if let Some(thing) = &app.pointed_at {
+        let ask = |label: &'static str, question: String| {
+            button(text(label).size(14))
+                .padding([7, 14])
+                .style(ui::night_button(false))
+                .on_press(Message::AskAbout(question))
+        };
+        col = col.push(
+            row![
+                text(thing.as_str())
+                    .size(17)
+                    .font(ui::DISPLAY)
+                    .color(ui::CYAN),
+                ask(
+                    "What is this?",
+                    format!("What is “{thing}” in this picture?")
+                ),
+                ask(
+                    "What does it do here?",
+                    format!(
+                        "What does “{thing}” do in this picture, and what would happen without it?"
+                    )
+                ),
+                button(text("Close").size(14))
+                    .padding([7, 10])
+                    .style(ui::night_button(false))
+                    .on_press(Message::PointAt(String::new())),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    }
     if let Some((k, ReplyBlock::Scene(s))) = shown {
         let n = s.beats();
         if n > 1 {
-            let t = clock(app, k).t;
-            let at = ((t / s.period()).fract() * n as f32) as usize;
+            let at = s.beat_index(clock(app, k).t);
             let mut dots = Row::new().spacing(6).align_y(Alignment::Center);
             for i in 0..n {
                 dots = dots.push(

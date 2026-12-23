@@ -326,8 +326,19 @@ pub fn pixelate(shapes: &[Shape], outline_from: usize) -> Vec<Shape> {
 /// [`pixelate`] on a grid `cols` pixels wide ([`COLS`] in a chat card, [`BOARD_COLS`] when
 /// the picture is shown large).
 pub fn pixelate_on(shapes: &[Shape], outline_from: usize, cols: usize) -> Vec<Shape> {
+    cut_out(shapes, outline_from, 0, cols)
+}
+
+/// [`pixelate_on`] with the first `backdrop` shapes cut away wherever nothing covers them:
+/// the picture stands straight on whatever is behind it, with no edge of its own.
+pub fn cut_out(shapes: &[Shape], outline_from: usize, backdrop: usize, cols: usize) -> Vec<Shape> {
     let mut grid = Grid::paint(shapes, cols);
     grid.outline(outline_from);
+    for px in &mut grid.px {
+        if px.is_some_and(|p| p.by < backdrop) {
+            *px = None;
+        }
+    }
     let mut out = grid.to_shapes();
     out.extend(
         shapes

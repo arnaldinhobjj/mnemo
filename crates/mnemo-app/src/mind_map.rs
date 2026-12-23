@@ -358,6 +358,7 @@ impl canvas::Program<Message> for MapView {
             let first = r.y + r.height / 2.0 - lh * (lines.len() as f32 - 1.0) / 2.0;
             for (k, l) in lines.into_iter().enumerate() {
                 frame.fill_text(Text {
+                    font: crate::ui::BODY,
                     content: l,
                     position: Point::new(r.x + r.width / 2.0, first + k as f32 * lh),
                     color: if n.status.is_none() { MUTED } else { TEXT },
@@ -386,6 +387,7 @@ impl canvas::Program<Message> for MapView {
             frame.fill(&sq, fill(st));
             frame.stroke(&sq, Stroke::default().with_width(1.0).with_color(edge(st)));
             frame.fill_text(Text {
+                font: crate::ui::BODY,
                 content: label.to_string(),
                 position: Point::new(x + 17.0, bounds.height - 16.0),
                 color: MUTED,

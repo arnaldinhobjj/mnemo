@@ -279,6 +279,7 @@ impl<Message> canvas::Program<Message> for Graph {
                 grid,
             );
             frame.fill_text(Text {
+                font: crate::ui::BODY,
                 content: short(y),
                 position: Point::new(left - 4.0, p),
                 color: FAINT,
@@ -416,6 +417,7 @@ impl<Message> canvas::Program<Message> for Graph {
                 .unwrap_or_else(|| spot(tries[k % tries.len()]));
             placed.push(rect);
             frame.fill_text(Text {
+                font: crate::ui::BODY,
                 content: name,
                 position: Point::new(rect.x, rect.y + rect.height / 2.0),
                 color: curve_colour(k),
@@ -447,6 +449,7 @@ impl<Message> canvas::Program<Message> for Graph {
                 }
                 let right_side = at.x < left + w * 0.6;
                 frame.fill_text(Text {
+                    font: crate::ui::BODY,
                     content: line,
                     position: Point::new(
                         if right_side { at.x + 8.0 } else { at.x - 8.0 },

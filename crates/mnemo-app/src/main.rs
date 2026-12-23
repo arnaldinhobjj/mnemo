@@ -533,6 +533,10 @@ pub enum Message {
     BoardBeat(usize, usize, usize),
     /// Drawing on the board.
     Sketch(sketch::Msg),
+    /// A named thing in the board's picture was pressed (nothing: put it away), and one of
+    /// the questions about it was picked.
+    PointAt(String),
+    AskAbout(String),
     /// A tenth of a second of the character's life.
     MascotTick,
     /// Shows or hides how Mnemo answers (research, sources, the model…) in the composer.
@@ -628,6 +632,15 @@ pub enum TeamStage {
 }
 
 /// A reply streaming into the main chat.
+/// The picture held on one of its steps: which, for how long, and how long the step
+/// before it was on (so nothing jumps between them).
+struct Beat {
+    key: (usize, usize),
+    k: usize,
+    secs: f32,
+    before: f32,
+}
+
 struct Stream {
     source: StreamSource,
     /// The Activity step for this reply.
@@ -797,6 +810,10 @@ pub struct App {
     pub board_pick: Option<(usize, usize)>,
     /// What the learner has drawn over the picture on the board.
     pub sketch: sketch::Sketch,
+    /// The thing in the picture the learner pressed, waiting for them to pick a question.
+    pub pointed_at: Option<String>,
+    /// The step the board's picture is held on, by the voice or by the learner.
+    beat: Option<Beat>,
     /// The character's clock, in seconds, and until when it is glad about a right answer.
     pub mascot_t: f32,
     pub pleased_until: Option<std::time::Instant>,
@@ -1839,6 +1856,8 @@ impl App {
             workspace_open: false,
             board_pick: None,
             sketch: Default::default(),
+            pointed_at: None,
+            beat: None,
             mascot_t: 0.0,
             pleased_until: None,
             drawing_sent: false,
@@ -2423,6 +2442,34 @@ impl App {
         self.apply(Message::ChatSuggest(mnemo_core::welcome::lesson_request(
             &subject, &why,
         )));
+    }
+
+    /// Holds the picture at `key` on step `k`, from the step's start.
+    fn hold_beat(&mut self, key: (usize, usize), k: usize) {
+        let before = match &self.beat {
+            Some(b) if b.key == key && b.k == k => return,
+            Some(b) if b.key == key => b.secs,
+            _ => 0.0,
+        };
+        self.beat = Some(Beat {
+            key,
+            k,
+            secs: 0.0,
+            before,
+        });
+    }
+
+    /// Sets the clock of the picture at `key` to the step it is held on.
+    fn show_beat(&mut self, key: (usize, usize)) {
+        let (Some(b), Some(chat::ReplyBlock::Scene(s))) = (
+            self.beat.as_ref().filter(|b| b.key == key),
+            self.chat_blocks.get(key.0).and_then(|bs| bs.get(key.1)),
+        ) else {
+            return;
+        };
+        let t = s.hold_after(b.k, b.secs, b.before);
+        let fresh = self.fresh_clock();
+        self.anim_clocks.entry(key).or_insert(fresh).t = t;
     }
 
     /// The character is glad for a moment: the learner got something right.
@@ -3495,20 +3542,16 @@ impl App {
                 self.board_pick = Some((m, b));
                 self.anim_last = None;
             }
-            Message::BoardBeat(m, b, beat) => {
-                if let Some(chat::ReplyBlock::Scene(s)) =
-                    self.chat_blocks.get(m).and_then(|bs| bs.get(b))
-                {
-                    let t = s.period() * beat as f32 / s.beats().max(1) as f32;
-                    let paused = self.anim_clocks.get(&(m, b)).is_some_and(|c| c.paused);
-                    self.anim_clocks.insert(
-                        (m, b),
-                        chat::AnimClock {
-                            t: t + 0.001,
-                            paused,
-                        },
-                    );
-                }
+            Message::BoardBeat(m, b, k) => {
+                self.hold_beat((m, b), k);
+                self.show_beat((m, b));
+            }
+            Message::PointAt(thing) => {
+                self.pointed_at = (!thing.is_empty()).then_some(thing);
+            }
+            Message::AskAbout(question) => {
+                self.pointed_at = None;
+                self.apply(Message::ChatSuggest(question));
             }
             Message::MascotTick => {
                 self.mascot_t += 0.1;
@@ -3876,8 +3919,15 @@ impl App {
                 let fresh = self.fresh_clock();
                 for key in self.animation_keys() {
                     let clock = self.anim_clocks.entry(key).or_insert(fresh);
-                    if !clock.paused {
-                        clock.t += dt;
+                    if clock.paused {
+                        continue;
+                    }
+                    match &mut self.beat {
+                        Some(b) if b.key == key => {
+                            b.secs += dt;
+                            self.show_beat(key);
+                        }
+                        _ => clock.t += dt,
                     }
                 }
             }
@@ -3893,6 +3943,7 @@ impl App {
                 self.anim_clocks.insert((m, b), fresh);
             }
             Message::AnimRestart(m, b) => {
+                self.beat = None;
                 self.anim_clocks.insert((m, b), chat::AnimClock::default());
                 self.anim_last = None;
             }
@@ -4611,6 +4662,8 @@ impl App {
             Message::ChatNew => {
                 self.close_workspace();
                 self.board_pick = None;
+                self.beat = None;
+                self.pointed_at = None;
                 self.recap = None;
                 self.recap_note = None;
                 self.map_open = false;
@@ -6066,6 +6119,8 @@ check it again later without help.",
 
         // The board goes to the pictures of the answer.
         self.board_pick = None;
+        self.beat = None;
+        self.pointed_at = None;
         self.map_open = false;
         self.occlude = None;
         // The composer moves from the middle of the board to the conversation.
