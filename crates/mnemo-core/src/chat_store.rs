@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::chat::Conversation;
+use crate::project::ProjectMeta;
 
 const SUFFIX: &str = ".chat.json";
 
@@ -24,6 +25,9 @@ pub struct SavedChat {
     /// Project the chat was held in, if any (for display only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// The id of that project; chats from before ids have only its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     /// A title the user gave the chat; without one it is named after its first question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -38,6 +42,7 @@ impl SavedChat {
             created: now,
             updated: now,
             project,
+            project_id: None,
             title: None,
             conversation,
         }
@@ -72,6 +77,7 @@ pub struct ChatSummary {
     pub updated: u64,
     pub messages: usize,
     pub project: Option<String>,
+    pub project_id: Option<String>,
     /// Every message's text, and a lowercased copy for search.
     originals: Vec<String>,
     haystack: Vec<String>,
@@ -85,7 +91,20 @@ pub enum Match {
     Message(String),
 }
 
+/// Whether a chat filed under (`id`, `name`) is one of `project`'s. A chat from before
+/// project ids goes by the name.
+pub fn filed_in(id: Option<&str>, name: Option<&str>, project: &ProjectMeta) -> bool {
+    match id {
+        Some(id) => id == project.id,
+        None => name == Some(project.name.as_str()),
+    }
+}
+
 impl ChatSummary {
+    pub fn is_in(&self, project: &ProjectMeta) -> bool {
+        filed_in(self.project_id.as_deref(), self.project.as_deref(), project)
+    }
+
     /// Whether a reply in this chat taught idea `concept` (its teaching block names it).
     pub fn taught(&self, concept: &str) -> bool {
         let name = concept.trim().to_lowercase();
@@ -217,6 +236,15 @@ pub fn rename(dir: &Path, id: &str, title: Option<String>) -> io::Result<()> {
     write(dir, &chat)
 }
 
+/// Moves a saved chat into `project`, or out of any (`None`). Like renaming, the chat keeps
+/// its place in the list.
+pub fn file_in(dir: &Path, id: &str, project: Option<&ProjectMeta>) -> io::Result<()> {
+    let mut chat = load(dir, id)?;
+    chat.project = project.map(|p| p.name.clone());
+    chat.project_id = project.map(|p| p.id.clone()).filter(|id| !id.is_empty());
+    write(dir, &chat)
+}
+
 fn write(dir: &Path, chat: &SavedChat) -> io::Result<()> {
     let json = serde_json::to_string_pretty(chat).map_err(io::Error::other)?;
     let tmp = dir.join(format!(".{}{SUFFIX}.tmp", chat.id));
@@ -262,6 +290,7 @@ pub fn list(dir: &Path) -> Vec<ChatSummary> {
                 updated: chat.updated,
                 messages: chat.conversation.messages.len(),
                 project: chat.project,
+                project_id: chat.project_id,
                 haystack: originals.iter().map(|t| t.to_lowercase()).collect(),
                 originals,
             })
@@ -292,6 +321,34 @@ mod tests {
         c.append(reply);
         c.end_reply(false);
         c
+    }
+
+    #[test]
+    fn chats_follow_their_project_through_a_new_name() {
+        let dir = temp_dir("projects");
+        let mut engines = ProjectMeta::new("Engines");
+        let mut old = SavedChat::new("1".into(), chat("Cams?", "Lobes."), Some("Engines".into()));
+        save(&dir, &mut old).unwrap();
+        let mut loose = SavedChat::new("2".into(), chat("Gears?", "Teeth."), None);
+        save(&dir, &mut loose).unwrap();
+        let inside = |p: &ProjectMeta| {
+            let mut ids: Vec<String> = list(&dir)
+                .into_iter()
+                .filter(|c| c.is_in(p))
+                .map(|c| c.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(inside(&engines), ["1"], "an older chat goes by the name");
+        file_in(&dir, "1", Some(&engines)).unwrap();
+        file_in(&dir, "2", Some(&engines)).unwrap();
+        engines.name = "Car engines".into();
+        assert_eq!(inside(&engines), ["1", "2"]);
+        assert!(inside(&ProjectMeta::new("Engines")).is_empty());
+        file_in(&dir, "2", None).unwrap();
+        assert_eq!(inside(&engines), ["1"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

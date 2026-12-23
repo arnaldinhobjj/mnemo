@@ -6,7 +6,7 @@
 #   mnemo_start                      # builds, starts Xvfb :99 and the app, waits for its window
 #   mnemo_ask "How does the engine work?" 12   # types into the composer, sends, waits 12 s
 #   mnemo_chats                      # show or hide the list of past chats
-#   mnemo_go map                     # any place in the sidebar (learn, review, cards, palace, 3d, map, chats, files, you)
+#   mnemo_go map                     # any place in the sidebar (learn, review, cards, palace, 3d, map, projects, chats, files, you)
 #   mnemo_3d                         # put the 3D model on the board
 #   mnemo_cards                      # show or hide the memory cards panel
 #   mnemo_palace                     # show the memory palace on the board
@@ -82,13 +82,13 @@ _mnemo_at() {
   case $1 in
     learn) echo "106 78" ;; review) echo "106 116" ;; cards) echo "106 154" ;;
     palace) echo "106 192" ;; 3d) echo "106 230" ;; map) echo "106 268" ;;
-    chats) echo "106 749" ;; files) echo "106 787" ;; you) echo "106 825" ;;
+    projects) echo "106 711" ;; chats) echo "106 749" ;; files) echo "106 787" ;; you) echo "106 825" ;;
     new) echo "1412 23" ;;
     composer) if [ "${MNEMO_LAYOUT:-home}" = home ]; then echo "740 255"; else echo "1240 748"; fi ;;
   esac
 }
 
-# Open one of the sidebar's places: learn, review, cards, palace, 3d, map, chats, files, you.
+# Open one of the sidebar's places: learn, review, cards, palace, 3d, map, projects, chats, files, you.
 mnemo_go() {
   # shellcheck disable=SC2046
   mnemo_click $(_mnemo_at "$1") "${2:-1}"

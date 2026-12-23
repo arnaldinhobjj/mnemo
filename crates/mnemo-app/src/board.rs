@@ -38,10 +38,13 @@ pub enum Stage {
     /// The picture card editor.
     Occlude,
     Map,
+    Projects,
 }
 
 pub fn stage(app: &App) -> Stage {
-    if app.occlude.is_some() {
+    if app.projects_ui.open {
+        Stage::Projects
+    } else if app.occlude.is_some() {
         Stage::Occlude
     } else if app.cards_open {
         Stage::Cards
@@ -116,6 +119,13 @@ pub fn rail(app: &App) -> Element<'_, Message> {
     .spacing(2);
     let bottom = column![
         item(
+            &ui::FOLDER,
+            "Projects",
+            on == Stage::Projects,
+            0,
+            Message::Projects(crate::projects_ui::Msg::Show),
+        ),
+        item(
             &ui::HISTORY,
             "Lessons",
             app.history_open,
@@ -123,7 +133,7 @@ pub fn rail(app: &App) -> Element<'_, Message> {
             Message::ToggleHistory,
         ),
         item(
-            &ui::FOLDER,
+            &ui::FILE,
             "Files",
             drawer(Tab::Files),
             0,
@@ -217,6 +227,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             None => lesson(app),
         },
         Stage::Map => page("Mind map", crate::mind_map::panel(app)),
+        Stage::Projects => crate::projects_ui::panel(app),
     }
 }
 

@@ -14,6 +14,7 @@ use mnemo_core::activity::{format_ago, format_elapsed, Activity, Status as StepS
 use mnemo_core::mastery::Status;
 use mnemo_core::project::{FileNode, Node, Project};
 
+use crate::projects_ui::Msg;
 use crate::ui::{self, icon, BAD, BORDER, BUSY, FAINT, GUIDE, MUTED, OK, TEXT};
 use crate::{App, Group, Message, Tab};
 
@@ -21,9 +22,6 @@ const WIDTH: f32 = 330.0;
 /// Height of one tree row, and the width of one indent level (chevron column).
 const ROW_H: f32 = 28.0;
 const INDENT: f32 = 18.0;
-
-/// Widget id of the new-project name field, so opening the form can focus it.
-pub const NEW_PROJECT_INPUT: &str = "new-project-name";
 
 const SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
@@ -135,55 +133,20 @@ fn files(app: &App) -> Element<'_, Message> {
         );
     }
     col = col.push(separator());
-    if app.creating_project || roots.is_empty() {
-        col = col.push(new_project_form(app));
-    } else {
-        col = col.push(
-            button(
-                row![
-                    icon(&ui::PLUS, 16.0, MUTED),
-                    text("New project").size(14).color(MUTED)
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .padding([6, 8])
-            .style(ui::row_button(false))
-            .on_press(Message::ToggleNewProject),
-        );
-    }
-    col.into()
-}
-
-fn new_project_form(app: &App) -> Element<'_, Message> {
-    column![
-        text("New project").size(14).font(SEMIBOLD),
-        row![
-            text_input("Name, e.g. How engines work", &app.new_project_name)
-                .id(NEW_PROJECT_INPUT)
-                .on_input(Message::ProjectNameInput)
-                .on_submit(Message::CreateProject)
-                .size(13)
-                .padding([7, 10])
-                .style(ui::filter_input),
-            button(text("Create").size(13))
-                .padding([7, 12])
-                .style(ui::round(
-                    ui::ACCENT,
-                    !app.new_project_name.trim().is_empty()
-                ))
-                .on_press_maybe(
-                    (!app.new_project_name.trim().is_empty()).then_some(Message::CreateProject)
-                ),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-        text(format!("Saved in {}", app.projects_dir.display()))
-            .size(11)
-            .color(FAINT),
-    ]
-    .spacing(8)
+    col.push(
+        button(
+            row![
+                icon(&ui::PLUS, 16.0, MUTED),
+                text("New project").size(14).color(MUTED)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([6, 8])
+        .style(ui::row_button(false))
+        .on_press(Message::Projects(Msg::New)),
+    )
     .into()
 }
 
@@ -205,7 +168,7 @@ fn push_root<'a>(
     let msg = if current {
         Message::ToggleRoot
     } else {
-        Message::OpenProject(project.root.clone())
+        Message::Projects(Msg::Open(project.root.clone()))
     };
     list = list.push(tree_row(
         0,
@@ -1707,7 +1670,7 @@ fn project_section(app: &App) -> Element<'_, Message> {
             button(icon(&ui::PLUS, 15.0, MUTED))
                 .padding(5)
                 .style(ui::icon_button)
-                .on_press(Message::ToggleNewProject)
+                .on_press(Message::Projects(Msg::New))
                 .into(),
         ),
     };

@@ -27,6 +27,7 @@ pub mod playground;
 pub mod plot;
 pub mod practice;
 pub mod project;
+pub mod project_list;
 pub mod pronounce;
 pub mod quiz;
 pub mod recall;
