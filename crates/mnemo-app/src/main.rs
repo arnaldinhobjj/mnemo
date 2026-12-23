@@ -6252,7 +6252,6 @@ check it again later without help.",
 
         // The board goes to the pictures of the answer.
         self.board_pick = None;
-        self.beat = None;
         self.pointed_at = None;
         self.map_open = false;
         self.occlude = None;
