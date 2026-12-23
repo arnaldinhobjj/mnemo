@@ -20,10 +20,21 @@
 //! [`crate::narration`] follows. `main.rs` feeds the streaming reply in with
 //! [`Talk::follow`].
 //!
+//! **Like a call.** What the app plays is taken out of what the microphone hears
+//! ([`mnemo_voice::echo`]), so it works through a laptop's speakers. The words so far are
+//! written down while the learner speaks ([`Talk::hearing_words`]) and again at every
+//! breath, so that a turn is usually already written down when its pause is over. The
+//! microphone can be muted ([`Talk::set_muted`]).
+//!
+//! **Videos.** The app says which video there is ([`Talk::set_video`]): "play the video"
+//! and "pause" steer it ([`Event::Video`]), and speaking over one stops it like speaking
+//! over Mnemo does ([`Event::OverVideo`]). [`Talk::announce`] says something of the app's own
+//! between two turns.
+//!
 //! `MNEMO_VOICE_MOCK="some text"` stands in for the microphone (a container has none): the
 //! learner "says" that text once, a few seconds after the conversation starts. Several
 //! turns are separated by `|`: each is said once Mnemo has finished speaking, and one that
-//! starts with `!` breaks in while Mnemo is speaking (`Why does the Moon have
+//! starts with `!` breaks in while Mnemo is speaking or a video plays (`Why does the Moon have
 //! phases?|!wait, what lights it?|go on`). The voice is real when it is set up; when it
 //! can't load (a stand-in file), each sentence is silence as long as it would take to say.
 
@@ -33,12 +44,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mnemo_voice::intent::{ends_mid_thought, intent, is_ready, Intent};
+use mnemo_voice::echo::{Echo, Speakers, Tap};
+use mnemo_voice::intent::{
+    agrees, ends_mid_thought, intent, is_ready, offers_video, video_ask, Intent,
+};
 use mnemo_voice::listen::{self, BargeIn, Standing, Turns, Utterance};
 use mnemo_voice::sentences::Sentences;
 use mnemo_voice::speech::{Audio, Pace, Speaker, SpeechVoice, VAD_FILE};
-use mnemo_voice::{Engine, Language};
+use mnemo_voice::{Engine, Language, Tongue};
 
+pub use mnemo_voice::intent::VideoAsk;
 pub use mnemo_voice::listen::Patience;
 
 use crate::voice::Recording;
@@ -59,6 +74,16 @@ const JUST_STARTED: Duration = Duration::from_millis(1200);
 /// The voice stopped for a sound that turned out to be nothing: it carries on after this
 /// long.
 const FALSE_ALARM: Duration = Duration::from_millis(1200);
+
+/// How often the words so far are written down while the learner speaks.
+const LIVE_EVERY: Duration = Duration::from_millis(1100);
+
+/// Writing the words so far down takes longer than this: the computer is too slow for it,
+/// and it would hold up the turn itself.
+const LIVE_TOO_SLOW: Duration = Duration::from_millis(1200);
+
+/// The most recent sound written down for the words so far.
+const LIVE_WINDOW: usize = 20 * mnemo_voice::RATE as usize;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -93,6 +118,12 @@ pub enum Event {
     },
     /// The learner talked over Mnemo, which stopped.
     Interrupted,
+    /// The learner started talking over the video that is playing: hold it.
+    OverVideo,
+    /// It was nothing ("mm", a cough): the video goes on.
+    VideoGoesOn,
+    /// The learner steered the video ("play the video", "pause").
+    Video(VideoAsk),
     /// Mnemo's voice started (first sound of a reply).
     Spoke(Instant),
     /// Something went wrong; the conversation goes on if it can.
@@ -154,6 +185,18 @@ pub struct Interruption {
     pub unsaid: String,
     /// The sentence it was in, from 0.
     pub at_line: usize,
+}
+
+/// The lesson's video, as far as the conversation needs to know it ([`Talk::set_video`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Video {
+    #[default]
+    None,
+    /// One is there to be watched.
+    Ready,
+    Playing,
+    /// Stopped part way.
+    Paused,
 }
 
 /// The most words of what was said, and of what wasn't, told to the tutor.
@@ -281,6 +324,15 @@ struct Shared {
     /// The language Mnemo speaks in (a Whisper code): the one set for voice input, or the
     /// one Whisper last heard the learner use when it is left to detect.
     spoken: Mutex<&'static str>,
+    /// What the app plays, to take it out of what the microphone hears.
+    speakers: Arc<Speakers>,
+    /// The microphone hears nothing until it is lifted.
+    muted: AtomicBool,
+    /// The learner's words so far, while they speak.
+    words: Mutex<String>,
+    video: Mutex<Video>,
+    /// The video was held because the learner spoke, and it isn't clear yet what they want.
+    video_held: AtomicBool,
 }
 
 impl Shared {
@@ -306,6 +358,93 @@ impl Shared {
         // Nobody may be asking for them.
         let extra = all.len().saturating_sub(256);
         all.drain(..extra);
+    }
+
+    fn video_playing(&self) -> bool {
+        *lock(&self.video) == Video::Playing
+    }
+
+    /// The learner speaks over whatever is sounding: the voice, or else the video.
+    fn hold(&self, tx: &mpsc::Sender<Event>) {
+        // Not the rest of a reply that was cut short: pausing that would hold the next one.
+        if self.talking() && self.active() {
+            self.pause(false);
+        }
+        if self.video_playing() && !self.video_held.swap(true, Ordering::Relaxed) {
+            let _ = tx.send(Event::OverVideo);
+        }
+    }
+
+    /// Nothing came of it: whatever was held goes on, unless the learner asked for quiet.
+    fn let_go(&self, tx: &mpsc::Sender<Event>) {
+        if !self.asked_to_wait.load(Ordering::Relaxed) {
+            self.resume();
+        }
+        if self.video_held.swap(false, Ordering::Relaxed) {
+            let _ = tx.send(Event::VideoGoesOn);
+        }
+    }
+
+    /// Whether `text` steers what is going on rather than being for the tutor.
+    fn steers(&self, text: &str) -> bool {
+        let video = *lock(&self.video);
+        (self.active() || self.watching(video)) && intent(text, true) != Intent::Say
+            || video != Video::None && video_ask(text).is_some()
+    }
+
+    /// The learner has a video open, playing or held by their voice.
+    fn watching(&self, video: Video) -> bool {
+        video == Video::Playing || video == Video::Paused && self.video_held.load(Ordering::Relaxed)
+    }
+
+    /// The learner said `text` about the video, or over it. True when that was all.
+    fn heard_for_video(&self, tx: &mpsc::Sender<Event>, text: &str) -> bool {
+        let video = *lock(&self.video);
+        if video == Video::None {
+            return false;
+        }
+        let ask = video_ask(text).or_else(|| {
+            // Yes to "do you want to watch it now?", said over its end or after it.
+            if video != Video::Playing
+                && (!self.active() || self.at_a_question())
+                && lock(&self.reply)
+                    .lines
+                    .last()
+                    .is_some_and(|l| offers_video(l))
+                && agrees(text)
+            {
+                return Some(VideoAsk::Play);
+            }
+            if self.active() || video == Video::Ready {
+                return None;
+            }
+            match intent(text, true) {
+                Intent::Pause => Some(VideoAsk::Pause),
+                Intent::Resume => Some(VideoAsk::Play),
+                Intent::Repeat => Some(VideoAsk::Back),
+                _ => None,
+            }
+        });
+        if let Some(ask) = ask {
+            self.video_held.store(false, Ordering::Relaxed);
+            if matches!(ask, VideoAsk::Play | VideoAsk::Back) {
+                if self.cut_short() {
+                    let _ = tx.send(Event::Interrupted);
+                }
+            } else if !self.asked_to_wait.load(Ordering::Relaxed) {
+                // The voice was only held to hear this.
+                self.resume();
+            }
+            let _ = tx.send(Event::Video(ask));
+            return true;
+        }
+        if self.watching(video) && !self.active() && intent(text, true) == Intent::Listening {
+            self.let_go(tx);
+            return true;
+        }
+        // For the tutor: the video stays held until the learner goes on with it.
+        self.video_held.store(false, Ordering::Relaxed);
+        false
     }
 
     /// Stops the voice where it is. `wait`: until the learner says so, not just until it is
@@ -418,6 +557,9 @@ impl Shared {
     /// The learner said `text`: steers the voice, or passes it on. `true` when it went on
     /// to the tutor.
     fn heard(&self, tx: &mpsc::Sender<Event>, said: Said) -> bool {
+        if self.heard_for_video(tx, &said.text) {
+            return false;
+        }
         let active = self.active();
         let mut meant = intent(&said.text, active);
         // Over the end of a question, "yes" and "faster" are the answer.
@@ -480,6 +622,8 @@ impl Shared {
     }
 
     fn pass_on(&self, tx: &mpsc::Sender<Event>, said: Said) -> bool {
+        // A question over the video: it stays stopped while Mnemo answers.
+        self.video_held.store(false, Ordering::Relaxed);
         if self.cut_short() {
             let _ = tx.send(Event::Interrupted);
         }
@@ -515,6 +659,9 @@ pub struct Talk {
     pub turn: Option<(Instant, Duration)>,
     /// Since when it has been quiet after a question.
     quiet_since: Option<Instant>,
+    /// Since when nobody has been saying anything ([`Talk::quiet_for`]).
+    silent_since: Option<Instant>,
+    started: Instant,
 }
 
 /// What a conversation needs from voice input's settings.
@@ -526,6 +673,8 @@ pub struct Setup {
     pub language: Language,
     /// `MNEMO_VOICE_MOCK`'s text, standing in for the microphone.
     pub mock: Option<String>,
+    /// Where the app's sound goes ([`Speakers::shared`]).
+    pub speakers: Arc<Speakers>,
 }
 
 impl Talk {
@@ -545,7 +694,7 @@ impl Talk {
             level: AtomicU32::new(0),
             generation: AtomicU64::new(0),
             queued: AtomicUsize::new(0),
-            player: Player::start(),
+            player: Player::on(&setup.speakers),
             say,
             reply: Mutex::default(),
             interruption: Mutex::default(),
@@ -561,6 +710,11 @@ impl Talk {
             } else {
                 setup.language.code
             }),
+            speakers: setup.speakers.clone(),
+            muted: AtomicBool::new(false),
+            words: Mutex::default(),
+            video: Mutex::default(),
+            video_held: AtomicBool::new(false),
         });
         let (events_tx, events) = mpsc::channel();
 
@@ -613,6 +767,8 @@ impl Talk {
             voice: setup.voice,
             turn: None,
             quiet_since: None,
+            silent_since: None,
+            started: Instant::now(),
         })
     }
 
@@ -687,6 +843,85 @@ impl Talk {
     /// Ends the learner's turn at once, without waiting for a pause ("I'm done").
     pub fn done(&self) {
         self.shared.done.store(true, Ordering::Relaxed);
+    }
+
+    /// How long the conversation has been going.
+    pub fn lasted(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    pub fn muted(&self) -> bool {
+        self.shared.muted.load(Ordering::Relaxed)
+    }
+
+    /// Closes the learner's microphone without ending the conversation, or opens it again.
+    pub fn set_muted(&self, muted: bool) {
+        self.shared.muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// The learner's words so far, while they speak (a rough draft: the finished turn can
+    /// differ).
+    pub fn hearing_words(&self) -> Option<String> {
+        let s = &self.shared;
+        let listening = s.hearing.load(Ordering::Relaxed) || s.writing_down.load(Ordering::Relaxed);
+        let words = lock(&s.words);
+        let words = words.trim_end_matches([',', '.', '…', ' ', '-']);
+        (listening && !words.is_empty()).then(|| match words.ends_with(['?', '!']) {
+            true => words.to_string(),
+            false => format!("{words}…"),
+        })
+    }
+
+    /// Tells the conversation about the lesson's video, whenever that may have changed.
+    pub fn set_video(&self, video: Video) {
+        *lock(&self.shared.video) = video;
+        if video == Video::None {
+            self.shared.video_held.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// Nobody is saying anything and no answer is on its way: for how long.
+    pub fn quiet_for(&mut self) -> Duration {
+        let s = &self.shared;
+        let quiet = s.ready.load(Ordering::Relaxed)
+            && !self.awaiting
+            && self.following.is_none()
+            && !s.active()
+            && !s.player.paused()
+            && !s.video_playing()
+            && !s.hearing.load(Ordering::Relaxed)
+            && !s.writing_down.load(Ordering::Relaxed);
+        if !quiet {
+            self.silent_since = None;
+            return Duration::ZERO;
+        }
+        self.silent_since.get_or_insert_with(Instant::now).elapsed()
+    }
+
+    /// The last reply ends with a question the learner hasn't answered.
+    pub fn asked(&self) -> bool {
+        lock(&self.shared.reply).asks()
+    }
+
+    /// Says something of the app's own in a quiet moment ("Your video is ready"), as one
+    /// more line of the last reply: a question it ended with is still open. False when
+    /// the moment isn't quiet.
+    pub fn announce(&self, text: &str) -> bool {
+        if self.shared.active() || self.following.is_some() {
+            return false;
+        }
+        let mut r = lock(&self.shared.reply);
+        if r.dropped {
+            // What was cut short stays unsaid.
+            *r = Reply::default();
+        }
+        r.complete = true;
+        r.unfinished = true;
+        let line = r.lines.len();
+        r.lines.push(text.to_string());
+        self.shared.player.expect(line);
+        self.shared.send(line, text);
+        true
     }
 
     /// Mnemo waits for an answer that its words don't show (a quick check is open), so the
@@ -882,8 +1117,103 @@ struct Ears {
     /// What was heard since the last call, 16 kHz mono.
     hear: Box<dyn FnMut() -> Result<Vec<f32>, String> + Send>,
     /// A turn's words and the language they are in.
-    #[allow(clippy::type_complexity)]
-    write: Box<dyn FnMut(&[f32]) -> Result<(String, Option<&'static str>), String> + Send>,
+    write: WriteDown,
+}
+
+type Written = Result<(String, Option<&'static str>), String>;
+type WriteDown = Box<dyn FnMut(&[f32]) -> Written + Send>;
+
+/// A stretch of sound to write down: where it starts and ends, as the detector counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Span {
+    start: u64,
+    end: u64,
+    /// Only the words so far, for the screen.
+    live: bool,
+}
+
+/// Whisper on its own thread, so that listening goes on while it works. One stretch of
+/// sound at a time.
+struct Writer {
+    jobs: mpsc::Sender<(Span, Vec<f32>)>,
+    done: mpsc::Receiver<(Span, Written, Duration)>,
+    busy: Option<Span>,
+}
+
+impl Writer {
+    fn start(mut write: WriteDown) -> Result<Writer, std::io::Error> {
+        let (jobs, todo) = mpsc::channel::<(Span, Vec<f32>)>();
+        let (tell, done) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("talk-write".into())
+            .spawn(move || {
+                for (span, samples) in todo {
+                    let started = Instant::now();
+                    let result = write(&samples);
+                    if tell.send((span, result, started.elapsed())).is_err() {
+                        return;
+                    }
+                }
+            })?;
+        Ok(Writer {
+            jobs,
+            done,
+            busy: None,
+        })
+    }
+
+    fn give(&mut self, span: Span, samples: Vec<f32>) {
+        if self.jobs.send((span, samples)).is_ok() {
+            self.busy = Some(span);
+        }
+    }
+
+    /// What it finished since the last call.
+    fn finished(&mut self) -> Option<(Span, Written, Duration)> {
+        let got = self.done.try_recv().ok()?;
+        self.busy = None;
+        Some(got)
+    }
+
+    /// Writes `turn` down and waits for it, along with what it is busy with.
+    fn wait_for(&mut self, turn: &Utterance) -> Written {
+        let span = Span::of(turn);
+        if self.busy != Some(span) {
+            let before = self.busy;
+            self.give(span, turn.samples.clone());
+            if before.is_some() {
+                let _ = self.done.recv();
+            }
+        }
+        self.busy = None;
+        match self.done.recv() {
+            Ok((_, result, _)) => result,
+            Err(_) => Err("Whisper stopped working. Start the conversation again.".into()),
+        }
+    }
+}
+
+impl Span {
+    fn of(turn: &Utterance) -> Span {
+        Span {
+            start: turn.start,
+            end: turn.end(),
+            live: false,
+        }
+    }
+}
+
+/// `turn` without what was heard before `from` (Mnemo's own voice), if that leaves enough
+/// to write down.
+fn after(turn: Utterance, from: u64) -> Option<Utterance> {
+    if turn.end() <= from {
+        return None;
+    }
+    let skip = (from.saturating_sub(turn.start) as usize).min(turn.samples.len());
+    (turn.samples.len() - skip >= SHORTEST).then(|| Utterance {
+        start: turn.start + skip as u64,
+        samples: turn.samples[skip..].to_vec(),
+    })
 }
 
 /// The real microphone, with Whisper to write down what it hears.
@@ -891,18 +1221,30 @@ fn microphone(whisper: Arc<Engine>, model: PathBuf, language: Language) -> Ears 
     let mic = Recording::start(None);
     // Whisper loads while the learner thinks of what to say.
     let _ = whisper.warm(&model);
+    let mut tongue = Tongue::default();
     Ears {
         hear: Box::new(move || match mic.error() {
             Some(e) => Err(e),
             None => Ok(mic.drain()),
         }),
-        write: Box::new(move |samples| whisper.hear(&model, samples, language)),
+        write: Box::new(move |samples| whisper.hear_turn(&model, samples, language, &mut tongue)),
     }
 }
 
 /// The listening thread with a real microphone.
 fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears: Ears) {
+    let mut writer = match Writer::start(ears.write) {
+        Ok(w) => w,
+        Err(e) => {
+            let _ = tx.send(Event::Ended(e.to_string()));
+            return;
+        }
+    };
     let mut barge = BargeIn::default();
+    // What the app plays, and how loud that was lately.
+    let speakers = shared.speakers.listen();
+    let mut echo = Echo::new();
+    let mut played: VecDeque<(Instant, f32)> = VecDeque::new();
     // Speech ending before this sample (counted as the detector counts) is Mnemo's own
     // voice coming back through the microphone, not the learner.
     let mut accept_from = 0u64;
@@ -911,7 +1253,10 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
     // A turn that seemed to stop in the middle of a thought: where it ended and what
     // Whisper made of it, in case they add nothing.
     let mut held: Option<(u64, Heard)> = None;
-    let dt = STEP.as_secs_f32();
+    // The turn as it stood at the last breath, written down ahead of its end.
+    let mut draft: Option<(Span, Written)> = None;
+    let mut last_live = Instant::now();
+    let mut live = true;
     while !shared.stop.load(Ordering::Relaxed) {
         std::thread::sleep(STEP);
         let heard = match (ears.hear)() {
@@ -921,6 +1266,14 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
                 return;
             }
         };
+        let out = speakers.take(heard.len());
+        let now = Instant::now();
+        played.push_back((now, listen::rms(&out)));
+        played.retain(|(at, _)| now - *at <= LEVEL_HOLD);
+        let mut heard = echo.clean(&heard, &out);
+        if shared.muted.load(Ordering::Relaxed) {
+            heard.fill(0.0);
+        }
         let pause = lock(&shared.patience).wait(Standing {
             asked: !shared.talking() && lock(&shared.reply).asks(),
             mid_thought: held.is_some(),
@@ -935,37 +1288,69 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
             done.extend(turns.finish());
         }
         let speech = turns.speaking();
+        let dt = heard.len() as f32 / mnemo_voice::RATE as f32;
+        let sounding = shared.talking() || shared.video_playing();
         // Between two halves of a turn they are still being heard.
-        shared.hearing.store(
-            speech || (turns.open() && !shared.talking()),
-            Ordering::Relaxed,
-        );
-        if shared.talking() {
+        shared
+            .hearing
+            .store((speech || turns.open()) && !sounding, Ordering::Relaxed);
+        if sounding {
             // Between its words too: there is no echo then, so any voice is the learner's.
-            let playback = shared.player.level().max(0.001);
-            if barge.step(level, playback, speech, dt) {
+            let playback = played
+                .iter()
+                .fold(shared.player.level(), |m, (_, l)| m.max(*l))
+                .max(0.001);
+            if barge.step(level, playback, speech, dt) && talked_over.is_none() {
                 talked_over = Some(Instant::now());
                 // What they said decides whether it carries on.
-                shared.pause(false);
-                // Keep the half second before: the learner started before it was sure.
-                accept_from = turns.now().saturating_sub(mnemo_voice::RATE as u64 / 2);
-            } else {
+                shared.hold(tx);
+                // They started before it was sure, and softly.
+                let back = (barge.since() + 0.3) * mnemo_voice::RATE as f32;
+                accept_from = turns.now().saturating_sub(back as u64);
+            } else if talked_over.is_none() {
                 accept_from = turns.now() + mnemo_voice::RATE as u64 * 3 / 10;
             }
             turns.forget_before(accept_from);
         }
+        while let Some((span, result, took)) = writer.finished() {
+            if span.live && took > LIVE_TOO_SLOW {
+                live = false;
+            }
+            if let (Ok((text, _)), true) = (&result, turns.open()) {
+                if !text.trim().is_empty() {
+                    *lock(&shared.words) = text.trim().to_string();
+                }
+            }
+            if !span.live {
+                draft = Some((span, result));
+            }
+        }
+        if writer.busy.is_none() && done.is_empty() && turns.open() && !sounding {
+            if !speech {
+                // A breath, which may be the end: have it written down by then.
+                let turn = turns.so_far().and_then(|t| after(t, accept_from));
+                if let Some(turn) = turn {
+                    let span = Span::of(&turn);
+                    if draft.as_ref().is_none_or(|(s, _)| *s != span) {
+                        writer.give(span, turn.samples);
+                    }
+                }
+            } else if live && last_live.elapsed() > LIVE_EVERY {
+                last_live = Instant::now();
+                if let Some(turn) = turns.up_to_now().and_then(|t| after(t, accept_from)) {
+                    let skip = turn.samples.len().saturating_sub(LIVE_WINDOW);
+                    let span = Span {
+                        live: true,
+                        ..Span::of(&turn)
+                    };
+                    writer.give(span, turn.samples[skip..].to_vec());
+                }
+            }
+        }
         for turn in done {
-            if turn.end() <= accept_from {
-                continue;
-            }
-            let skip = (accept_from.saturating_sub(turn.start) as usize).min(turn.samples.len());
-            if turn.samples.len() - skip < SHORTEST {
-                continue;
-            }
             // The turn as it stands from here on, without Mnemo's own voice before it.
-            let turn = Utterance {
-                start: turn.start + skip as u64,
-                samples: turn.samples[skip..].to_vec(),
+            let Some(turn) = after(turn, accept_from) else {
+                continue;
             };
             let quiet = turns.now().saturating_sub(turn.end()) as f32 / mnemo_voice::RATE as f32;
             let stopped = Instant::now()
@@ -974,11 +1359,18 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
             let (heard, waited_already) = match held.take() {
                 Some((end, heard)) if end == turn.end() => (heard, true),
                 _ => {
-                    shared.writing_down.store(true, Ordering::Relaxed);
                     let started = Instant::now();
-                    let result = (ears.write)(&turn.samples);
+                    let result = match draft.take() {
+                        Some((span, result)) if span == Span::of(&turn) => result,
+                        _ => {
+                            shared.writing_down.store(true, Ordering::Relaxed);
+                            let result = writer.wait_for(&turn);
+                            shared.writing_down.store(false, Ordering::Relaxed);
+                            result
+                        }
+                    };
+                    // Only the wait counts: a turn written down in its pause took none.
                     let took = started.elapsed();
-                    shared.writing_down.store(false, Ordering::Relaxed);
                     match result {
                         Ok((text, spoken)) => (Heard { text, spoken, took }, false),
                         Err(e) => {
@@ -991,7 +1383,7 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
             // "I'm done" pressed while Whisper worked counts too.
             let told = told || shared.done.swap(false, Ordering::Relaxed);
             // "Um" or "so" over Mnemo's voice is a small sound, not the start of a turn.
-            let steers = shared.active() && intent(&heard.text, true) != Intent::Say;
+            let steers = shared.steers(&heard.text);
             if !told && !waited_already && !steers && ends_mid_thought(&heard.text) {
                 held = Some((turn.end(), heard));
                 turns.reopen(turn);
@@ -999,11 +1391,10 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
             }
             shared.waited.store(quiet.to_bits(), Ordering::Relaxed);
             talked_over = None;
+            lock(&shared.words).clear();
             if heard.text.trim().is_empty() {
                 // Nothing said: a voice stopped for it carries on.
-                if !shared.asked_to_wait.load(Ordering::Relaxed) {
-                    shared.resume();
-                }
+                shared.let_go(tx);
                 continue;
             }
             if let Some(code) = heard.spoken {
@@ -1020,13 +1411,13 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
         }
         if !turns.open() {
             held = None;
+            draft = None;
+            lock(&shared.words).clear();
         }
         if talked_over.is_some_and(|at| at.elapsed() > FALSE_ALARM) && !turns.open() {
             // A cough or a knock: no words came of it.
             talked_over = None;
-            if !shared.asked_to_wait.load(Ordering::Relaxed) {
-                shared.resume();
-            }
+            shared.let_go(tx);
         }
     }
 }
@@ -1065,14 +1456,15 @@ pub(crate) fn mock_turns(text: &str) -> Vec<MockTurn> {
 }
 
 /// The listening thread standing in for a microphone: the learner says each turn, the
-/// first after a moment, the others when Mnemo has finished speaking or, breaking in,
-/// while it speaks.
+/// first after a moment, the others when Mnemo has finished speaking (or after a turn that
+/// gets no reply) or, breaking in, while it speaks.
 fn listen_mock(shared: &Shared, tx: &mpsc::Sender<Event>, turns: &[MockTurn]) {
     let stopping = || shared.stop.load(Ordering::Relaxed);
     let idle = || {
         std::thread::sleep(STEP);
         shared.level.store(0.01f32.to_bits(), Ordering::Relaxed);
     };
+    let mut replies = false;
     for (k, turn) in turns.iter().enumerate() {
         // Wait for the moment to speak.
         let start = Instant::now();
@@ -1080,16 +1472,23 @@ fn listen_mock(shared: &Shared, tx: &mpsc::Sender<Event>, turns: &[MockTurn]) {
         let mut spoken = false;
         while !stopping() {
             idle();
-            let talking = shared.talking();
+            let watching = shared.video_playing();
+            let talking = shared.talking() || watching;
             spoken |= talking;
             let (now, wait) = if turn.breaks_in {
-                (talking && shared.player.current().is_some(), 1.2)
+                (
+                    watching || talking && shared.player.current().is_some(),
+                    1.2,
+                )
             } else {
                 // With no reply to wait for (it failed), it speaks up anyway.
                 let held = shared.player.paused();
                 let gone_quiet = !talking && (held || !shared.active());
-                let ready = k == 0 || held || spoken || start.elapsed().as_secs() > 30;
-                (gone_quiet && ready, 1.5)
+                let ready = !replies || held || spoken || start.elapsed().as_secs() > 30;
+                // It asks for a video once there is one, and has been told so.
+                let watch = video_ask(&turn.text) == Some(VideoAsk::Play);
+                let there = !watch || *lock(&shared.video) != Video::None;
+                (gone_quiet && ready && there, if watch { 7.0 } else { 1.5 })
             };
             if !now {
                 // (The first turn comes at its time whatever Mnemo is doing.)
@@ -1107,8 +1506,12 @@ fn listen_mock(shared: &Shared, tx: &mpsc::Sender<Event>, turns: &[MockTurn]) {
                 break;
             }
         }
+        while !stopping() && shared.muted.load(Ordering::Relaxed) {
+            idle();
+        }
+        let words: Vec<&str> = turn.text.split_whitespace().collect();
         let (speak, write) = if turn.breaks_in {
-            shared.pause(false);
+            shared.hold(tx);
             (0.8, 0.4)
         } else {
             (1.5, 0.6)
@@ -1120,6 +1523,8 @@ fn listen_mock(shared: &Shared, tx: &mpsc::Sender<Event>, turns: &[MockTurn]) {
             let t = started.elapsed().as_secs_f32();
             let hearing = t < speak && !shared.done.swap(false, Ordering::Relaxed);
             shared.hearing.store(hearing, Ordering::Relaxed);
+            let n = (words.len() as f32 * (t / speak).min(1.0)) as usize;
+            *lock(&shared.words) = words[..n].join(" ");
             let level = if hearing {
                 0.2 + 0.15 * (t * 9.0).sin().abs()
             } else {
@@ -1136,10 +1541,11 @@ fn listen_mock(shared: &Shared, tx: &mpsc::Sender<Event>, turns: &[MockTurn]) {
             idle();
         }
         shared.writing_down.store(false, Ordering::Relaxed);
+        lock(&shared.words).clear();
         if stopping() {
             return;
         }
-        shared.heard(
+        replies = shared.heard(
             tx,
             Said {
                 text: turn.text.clone(),
@@ -1285,18 +1691,22 @@ const MOUTH: Duration = Duration::from_millis(60);
 
 impl Player {
     pub(crate) fn start() -> Player {
+        Player::on(&Speakers::shared())
+    }
+
+    fn on(speakers: &Arc<Speakers>) -> Player {
         let queue = Arc::new(Mutex::new(Queue::default()));
-        let q = queue.clone();
+        let (q, speakers) = (queue.clone(), speakers.clone());
         let _ =
             std::thread::Builder::new()
                 .name("talk-play".into())
-                .spawn(move || match open_output(q.clone()) {
+                .spawn(move || match open_output(q.clone(), &speakers) {
                     Ok(_stream) => {
                         while !lock(&q).closed {
                             std::thread::sleep(Duration::from_millis(50));
                         }
                     }
-                    Err(_) => play_by_clock(&q),
+                    Err(_) => play_by_clock(&q, speakers.tap(CLOCK_RATE, 1)),
                 });
         Player { queue }
     }
@@ -1497,23 +1907,31 @@ fn play_clips(q: &mut Queue, mut k: usize) {
     q.moments.drain(..extra);
 }
 
+/// The rate sound is taken away at without speakers.
+const CLOCK_RATE: u32 = 22_050;
+
 /// Without speakers, takes sound away in real time.
-fn play_by_clock(queue: &Mutex<Queue>) {
-    lock(queue).rate = 22_050;
+fn play_by_clock(queue: &Mutex<Queue>, mut tap: Tap) {
+    lock(queue).rate = CLOCK_RATE;
     let step = Duration::from_millis(20);
+    let (start, mut taken) = (Instant::now(), 0);
     loop {
         std::thread::sleep(step);
-        let mut q = lock(queue);
-        if q.closed {
-            return;
-        }
-        let n = q.rate as usize / 50;
-        let _ = take(&mut q, n).count();
+        let due = (start.elapsed().as_secs_f64() * CLOCK_RATE as f64) as usize;
+        let sound: Vec<f32> = {
+            let mut q = lock(queue);
+            if q.closed {
+                return;
+            }
+            take(&mut q, due - taken).collect()
+        };
+        taken = due;
+        tap.played(&sound);
     }
 }
 
 /// Opens the default output device, playing from `queue`.
-fn open_output(queue: Arc<Mutex<Queue>>) -> Result<cpal::Stream, String> {
+fn open_output(queue: Arc<Mutex<Queue>>, speakers: &Arc<Speakers>) -> Result<cpal::Stream, String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let device = cpal::default_host()
         .default_output_device()
@@ -1523,11 +1941,13 @@ fn open_output(queue: Arc<Mutex<Queue>>) -> Result<cpal::Stream, String> {
     let config: cpal::StreamConfig = supported.into();
     lock(&queue).rate = config.sample_rate.0;
     let channels = config.channels.max(1) as usize;
+    let tap = speakers.tap(config.sample_rate.0, 1);
     fn build<T>(
         device: &cpal::Device,
         config: &cpal::StreamConfig,
         queue: Arc<Mutex<Queue>>,
         channels: usize,
+        mut tap: Tap,
     ) -> Result<cpal::Stream, cpal::BuildStreamError>
     where
         T: cpal::SizedSample + cpal::FromSample<f32>,
@@ -1536,23 +1956,26 @@ fn open_output(queue: Arc<Mutex<Queue>>) -> Result<cpal::Stream, String> {
         device.build_output_stream(
             config,
             move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
-                let mut q = lock(&queue);
                 let frames = out.len() / channels;
-                for (frame, s) in out.chunks_mut(channels).zip(take(&mut q, frames)) {
+                let sound: Vec<f32> = take(&mut lock(&queue), frames)
+                    .map(|s| s.clamp(-1.0, 1.0))
+                    .collect();
+                for (frame, s) in out.chunks_mut(channels).zip(&sound) {
                     for o in frame {
-                        *o = T::from_sample(s.clamp(-1.0, 1.0));
+                        *o = T::from_sample(*s);
                     }
                 }
+                tap.played(&sound);
             },
             |_| {},
             None,
         )
     }
     let stream = match format {
-        cpal::SampleFormat::F32 => build::<f32>(&device, &config, queue, channels),
-        cpal::SampleFormat::I16 => build::<i16>(&device, &config, queue, channels),
-        cpal::SampleFormat::U16 => build::<u16>(&device, &config, queue, channels),
-        cpal::SampleFormat::I32 => build::<i32>(&device, &config, queue, channels),
+        cpal::SampleFormat::F32 => build::<f32>(&device, &config, queue, channels, tap),
+        cpal::SampleFormat::I16 => build::<i16>(&device, &config, queue, channels, tap),
+        cpal::SampleFormat::U16 => build::<u16>(&device, &config, queue, channels, tap),
+        cpal::SampleFormat::I32 => build::<i32>(&device, &config, queue, channels, tap),
         other => return Err(format!("The speakers' format ({other:?}) isn't supported.")),
     }
     .map_err(|e| e.to_string())?;
@@ -1599,6 +2022,7 @@ mod tests {
             whisper_model: dir.join("ggml-base.bin"),
             language: Language::AUTO,
             mock: Some(mock.to_string()),
+            speakers: Arc::default(),
         }
     }
 
@@ -1949,6 +2373,139 @@ mod tests {
     }
 
     #[test]
+    fn a_video_is_steered_and_talked_over() {
+        let mut talk = quiet("video");
+        // No video: the words are for the tutor.
+        assert!(matches!(
+            &hears(&talk, "Play the video.")[..],
+            [Event::Said { .. }]
+        ));
+        talk.set_video(Video::Ready);
+        assert_eq!(
+            hears(&talk, "Play the video."),
+            [Event::Video(VideoAsk::Play)]
+        );
+        talk.set_video(Video::Playing);
+        assert_eq!(talk.quiet_for(), Duration::ZERO);
+        // Someone speaks over it: it is held until it is clear what they said.
+        let (tx, rx) = mpsc::channel();
+        talk.shared.hold(&tx);
+        talk.shared.hold(&tx);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Event::OverVideo]);
+        talk.set_video(Video::Paused);
+        assert_eq!(hears(&talk, "Oh wow."), [Event::VideoGoesOn]);
+        talk.set_video(Video::Playing);
+        assert_eq!(hears(&talk, "Hold on."), [Event::Video(VideoAsk::Pause)]);
+        talk.set_video(Video::Paused);
+        assert_eq!(
+            hears(&talk, "Okay, carry on."),
+            [Event::Video(VideoAsk::Play)]
+        );
+        assert!(matches!(
+            &hears(&talk, "Why is it always late?")[..],
+            [Event::Said { .. }]
+        ));
+        // While Mnemo itself is talking, "go on" is about its own words.
+        talk.set_video(Video::Ready);
+        talk.read_reply(1);
+        talk.follow(REPLY, true);
+        until(&talk, in_line(0));
+        assert!(hears(&talk, "Hold on.").is_empty());
+        assert!(talk.paused());
+        // The video takes over from the voice.
+        assert_eq!(
+            hears(&talk, "Play the video"),
+            [Event::Interrupted, Event::Video(VideoAsk::Play)]
+        );
+        assert!(!talk.speaking());
+
+        // "Stop the video" while Mnemo talks holds its voice only while they say it.
+        talk.set_video(Video::Paused);
+        talk.read_reply(2);
+        talk.follow(REPLY, true);
+        until(&talk, in_line(0));
+        let (tx, _rx) = mpsc::channel();
+        talk.shared.hold(&tx);
+        assert!(talk.paused());
+        assert_eq!(
+            hears(&talk, "Stop the video."),
+            [Event::Video(VideoAsk::Pause)]
+        );
+        assert!(!talk.paused(), "nothing would let it go on");
+        until(&talk, |t| !t.speaking());
+        // Unless they had asked it to wait.
+        assert!(talk.say_again());
+        until(&talk, |t| t.saying().is_some());
+        hears(&talk, "Hold on.");
+        hears(&talk, "Close the video.");
+        assert!(talk.paused());
+        // Rewinding plays it, so the voice makes way.
+        assert_eq!(
+            hears(&talk, "Rewind the video"),
+            [Event::Interrupted, Event::Video(VideoAsk::Back)]
+        );
+        assert!(!talk.speaking());
+    }
+
+    /// Sentences of a reply that was cut short may still be on their way to the voice.
+    #[test]
+    fn breaking_in_after_a_cut_leaves_nothing_paused() {
+        let talk = quiet("cut");
+        talk.interrupt();
+        talk.shared.queued.fetch_add(1, Ordering::Relaxed);
+        talk.set_video(Video::Playing);
+        let (tx, rx) = mpsc::channel();
+        talk.shared.hold(&tx);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Event::OverVideo]);
+        assert!(!talk.paused());
+        talk.shared.queued.fetch_sub(1, Ordering::Relaxed);
+        assert!(talk.announce("Your video is ready."));
+        until(&talk, |t| t.saying().is_some());
+    }
+
+    /// The stand-in learner goes on by itself after a turn that gets no reply.
+    #[test]
+    fn the_stand_in_goes_on_after_stopping_a_video() {
+        let mut talk = Talk::start(setup("goes-on", "Why?|!Stop the video|What is that?")).unwrap();
+        wait_long(&mut talk, |e| matches!(e, Event::Said { .. }));
+        talk.interrupt();
+        talk.set_video(Video::Playing);
+        wait_long(&mut talk, |e| *e == Event::Video(VideoAsk::Pause));
+        talk.set_video(Video::Paused);
+        let stopped = Instant::now();
+        wait_long(&mut talk, |e| matches!(e, Event::Said { .. }));
+        assert!(stopped.elapsed().as_secs() < 10, "{:?}", stopped.elapsed());
+    }
+
+    #[test]
+    fn news_waits_for_quiet_and_keeps_the_question_open() {
+        let mut talk = quiet("news");
+        talk.read_reply(1);
+        assert!(!talk.announce("Your video is ready."), "a reply is coming");
+        talk.follow("It turns. Why?", true);
+        assert!(!talk.announce("Your video is ready."), "still talking");
+        assert_eq!(talk.quiet_for(), Duration::ZERO);
+        until(&talk, |t| !t.speaking());
+        talk.quiet_for();
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(talk.quiet_for() >= Duration::from_millis(30));
+        assert!(talk.asked());
+        assert!(talk.announce("Your video is ready."));
+        until(&talk, in_line(2));
+        assert_eq!(talk.saying().unwrap().text, "Your video is ready.");
+        until(&talk, |t| !t.speaking());
+        assert!(talk.asked(), "the question is still theirs to answer");
+
+        // A plain yes to its offer starts the video.
+        talk.set_video(Video::Ready);
+        assert!(matches!(&hears(&talk, "Yes.")[..], [Event::Said { .. }]));
+        talk.read_reply(2);
+        talk.follow("Shall we go on with the video?", true);
+        until(&talk, |t| !t.speaking());
+        assert_eq!(hears(&talk, "Yes."), [Event::Video(VideoAsk::Play)]);
+    }
+
+    #[test]
     fn mock_turns_are_read() {
         let turn = |text: &str, breaks_in| MockTurn {
             text: text.into(),
@@ -2019,12 +2576,16 @@ mod tests {
 
     /// The real listening loop, with the real detector and voice from `MNEMO_TEST_VOICES`
     /// (see `mnemo-voice`): someone else's voice plays into the "microphone", and what
-    /// Whisper would write is worked out from how long the turn is.
+    /// Whisper would write is what the test says they are saying. The "microphone" also
+    /// hears Mnemo itself, as a laptop's does, about as loud as the learner.
     #[test]
     fn the_real_loop_hears_someone_break_in_think_and_finish() {
         let Some(dir) = std::env::var_os("MNEMO_TEST_VOICES").map(PathBuf::from) else {
             return;
         };
+        /// How loud the learner is, and how loud Mnemo comes back from the speakers.
+        const LEARNER: f32 = 1.0;
+        const ECHO: f32 = 0.5;
         let learner = Speaker::load(SpeechVoice::Male1, &dir).unwrap();
         let say = |text: &str| -> Vec<f32> {
             let a = learner.say(text, "en").unwrap();
@@ -2034,7 +2595,7 @@ mod tests {
             let to = s.iter().rposition(|x| x.abs() > 0.02).unwrap();
             s[from..to]
                 .iter()
-                .map(|x| (x * 2.0).clamp(-1.0, 1.0))
+                .map(|x| (x * LEARNER).clamp(-1.0, 1.0))
                 .collect()
         };
         let (nod, question) = (say("Yeah, okay."), say("Wait, what lights the Moon?"));
@@ -2042,32 +2603,61 @@ mod tests {
 
         // The room: quiet, except for what is put in it; heard in real time.
         let room: Arc<Mutex<VecDeque<f32>>> = Arc::default();
-        let texts: Arc<Mutex<VecDeque<&'static str>>> = Arc::default();
+        let saying: Arc<Mutex<&'static str>> = Arc::default();
         let lengths: Arc<Mutex<Vec<f32>>> = Arc::default();
+        let speakers: Arc<Speakers> = Arc::default();
         let ears = {
-            let (room, texts, lengths) = (room.clone(), texts.clone(), lengths.clone());
+            let (room, saying, lengths) = (room.clone(), saying.clone(), lengths.clone());
             let (start, mut taken) = (Instant::now(), 0usize);
+            let played = speakers.listen();
+            // 45 ms from the speakers to the microphone, and off the walls after that.
+            let mut air: VecDeque<f32> = vec![0.0; 2_400].into();
             Ears {
                 hear: Box::new(move || {
                     let due = (start.elapsed().as_secs_f32() * 16_000.0) as usize;
                     let n = due - taken;
                     taken = due;
                     let mut room = lock(&room);
-                    Ok((0..n).map(|_| room.pop_front().unwrap_or(0.0005)).collect())
+                    Ok(played
+                        .take(n)
+                        .into_iter()
+                        .map(|s| {
+                            air.push_back(s);
+                            let back = air[1_680] * 0.8 + air[900] * 0.3 + air[10] * 0.1;
+                            air.pop_front();
+                            room.pop_front().unwrap_or(0.0005) + back * ECHO
+                        })
+                        .collect())
                 }),
                 write: Box::new(move |samples| {
                     lock(&lengths).push(samples.len() as f32 / 16_000.0);
-                    let text = lock(&texts)
-                        .pop_front()
-                        .unwrap_or("something else entirely");
-                    Ok((text.to_string(), Some("en")))
+                    Ok((lock(&saying).to_string(), Some("en")))
                 }),
             }
         };
         let mut s = setup("real", "");
-        (s.mock, s.voices_dir) = (None, dir);
+        (s.mock, s.voices_dir, s.speakers) = (None, dir, speakers);
         let mut talk = Talk::open(s, Some(ears)).unwrap();
         until(&talk, |t| t.phase() != Phase::Starting);
+
+        // Left to talk, it hears nobody: its own voice is taken out.
+        *lock(&saying) = "Something Mnemo said itself.";
+        talk.read_reply(0);
+        talk.follow(
+            "The Moon goes round the Earth once a month. It has no light.",
+            true,
+        );
+        until(&talk, |t| t.saying().is_some());
+        until(&talk, |t| {
+            assert!(!t.paused(), "it stopped for its own voice");
+            !t.speaking()
+        });
+        std::thread::sleep(Duration::from_millis(1200));
+        let events = talk.poll();
+        assert!(
+            events.iter().all(|e| matches!(e, Event::Spoke(_))),
+            "{events:?}"
+        );
 
         // "Yeah, okay" over the voice: it stops, then carries on.
         talk.read_reply(1);
@@ -2078,7 +2668,7 @@ mod tests {
         talk.follow(long, true);
         until(&talk, |t| t.saying().is_some_and(|s| s.heard > 0.5));
         assert!(talk.voice_level() > 0.0 || talk.shared.player.level() > 0.0);
-        lock(&texts).push_back("Yeah, okay.");
+        *lock(&saying) = "Yeah, okay.";
         lock(&room).extend(&nod);
         until(&talk, |t| t.paused());
         until(&talk, |t| !t.paused());
@@ -2090,7 +2680,7 @@ mod tests {
         // One short word is enough to stop it, and it stays stopped.
         let stop = say("Stop!");
         until(&talk, in_line(1));
-        lock(&texts).push_back("Stop!");
+        *lock(&saying) = "Stop!";
         lock(&room).extend(&stop);
         until(&talk, |t| t.shared.asked_to_wait.load(Ordering::Relaxed));
         assert!(talk.paused());
@@ -2102,7 +2692,7 @@ mod tests {
         until(&talk, |t| {
             t.saying().is_some_and(|s| s.line >= 1 && s.heard > 0.3)
         });
-        lock(&texts).push_back("Wait, what lights the Moon?");
+        *lock(&saying) = "Wait, what lights the Moon?";
         lock(&room).extend(&question);
         let events = wait_long(&mut talk, |e| matches!(e, Event::Said { .. }));
         assert!(events.contains(&Event::Interrupted));
@@ -2116,7 +2706,7 @@ mod tests {
         until(&talk, |t| !t.speaking());
         std::thread::sleep(Duration::from_millis(600));
         lock(&lengths).clear();
-        lock(&texts).push_back("It changes because the Moon goes round us.");
+        *lock(&saying) = "It changes because the Moon goes round us.";
         {
             let mut room = lock(&room);
             room.extend(&first);
@@ -2132,9 +2722,10 @@ mod tests {
             1
         );
         let whole = (first.len() + second.len()) as f32 / 16_000.0 + 2.0;
+        // Written down as they went, and all of it at the end.
         let heard = lock(&lengths).clone();
-        assert_eq!(heard.len(), 1, "written down once: {heard:?}");
-        assert!((heard[0] - whole).abs() < 0.8, "{heard:?} of {whole}");
+        let longest = heard.iter().fold(0.0f32, |m, l| m.max(*l));
+        assert!((longest - whole).abs() < 0.8, "{heard:?} of {whole}");
         assert!(
             (2.9..3.6).contains(&talk.waited().as_secs_f32()),
             "{:?}",
@@ -2147,7 +2738,7 @@ mod tests {
         until(&talk, |t| t.saying().is_some());
         until(&talk, |t| !t.speaking());
         std::thread::sleep(Duration::from_millis(600));
-        lock(&texts).push_back("Because the");
+        *lock(&saying) = "Because the";
         lock(&room).extend(&second);
         until(&talk, |t| t.phase() == Phase::Hearing);
         until(&talk, |_| lock(&room).is_empty());
@@ -2159,6 +2750,105 @@ mod tests {
             "{:?}",
             pressed.elapsed()
         );
+    }
+
+    /// The same loop with a video playing, whose sound the "microphone" hears as well, and
+    /// a learner as quiet as a laptop's own microphone makes them.
+    #[test]
+    fn a_quiet_voice_over_a_video_stops_it_and_is_all_heard() {
+        let Some(dir) = std::env::var_os("MNEMO_TEST_VOICES").map(PathBuf::from) else {
+            return;
+        };
+        const LEARNER: f32 = 0.25;
+        const ECHO: f32 = 0.1;
+        let voice = |v, text: &str| -> Vec<f32> {
+            let a = Speaker::load(v, &dir).unwrap().say(text, "en").unwrap();
+            let s = mnemo_voice::to_whisper_input(&a.samples, 1, a.rate);
+            let from = s.iter().position(|x| x.abs() > 0.02).unwrap();
+            let to = s.iter().rposition(|x| x.abs() > 0.02).unwrap();
+            s[from..to].to_vec()
+        };
+        let film = voice(
+            SpeechVoice::Female1,
+            "Light sets off at the same moment as the sound does. It arrives almost at once, \
+             but the sound takes three seconds for every kilometre. So you see the flash \
+             first and hear the thunder later. Count the seconds between them and divide by \
+             three. That tells you how many kilometres away the storm is.",
+        );
+        let stop = voice(SpeechVoice::Male1, "Stop the video.");
+        let question = voice(
+            SpeechVoice::Male1,
+            "Why is the sound slower than the light?",
+        );
+
+        // What the app plays, what the learner says, and how much Whisper was given.
+        let playing: Arc<Mutex<VecDeque<f32>>> = Arc::default();
+        let room: Arc<Mutex<VecDeque<f32>>> = Arc::default();
+        let saying: Arc<Mutex<&'static str>> = Arc::default();
+        let lengths: Arc<Mutex<Vec<f32>>> = Arc::default();
+        let speakers: Arc<Speakers> = Arc::default();
+        let ears = {
+            let (playing, room) = (playing.clone(), room.clone());
+            let (saying, lengths) = (saying.clone(), lengths.clone());
+            let (start, mut taken) = (Instant::now(), 0usize);
+            let mut tap = speakers.tap(16_000, 1);
+            let mut air: VecDeque<f32> = vec![0.0; 2_400].into();
+            Ears {
+                hear: Box::new(move || {
+                    let due = (start.elapsed().as_secs_f32() * 16_000.0) as usize;
+                    let n = due - taken;
+                    taken = due;
+                    let (mut playing, mut room) = (lock(&playing), lock(&room));
+                    Ok((0..n)
+                        .map(|_| {
+                            let s = playing.pop_front().unwrap_or(0.0);
+                            tap.played(&[s]);
+                            air.push_back(s);
+                            let back = air[1_680] * 0.8 + air[900] * 0.3 + air[10] * 0.1;
+                            air.pop_front();
+                            room.pop_front().unwrap_or(0.0) * LEARNER + 0.0003 + back * ECHO
+                        })
+                        .collect())
+                }),
+                write: Box::new(move |samples| {
+                    lock(&lengths).push(samples.len() as f32 / 16_000.0);
+                    Ok((lock(&saying).to_string(), Some("en")))
+                }),
+            }
+        };
+        let mut s = setup("over-video", "");
+        (s.mock, s.voices_dir, s.speakers) = (None, dir.clone(), speakers);
+        let mut talk = Talk::open(s, Some(ears)).unwrap();
+        until(&talk, |t| t.phase() != Phase::Starting);
+
+        // Nobody speaks: the video isn't stopped by its own sound.
+        talk.set_video(Video::Playing);
+        *lock(&saying) = "Something the video said.";
+        lock(&playing).extend(&film);
+        std::thread::sleep(Duration::from_secs(6));
+        assert_eq!(talk.poll(), []);
+
+        *lock(&saying) = "Stop the video.";
+        lock(&room).extend(&stop);
+        let events = wait_long(&mut talk, |e| matches!(e, Event::Video(_)));
+        assert_eq!(events, [Event::OverVideo, Event::Video(VideoAsk::Pause)]);
+        lock(&playing).clear();
+        talk.set_video(Video::Paused);
+        std::thread::sleep(Duration::from_millis(500));
+
+        // A question begun over its last words is heard from the start.
+        lock(&lengths).clear();
+        talk.set_video(Video::Playing);
+        lock(&playing).extend(&film[film.len() - 40_000..]);
+        std::thread::sleep(Duration::from_millis(1_500));
+        *lock(&saying) = "Why is the sound slower than the light?";
+        lock(&room).extend(&question);
+        until(&talk, |_| lock(&playing).is_empty());
+        talk.set_video(Video::Ready);
+        wait_long(&mut talk, |e| matches!(e, Event::Said { .. }));
+        let heard = lock(&lengths).iter().fold(0.0f32, |m, l| m.max(*l));
+        let whole = question.len() as f32 / 16_000.0;
+        assert!(heard > whole - 0.4, "{heard} of {whole}");
     }
 
     #[track_caller]

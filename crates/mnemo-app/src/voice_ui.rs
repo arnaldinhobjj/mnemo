@@ -260,6 +260,7 @@ fn talk_line(app: &App) -> Element<'_, Message> {
     let phase = t.phase();
     let (label, colour) = match phase {
         Phase::Starting => ("Getting ready", ui::BUSY),
+        Phase::Listening if t.muted() => ("Muted", MUTED),
         Phase::Listening => ("Listening", ui::BLUE),
         Phase::Hearing => ("Hearing you", ui::BLUE),
         Phase::WritingDown => ("Writing down what you said", ui::BUSY),
@@ -275,7 +276,7 @@ fn talk_line(app: &App) -> Element<'_, Message> {
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    if matches!(phase, Phase::Listening | Phase::Hearing) {
+    if matches!(phase, Phase::Listening | Phase::Hearing) && !t.muted() {
         let lit = (t.level() * 25.0).ceil().clamp(0.0, 5.0) as usize;
         let mut dots = Row::new().spacing(3).align_y(Alignment::Center);
         for i in 0..5 {
@@ -379,8 +380,8 @@ fn talk_section(app: &App, narrow: bool) -> Element<'_, Message> {
         });
         body = body.push(
             text(if v.ready() {
-                "Press Talk to start. Headphones keep Mnemo \
-                 from hearing itself."
+                "Press Talk to start. On speakers, Mnemo takes its own \
+                 voice out of what it hears; headphones are surer."
             } else {
                 "Set up Whisper above too: it writes down what you say."
             })

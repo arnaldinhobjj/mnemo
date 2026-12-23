@@ -350,6 +350,130 @@ pub fn intent(text: &str, speaking: bool) -> Intent {
     Intent::Say
 }
 
+/// What the learner asked about the lesson's video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoAsk {
+    /// Start it, or go on with it.
+    Play,
+    Pause,
+    /// A few seconds back.
+    Back,
+    Close,
+}
+
+/// Said about the video by name, so they count at any time.
+const VIDEO: &[(&[&str], VideoAsk)] = &[
+    (
+        &[
+            "play",
+            "start",
+            "show",
+            "show me",
+            "watch",
+            "open",
+            "resume",
+            "continue",
+            "go on with",
+            "carry on with",
+            "lets watch",
+            "lets see",
+            "i want to watch",
+            "i want to see",
+            "i wanna watch",
+            "id like to watch",
+            "id like to see",
+        ],
+        VideoAsk::Play,
+    ),
+    (&["pause", "stop", "hold"], VideoAsk::Pause),
+    (&["rewind", "go back in"], VideoAsk::Back),
+    (&["close", "hide", "exit", "end"], VideoAsk::Close),
+];
+
+/// Whether `text` asks for something to be done with a video that is there ("play the
+/// video", "can you pause the video?"). A request to make one is for the tutor.
+pub fn video_ask(text: &str) -> Option<VideoAsk> {
+    let said = plain(text);
+    let mut words: Vec<&str> = said.split(' ').collect();
+    if said.is_empty() || words.len() > LONGEST {
+        return None;
+    }
+    loop {
+        if let Some(rest) = without(&words, AFTER, true).or_else(|| without(&words, BEFORE, false))
+        {
+            words = rest.to_vec();
+            continue;
+        }
+        break;
+    }
+    if words == ["play", "it"] {
+        return Some(VideoAsk::Play);
+    }
+    let (last, rest) = words.split_last()?;
+    if !matches!(*last, "video" | "film" | "movie") {
+        return None;
+    }
+    let (the, rest) = rest.split_last()?;
+    if !matches!(*the, "the" | "that" | "this" | "my") {
+        return None;
+    }
+    let verb = rest.join(" ");
+    VIDEO
+        .iter()
+        .find(|(verbs, _)| verbs.contains(&verb.as_str()))
+        .map(|(_, ask)| *ask)
+}
+
+/// Whether `line`, said by Mnemo, asks if the learner wants to watch the video, so that a
+/// plain "yes" starts it. Offering to *make* one doesn't count.
+pub fn offers_video(line: &str) -> bool {
+    let said = plain(line);
+    line.trim_end().ends_with('?')
+        && [
+            "watch it",
+            "play it",
+            "watch the video",
+            "play the video",
+            "with the video",
+            "to the video",
+            "watching the video",
+        ]
+        .iter()
+        .any(|p| said.contains(p))
+}
+
+/// A plain yes to a question.
+pub fn agrees(text: &str) -> bool {
+    const YES: &[&str] = &[
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "sure",
+        "ok",
+        "okay",
+        "alright",
+        "all right",
+        "please",
+        "go on",
+        "go ahead",
+        "carry on",
+        "of course",
+        "why not",
+        "lets go",
+        "lets do it",
+        "lets do that",
+        "lets watch it",
+        "i do",
+        "id like that",
+        "id love to",
+        "sounds good",
+    ];
+    let said = plain(text);
+    let words: Vec<&str> = said.split(' ').collect();
+    !said.is_empty() && only(&words, YES)
+}
+
 /// After the learner asked Mnemo to wait: "okay", "got it" mean carry on.
 pub fn is_ready(text: &str) -> bool {
     let said = plain(text);
@@ -470,6 +594,59 @@ pub fn ends_mid_thought(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_is_steered_by_name() {
+        for (said, want) in [
+            ("Play the video.", Some(VideoAsk::Play)),
+            ("Okay, can you play the video please?", Some(VideoAsk::Play)),
+            ("Yeah, play it.", Some(VideoAsk::Play)),
+            ("Let's watch the video now", Some(VideoAsk::Play)),
+            ("Pause the video", Some(VideoAsk::Pause)),
+            ("Stop that video.", Some(VideoAsk::Pause)),
+            ("Close the video", Some(VideoAsk::Close)),
+            ("Rewind the video", Some(VideoAsk::Back)),
+            // For the tutor.
+            ("Can you make a video?", None),
+            ("Show me a video about volcanoes", None),
+            ("What was the video about?", None),
+            ("The video", None),
+            ("Stop", None),
+            ("", None),
+        ] {
+            assert_eq!(video_ask(said), want, "{said}");
+        }
+    }
+
+    #[test]
+    fn yes_to_the_video() {
+        for line in [
+            "Do you want to watch it now?",
+            "Shall we go on with the video?",
+            "Back to the video?",
+        ] {
+            assert!(offers_video(line), "{line}");
+        }
+        for line in [
+            "Shall I make you a video about it?",
+            "Did you like the video?",
+            "Let's go on with the video.",
+        ] {
+            assert!(!offers_video(line), "{line}");
+        }
+        for text in [
+            "Yes.",
+            "Yeah, sure!",
+            "Yes please",
+            "OK, let's go.",
+            "Go on",
+        ] {
+            assert!(agrees(text), "{text}");
+        }
+        for text in ["", "No.", "Yes, but why is it late?", "Not yet"] {
+            assert!(!agrees(text), "{text}");
+        }
+    }
 
     fn all(speaking: bool, want: Intent, said: &[&str]) {
         for s in said {

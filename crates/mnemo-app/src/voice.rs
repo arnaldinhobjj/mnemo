@@ -79,6 +79,8 @@ pub struct Recording {
     /// A writing-down of the words so far is under way.
     partial_busy: Arc<AtomicBool>,
     last_partial: Instant,
+    /// Keeps [`Recording::drain`]'s pieces in time with each other.
+    resampler: Mutex<Option<mnemo_voice::echo::Resampler>>,
 }
 
 impl Recording {
@@ -110,6 +112,7 @@ impl Recording {
             partial: Arc::default(),
             partial_busy: Arc::default(),
             last_partial: Instant::now(),
+            resampler: Mutex::default(),
         }
     }
 
@@ -165,7 +168,13 @@ impl Recording {
         let whole = samples.len() - samples.len() % channels;
         let taken: Vec<f32> = samples.drain(..whole).collect();
         drop(samples);
-        mnemo_voice::to_whisper_input(&taken, channels as u16, rate)
+        lock(&self.resampler)
+            .get_or_insert_with(|| mnemo_voice::echo::Resampler::new(rate))
+            .push(
+                taken
+                    .chunks_exact(channels)
+                    .map(|f| f.iter().sum::<f32>() / channels as f32),
+            )
     }
 
     /// Stops the microphone and hands back what it heard as 16 kHz mono.

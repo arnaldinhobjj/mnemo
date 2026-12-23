@@ -69,7 +69,13 @@ pub struct Narration {
     known_from: usize,
     /// How far through the line it was at the last call with a time.
     progress: f32,
+    /// The lines said before the reply's picture was written: they open the reply, and the
+    /// picture's steps start after them.
+    before: Option<usize>,
 }
+
+/// The blocks whose steps follow the lines.
+const PICTURES: [&str; 2] = ["```scene", "```animation"];
 
 impl Narration {
     pub fn new(driver: Driver) -> Narration {
@@ -90,6 +96,7 @@ impl Narration {
             skipping: false,
             known_from: 0,
             progress: 0.0,
+            before: None,
         }
     }
 
@@ -108,6 +115,14 @@ impl Narration {
         let new = text.get(self.taken..).unwrap_or_default();
         self.taken = self.taken.max(text.len());
         self.lines.extend(self.sentences.push(new));
+        if self.before.is_none() {
+            if let Some(at) = PICTURES.iter().filter_map(|p| text.find(p)).min() {
+                let mut opening = Sentences::new();
+                let mut n = opening.push(&text[..at]).len();
+                n += opening.finish().len();
+                self.before = Some(n);
+            }
+        }
         if done {
             self.lines.extend(self.sentences.finish());
             self.complete = true;
@@ -120,6 +135,12 @@ impl Narration {
         if self.complete && self.lines.is_empty() {
             self.finished = true;
         }
+    }
+
+    /// One more line after the reply, said by the app itself
+    /// ([`crate::talk::Talk::announce`]).
+    pub fn add_line(&mut self, text: &str) {
+        self.lines.push(text.to_string());
     }
 
     /// Moves the lines along to `now`. With the voice driving it only notes how far through
@@ -277,16 +298,25 @@ impl Narration {
         if self.finished && self.complete && line + 1 >= self.lines.len() {
             return last;
         }
-        if !self.complete || line < self.known_from {
-            // How many lines there will be isn't known yet, or wasn't then.
-            return line.min(last);
+        // A picture at the very end goes with all of the lines.
+        let before = self
+            .before
+            .filter(|b| !self.complete || *b < self.lines.len())
+            .unwrap_or(0);
+        if line < before {
+            return 0;
         }
-        let first = self.known_from.min(last);
-        let lines = self.lines.len().saturating_sub(self.known_from).max(1);
+        let known_from = self.known_from.max(before);
+        if !self.complete || line < known_from {
+            // How many lines there will be isn't known yet, or wasn't then.
+            return (line - before).min(last);
+        }
+        let first = (known_from - before).min(last);
+        let lines = self.lines.len().saturating_sub(known_from).max(1);
         let steps = beats - first;
         // Several steps to a line go by while it is said.
         let within = if steps > lines { self.progress } else { 0.0 };
-        let at = ((line - self.known_from) as f32 + within) * steps as f32 / lines as f32;
+        let at = ((line - known_from) as f32 + within) * steps as f32 / lines as f32;
         // A hair over, so that 3 lines of 3 steps is not 0.99 rounded down.
         (first + (at + 1e-4) as usize).min(last)
     }
@@ -423,6 +453,32 @@ pub fn reading_time(line: &str, speed: f32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picture_starts_after_the_opening_words() {
+        let t = Instant::now();
+        let text = "Good question. Picture two pumps.\n\n```scene\nx\n```\n\nOne. Two. Three.";
+        let mut n = Narration::of(text, Driver::Voice, t);
+        assert_eq!(n.lines().len(), 5);
+        let mut steps = Vec::new();
+        for line in 0..5 {
+            n.hear(&Moment::Started {
+                line,
+                at: t,
+                lasts: Duration::from_secs(2),
+            });
+            steps.push(n.beat_for(3));
+        }
+        assert_eq!(steps, [0, 0, 0, 1, 2]);
+        // With the picture last, it goes with everything said.
+        let mut n = Narration::of("One. Two.\n\n```scene\nx\n```", Driver::Voice, t);
+        n.hear(&Moment::Started {
+            line: 1,
+            at: t,
+            lasts: Duration::from_secs(2),
+        });
+        assert_eq!(n.beat_for(2), 1);
+    }
 
     const REPLY: &str = "The Moon has no light of its own. The Sun lights one half of it, all \
         the time. As it goes round us, we see more or less of that half. What do you think we \

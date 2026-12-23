@@ -11,6 +11,7 @@
 
 mod ai_ui;
 mod board;
+mod call;
 mod cards;
 mod chat;
 mod editor;
@@ -125,6 +126,8 @@ pub enum VoiceMsg {
     TalkAgain,
     /// The learner has finished what they were saying: don't wait for a pause.
     TalkDone,
+    /// Close the microphone without ending the conversation, or open it again.
+    TalkMute,
     /// How quickly Mnemo talks.
     TalkPace(mnemo_voice::speech::Pace),
     PickSpeech(mnemo_voice::speech::SpeechVoice),
@@ -484,6 +487,9 @@ pub enum Message {
     ReportCheck(usize),
     /// Join the finished scenes of the video in this message into one file (again).
     VideoJoin(usize),
+    /// Have the video this message ordered written (again), or stop that.
+    VideoOrder(usize),
+    VideoOrderCancel(usize),
     /// Open or close the video AI settings in this message's video card.
     VideoConnect(usize),
     /// Speaking instead of typing: the composer's microphone and the Whisper setup card.
@@ -908,6 +914,8 @@ pub struct App {
     talk: Option<Talk>,
     /// Why the last spoken conversation ended on its own, shown until the next one.
     talk_note: Option<String>,
+    /// The videos asked for while talking (`call.rs`).
+    pub call: call::Videos,
     /// The input to put the cursor in after this update (what was said just landed there).
     focus_after: Option<&'static str>,
     key_draft: String,
@@ -1929,6 +1937,7 @@ impl App {
             voice: Voice::load(Path::new(""), Path::new("")),
             talk: None,
             talk_note: None,
+            call: call::Videos::default(),
             focus_after: None,
             key_draft: String::new(),
             key_error: None,
@@ -2164,6 +2173,7 @@ impl App {
                 .films
                 .values()
                 .any(|f| matches!(f, FilmState::Making(_)))
+            || self.writing_videos()
         {
             iced::time::every(Duration::from_millis(500)).map(|_| Message::VideoTick)
         } else {
@@ -2362,6 +2372,11 @@ impl App {
             VoiceMsg::TalkDone => {
                 if let Some(t) = &self.talk {
                     t.done();
+                }
+            }
+            VoiceMsg::TalkMute => {
+                if let Some(t) = &self.talk {
+                    t.set_muted(!t.muted());
                 }
             }
             VoiceMsg::TalkPace(pace) => {
@@ -2604,6 +2619,7 @@ impl App {
             mock: std::env::var("MNEMO_VOICE_MOCK")
                 .ok()
                 .filter(|s| !s.is_empty()),
+            speakers: mnemo_voice::echo::Speakers::shared(),
         };
         match Talk::start(setup) {
             Ok(t) => {
@@ -2664,13 +2680,19 @@ impl App {
                     if let Some(t) = &mut self.talk {
                         t.interrupt();
                         t.forget_reply();
-                        t.turn = Some((stopped, whisper));
                         t.awaiting = true;
                     }
                     self.offer_help = false;
-                    self.begin(text);
+                    self.ask_over_video(text);
+                    // Its answer is timed from here.
+                    if let Some(t) = &mut self.talk {
+                        t.turn = Some((stopped, whisper));
+                    }
                     self.follow_reply();
                 }
+                talk::Event::OverVideo => self.hold_video(true),
+                talk::Event::VideoGoesOn => self.hold_video(false),
+                talk::Event::Video(ask) => self.steer_video(ask),
                 talk::Event::Interrupted => {
                     if self.conversation.is_streaming() {
                         self.end_stream(true);
@@ -2717,6 +2739,7 @@ impl App {
             }
         }
         self.narrate();
+        self.call_step();
         let busy = self.busy();
         // A quick check on screen is a question too: thinking time, not a missed turn.
         let checking = !busy && self.answer_target().is_some();
@@ -3063,6 +3086,14 @@ impl App {
         // Counted as sent either way, so a missing notifier isn't retried every minute.
         self.reminders.last_sent = now;
         self.save_reminders();
+    }
+
+    /// Adds what a request to Claude cost to the month.
+    fn note_cost(&mut self, u: &anthropic::Usage) {
+        if let Some(cost) = u.cost().filter(|c| *c > 0.0) {
+            self.spending.add(&this_month(), cost);
+            self.save_spending();
+        }
     }
 
     fn save_spending(&mut self) {
@@ -4889,7 +4920,7 @@ impl App {
                     } else if p.player.is_playing() {
                         p.player.pause();
                     } else {
-                        p.player.play();
+                        self.play_on();
                     }
                 }
             }
@@ -5006,7 +5037,12 @@ impl App {
                 self.video_settings.monthly_cap = cap.map(f64::from);
                 self.save_video_settings();
             }
-            Message::VideoTick => self.collect_video_news(),
+            Message::VideoOrder(i) => self.take_order(i),
+            Message::VideoOrderCancel(i) => self.cancel_order(i),
+            Message::VideoTick => {
+                self.collect_orders();
+                self.collect_video_news();
+            }
             Message::StreamTick => {
                 self.stream_step();
                 self.research_step();
@@ -5961,9 +5997,10 @@ check it again later without help.",
         }
         // Something typed or pressed during a spoken conversation breaks in like words do,
         // and is answered aloud.
-        if let Some(t) = self.talk.as_mut().filter(|t| t.turn.is_none()) {
+        if let Some(t) = &mut self.talk {
             t.interrupt();
             t.forget_reply();
+            t.turn = None;
             t.awaiting = true;
         }
         self.offer_help = false;
@@ -6158,10 +6195,17 @@ check it again later without help.",
                         },
                         // Talking out loud: replies written for the ear.
                         match &self.talk {
-                            Some(t) => match t.take_interruption() {
-                                Some(cut) => format!("{}\n\n{}", tutor::SPOKEN, cut.context()),
-                                None => tutor::SPOKEN.to_string(),
-                            },
+                            Some(t) => [
+                                tutor::SPOKEN.to_string(),
+                                self.videos_context(),
+                                t.take_interruption()
+                                    .map(|cut| cut.context())
+                                    .unwrap_or_default(),
+                            ]
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n\n"),
                             None => String::new(),
                         },
                         // Teach from my sources: the project's own files, to cite.
@@ -6200,7 +6244,12 @@ check it again later without help.",
                     .join("\n"),
                 }),
                 turns,
-                effort: tutor::effort(self.depth),
+                // On a call a quick answer matters more than a long thought.
+                effort: if self.talk.is_some() {
+                    anthropic::Effort::Low
+                } else {
+                    tutor::effort(self.depth)
+                },
                 max_tokens: 64_000,
                 web_search: None,
             };
@@ -6539,6 +6588,7 @@ given to the tutor.",
         ) {
             *blocks = chat::blocks(&m.text);
         }
+        self.take_new_order();
     }
 
     /// Moves the reply in progress along: the next placeholder word, or whatever Claude
@@ -6624,10 +6674,7 @@ given to the tutor.",
                             text.push_str(&t);
                         }
                         anthropic::Event::Usage(u) => {
-                            if let Some(cost) = u.cost().filter(|c| *c > 0.0) {
-                                self.spending.add(&this_month(), cost);
-                                self.save_spending();
-                            }
+                            self.note_cost(&u);
                             if let Some(s) = &mut self.stream {
                                 s.spent.push(u);
                             }
@@ -7888,8 +7935,11 @@ pick that file; the cards go into the deck “{pack}”.",
             .player
             .as_ref()
             .is_some_and(|p| p.full && p.player.path() == path);
-        // Stop the old one first, so two never sound at once.
+        // Stop the old one first, so two never sound at once. Nor does Mnemo talk over it.
         self.player = None;
+        if let Some(t) = self.talk.as_ref().filter(|_| play) {
+            t.interrupt();
+        }
         let Some(ff) = video_jobs::ffmpeg() else {
             video_jobs::open(path);
             return;
@@ -8106,6 +8156,7 @@ pick that file; the cards go into the deck “{pack}”.",
                     FilmState::Ready(p) => {
                         self.activity.note(a, format!("Saved to {}", p.display()));
                         self.activity.finish(a);
+                        self.video_drawn(&board);
                     }
                     _ => {
                         self.activity.note(a, "Cancelled by the user");

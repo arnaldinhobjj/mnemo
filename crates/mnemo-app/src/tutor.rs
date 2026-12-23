@@ -625,8 +625,6 @@ pub struct Context<'a> {
     pub teaching: String,
 }
 
-/// Added to the context while the learner talks with Mnemo out loud (`talk.rs`): the reply
-/// is read aloud as it is written, so it should sound right.
 /// Added to the context while **Guide me** is on.
 pub const GUIDE_ME: &str = "Guide me is on: the learner wants to work things out \
 themselves. Answer only with questions and hints that move them one step on, never with \
@@ -653,15 +651,71 @@ by it: a circle or an arrow marks the thing they are asking about; lines and sha
 their own idea of how it works. Say in a few words what you take it to mean, then answer \
 about exactly that. When it is their idea, say what is right in it first.";
 
-pub const SPOKEN: &str = "The learner is talking with you out loud: Mnemo reads your reply \
-aloud, sentence by sentence, while you write it, and the learner answers by speaking. Write \
-for the ear: two to five short sentences in plain words, no tables, headings or lists, and \
-say symbols and equations in words. Put the scene or animation block before your sentences, \
-so the picture is up when you start, and put key words and results in its labels, because \
-speech is gone once it is heard. Then the sentences, one for each beat. Finish with one \
-question they can answer by speaking, or one check block. Add your other fenced blocks as \
-usual: they are shown on screen, not read aloud. What you hear is written down by a \
-machine: read past odd words, and if a key word could be a mishearing, ask.";
+/// Added to the context while the learner talks with Mnemo out loud (`talk.rs`): the reply
+/// is read aloud as it is written, so it should sound right and start at once.
+pub const SPOKEN: &str = "The learner is on a live call with you: Mnemo reads your reply \
+aloud, sentence by sentence, while you write it, and the learner answers by speaking. Talk \
+as you would on a call. Open with one or two short sentences (the first under ten words) \
+that answer or react to what they just said: they are spoken the moment you write them, so \
+write them before anything else. Then the scene or animation block, if this reply needs a \
+picture; it is drawn while they listen to your opening. Put key words and results in its \
+labels, because speech is gone once it is heard. Then two to five short sentences in plain \
+words, one for each beat: no tables, headings or lists, and say symbols and equations in \
+words. Finish with one question they can answer by speaking, or one check block. A quick \
+remark or a yes or no gets a sentence or two back and no picture. Keep the blocks after your \
+words to the ones this reply needs, because the learner may answer before they are written. \
+Blocks are shown on screen, not read aloud. What you hear is written down by a machine: read \
+past odd words, and if a key word could be a mishearing, ask.
+Videos on a call: never write a whole video here, whatever is said above, because it would \
+hold up the conversation. When the learner asks for a video, or a lesson should have one, \
+write a `video` block with one line, `order:` and what the video should explain in a sentence \
+or two (the subject, the idea, what they found hard, the example you are using):
+```video
+order: Geography. Why summer is hot: the tilt of the Earth, not the distance. They thought \
+we are closer to the Sun in summer.
+```
+The app makes it in the background and tells them when it is ready. Say in a few words that \
+you are making it, and carry on with the lesson at once; order each video only once.";
+
+/// What the tutor should know of the chat's videos during a spoken conversation: each
+/// title and how it stands, and where the learner stopped one to ask something.
+pub fn videos_on_a_call(videos: &[(String, &'static str)], stopped: Option<(&str, f64)>) -> String {
+    let mut out = String::new();
+    if !videos.is_empty() {
+        out.push_str("Videos in this conversation: ");
+        let all: Vec<String> = videos
+            .iter()
+            .map(|(title, how)| format!("“{title}” ({how})"))
+            .collect();
+        out.push_str(&all.join(", "));
+        out.push_str(". The learner starts one by saying “play the video”; you can't.");
+    }
+    if let Some((title, at)) = stopped {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&format!(
+            "They stopped the video “{title}” {} s in to say this. Answer it briefly, with no \
+             new picture unless they need one, then ask: “Shall we go on with the video?” Yes \
+             starts it.",
+            at.round()
+        ));
+    }
+    out
+}
+
+/// What writes a video ordered during a spoken conversation is asked: `order`, and
+/// `lesson`, the last thing the tutor said. It gets the tutor's own instructions as well,
+/// where videos are described.
+pub fn video_request(order: &str, lesson: &str) -> String {
+    let lesson: String = lesson.chars().take(1500).collect();
+    format!(
+        "Write the video for this lesson and nothing else: reply with the one `video` block \
+         described in your instructions, whole, with no other words, blocks or questions. (The \
+         rules for replies to a learner don't apply: this goes straight to the app.)\n\n\
+         What it should explain: {order}\n\nWhat the learner was just told:\n{lesson}"
+    )
+}
 
 pub fn context(c: &Context<'_>) -> String {
     let mut out = format!(
@@ -767,6 +821,24 @@ an idea feel clearer than it is."
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_starts_with_words_and_orders_its_videos() {
+        let first = SPOKEN.find("Open with one or two short sentences").unwrap();
+        assert!(first < SPOKEN.find("Then the scene").unwrap());
+        let block = SPOKEN.split("```video\n").nth(1).unwrap();
+        let order = mnemo_core::video::parse_order(block.split("\n```").next().unwrap());
+        assert!(order.unwrap().starts_with("Geography."));
+        assert_eq!(videos_on_a_call(&[], None), "");
+        let v = [("Why is thunder late?".to_string(), "ready to watch")];
+        let told = videos_on_a_call(&v, Some(("Why is thunder late?", 12.4)));
+        assert!(
+            told.contains("(ready to watch)") && told.contains("12 s in"),
+            "{told}"
+        );
+        let ask = video_request("the tilt", &"é".repeat(4000));
+        assert!(ask.contains("explain: the tilt") && ask.chars().count() < 2200);
+    }
 
     #[test]
     fn prompt_teaches_memory_palaces_and_animations() {

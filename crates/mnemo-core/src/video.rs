@@ -324,6 +324,21 @@ pub fn parse_film(text: &str) -> Option<Storyboard> {
     })
 }
 
+/// The longest an order can be, in characters.
+pub const MAX_ORDER: usize = 400;
+
+/// Reads a `video` block that only says what the video should explain
+/// (`order: why the sky is blue, starting from white sunlight`). The tutor writes one while
+/// talking out loud, where a whole film would hold up the conversation: the app has the
+/// film written on its own and puts it in the order's place.
+pub fn parse_order(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (key, about) = text.split_once(':')?;
+    let about = about.split_whitespace().collect::<Vec<_>>().join(" ");
+    (key.trim().eq_ignore_ascii_case("order") && !about.is_empty())
+        .then(|| about.chars().take(MAX_ORDER).collect())
+}
+
 /// Who makes a lesson's video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -522,6 +537,19 @@ pub fn video_path(videos_dir: &Path, chat: &str, board: &Storyboard) -> PathBuf 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_an_order() {
+        assert_eq!(
+            parse_order("\norder: why the sky is blue,\n  from white light\n").as_deref(),
+            Some("why the sky is blue, from white light")
+        );
+        assert_eq!(parse_order("order:"), None);
+        assert_eq!(parse_order("subject: Physics\norder: x"), None);
+        assert_eq!(parse_block("order: the sky"), None);
+        let long = format!("order: {}", "a".repeat(900));
+        assert_eq!(parse_order(&long).unwrap().len(), MAX_ORDER);
+    }
 
     #[test]
     fn reads_an_eight_bit_film() {

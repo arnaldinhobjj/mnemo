@@ -396,6 +396,8 @@ fn run_audio(
         }
     });
 
+    // A spoken conversation takes the video's sound out of what the microphone hears.
+    let mut tap = mnemo_voice::echo::Speakers::shared().tap(rate, channels);
     let stream = device
         .build_output_stream(
             &config,
@@ -406,12 +408,14 @@ fn run_audio(
                     Ok(q) if on => q,
                     _ => {
                         data.fill(0.0);
+                        tap.played(data);
                         return;
                     }
                 };
                 for d in data.iter_mut() {
                     *d = q.pop_front().unwrap_or(0.0);
                 }
+                tap.played(data);
             },
             |e| eprintln!("video sound: {e}"),
             None,

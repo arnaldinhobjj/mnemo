@@ -7,8 +7,9 @@
 //! longer after a question, or in the middle of a thought.
 //!
 //! [`BargeIn`] decides when the learner talks over Mnemo. The microphone also hears
-//! Mnemo's own voice from the speakers (no echo cancellation here), so speech alone is not
-//! enough: it must be clearly louder than the echo the playback level predicts.
+//! Mnemo's own voice from the speakers. [`crate::echo`] takes most of that away first, but
+//! some is left (above all in the first second), so speech alone is not enough: it must be
+//! clearly louder than the echo the playback level predicts.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -202,6 +203,8 @@ pub struct Turns {
     gather: Gather,
     /// The pause that ends a turn, in seconds.
     pause: f32,
+    /// Where what is being said right now began.
+    since: Option<u64>,
 }
 
 impl Turns {
@@ -234,6 +237,7 @@ impl Turns {
                 pending: Vec::new(),
                 gather: Gather::default(),
                 pause: PAUSE,
+                since: None,
             })
         }
         #[cfg(not(feature = "speech"))]
@@ -262,7 +266,9 @@ impl Turns {
                     self.vad.pop();
                 }
             }
-            out.extend(self.gather.finished(self.speaking(), self.pause));
+            let speaking = self.speaking();
+            self.since = speaking.then(|| self.since.unwrap_or(self.gather.now));
+            out.extend(self.gather.finished(speaking, self.pause));
         }
         self.pending.drain(..whole);
         out
@@ -293,6 +299,24 @@ impl Turns {
             }
         }
         self.gather.open.take()
+    }
+
+    /// The turn as it stands at a breath, while it may still go on.
+    pub fn so_far(&self) -> Option<Utterance> {
+        self.gather.open.clone()
+    }
+
+    /// The turn with what is being said right now, from a moment before it began.
+    pub fn up_to_now(&self) -> Option<Utterance> {
+        let start = match (&self.gather.open, self.since) {
+            (Some(turn), _) => turn.start,
+            (None, Some(at)) => at.saturating_sub(crate::RATE as u64 / 4),
+            (None, None) => return None,
+        };
+        Some(Utterance {
+            start,
+            samples: self.gather.between(start, self.gather.now).collect(),
+        })
     }
 
     /// Puts back a turn [`Turns::accept`] handed over, because the learner is probably not
@@ -331,66 +355,101 @@ impl Turns {
     }
 }
 
-/// The rule for talking over Mnemo: speech that stays clearly louder than the echo of the
-/// playback, for [`BargeIn::HOLD`].
+/// The rule for talking over Mnemo or a video: speech, clearly louder than the echo of the
+/// playback for [`BargeIn::HOLD`] of the last [`BargeIn::WINDOW`]. The moments needn't be
+/// together, nor at the same time as the detector's answer: it takes a few tenths of a
+/// second to tell speech, and the echo canceller swallows syllables while both talk.
 #[derive(Debug, Clone)]
 pub struct BargeIn {
     /// How loud the microphone hears the speakers: microphone level over playback level,
     /// learnt while Mnemo speaks and the learner doesn't. It starts high (loud speakers,
-    /// close microphone) and falls quickly with headphones.
+    /// close microphone) and falls quickly with headphones or once the echo is taken out.
     pub coupling: f32,
-    /// How long the microphone has been louder than the echo, in seconds.
-    held: f32,
+    /// The last moments, oldest first.
+    recent: VecDeque<Moment>,
+    /// How long ago the learner started, when [`BargeIn::step`] last said they had.
+    since: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Moment {
+    dt: f32,
+    /// Louder than the echo.
+    loud: bool,
+    /// The echo it would be, if it is one.
+    echo: Option<f32>,
 }
 
 impl Default for BargeIn {
     fn default() -> Self {
         BargeIn {
             coupling: 0.5,
-            held: 0.0,
+            recent: VecDeque::new(),
+            since: 0.0,
         }
     }
 }
 
 impl BargeIn {
-    /// Talking over the voice for this long stops it. Short enough for "stop"; when it
+    /// Being louder than the echo for this long stops it. Short enough for "stop"; when it
     /// turns out to be nothing, Mnemo carries on.
-    pub const HOLD: f32 = 0.12;
-    /// The detector needs a moment to tell speech, and "stop" is hardly
-    /// longer, so loud sound counts from its start. Loud for this long and still not
-    /// speech, it is an echo louder than was thought.
-    const UNSURE: f32 = 0.5;
+    pub const HOLD: f32 = 0.18;
+    /// The stretch it is counted over. The echo is learnt this late, so that the learner's
+    /// first syllables, not yet known for speech, aren't taken for one.
+    pub const WINDOW: f32 = 0.6;
     /// How much louder than the predicted echo the learner must be.
-    pub const MARGIN: f32 = 2.5;
-    /// Below this the microphone hears nothing worth acting on.
-    pub const QUIET: f32 = 0.02;
+    pub const MARGIN: f32 = 6.0;
+    /// Below this the microphone hears nothing worth acting on. A laptop's microphone
+    /// hears its owner at 0.005 to 0.05 once the echo is taken out.
+    pub const QUIET: f32 = 0.002;
 
     /// One step of `dt` seconds: the microphone's level, the playback's level (both 0 to
     /// 1, the playback's held over the last fraction of a second so the echo's delay is
     /// covered) and whether the detector hears speech. True when the learner interrupts.
     pub fn step(&mut self, mic: f32, playback: f32, speech: bool, dt: f32) -> bool {
         if playback <= 0.0 {
-            self.held = 0.0;
+            self.recent.clear();
             return false;
         }
-        let echo = self.coupling * playback;
-        let loud = mic > Self::QUIET && mic > Self::MARGIN * echo;
-        if loud && (speech || self.held < Self::UNSURE) {
-            self.held += dt;
-        } else {
-            self.held = (self.held - dt).max(0.0);
-            // Learn the echo from moments that aren't the learner talking over it.
-            if playback > 0.01 {
-                let seen = (mic / playback).min(4.0);
-                let rate = if seen < self.coupling { 0.15 } else { 0.05 };
-                self.coupling += (seen - self.coupling) * rate;
+        if dt <= 0.0 {
+            return false;
+        }
+        if speech {
+            // Whatever led up to it may be the learner too.
+            self.recent.iter_mut().for_each(|m| m.echo = None);
+        }
+        self.recent.push_back(Moment {
+            dt,
+            loud: mic > Self::QUIET && mic > Self::MARGIN * self.coupling * playback,
+            echo: (!speech && playback > 0.01).then(|| (mic / playback).min(4.0)),
+        });
+        let mut span: f32 = self.recent.iter().map(|m| m.dt).sum();
+        while span > Self::WINDOW + dt / 2.0 {
+            let Some(old) = self.recent.pop_front() else {
+                break;
+            };
+            span -= old.dt;
+            if let Some(seen) = old.echo {
+                self.coupling += (seen - self.coupling) * 0.1;
             }
         }
-        if speech && self.held >= Self::HOLD {
-            self.held = 0.0;
+        let loud: f32 = self.recent.iter().filter(|m| m.loud).map(|m| m.dt).sum();
+        if speech && loud >= Self::HOLD - dt / 2.0 {
+            self.since = self
+                .recent
+                .iter()
+                .skip_while(|m| !m.loud)
+                .map(|m| m.dt)
+                .sum();
+            self.recent.clear();
             return true;
         }
         false
+    }
+
+    /// How many seconds before the interruption the learner was first heard.
+    pub fn since(&self) -> f32 {
+        self.since
     }
 }
 
@@ -412,10 +471,10 @@ mod tests {
     fn echo_alone_never_interrupts() {
         let mut b = BargeIn::default();
         // Laptop speakers: the microphone hears the voice at 60% of its level, and the
-        // detector takes it for speech.
-        for i in 0..300 {
+        // detector takes most of it for speech.
+        for i in 0..900 {
             let play = 0.2 + 0.1 * ((i as f32) * 0.3).sin();
-            assert!(!b.step(0.6 * play, play, true, DT), "step {i}");
+            assert!(!b.step(0.6 * play, play, i % 90 > 40, DT), "step {i}");
         }
         assert!((b.coupling - 0.6).abs() < 0.1, "{}", b.coupling);
     }
@@ -430,9 +489,10 @@ mod tests {
         let steps = (0..30).take_while(|_| !b.step(0.4, 0.2, true, DT)).count();
         let took = (steps + 1) as f32 * DT;
         assert!(
-            (BargeIn::HOLD..BargeIn::HOLD + 2.0 * DT).contains(&took),
+            (BargeIn::HOLD - DT..BargeIn::HOLD + 2.0 * DT).contains(&took),
             "{took}"
         );
+        assert!((b.since() - took).abs() < DT, "{}", b.since());
     }
 
     #[test]
@@ -446,7 +506,7 @@ mod tests {
         for _ in 0..9 {
             assert!(!b.step(0.4, 0.2, false, DT));
         }
-        assert_eq!(b.coupling, coupling, "not taken for an echo");
+        assert!(b.coupling <= coupling, "not taken for an echo");
         assert!((0..2).any(|_| b.step(0.4, 0.2, true, DT)));
         // A louder echo (the volume went up) is learnt, not waited out for ever.
         let mut b = BargeIn::default();
@@ -460,10 +520,37 @@ mod tests {
         assert!(!b.step(0.12, 0.2, true, DT));
     }
 
+    /// What a MacBook's own microphone hears once the video is taken out: the learner is
+    /// quiet, the canceller swallows every other syllable, and the detector is late.
+    #[test]
+    fn a_quiet_voice_with_holes_in_it_interrupts_a_video() {
+        let mut b = BargeIn::default();
+        for i in 0..200 {
+            assert!(!b.step(0.0003, 0.06, i > 150 && i < 155, DT));
+        }
+        let hit = (0..30).position(|i| {
+            let mic = if i % 4 < 2 { 0.008 } else { 0.0005 };
+            b.step(mic, 0.06, i > 12, DT)
+        });
+        assert!(hit.is_some_and(|i| i < 20), "{hit:?}");
+        // What it began with is kept.
+        assert!(b.since() > 0.35, "{}", b.since());
+        // What is left of a loud moment isn't the learner, even if it sounds like speech.
+        let mut b = BargeIn::default();
+        for i in 0..400 {
+            let (mic, play) = if i % 50 < 10 {
+                (0.01, 0.2)
+            } else {
+                (0.0005, 0.05)
+            };
+            assert!(!b.step(mic, play, i % 50 > 5, DT), "step {i}");
+        }
+    }
+
     #[test]
     fn with_headphones_a_normal_voice_interrupts() {
         let mut b = BargeIn::default();
-        for _ in 0..60 {
+        for _ in 0..90 {
             assert!(!b.step(0.003, 0.3, false, DT));
         }
         assert!(b.coupling < 0.05, "{}", b.coupling);
