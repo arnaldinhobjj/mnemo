@@ -441,7 +441,7 @@ fn all(ctx: &Ctx) -> Vec<(Entry, &'static [&'static str])> {
         (
             Entry {
                 name: "new".into(),
-                label: "Start a new chat".into(),
+                label: "Start a new lesson".into(),
                 run: Ok(Message::ChatNew),
             },
             &["clear", "reset", "chat"],

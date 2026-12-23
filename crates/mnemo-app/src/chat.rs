@@ -1692,7 +1692,7 @@ hard stop."
 pub fn history(app: &App) -> Element<'_, Message> {
     use mnemo_core::chat_store::Match;
     let now = mnemo_core::chat_store::now_secs();
-    let search = text_input("Search chats", &app.chat_search)
+    let search = text_input("Search lessons", &app.chat_search)
         .id(SEARCH)
         .on_input(Message::ChatSearch)
         .padding([8, 12])

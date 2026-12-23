@@ -5,6 +5,8 @@ Working list of everything still to build or check. Sections follow the mileston
 
 ## Now (open items from the current work)
 
+- [x] New look, Graphite (2026-12-23), after the night classroom look was turned down as cheap: neutral greys, one near-white action, Hanken Grotesk, a sidebar with names, smooth lesson pictures instead of pixel art, no mascot, calmer palace colours (`ui.rs`, `board.rs`, `scenes.rs`, `animations.rs`, `renderer.rs`).
+- [ ] `pixel.rs` and `mascot.rs` are no longer used on screen: delete them once the 8-bit lesson videos no longer need them.
 - [x] Rebuild of the whole app (2026-12-22): the board and the conversation side by side, a rail of places, the night classroom look, lessons as a conversation, drawing on the picture (`board.rs`, `sketch.rs`, `ui.rs`; why it teaches this way: `docs/research/learning-by-conversation-and-pictures.md`).
 
 - [x] Local AI: connect a model running on this computer through any OpenAI-compatible server (Ollama, LM Studio, llama.cpp's server) from the **AI team** card (`mnemo_llm::local`, `Settings/ai.json`). It answers the chat like Claude does; no web search, so Research first stays with Claude.

@@ -1,15 +1,17 @@
 ---
 name: mnemo-ui-conventions
-description: Required conventions for building or changing any part of the Mnemo iced 0.14 user interface (the board, the rail and its drawers, the conversation, viewer controls, run panel, editor, cards, buttons): the night classroom look and style helpers in ui.rs, the message/update/view structure, layout rules and the iced 0.14 API pitfalls already hit. Use whenever a request adds or restyles a screen, panel, button, card or other widget.
+description: Required conventions for building or changing any part of the Mnemo iced 0.14 user interface (the stage, the sidebar and its drawers, the conversation, viewer controls, run panel, editor, cards, buttons): the Graphite look and style helpers in ui.rs, the message/update/view structure, layout rules and the iced 0.14 API pitfalls already hit. Use whenever a request adds or restyles a screen, panel, button, card or other widget.
 ---
 
 # Mnemo UI conventions (iced 0.14)
 
-The look is a **night classroom**. Most of the window is the board, a deep night-blue
-stage where one picture is shown at a time while Mnemo (the blue pixel dragon robot,
-`mascot.rs`) talks about it. Everything the learner reads and presses sits on cool paper
-beside it. Titles are in a pixel face, text in a face drawn for easy reading. Gold is kept
-for the one main action on a screen. Follow this so new screens look like they belong.
+The look is **Graphite**: a calm, professional dark window in neutral greys. The stage, the
+darkest surface, holds one picture at a time and the picture brings the only colour. The
+conversation sits beside it on a slightly lighter page. One typeface (Hanken Grotesk) in a
+few sizes does the work that decoration would do elsewhere, and the one main action on a
+screen is a near-white button. The learner turned down the look before this one (navy,
+gold, pixel lettering, a mascot) as cheap, so add no pixel art, mascots, bright accents,
+textures, gradients or shadows for effect. Follow this so new screens look like they belong.
 
 What the look is for: a lesson is a conversation. Whatever you add, the conversation stays
 at the right and the learner can still speak, type or click to ask.
@@ -18,31 +20,33 @@ at the right and the learner can still speak, type or click to ask.
 
 1. **Use the palette and style helpers in `crates/mnemo-app/src/ui.rs`.** Never write a
    colour inline in a view.
-   - On paper: `BG` (page), `SIDEBAR_BG` (drawers), `EDITOR_BG` (white cards), `TEXT`,
-     `MUTED` (secondary), `FAINT` (hints), `LINE` (outline of controls), `BORDER` and
-     `GUIDE` (quiet dividers), `HOVER`, `SELECTED` (a chosen row or toggle), `LINK`,
-     `ACCENT_INK` (an icon or small link that should stand out), `OK`, `BUSY`, `BAD`,
-     `USER_BUBBLE`.
-   - On the board: `NIGHT_DEEP` (rail), `NIGHT`, `NIGHT_RAISED`, `NIGHT_LINE`, `ON_NIGHT`,
-     `ON_NIGHT_MUTED`, `CYAN` (what is live), `BLUE` (Mnemo). Text on the board always
-     gives its colour: the default text colour is for paper.
-   - `ACCENT` is gold, **a fill only**: the one main button and counts of what is
-     waiting. Text on it is `ON_ACCENT`; on any other fill use `ui::on(fill)`.
+   - Surfaces, darkest first: `STAGE` (the sidebar and the stage), `SIDEBAR_BG` (drawers,
+     code), `BG` (page, conversation), `CARD`, `RAISED` (pressed or hovered), `SELECTED` (a
+     chosen row or toggle). Depth comes from these steps and a one-pixel line, never from a
+     shadow.
+   - Words: `TEXT`, `MUTED` (secondary), `FAINT` (hints; still 4.5:1 on a card). Lines:
+     `BORDER` (dividers), `LINE` (outline of a control).
+   - `ACCENT` is near-white, **a fill only**: the one main button. Text on it is
+     `ON_ACCENT`; on any other fill use `ui::on(fill)`.
+   - Colour carries meaning, never decoration: `OK`, `LANDED`, `BUSY`, `BAD`, `LINK`, and
+     `BLUE` for text selection.
+   - `sketch.rs`, `model_view.rs`, `scenes.rs` and `animations.rs` are in the library, which
+     can't see `ui.rs`: they keep copies of the stage colours. Change both.
    - Fonts: `ui::BODY` is the default; a weight is `Font { weight, ..ui::BODY }` (never
      `..Font::DEFAULT`, which falls back to a system font). `ui::DISPLAY` is for titles of
      18 px and up only.
    - Sliders take `.style(ui::slider)`; every button takes a style (iced's default is a
-     flat gold box).
-   - Code shows in ink colours on white: highlight with iced's `Base16Ocean` and map each
+     flat box in its own colours).
+   - Code shows on `SIDEBAR_BG`: highlight with iced's `Base16Ocean` and map each
      colour through `ui::code_colour` (the file viewer does this; chat code blocks go
      through `chat::PaperCode`, a markdown `Viewer`). Never use iced's dark code block.
-   - Button styles: `ui::round(colour, enabled)` (the main button: a key that sinks when
-     pressed), `ui::chip` (small secondary), `ui::choice(chosen)` and `ui::pill(active)`
+   - Button styles: `ui::round(colour, enabled)` (the main button, flat), `ui::chip` (small secondary), `ui::choice(chosen)` and `ui::pill(active)`
      (toggles), `ui::row_button(selected)` (list rows), `ui::icon_button`,
-     `ui::night_button(active)` (on the board), `ui::rail_button(active)`,
+     `ui::quiet_button(active)` (on the stage), `ui::nav_button(active)`
+     (a place in the sidebar), `ui::plain_row` (a row between two lines),
      `ui::file_tab(active)`.
-   - Containers: `ui::board`, `ui::rail`, `ui::paper` (a page or the conversation),
-     `ui::editor_panel` (white card), `ui::sidebar_panel`, `ui::composer_box`. Inputs:
+   - Containers: `ui::stage` (stage and sidebar), `ui::page` (a page or the conversation),
+     `ui::editor_panel` (a card), `ui::sidebar_panel`, `ui::composer_box`. Inputs:
      `ui::filter_input`, `ui::quiet_pick`, `ui::quiet_menu`.
    - Pieces: `ui::icon`, `ui::swatch`, `ui::line`, `ui::count_badge`.
 2. **One primary action per area**, in `ACCENT` with `ON_ACCENT` text; everything else is a chip
@@ -52,9 +56,9 @@ at the right and the learner can still speak, type or click to ask.
    **Explain it another way ▾**) are a chip and a `quiet_pick`, never accent: they sit
    only under the latest finished reply, and a choice sends an ordinary learner message
    (`Message::ChatSuggest`) so the conversation shows what was asked.
-3. **Text sizes:** 21 for what Mnemo says on the board, 16 for replies, 14 to 15 for cards
+3. **Text sizes:** 21 for what Mnemo says on the stage, 30 for a review question, 42 for the home title, 16 for replies, 14 to 15 for cards
    and main buttons, 13 for labels, 12 for small controls and hints. Card titles are
-   semibold (`Font { weight: Weight::Semibold, ..ui::BODY }`), page titles 24 to 26 in
+   semibold (`Font { weight: Weight::Semibold, ..ui::BODY }`), page titles 24 in
    `ui::DISPLAY`.
 4. **Layout that never breaks at 1440 × 860:** no wrapping in toolbars (`wrapping(None)`
    on button text), right padding beside scrollbars so rows aren't covered, one line per
@@ -73,19 +77,19 @@ at the right and the learner can still speak, type or click to ask.
 ## Structure
 
 - `main.rs`: `App` state, `Message`, `update`, `view`, `subscription`. The window is three
-  parts: the rail (`board::rail`, 78 px), the board, and the conversation (`chat::panel`,
-  `chat::WIDTH` = 430). Before a lesson the conversation is not there yet: `chat::home`
-  puts Mnemo's question and the composer across the board (a review, the first-run welcome
+  parts: the sidebar (`board::rail`, 212 px, places by name), the stage, and the conversation (`chat::panel`,
+  `chat::WIDTH` = 400). Before a lesson the conversation is not there yet: `chat::home`
+  puts the opening question, the composer and three starters across the window (a review, the first-run welcome
   and a research run use the same place).
 - `board.rs`: what is on the board (`board::stage`) and its lesson view: the picture,
-  Mnemo with the sentence being said, the chat's pictures along the bottom. A new kind of
+  the sentence being said, the step it is on, the chat's pictures along the bottom. A new kind of
   picture in a reply goes in `board::pictures`, `title_of` and `lesson`; in the
   conversation it leaves a one-line `shelf_line` that puts it back. A new page of the app
-  is a `Stage` (paper, `board::page`) with a place on the rail; a list to pick from is a
-  drawer beside the rail (past chats, files, You). The board shows one thing and there is
+  is a `Stage` (`board::page`) with a place in the sidebar; a list to pick from is a
+  drawer beside the sidebar (past chats, files, You). The board shows one thing and there is
   one drawer: `App::settle` closes the others after any message that opens one, so open
   things by setting their flag and leave the closing to it.
-- Anything in the conversation must fit 430 px: a row of lists and buttons that doesn't
+- Anything in the conversation must fit 400 px: a row of lists and buttons that doesn't
   measures its width with `responsive(..).height(Length::Shrink)` and goes onto two lines
   below a threshold (`voice_ui::card`'s list and button, the talk line).
 - `chat.rs`: the conversation and the home screen, Markdown replies (`markdown::view` with `markdown_settings()`),
@@ -93,12 +97,12 @@ at the right and the learner can still speak, type or click to ask.
   **Video AI** panel), composer (Enter sends, Shift+Enter new line), suggestions.
 - `voice_ui.rs`: the composer's microphone (`mic_button`: a quiet icon that becomes a red
   stop button while listening), the **Talk** key beside it (`talk_button`, in Send's place
-  while nothing is typed; `big_talk_button` on the home screen; **Stop talking** while
+  while nothing is typed; **Stop talking** while
   talking), the line above the text while
   listening, writing down or talking (`banner`, `talk_banner`, inside the composer's
   `above` column) and the **Voice input** card above the composer (`card`, with its **Talk
   with Mnemo** part; like the Connect Claude card, only one of the two is open). An app-wide setting gets a card there, opened from a link in the footer.
-- `cards.rs`: the memory cards panel (a page on the board, from the rail's **Cards**), a card's faces in a review, and the card under a
+- `cards.rs`: the memory cards panel (a page on the board, from the sidebar's **Cards**), a card's faces in a review, and the card under a
   reply that made some. A panel with a form keeps its text in one `Form` struct on `App`
   and one wrapped message enum (`Message::Card(FormMsg)`).
 - `slash.rs`: the composer's slash commands as a pure list (`slash::matches` over a
@@ -122,7 +126,7 @@ at the right and the learner can still speak, type or click to ask.
   to glide there, set `Viewer::camera_move`. Camera animations run on
   `iced::window::frames()` subscribed only while they are under way, and take their
   progress from elapsed time (not frame counts) so slow renderers finish on time.
-- Counts on buttons and the rail use `ui::count_badge(n)` (gold pill, "99+" past 99), shown
+- Counts on buttons and the sidebar use `ui::count_badge(n)` (a quiet number, "99+" past 99), shown
   only when n > 0; explain them with an iced `tooltip` styled `ui::tooltip_box`. A count
   that changes with the clock needs a slow `iced::time::every` subscription (only while
   something can change) so it redraws while the app is idle.

@@ -278,7 +278,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
             col = col.push(card_row(app, i, &app.checks.cards[i], now));
         }
     }
-    scrollable(crate::chat::reading(app, col))
+    scrollable(container(col).max_width(crate::chat::READING_WIDTH))
         .height(Length::Fill)
         .into()
 }
@@ -288,7 +288,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
 /// A quick match round: fronts on the left, backs shuffled on the right; pick one of
 /// each that belong together.
 fn match_board<'a>(
-    app: &'a App,
+    _app: &'a App,
     round: &'a mnemo_core::matching::Round,
     now: u64,
 ) -> Element<'a, Message> {
@@ -402,7 +402,7 @@ fn match_board<'a>(
             .spacing(8),
         );
     }
-    scrollable(crate::chat::reading(app, col))
+    scrollable(container(col).max_width(crate::chat::READING_WIDTH))
         .height(Length::Fill)
         .into()
 }

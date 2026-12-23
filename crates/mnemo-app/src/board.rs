@@ -215,7 +215,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 /// A page of the app shown on the board (cards, the map), under its title.
 fn page<'a>(title: &'static str, body: Element<'a, Message>) -> Element<'a, Message> {
     container(column![
-        container(text(title).size(24).font(ui::DISPLAY)).padding([18, 24]),
+        container(text(title).size(24).font(ui::DISPLAY)).padding([18, 16]),
         container(body).height(Length::Fill)
     ])
     .width(Length::Fill)
