@@ -636,12 +636,20 @@ and the message is sent by itself. The real voice speaks it when it loaded (a co
 has no speakers, so a clock plays the sound away at real speed); a stand-in voice folder
 is read as silence. Activity then shows "Answered aloud N s after you stopped talking"
 with the parts of the delay, and the request log has the tutor's spoken-reply note
-("talking with you out loud"). In the workspace layout (430 px chat) the
+("on a live call with you"). In the workspace layout (430 px chat) the
 composer's controls take two lines (wave about 349, 790 before connecting), the talk line's
 hint sits under it and the card's buttons sit under their lists. Set `MNEMO_TEST_VOICES` to
 a folder holding the unpacked Supertonic voice and `silero_vad.onnx` to run the real-voice and real-detector tests in
 `mnemo-voice`; without it they skip. Several turns are separated by `|` in `MNEMO_VOICE_MOCK`; one that starts
 with `!` breaks in while Mnemo is speaking (`How does the heart pump blood?|!wait, what is a
 valve?`), and the request log then says what the learner had heard ("The learner broke in").
+A whole call with a video: `Can you make me a video about why thunder is late?|Six seconds. Is
+that two kilometres?|play the video|!wait, why is the sound slower than the light?|yes|!stop
+the video` (a "play the video" turn waits until there is one; `MOCK_VIDEO_SECS` is how long
+the mock takes to write it). To skip the voice setup, put a dummy `ggml-base.bin` in
+`<projects-dir>/../Models/whisper` and link the unpacked voice and `silero_vad.onnx` into
+`Models/voices`. During a lesson **Mute** is about 678, 823 and **End** 752, 823; with a
+video on the board, about 922, 823 and 989, 823. Don't click the stage or start a new chat
+while mock turns are still to come: they land in whatever is open.
 The board shows the sentence being said, the picture's step for it, and **Pause**, **Say that
 again** and the speed; after 30 s without an answer it offers a hint.

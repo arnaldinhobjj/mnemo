@@ -7,8 +7,9 @@
 //! longer after a question, or in the middle of a thought.
 //!
 //! [`BargeIn`] decides when the learner talks over Mnemo. The microphone also hears
-//! Mnemo's own voice from the speakers (no echo cancellation here), so speech alone is not
-//! enough: it must be clearly louder than the echo the playback level predicts.
+//! Mnemo's own voice from the speakers. [`crate::echo`] takes most of that away first, but
+//! some is left (above all in the first second), so speech alone is not enough: it must be
+//! clearly louder than the echo the playback level predicts.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -202,6 +203,8 @@ pub struct Turns {
     gather: Gather,
     /// The pause that ends a turn, in seconds.
     pause: f32,
+    /// Where what is being said right now began.
+    since: Option<u64>,
 }
 
 impl Turns {
@@ -234,6 +237,7 @@ impl Turns {
                 pending: Vec::new(),
                 gather: Gather::default(),
                 pause: PAUSE,
+                since: None,
             })
         }
         #[cfg(not(feature = "speech"))]
@@ -262,7 +266,9 @@ impl Turns {
                     self.vad.pop();
                 }
             }
-            out.extend(self.gather.finished(self.speaking(), self.pause));
+            let speaking = self.speaking();
+            self.since = speaking.then(|| self.since.unwrap_or(self.gather.now));
+            out.extend(self.gather.finished(speaking, self.pause));
         }
         self.pending.drain(..whole);
         out
@@ -293,6 +299,24 @@ impl Turns {
             }
         }
         self.gather.open.take()
+    }
+
+    /// The turn as it stands at a breath, while it may still go on.
+    pub fn so_far(&self) -> Option<Utterance> {
+        self.gather.open.clone()
+    }
+
+    /// The turn with what is being said right now, from a moment before it began.
+    pub fn up_to_now(&self) -> Option<Utterance> {
+        let start = match (&self.gather.open, self.since) {
+            (Some(turn), _) => turn.start,
+            (None, Some(at)) => at.saturating_sub(crate::RATE as u64 / 4),
+            (None, None) => return None,
+        };
+        Some(Utterance {
+            start,
+            samples: self.gather.between(start, self.gather.now).collect(),
+        })
     }
 
     /// Puts back a turn [`Turns::accept`] handed over, because the learner is probably not

@@ -159,6 +159,10 @@ using an idea somewhere new, mistakes that come back, and popular ideas not to b
   attempt button where the reply already has a check.
 - Storyboards carry the idea only: no decorative scenes, and each scene cues the part that
   matters. Keep that rule when changing the video prompt.
+- **On a call** (`tutor::SPOKEN`) the reply opens with a sentence or two, then the picture,
+  then a sentence for each beat, so the learner never waits in silence for a drawing. A
+  video is only ordered there (a `video` block with an `order:` line; `call.rs`): never have
+  the tutor write one in a spoken reply, because it would hold up the conversation.
 
 ## Choosing a way of explaining
 

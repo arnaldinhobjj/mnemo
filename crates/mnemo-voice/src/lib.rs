@@ -9,8 +9,9 @@
 //!
 //! For a spoken conversation, [`speech`] holds Mnemo's speaking voices (one download each,
 //! like the model), [`listen`] hears when the learner stops talking or talks over the
-//! voice, and [`sentences`] cuts a streaming reply into sentences to say.
+//! voice, [`echo`] takes Mnemo's own sound out of the microphone, and [`sentences`] cuts a streaming reply into sentences to say.
 
+pub mod echo;
 pub mod intent;
 pub mod listen;
 pub mod sentences;

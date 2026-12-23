@@ -101,7 +101,7 @@ at the right and the learner can still speak, type or click to ask.
   while nothing is typed; **Stop talking** while
   talking), the line above the text while
   listening, writing down or talking (`banner`, `talk_banner`, inside the composer's
-  `above` column) and the **Voice input** card above the composer (`card`, with its **Talk
+  `above` column; **Muted** when it is) and the **Voice input** card above the composer (`card`, with its **Talk
   with Mnemo** part; like the Connect Claude card, only one of the two is open). An app-wide setting gets a card there, opened from a link in the footer.
 - `cards.rs`: the memory cards panel (a page on the board, from the sidebar's **Cards**), a card's faces in a review, and the card under a
   reply that made some. A panel with a form keeps its text in one `Form` struct on `App`

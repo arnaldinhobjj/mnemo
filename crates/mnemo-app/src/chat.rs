@@ -48,6 +48,8 @@ pub enum ReplyBlock {
     Palace(Lesson),
     /// A lesson's explainer video (its storyboard; the clips are made in the background).
     Video(Storyboard),
+    /// A video asked for while talking, to be written on its own: what it should explain.
+    VideoOrder(String),
     /// How this reply teaches: shown as one small line ("Explained as a song").
     Teaching(Note),
     /// A check question answered with one click.
@@ -89,9 +91,9 @@ pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
         match piece {
             Err(lesson) => out.push(ReplyBlock::Palace(lesson)),
             Ok(text) => {
-                for piece in split_fence(text, VIDEO_FENCE, video::parse_block) {
+                for piece in split_fence(text, VIDEO_FENCE, video_block) {
                     match piece {
-                        Err(board) => out.push(ReplyBlock::Video(board)),
+                        Err(block) => out.push(block),
                         Ok(text) => text_blocks(text, &mut out),
                     }
                 }
@@ -99,6 +101,45 @@ pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
         }
     }
     out
+}
+
+/// What a `video` block holds: a video, or an order for one.
+fn video_block(text: &str) -> Option<ReplyBlock> {
+    video::parse_block(text)
+        .map(ReplyBlock::Video)
+        .or_else(|| video::parse_order(text).map(ReplyBlock::VideoOrder))
+}
+
+/// `reply` with its video order replaced by `film`, the whole ```` ```video ```` block
+/// written for it. `None` when it has no order (any more).
+pub fn fill_order(reply: &str, film: &str) -> Option<String> {
+    let mut from = 0;
+    while let Some(at) = animations::find_fence(&reply[from..], VIDEO_FENCE) {
+        let start = from + at;
+        let body = start + VIDEO_FENCE.len();
+        let end = body + reply[body..].find("\n```")?;
+        if video::parse_order(&reply[body..end]).is_some() {
+            return Some(format!("{}{film}{}", &reply[..start], &reply[end + 4..]));
+        }
+        from = end + 4;
+    }
+    None
+}
+
+/// The first whole video in what was written for an order, as a block of its own.
+pub fn written_video(text: &str) -> Option<String> {
+    let start = animations::find_fence(text, VIDEO_FENCE)?;
+    let body = start + VIDEO_FENCE.len();
+    // The end of the text ends a block whose last line is missing.
+    let end = text[body..].find("\n```").map_or(text.len(), |e| body + e);
+    let film = text[body..end].trim();
+    let board = video::parse_block(film)?;
+    if let Some(f) = &board.film {
+        if !mnemo_app::eightbit::can_write(&board.title, f) {
+            return None;
+        }
+    }
+    Some(format!("{VIDEO_FENCE}\n{film}\n```"))
 }
 
 /// The teaching notes, quizzes, feedback, animations and Markdown in a piece of reply text.
@@ -4552,6 +4593,7 @@ fn messages(app: &App) -> Element<'_, Message> {
                             }
                             ReplyBlock::Palace(lesson) => palace_card(app, lesson, cut_off(m)),
                             ReplyBlock::Video(board) => video_card(app, i, app.as_set(board)),
+                            ReplyBlock::VideoOrder(about) => order_video_card(app, i, about),
                             ReplyBlock::Teaching(_) if hide_idea => Space::new().height(0).into(),
                             ReplyBlock::Teaching(note) => teaching_line(note),
                             ReplyBlock::Quiz(q) => quiz_card(app, i, q),
@@ -4618,6 +4660,23 @@ fn messages(app: &App) -> Element<'_, Message> {
                 );
             }
         }
+    }
+    // What the learner is saying, as they say it.
+    if let Some(words) = app.talk.as_ref().and_then(|t| t.hearing_words()) {
+        col = col.push(row![
+            Space::new().width(Length::Fill),
+            container(text(words).size(15).color(MUTED))
+                .padding([10, 14])
+                .max_width(WIDTH * 0.78)
+                .style(|_: &Theme| container::Style {
+                    border: Border {
+                        color: ui::LINE,
+                        width: 1.0,
+                        radius: 12.0.into(),
+                    },
+                    ..container::Style::default()
+                }),
+        ]);
     }
     scrollable(col)
         .direction(ui::slim_scroll())
@@ -5003,6 +5062,52 @@ fn video_card(app: &App, msg: usize, board: Storyboard) -> Element<'_, Message> 
         .width(Length::Fill)
         .style(ui::editor_panel)
         .into()
+}
+
+/// A video asked for while talking, before it is written: how that is going.
+fn order_video_card<'a>(app: &'a App, msg: usize, about: &'a str) -> Element<'a, Message> {
+    let writing = app.writing_video(msg);
+    let error = app.video_order_error(msg);
+    let start = |label: &'static str| {
+        button(text(label).size(12).color(ui::ON_ACCENT))
+            .padding([5, 12])
+            .style(ui::round(ui::ACCENT, true))
+            .on_press(Message::VideoOrder(msg))
+    };
+    let note = |s: &'a str, c: Color| text(s).size(12).color(c).width(Length::Fill);
+    let foot = if writing {
+        row![
+            note("Writing the video while you talk…", MUTED),
+            button(text("Cancel").size(12))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press(Message::VideoOrderCancel(msg))
+        ]
+    } else if let Some(e) = error {
+        row![note(e, ui::BAD), start("Try again")]
+    } else {
+        row![note("Not made yet", MUTED), start("Make video")]
+    };
+    container(
+        column![
+            row![
+                icon(&ui::VIDEO, 16.0, ui::ACCENT_INK),
+                text("Video").size(14).font(Font {
+                    weight: Weight::Semibold,
+                    ..ui::BODY
+                }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            text(about).size(13).color(TEXT),
+            foot.spacing(8).align_y(Alignment::Center),
+        ]
+        .spacing(6),
+    )
+    .padding(12)
+    .width(Length::Fill)
+    .style(ui::editor_panel)
+    .into()
 }
 
 /// The card of an 8-bit video Mnemo draws itself: its parts, how far it is, and Play.
@@ -6861,6 +6966,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_order_gives_way_to_its_video() {
+        let reply = "I'll make that.\n\n```video\norder: why thunder is late\n```\n\nSo?";
+        let kinds = |t: &str| {
+            blocks(t)
+                .iter()
+                .map(|b| match b {
+                    ReplyBlock::VideoOrder(o) => o.clone(),
+                    ReplyBlock::Video(_) => "video".into(),
+                    _ => "words".into(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(reply), ["words", "why thunder is late", "words"]);
+        let guide = mnemo_app::eightbit::prompt_guide();
+        let written = written_video(&format!("Here it is:\n{guide}")).expect("the sample");
+        let filled = fill_order(reply, &written).unwrap();
+        assert_eq!(kinds(&filled), ["words", "video", "words"]);
+        assert!(video_board(&filled).is_some());
+        assert_eq!(fill_order(&filled, &written), None, "filled once");
+        assert_eq!(written_video("Sorry, no."), None);
+        assert_eq!(written_video(reply), None, "an order is not a video");
+    }
+
+    #[test]
     fn thinking_and_spending_read_plainly() {
         use mnemo_llm::anthropic::Usage;
         use std::time::Duration;
@@ -7386,6 +7515,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Model(_) => "model",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
+                ReplyBlock::VideoOrder(_) => "video order",
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
                 ReplyBlock::Blank(_) => "blank",
@@ -7448,6 +7578,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Model(_) => "model",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
+                ReplyBlock::VideoOrder(_) => "video order",
                 ReplyBlock::Teaching(_) => "teaching",
                 ReplyBlock::Quiz(_) => "quiz",
                 ReplyBlock::Blank(_) => "blank",

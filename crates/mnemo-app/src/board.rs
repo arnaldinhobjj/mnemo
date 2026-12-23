@@ -502,6 +502,9 @@ fn speech<'a>(
     let line = said(app)
         .or_else(|| drawing(app).map(str::to_string))
         .or_else(|| match shown? {
+            // On a call these lines are what is being said, and that isn't about a picture
+            // from an earlier answer.
+            ((m, _), _) if app.talk.is_some() && m + 1 != app.chat_blocks.len() => None,
             (_, ReplyBlock::Predict(_)) => None,
             (k, ReplyBlock::Animation(a)) => Some(a.caption(clock(app, k).t)),
             (k, ReplyBlock::Scene(s)) => Some(s.caption(clock(app, k).t)),
@@ -619,7 +622,14 @@ fn unfinished_picture(text: &str) -> Option<&'static str> {
 
 /// The sentence being said aloud, if any.
 fn said(app: &App) -> Option<String> {
-    app.talk.as_ref()?;
+    // The learner's own words, as they say them.
+    if let Some(words) = app.talk.as_ref()?.hearing_words() {
+        return Some(words);
+    }
+    // A video says its own words.
+    if playing(app).is_some_and(|p| p.player.is_playing()) {
+        return None;
+    }
     let (_, n) = app.narration.as_ref()?;
     n.caption().map(str::to_string)
 }
@@ -637,6 +647,9 @@ pub fn talk_controls(app: &App) -> Option<Element<'_, Message>> {
     let mut r = Row::new().spacing(8).align_y(Alignment::Center);
     let said_something = app.narration.is_some();
     match t.phase() {
+        _ if t.muted() && t.phase() == Phase::Listening && !t.paused() => {
+            r = r.push(note("You're muted. I can't hear you."));
+        }
         Phase::Starting => r = r.push(note("Getting my voice ready…")),
         Phase::Thinking => r = r.push(note("Thinking…")),
         Phase::WritingDown => r = r.push(note("Got it…")),
@@ -645,7 +658,11 @@ pub fn talk_controls(app: &App) -> Option<Element<'_, Message>> {
                 .push(key("Pause", Message::Voice(VoiceMsg::TalkPause)))
                 .push(key("Say that again", Message::Voice(VoiceMsg::TalkAgain)))
                 .push(pace(t.pace()))
-                .push(note("Or just talk: I'll stop and listen."));
+                .push(note(if t.muted() {
+                    "You're muted. I can't hear you."
+                } else {
+                    "Or just talk: I'll stop and listen."
+                }));
         }
         Phase::Hearing => {
             r = r
@@ -678,7 +695,30 @@ pub fn talk_controls(app: &App) -> Option<Element<'_, Message>> {
             }
         }
     }
-    Some(r.wrap().into())
+    let secs = t.lasted().as_secs();
+    let time = text(format!("{}:{:02}", secs / 60, secs % 60))
+        .size(14)
+        .color(MUTED);
+    let ends = row![
+        time,
+        if t.muted() {
+            button(text("Unmute").size(14).color(ui::ON_ACCENT))
+                .padding([7, 14])
+                .style(ui::round(ui::ACCENT, true))
+                .on_press(Message::Voice(VoiceMsg::TalkMute))
+        } else {
+            key("Mute", Message::Voice(VoiceMsg::TalkMute))
+        },
+        key("End", Message::Voice(VoiceMsg::Talk)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    Some(
+        row![container(r.wrap()).width(Length::Fill), ends]
+            .spacing(16)
+            .align_y(Alignment::Center)
+            .into(),
+    )
 }
 
 fn note<'a>(words: &'a str) -> Element<'a, Message> {

@@ -70,6 +70,8 @@ FLAKY_POLLS = FLAKY['starts'] > 0
 BUSY = {'left': int(os.environ.get('MOCK_CLAUDE_BUSY', '0'))}
 LOCAL_BUSY = {'left': int(os.environ.get('MOCK_LOCAL_BUSY', '0'))}
 THINK_SECS = float(os.environ.get('MOCK_THINK_SECS', '0.8'))
+# How long a video ordered on a call takes to be written, before its words stream.
+VIDEO_SECS = float(os.environ.get('MOCK_VIDEO_SECS', '6'))
 # System prompts seen before: their tokens are read from the cache.
 CACHED = set()
 JOBS = {}  # id -> {"polls": n, "blocked": bool}
@@ -527,6 +529,30 @@ HEART_CHECK = ("Right, the left side. Pushing further takes more muscle.\n\n```q
                '"learner": "understood", "subject": "Biology"}\n```')
 
 
+def call_reply(last):
+    """A reply on a live call: words first, then the picture, then more words. None for
+    anything the ordinary replies cover."""
+    if 'video' in last:
+        # The tutor only orders the video; the app has it written by another request.
+        return ("Good idea, I'll make you a video.\n\n```video\norder: Physics. Why thunder is late: "
+                "light reaches us almost at once, sound takes three seconds for every kilometre. "
+                "They count the seconds between the flash and the thunder.\n```\n\n"
+                "While it's being made, let's carry on. You count six seconds after a flash. "
+                "How far away is the storm?")
+    if 'moon' in last:
+        return ("It's all about sunlight. The Moon makes none of its own.\n\n```scene\n" + MOON_SCENE
+                + "\n```\n\nThe Sun always lights the half of the Moon that faces it. As the Moon goes "
+                "round us, we see more or less of that half. Where would the Moon be when we see "
+                "none of it?" + '\n\n```teaching\n{"concept": "Phases of the Moon", "approach": '
+                '"picture", "learner": "new", "subject": "Physics"}\n```')
+    if 'kilomet' in last:
+        return "Exactly right. Six seconds is two kilometres, because sound needs three for each one."
+    if 'why is' in last and 'sound' in last:
+        return ("Because sound has to push the air along. Light doesn't need the air at all. "
+                "Shall we go on with the video?")
+    return None
+
+
 def chat_reply(body, system=''):
     """The chat reply: a lesson first; another way when the learner is lost; a check when they get it."""
     last = said(body['messages'][-1]['content'])
@@ -548,6 +574,14 @@ def chat_reply(body, system=''):
         return (f"I can see your photo ({size} characters of {content[0]['source']['media_type']}). "
                 "It reads: *Solve 2x + 6 = 14.* Before I say anything more, what would you do "
                 "first to get x on its own?")
+    if last.startswith('Write the video for this lesson and nothing else'):
+        # A video ordered on a call, in a request of its own: only the block.
+        time.sleep(VIDEO_SECS)
+        return '```video' + THUNDER.split('```video')[1].split('```')[0] + '```'
+    if 'on a live call with you' in context_of(body):
+        spoken = call_reply(last.lower())
+        if spoken:
+            return spoken
     if 'how do i say' in last.lower():
         say = {"phrase": "¿Dónde está la estación?", "meaning": "Where is the station?",
                "sounds": "DON-day ess-TAH lah ess-tah-SYON"}

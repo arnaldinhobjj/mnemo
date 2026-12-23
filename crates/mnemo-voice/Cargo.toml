@@ -30,6 +30,8 @@ whisper-rs = { version = "0.16", optional = true }
 sherpa-onnx = { version = "=2.0.4", optional = true, default-features = false, features = ["shared"] }
 bzip2 = "0.4"
 tar = "0.4"
+# Echo cancellation: WebRTC's AEC3 in plain Rust (BSD-3-Clause).
+sonora = "0.3"
 
 # On a Mac, Whisper runs on the GPU through Metal.
 [target.'cfg(target_os = "macos")'.dependencies]

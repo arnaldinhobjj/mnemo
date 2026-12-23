@@ -47,9 +47,11 @@ read its two tables before adding or changing a way Mnemo teaches).
 - `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
   C++ compiler to build): the model list, the one-time model download, audio conversion and
   `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through
-  sherpa-onnx, or the Mac's `say`), `listen.rs` (Silero voice activity detection, talking
+  sherpa-onnx, or the Mac's `say`), `echo.rs` (echo cancellation: what Mnemo plays is taken out of what the
+  microphone hears), `listen.rs` (Silero voice activity detection, talking
   over the voice, how long to wait), `intent.rs` (what a few words mean while Mnemo talks: carry on, wait, repeat, slower) and `sentences.rs` (a streaming reply as sentences to say). The microphone
-  and the background work are `mnemo_app::voice`, the conversation is `mnemo_app::talk`; the
+  and the background work are `mnemo_app::voice`, the conversation is `mnemo_app::talk`; videos made and
+  steered during it are `call.rs`; the
   composer's microphone and wave button and the **Voice input** card are `voice_ui.rs`.
   Never download a real model in a check: point `MNEMO_WHISPER_URL` and `MNEMO_VOICES_URL`
   at local servers and set `MNEMO_VOICE_MOCK` (see the `headless-app-verification` skill).
