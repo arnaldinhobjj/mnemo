@@ -2612,6 +2612,7 @@ impl App {
         };
         match Talk::start(setup) {
             Ok(t) => {
+                t.set_pace(self.voice.settings.pace);
                 self.activity.record(
                     ActivityKind::Voice,
                     format!("Start talking with Mnemo (voice: {})", voice.name()),
@@ -2722,6 +2723,11 @@ impl App {
         }
         self.narrate();
         let busy = self.busy();
+        // A quick check on screen is a question too: thinking time, not a missed turn.
+        let checking = !busy && self.answer_target().is_some();
+        if let Some(t) = &self.talk {
+            t.expect_answer(checking);
+        }
         if let Some(t) = &mut self.talk {
             if t.awaiting && t.following().is_none() && !t.speaking() && !busy {
                 t.awaiting = false;
@@ -2735,8 +2741,17 @@ impl App {
         let Some(t) = &mut self.talk else { return };
         let moments = t.moments();
         for m in &moments {
-            if *m == talk::Moment::Unanswered {
-                self.offer_help = true;
+            match m {
+                talk::Moment::Unanswered => self.offer_help = true,
+                talk::Moment::Pace(pace) => {
+                    if let Err(e) = self.voice.pick_pace(*pace) {
+                        let id = self
+                            .activity
+                            .start(ActivityKind::Voice, "Save voice settings");
+                        self.activity.fail(id, e);
+                    }
+                }
+                _ => {}
             }
             if let Some((_, n)) = &mut self.narration {
                 n.hear(m);

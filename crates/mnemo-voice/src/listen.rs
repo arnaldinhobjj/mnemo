@@ -2,20 +2,90 @@
 //!
 //! [`Turns`] runs Silero's voice activity detector (through sherpa-onnx) over the
 //! microphone, 16 kHz mono, and hands back each stretch of speech once the learner has
-//! been quiet for [`PAUSE`]: that is their turn, ready for Whisper.
+//! been quiet long enough: that is their turn, ready for Whisper. How long is long enough
+//! is up to the app ([`Turns::set_pause`]), and [`Patience`] holds the lengths: people need
+//! longer after a question, or in the middle of a thought.
 //!
 //! [`BargeIn`] decides when the learner talks over Mnemo. The microphone also hears
 //! Mnemo's own voice from the speakers (no echo cancellation here), so speech alone is not
 //! enough: it must be clearly louder than the echo the playback level predicts.
 
+use std::collections::VecDeque;
 use std::path::Path;
 
-/// How long a pause ends the learner's turn. Shorter answers sooner but cuts in when
+/// How long a pause ends the learner's turn, unless they need longer. Shorter answers sooner but cuts in when
 /// someone stops to think; 0.7 s is a guess to try on a real Mac.
 pub const PAUSE: f32 = 0.7;
 
 /// Silero's window at 16 kHz.
 const WINDOW: usize = 512;
+
+/// The silence Silero itself needs to end a stretch of speech. Shorter than any pause that
+/// ends a turn, so [`Gather`] can decide the rest.
+const BREATH: f32 = 0.35;
+
+/// The longest turn, in seconds: past this it ends wherever it is.
+const LONGEST_TURN: u64 = 110;
+
+/// How long the learner may be quiet before their turn ends, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Patience {
+    /// Usually.
+    pub pause: f32,
+    /// Once they have started answering something Mnemo asked: they stop to think, and
+    /// cutting in early hurts learning.
+    pub after_question: f32,
+    /// When what they said so far stops in the middle of a thought ("because…").
+    pub mid_thought: f32,
+    /// While breaking in, when it matters to know quickly whether they only said "mm".
+    pub breaking_in: f32,
+}
+
+impl Default for Patience {
+    fn default() -> Self {
+        Patience {
+            pause: PAUSE,
+            after_question: 3.0,
+            mid_thought: 3.0,
+            breaking_in: 0.5,
+        }
+    }
+}
+
+/// Where a turn stands, for [`Patience::wait`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Standing {
+    /// Mnemo's last words were a question.
+    pub asked: bool,
+    /// What was said so far ends in the middle of a thought
+    /// ([`crate::intent::ends_mid_thought`]).
+    pub mid_thought: bool,
+    /// They are talking over Mnemo.
+    pub breaking_in: bool,
+}
+
+impl Patience {
+    /// The pause that ends the turn now, in seconds.
+    pub fn wait(&self, now: Standing) -> f32 {
+        let wait = if now.mid_thought {
+            let usual = if now.asked {
+                self.after_question
+            } else {
+                self.pause
+            };
+            // Between one thought and the next, a little longer than they get anyway.
+            self.mid_thought.max(usual + 0.5)
+        } else if now.breaking_in {
+            self.breaking_in
+        } else if now.asked {
+            self.after_question.max(self.pause)
+        } else {
+            self.pause
+        };
+        // The detector can't tell a shorter silence from a breath.
+        wait.clamp(BREATH, 10.0)
+    }
+}
 
 /// A stretch of speech, ended by a pause.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,14 +101,107 @@ impl Utterance {
     }
 }
 
+/// Puts the detector's stretches of speech together into turns: a stretch that starts
+/// before the pause is over belongs to the same turn, with the quiet between them.
+#[derive(Debug, Default)]
+struct Gather {
+    /// The turn so far.
+    open: Option<Utterance>,
+    /// The last of what the microphone heard, to fill the quiet between two stretches.
+    heard: VecDeque<f32>,
+    /// Samples heard in all: `heard` ends here.
+    now: u64,
+}
+
+impl Gather {
+    /// How much sound is kept: the longest stretch the detector hands over, and the
+    /// longest pause before it.
+    const KEEP: usize = 75 * crate::RATE as usize;
+
+    fn hear(&mut self, samples: &[f32]) {
+        self.heard.extend(samples);
+        self.now += samples.len() as u64;
+        let extra = self.heard.len().saturating_sub(Self::KEEP);
+        self.heard.drain(..extra);
+    }
+
+    /// What was heard from `from` to `to`; silence for what is no longer kept.
+    fn between(&self, from: u64, to: u64) -> impl Iterator<Item = f32> + '_ {
+        let first = self.now - self.heard.len() as u64;
+        (from..to).map(move |at| {
+            at.checked_sub(first)
+                .and_then(|i| self.heard.get(i as usize))
+                .copied()
+                .unwrap_or(0.0)
+        })
+    }
+
+    /// The detector handed over a stretch of speech.
+    fn add(&mut self, next: Utterance) {
+        self.open = Some(match self.open.take() {
+            None => next,
+            Some(mut turn) => {
+                let end = turn.end();
+                if next.start >= end {
+                    let gap: Vec<f32> = self.between(end, next.start).collect();
+                    turn.samples.extend(gap);
+                    turn.samples.extend(next.samples);
+                } else {
+                    // Overlapping stretches: only what is new.
+                    let known = (end - next.start) as usize;
+                    turn.samples.extend(next.samples.iter().skip(known));
+                }
+                turn
+            }
+        });
+    }
+
+    /// The turn, if it is over: quiet for `pause` seconds, or far too long.
+    fn finished(&mut self, speaking: bool, pause: f32) -> Option<Utterance> {
+        let turn = self.open.as_ref()?;
+        let quiet = self.now.saturating_sub(turn.end()) as f32 / crate::RATE as f32;
+        let over = !speaking && quiet >= pause;
+        let too_long = turn.samples.len() as u64 >= LONGEST_TURN * crate::RATE as u64;
+        if over || too_long {
+            self.open.take()
+        } else {
+            None
+        }
+    }
+
+    /// Takes the turn up to the last sample heard.
+    #[cfg_attr(not(feature = "speech"), allow(dead_code))]
+    fn up_to_now(&mut self) {
+        let Some(end) = self.open.as_ref().map(Utterance::end) else {
+            return;
+        };
+        let rest: Vec<f32> = self.between(end, self.now).collect();
+        if let Some(turn) = &mut self.open {
+            turn.samples.extend(rest);
+        }
+    }
+
+    /// Forgets what was said before `at`.
+    fn forget_before(&mut self, at: u64) {
+        let Some(turn) = &mut self.open else { return };
+        if turn.end() <= at {
+            self.open = None;
+        } else if turn.start < at {
+            turn.samples.drain(..(at - turn.start) as usize);
+            turn.start = at;
+        }
+    }
+}
+
 /// The voice activity detector over a running microphone.
 pub struct Turns {
     #[cfg(feature = "speech")]
     vad: sherpa_onnx::VoiceActivityDetector,
     /// Samples waiting to fill a window.
     pending: Vec<f32>,
-    /// Samples given to the detector so far.
-    fed: u64,
+    gather: Gather,
+    /// The pause that ends a turn, in seconds.
+    pause: f32,
 }
 
 impl Turns {
@@ -54,8 +217,9 @@ impl Turns {
                 silero_vad: SileroVadModelConfig {
                     model: Some(model.to_string_lossy().into_owned()),
                     threshold: 0.5,
-                    min_silence_duration: PAUSE,
-                    min_speech_duration: 0.25,
+                    min_silence_duration: BREATH,
+                    // "Stop!" is a quarter of a second of voice.
+                    min_speech_duration: 0.12,
                     window_size: WINDOW as i32,
                     max_speech_duration: 60.0,
                 },
@@ -68,7 +232,8 @@ impl Turns {
             Ok(Turns {
                 vad,
                 pending: Vec::new(),
-                fed: 0,
+                gather: Gather::default(),
+                pause: PAUSE,
             })
         }
         #[cfg(not(feature = "speech"))]
@@ -83,22 +248,71 @@ impl Turns {
         self.pending.extend_from_slice(samples);
         let whole = self.pending.len() - self.pending.len() % WINDOW;
         let mut out = Vec::new();
-        #[cfg(feature = "speech")]
-        {
-            for window in self.pending[..whole].chunks_exact(WINDOW) {
+        for i in (0..whole).step_by(WINDOW) {
+            let window = &self.pending[i..i + WINDOW];
+            self.gather.hear(window);
+            #[cfg(feature = "speech")]
+            {
                 self.vad.accept_waveform(window);
-                self.fed += WINDOW as u64;
                 while let Some(segment) = self.vad.front() {
-                    out.push(Utterance {
+                    self.gather.add(Utterance {
                         start: segment.start().max(0) as u64,
                         samples: segment.samples().to_vec(),
                     });
                     self.vad.pop();
                 }
             }
+            out.extend(self.gather.finished(self.speaking(), self.pause));
         }
         self.pending.drain(..whole);
         out
+    }
+
+    /// How long a pause ends a turn, in seconds, from now on ([`Patience::wait`]).
+    pub fn set_pause(&mut self, seconds: f32) {
+        self.pause = seconds.max(BREATH);
+    }
+
+    /// Ends the turn now, without waiting for the pause (the learner says they are done).
+    pub fn finish(&mut self) -> Option<Utterance> {
+        #[cfg(feature = "speech")]
+        {
+            // What is being said right now, which the detector would still hold on to.
+            let speaking = self.vad.detected();
+            self.vad.flush();
+            while let Some(segment) = self.vad.front() {
+                self.gather.add(Utterance {
+                    start: segment.start().max(0) as u64,
+                    samples: segment.samples().to_vec(),
+                });
+                self.vad.pop();
+            }
+            if speaking {
+                // It leaves off the last moment, as if that were silence.
+                self.gather.up_to_now();
+            }
+        }
+        self.gather.open.take()
+    }
+
+    /// Puts back a turn [`Turns::accept`] handed over, because the learner is probably not
+    /// done: it comes back once the pause (set longer first) is over, with whatever they
+    /// add.
+    pub fn reopen(&mut self, turn: Utterance) {
+        let later = self.gather.open.replace(turn);
+        if let Some(later) = later {
+            self.gather.add(later);
+        }
+    }
+
+    /// A turn has begun and isn't over.
+    pub fn open(&self) -> bool {
+        self.gather.open.is_some() || self.speaking()
+    }
+
+    /// Forgets anything heard before `at` (counted as [`Turns::now`]): Mnemo's own voice.
+    pub fn forget_before(&mut self, at: u64) {
+        self.gather.forget_before(at);
     }
 
     /// Someone is speaking right now.
@@ -113,7 +327,7 @@ impl Turns {
 
     /// Samples given to the detector so far: "now", in [`Utterance::start`]'s terms.
     pub fn now(&self) -> u64 {
-        self.fed
+        self.gather.now
     }
 }
 
@@ -125,7 +339,7 @@ pub struct BargeIn {
     /// learnt while Mnemo speaks and the learner doesn't. It starts high (loud speakers,
     /// close microphone) and falls quickly with headphones.
     pub coupling: f32,
-    /// How long the learner has been talking over the voice, in seconds.
+    /// How long the microphone has been louder than the echo, in seconds.
     held: f32,
 }
 
@@ -139,8 +353,13 @@ impl Default for BargeIn {
 }
 
 impl BargeIn {
-    /// Talking over the voice for this long interrupts it.
-    pub const HOLD: f32 = 0.3;
+    /// Talking over the voice for this long stops it. Short enough for "stop"; when it
+    /// turns out to be nothing, Mnemo carries on.
+    pub const HOLD: f32 = 0.12;
+    /// The detector needs a moment to tell speech, and "stop" is hardly
+    /// longer, so loud sound counts from its start. Loud for this long and still not
+    /// speech, it is an echo louder than was thought.
+    const UNSURE: f32 = 0.5;
     /// How much louder than the predicted echo the learner must be.
     pub const MARGIN: f32 = 2.5;
     /// Below this the microphone hears nothing worth acting on.
@@ -155,8 +374,8 @@ impl BargeIn {
             return false;
         }
         let echo = self.coupling * playback;
-        let over = speech && mic > Self::QUIET && mic > Self::MARGIN * echo;
-        if over {
+        let loud = mic > Self::QUIET && mic > Self::MARGIN * echo;
+        if loud && (speech || self.held < Self::UNSURE) {
             self.held += dt;
         } else {
             self.held = (self.held - dt).max(0.0);
@@ -167,7 +386,7 @@ impl BargeIn {
                 self.coupling += (seen - self.coupling) * rate;
             }
         }
-        if self.held >= Self::HOLD {
+        if speech && self.held >= Self::HOLD {
             self.held = 0.0;
             return true;
         }
@@ -217,6 +436,31 @@ mod tests {
     }
 
     #[test]
+    fn a_short_word_interrupts() {
+        let mut b = BargeIn::default();
+        for _ in 0..60 {
+            b.step(0.05, 0.2, false, DT);
+        }
+        // "Stop!": a third of a second, which the detector knows for speech only at its end.
+        let coupling = b.coupling;
+        for _ in 0..9 {
+            assert!(!b.step(0.4, 0.2, false, DT));
+        }
+        assert_eq!(b.coupling, coupling, "not taken for an echo");
+        assert!((0..2).any(|_| b.step(0.4, 0.2, true, DT)));
+        // A louder echo (the volume went up) is learnt, not waited out for ever.
+        let mut b = BargeIn::default();
+        for _ in 0..60 {
+            b.step(0.002, 0.2, false, DT);
+        }
+        for _ in 0..200 {
+            assert!(!b.step(0.12, 0.2, false, DT));
+        }
+        assert!((b.coupling - 0.6).abs() < 0.4, "{}", b.coupling);
+        assert!(!b.step(0.12, 0.2, true, DT));
+    }
+
+    #[test]
     fn with_headphones_a_normal_voice_interrupts() {
         let mut b = BargeIn::default();
         for _ in 0..60 {
@@ -247,10 +491,164 @@ mod tests {
         assert!(!(0..40).any(|_| b.step(0.5, 0.0, true, DT)));
     }
 
+    const RATE: u64 = crate::RATE as u64;
+
+    fn speech(gather: &mut Gather, seconds: f32) {
+        let n = (seconds * RATE as f32) as usize;
+        let start = gather.now;
+        gather.hear(&vec![0.5; n]);
+        gather.add(Utterance {
+            start,
+            samples: vec![0.5; n],
+        });
+    }
+
+    fn quiet(gather: &mut Gather, seconds: f32) {
+        gather.hear(&vec![0.01; (seconds * RATE as f32) as usize]);
+    }
+
+    #[test]
+    fn a_short_pause_joins_and_a_long_one_ends_the_turn() {
+        let mut g = Gather::default();
+        quiet(&mut g, 1.0);
+        speech(&mut g, 1.0);
+        quiet(&mut g, 0.5);
+        assert_eq!(g.finished(false, 0.7), None);
+        speech(&mut g, 0.5);
+        assert_eq!(g.finished(true, 0.7), None);
+        quiet(&mut g, 0.6);
+        assert_eq!(g.finished(false, 0.7), None);
+        quiet(&mut g, 0.1);
+        // Still speaking as far as the detector can tell: not over.
+        assert_eq!(g.finished(true, 0.7), None);
+        let turn = g.finished(false, 0.7).unwrap();
+        assert_eq!(turn.start, RATE);
+        assert_eq!(turn.samples.len() as u64, 2 * RATE);
+        // The quiet between is what the microphone really heard.
+        assert_eq!(turn.samples[RATE as usize + 100], 0.01);
+        assert_eq!(g.finished(false, 0.7), None, "handed over once");
+    }
+
+    #[test]
+    fn a_turn_put_back_waits_longer_and_grows() {
+        let mut g = Gather::default();
+        speech(&mut g, 1.0);
+        quiet(&mut g, 0.7);
+        let turn = g.finished(false, 0.7).unwrap();
+        g.open = Some(turn);
+        assert_eq!(g.finished(false, 2.8), None);
+        quiet(&mut g, 1.0);
+        assert_eq!(g.finished(false, 2.8), None);
+        speech(&mut g, 1.0);
+        quiet(&mut g, 0.7);
+        let turn = g.finished(false, 0.7).unwrap();
+        assert_eq!(turn.start, 0);
+        assert!((turn.samples.len() as f32 / RATE as f32 - 3.7).abs() < 0.01);
+    }
+
+    #[test]
+    fn mnemos_own_voice_is_cut_off_the_front() {
+        let mut g = Gather::default();
+        speech(&mut g, 2.0);
+        g.forget_before(RATE);
+        assert_eq!(g.open.as_ref().unwrap().start, RATE);
+        assert_eq!(g.open.as_ref().unwrap().samples.len() as u64, RATE);
+        g.forget_before(2 * RATE);
+        assert_eq!(g.open, None);
+    }
+
+    #[test]
+    fn a_very_long_turn_ends_and_old_sound_is_let_go() {
+        let mut g = Gather::default();
+        for _ in 0..LONGEST_TURN {
+            assert_eq!(g.finished(true, 0.7), None);
+            speech(&mut g, 1.0);
+        }
+        assert!(g.finished(true, 0.7).is_some());
+        assert!(g.heard.len() <= Gather::KEEP);
+        // Asking for sound no longer kept gives silence, not a panic.
+        assert_eq!(g.between(0, 2).collect::<Vec<_>>(), vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn thinking_gets_more_time() {
+        let p = Patience::default();
+        let now = Standing::default();
+        let asked = Standing { asked: true, ..now };
+        let thought = Standing {
+            mid_thought: true,
+            ..asked
+        };
+        let over = Standing {
+            breaking_in: true,
+            ..now
+        };
+        assert_eq!(p.wait(now), PAUSE);
+        assert!(p.wait(asked) > p.wait(now));
+        assert!(p.wait(thought) > p.wait(asked));
+        assert!(p.wait(over) < p.wait(now));
+        // Odd settings stay workable.
+        let odd = Patience {
+            pause: 0.0,
+            after_question: -1.0,
+            mid_thought: 99.0,
+            breaking_in: 0.0,
+        };
+        assert_eq!(odd.wait(asked), BREATH);
+        assert_eq!(odd.wait(thought), 10.0);
+    }
+
     #[test]
     fn levels_are_root_mean_square() {
         assert_eq!(rms(&[]), 0.0);
         assert!((rms(&[0.5, -0.5]) - 0.5).abs() < 1e-6);
+    }
+
+    /// With the real detector: a pause inside a thought joins when the app allows it, and
+    /// "I'm done" ends the turn at once, even mid-word.
+    #[cfg(feature = "speech")]
+    #[test]
+    fn the_real_detector_waits_and_can_be_told_to_stop() {
+        let Ok(dir) = std::env::var("MNEMO_TEST_VOICES") else {
+            return;
+        };
+        let dir = Path::new(&dir);
+        let speaker =
+            crate::speech::Speaker::load(crate::speech::SpeechVoice::Female1, dir).unwrap();
+        let say = |text| {
+            let audio = speaker.say(text, "en").unwrap();
+            crate::to_whisper_input(&audio.samples, 1, audio.rate)
+        };
+        let mut sound = say("It turns because the Moon goes round the Earth.");
+        // With the quiet around the voice's own words, about two seconds.
+        sound.extend(vec![0.0f32; 16_000]);
+        sound.extend(say("And the Sun lights one side of it."));
+        let model = dir.join(crate::speech::VAD_FILE);
+        for (pause, want) in [(PAUSE, 2), (3.0, 1)] {
+            let mut turns = Turns::new(&model).unwrap();
+            turns.set_pause(pause);
+            let mut heard = Vec::new();
+            for chunk in sound.chunks(480) {
+                heard.extend(turns.accept(chunk));
+            }
+            heard.extend(turns.accept(&vec![0.0; 64_000]));
+            let spans: Vec<_> = heard.iter().map(|u| (u.start, u.end())).collect();
+            assert_eq!(
+                heard.len(),
+                want,
+                "pause {pause}: {spans:?} of {}",
+                sound.len()
+            );
+        }
+        let mut turns = Turns::new(&model).unwrap();
+        assert!(turns.accept(&sound[..24_000]).is_empty());
+        assert!(turns.open());
+        let turn = turns.finish().expect("the words so far");
+        assert_eq!(turn.end(), turns.now(), "up to the last sound");
+        assert!(turns.finish().is_none());
+        // It goes on hearing after that.
+        assert!(turns.accept(&sound[24_000..]).len() <= 1);
+        assert!(turns.finish().is_some());
     }
 
     /// With the real detector in `MNEMO_TEST_VOICES`: a voice saying a sentence, then

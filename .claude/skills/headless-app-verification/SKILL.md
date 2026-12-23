@@ -632,4 +632,8 @@ with the parts of the delay, and the request log has the tutor's spoken-reply no
 composer's controls take two lines (wave about 349, 790 before connecting), the talk line's
 hint sits under it and the card's buttons sit under their lists. Set `MNEMO_TEST_VOICES` to
 a folder holding the unpacked Supertonic voice and `silero_vad.onnx` to run the real-voice and real-detector tests in
-`mnemo-voice`; without it they skip.
+`mnemo-voice`; without it they skip. Several turns are separated by `|` in `MNEMO_VOICE_MOCK`; one that starts
+with `!` breaks in while Mnemo is speaking (`How does the heart pump blood?|!wait, what is a
+valve?`), and the request log then says what the learner had heard ("The learner broke in").
+The board shows the sentence being said, the picture's step for it, and **Pause**, **Say that
+again** and the speed; after 30 s without an answer it offers a hint.
