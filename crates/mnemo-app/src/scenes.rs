@@ -43,7 +43,6 @@ use std::f32::consts::{PI, TAU};
 use iced::Color;
 
 use crate::animations::{alpha, AskDiagram, Diagram, Pen, Shape, DESIGN_SIZE};
-use crate::pixel;
 
 /// The fence that opens a scene block.
 pub const FENCE: &str = "```scene";
@@ -136,20 +135,20 @@ impl Hue {
     /// (face, shade, highlight) as 0xRRGGBB.
     fn hex(self) -> (u32, u32, u32) {
         match self {
-            Hue::Blue => (0x3d7de0, 0x2a5bb0, 0x9cc8ff),
-            Hue::Sky => (0x5bc8f5, 0x3a9fd0, 0xc4f0ff),
-            Hue::Teal => (0x2ec4b6, 0x1e978c, 0xa4f3ea),
-            Hue::Green => (0x6ccb5f, 0x4a9c40, 0xc2f2b2),
-            Hue::Lime => (0xb8e04a, 0x8db52c, 0xe6ffa6),
-            Hue::Yellow => (0xffd23f, 0xe0a91f, 0xfff3b0),
-            Hue::Orange => (0xff8c42, 0xd9662a, 0xffcfa6),
-            Hue::Red => (0xef476f, 0xc02e52, 0xffa8bd),
-            Hue::Pink => (0xf78fb3, 0xd06a90, 0xffd6e6),
-            Hue::Purple => (0x9b5de5, 0x7440b8, 0xd8bfff),
-            Hue::White => (0xf4f1ea, 0xc6c3d8, 0xffffff),
-            Hue::Grey => (0x9aa3b8, 0x6f7891, 0xdbe1ee),
-            Hue::Brown => (0xb07d52, 0x855a37, 0xe4be98),
-            Hue::Navy => (0x3a4580, 0x27305f, 0x7884c4),
+            Hue::Blue => (0x6f9fd8, 0x4f7cb0, 0xa9c8ee),
+            Hue::Sky => (0x8fc3e0, 0x6a9dba, 0xc6e3f2),
+            Hue::Teal => (0x6ab5ad, 0x4a8f88, 0xa9d9d3),
+            Hue::Green => (0x7db98a, 0x5a9468, 0xb4dcbc),
+            Hue::Lime => (0xb3c77a, 0x8da058, 0xd8e4b0),
+            Hue::Yellow => (0xe3c46f, 0xbf9f4c, 0xf3e2ae),
+            Hue::Orange => (0xdd9a66, 0xb67746, 0xf1c7a4),
+            Hue::Red => (0xe0736f, 0xb35450, 0xf2b0ad),
+            Hue::Pink => (0xd99ab0, 0xb3758b, 0xefc7d4),
+            Hue::Purple => (0xa596d6, 0x7f70b0, 0xcfc5ec),
+            Hue::White => (0xeceef0, 0xc2c6cb, 0xffffff),
+            Hue::Grey => (0x9aa0a8, 0x70767e, 0xc9cdd2),
+            Hue::Brown => (0xa98468, 0x80614a, 0xd2b49b),
+            Hue::Navy => (0x4a5a78, 0x34425b, 0x7f92b4),
         }
     }
 }
@@ -194,13 +193,13 @@ impl Tones {
     }
 }
 
-/// The backdrop, top and bottom, and the colour behind labels.
-const SKY_TOP: u32 = 0x151a42;
-const SKY_BOTTOM: u32 = 0x2d2a6e;
-const LABEL_BACK: u32 = 0x0d1030;
-/// The cyan of Mnemo's visor, for the ring round what is pointed at.
-const VISOR: u32 = 0x7cf0ff;
-const INK: u32 = 0x1b1d3a;
+/// The stage the pictures are shown on (`ui::STAGE`): screens inside things, and what keeps
+/// a label readable where it crosses one.
+const STAGE: u32 = 0x141516;
+/// The app's text colour: labels, arrows and the ring round what is pointed at.
+const LIGHT: u32 = 0xf1f2f3;
+/// Dark marks on a light thing.
+const INK: u32 = 0x141516;
 
 /// What a thing in a scene is drawn as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -657,9 +656,12 @@ struct Moment {
 }
 
 /// A held moment is a whole number below zero that packs the beat, how long the beat before
-/// was on, and the seconds into this one, both in tenths of a second (the pixel art's own
-/// step). It fits a float exactly.
-const HOLD_STEPS: u32 = 1024;
+/// was on (in tenths of a second) and the seconds into this one (in [`FPS`] steps). It fits
+/// a float exactly: 4 + 8 + 12 bits.
+const FPS: f32 = 30.0;
+const HOLD_STEPS: u32 = 1 << 12;
+const BEFORE_STEPS: u32 = 1 << 8;
+const BEFORE_FPS: f32 = 10.0;
 
 /// A scene the tutor wrote: things, and beats that move them, each with a caption.
 #[derive(Debug, Clone, PartialEq)]
@@ -1181,8 +1183,9 @@ impl Scene {
     /// still going round then carry on from where they were instead of jumping.
     pub fn hold_after(&self, k: usize, secs: f32, before: f32) -> f32 {
         let k = k.min(self.beats.len() - 1) as u32;
-        let steps = |s: f32| ((tidy(s) * pixel::FPS + 0.01) as u32).min(HOLD_STEPS - 1);
-        let code = (k * HOLD_STEPS + steps(before)) * HOLD_STEPS + steps(secs);
+        let steps = |s: f32, fps: f32, most: u32| ((tidy(s) * fps + 0.01) as u32).min(most - 1);
+        let before = steps(before, BEFORE_FPS, BEFORE_STEPS);
+        let code = (k * BEFORE_STEPS + before) * HOLD_STEPS + steps(secs, FPS, HOLD_STEPS);
         -(code as f32) - 1.0
     }
 
@@ -1190,9 +1193,9 @@ impl Scene {
     fn moment(&self, t: f32) -> Moment {
         if t <= -1.0 && t.is_finite() {
             let code = (-t - 1.0) as u32;
-            let beat = ((code / HOLD_STEPS / HOLD_STEPS) as usize).min(self.beats.len() - 1);
-            let secs = (code % HOLD_STEPS) as f32 / pixel::FPS;
-            let before = (code / HOLD_STEPS % HOLD_STEPS) as f32 / pixel::FPS;
+            let beat = ((code / HOLD_STEPS / BEFORE_STEPS) as usize).min(self.beats.len() - 1);
+            let secs = (code % HOLD_STEPS) as f32 / FPS;
+            let before = (code / HOLD_STEPS % BEFORE_STEPS) as f32 / BEFORE_FPS;
             let run = secs / self.beats[beat].secs;
             let extra = match beat {
                 0 => 0.0,
@@ -1249,7 +1252,7 @@ impl Scene {
         }
     }
 
-    /// The scene for the board: on the finer pixel grid, with a ring round the thing under
+    /// The scene for the stage, with a ring round the thing under
     /// the pointer. A click on a thing publishes `on_ask` of its label.
     pub fn board<'a, Message>(
         &self,
@@ -1257,27 +1260,15 @@ impl Scene {
         on_ask: impl Fn(String) -> Message + 'a,
     ) -> AskDiagram<'a, Message> {
         AskDiagram {
-            shapes: self.board_frame(t),
+            shapes: self.frame(t),
             things: self.things_at(t),
             on_ask: Box::new(on_ask),
         }
     }
 
-    /// The scene as the chat shows it at `t`: [`Scene::draw`] as pixel art, stepping a few
-    /// frames a second, with the backdrop left without outlines.
+    /// The scene as it is shown at `t`, held or not.
     pub fn frame(&self, t: f32) -> Vec<Shape> {
-        pixel::pixelate(&self.draw(stepped(t)), BACKDROP_SHAPES)
-    }
-
-    /// [`Scene::frame`] on the finer grid and without its night sky's plain part, for
-    /// showing it large on the board, which is that sky.
-    pub fn board_frame(&self, t: f32) -> Vec<Shape> {
-        pixel::cut_out(
-            &self.draw(stepped(t)),
-            BACKDROP_SHAPES,
-            BACKDROP_PLAIN,
-            pixel::BOARD_COLS,
-        )
+        self.draw(stepped(t))
     }
 
     /// Every labelled thing at `t`, hidden ones too, in the order they were declared.
@@ -1621,12 +1612,10 @@ impl Scene {
     pub fn draw(&self, t: f32) -> Vec<Shape> {
         let mut p = Pen::default();
         let m = self.moment(t);
-        backdrop(&mut p, m.clock);
         let beat = &self.beats[m.beat];
         let poses = self.poses_at(m);
         if self.split.is_some() {
-            p.rect(W / 2.0, 0.0, W / 2.0, H, alpha(Color::WHITE, 0.05));
-            p.rect(W / 2.0 - 1.0, 8.0, 2.0, H - 16.0, alpha(Color::WHITE, 0.35));
+            p.rect(W / 2.0 - 0.25, 8.0, 0.5, H - 16.0, alpha(hex(LIGHT), 0.25));
         }
         for q in poses.iter().filter(|q| q.kind.is_backdrop()) {
             actor(&mut p, q, m.clock);
@@ -1780,7 +1769,7 @@ pub fn pick(things: &[Thing], (x, y): (f32, f32)) -> Option<&Thing> {
     best.map(|b| b.2)
 }
 
-/// The soft ring round a thing being pointed at, as pixels. It passes behind the thing's
+/// The soft ring round a thing being pointed at. It passes behind the thing's
 /// name tag (draw the picture's text on top of it).
 pub fn ring(thing: &Thing) -> Vec<Shape> {
     let mut p = Pen::default();
@@ -1802,25 +1791,25 @@ pub fn ring(thing: &Thing) -> Vec<Shape> {
             radius: r,
         }
     };
-    for (pad, width, a) in [(3.5, 5.0, 0.22), (2.5, 1.6, 1.0)] {
+    for (pad, width, a) in [(3.0, 4.0, 0.14), (3.0, 1.0, 0.9)] {
         let paint = crate::animations::Paint::Stroke {
             width,
             dashed: false,
         };
-        p.path(edge(pad), paint, alpha(hex(VISOR), a));
+        p.path(edge(pad), paint, alpha(hex(LIGHT), a));
     }
     if let Some(((x, y), (hw, hh))) = thing.tag {
-        p.rrect(x - hw, y - hh, hw * 2.0, hh * 2.0, hh, hex(LABEL_BACK));
+        p.rrect(x - hw, y - hh, hw * 2.0, hh * 2.0, 2.0, hex(STAGE));
     }
-    pixel::pixelate_on(&p.shapes, usize::MAX, pixel::BOARD_COLS)
+    p.shapes
 }
 
-/// `t` held to the start of its pixel-art frame; a held moment already is.
+/// `t` held to the start of its frame; a held moment already is.
 fn stepped(t: f32) -> f32 {
     if t <= -1.0 {
         t
     } else {
-        pixel::step(t)
+        (t * FPS).floor() / FPS
     }
 }
 
@@ -2205,7 +2194,7 @@ impl Pose<'_> {
     }
 }
 
-/// Cheap repeatable noise for the backdrop's dust.
+/// Cheap repeatable noise, for marks scattered on a thing.
 fn noise(i: u32) -> f32 {
     let mut x = i.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
     x ^= x >> 15;
@@ -2214,45 +2203,12 @@ fn noise(i: u32) -> f32 {
     (x & 0xffff) as f32 / 65535.0
 }
 
-/// How many shapes [`backdrop`] draws (the pixel look outlines only what comes after).
-const BACKDROP_SHAPES: usize = 32;
-/// How many of those come before the stars (the sky's bands and its two faint glows).
-const BACKDROP_PLAIN: usize = 10;
-
-/// The deep blue-violet backdrop: bands from dark to lighter, two faint large circles, and
-/// dust that twinkles and drifts.
-fn backdrop(p: &mut Pen, t: f32) {
-    let (top, bottom) = (hex(SKY_TOP), hex(SKY_BOTTOM));
-    let bands = 8;
-    p.rrect(0.0, 0.0, W, H, 10.0, top);
-    for k in 1..bands {
-        let y = H * k as f32 / bands as f32;
-        let c = mix(top, bottom, k as f32 / (bands - 1) as f32);
-        let r = if k == bands - 1 { 10.0 } else { 0.0 };
-        p.rrect(0.0, y, W, H - y, r, c);
-    }
-    p.disc(262.0, 46.0, 34.0, alpha(hex(0x8f7dff), 0.035));
-    p.disc(58.0, 168.0, 26.0, alpha(hex(0x5bc8f5), 0.03));
-    for i in 0..22u32 {
-        let x = 6.0 + noise(i * 3) * (W - 12.0);
-        let drift = (t * 1.5 + noise(i * 7) * 40.0) % 40.0;
-        let y = 6.0 + (noise(i * 3 + 1) * (H - 12.0) - drift).rem_euclid(H - 12.0);
-        let tw = 0.5 + 0.5 * (t * (1.0 + noise(i * 5) * 1.5) + i as f32).sin();
-        p.disc(
-            x,
-            y,
-            0.5 + noise(i * 11) * 0.7,
-            alpha(Color::WHITE, 0.10 + 0.30 * tw),
-        );
-    }
-}
-
 /// A ball with the style's flat shading: face, a darker crescent at the lower right and a
 /// small highlight at the upper left.
 fn shaded_disc(p: &mut Pen, x: f32, y: f32, r: f32, t: &Tones) {
     p.disc(x, y, r, t.shade);
     p.disc(x - r * 0.1, y - r * 0.1, r * 0.88, t.face);
-    p.disc(x - r * 0.38, y - r * 0.38, r * 0.2, alpha(t.light, 0.85));
+    p.disc(x - r * 0.38, y - r * 0.38, r * 0.17, alpha(t.light, 0.55));
 }
 
 fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32, rot: f32, n: usize) -> Vec<(f32, f32)> {
@@ -2304,15 +2260,10 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
             for side in [-1.0, 1.0] {
                 let (ex, ey) = (x + side * r * 0.32, y - r * 0.12);
                 if blink {
-                    p.line(
-                        (ex - r * 0.14, ey),
-                        (ex + r * 0.14, ey),
-                        r * 0.08,
-                        hex(0x1b1d3a),
-                    );
+                    p.line((ex - r * 0.14, ey), (ex + r * 0.14, ey), r * 0.08, hex(INK));
                 } else {
                     p.disc(ex, ey, r * 0.22, Color::WHITE);
-                    p.disc(ex + r * 0.06, ey + r * 0.03, r * 0.11, hex(0x1b1d3a));
+                    p.disc(ex + r * 0.06, ey + r * 0.03, r * 0.11, hex(INK));
                 }
             }
             p.disc(x - r * 0.45, y - r * 0.45, r * 0.12, alpha(tn.light, 0.8));
@@ -2428,7 +2379,7 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
                     x + ex * tilt.cos() - ey * tilt.sin(),
                     y + ex * tilt.sin() + ey * tilt.cos(),
                     r * 0.12,
-                    hex(0x9cc8ff),
+                    Tones::of(Hue::Blue).light,
                 );
             }
             let n = Tones::of(Hue::Red);
@@ -2589,16 +2540,7 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
             p.disc(x - r * 0.45, y - r * 0.4, r * 0.14, alpha(tn.light, 0.85));
         }
         Kind::Block => {
-            p.rrect(x - r, y - r, r * 2.0, r * 2.0, r * 0.3, tn.shade);
-            p.rrect(x - r, y - r, r * 2.0, r * 1.72, r * 0.3, tn.face);
-            p.rrect(
-                x - r * 0.7,
-                y - r * 0.75,
-                r * 0.6,
-                r * 0.18,
-                r * 0.09,
-                alpha(tn.light, 0.7),
-            );
+            p.rrect(x - r, y - r, r * 2.0, r * 2.0, r * 0.2, tn.face);
         }
         Kind::Gear => {
             let teeth = gear_teeth(q.size);
@@ -2617,7 +2559,7 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
                     if k == 0 { tn.light } else { tn.shade },
                 );
             }
-            p.disc(x, y, pitch * 0.2, hex(SKY_BOTTOM));
+            p.disc(x, y, pitch * 0.2, hex(STAGE));
         }
         Kind::Coin => {
             shaded_disc(p, x, y, r, tn);
@@ -2677,7 +2619,7 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
         }
         Kind::Meter => {
             let (w, h) = (r * 4.0, r * 0.65);
-            p.rrect(x - w / 2.0, y - h / 2.0, w, h, h / 2.0, hex(0x0d1030));
+            p.rrect(x - w / 2.0, y - h / 2.0, w, h, h / 2.0, hex(STAGE));
             let fill = (w - 2.0) * q.value.clamp(0.0, 1.0);
             if fill > h * 0.4 {
                 p.rrect(
@@ -2706,33 +2648,13 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
                 .min((y.min(H - y) - 2.0) / c.hh)
                 .max(0.02);
             let (hw, hh) = (c.hw * grow, c.hh * grow);
-            let foot = 3.0 * grow;
-            p.rrect(x - hw, y - hh, hw * 2.0, hh * 2.0, 5.0 * grow, tn.shade);
-            p.rrect(
-                x - hw,
-                y - hh,
-                hw * 2.0,
-                hh * 2.0 - foot,
-                5.0 * grow,
-                tn.face,
-            );
-            p.rect(
-                x - hw + 5.0 * grow,
-                y - hh + 2.0 * grow,
-                (hw * 2.0 - 10.0 * grow).max(0.0),
-                1.6 * grow,
-                alpha(tn.light, 0.8),
-            );
+            p.rrect(x - hw, y - hh, hw * 2.0, hh * 2.0, 4.0 * grow, tn.face);
             if q.shown > 0.6 {
                 let fs = c.text * grow;
-                let top = y - foot / 2.0 - (c.lines.len() as f32 - 1.0) * fs * LINE / 2.0;
-                // Dark words on a light box, white on a dark one.
+                let top = y - (c.lines.len() as f32 - 1.0) * fs * LINE / 2.0;
+                // Dark words on a light box, light on a dark one.
                 let bright = tn.face.r * 0.3 + tn.face.g * 0.59 + tn.face.b * 0.11;
-                let ink = if bright > 0.52 {
-                    hex(INK)
-                } else {
-                    Color::WHITE
-                };
+                let ink = if bright > 0.52 { hex(INK) } else { hex(LIGHT) };
                 for (i, l) in c.lines.iter().enumerate() {
                     p.text(x, top + i as f32 * fs * LINE, l, fs, ink, true);
                 }
@@ -2767,7 +2689,7 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
         Kind::Timeline => {
             let (x0, x1) = (x - r * 3.4, x + r * 3.4);
             let at = lerp(x0, x1, q.value.clamp(0.0, 1.0));
-            let rail = alpha(hex(0xdde3ff), see);
+            let rail = alpha(hex(0xc9ccd0), see);
             p.rect(x0, y - 1.2, x1 - x0 - 4.0, 2.4, rail);
             p.fill_poly(
                 &[(x1 - 6.0, y - 4.5), (x1 + 2.0, y), (x1 - 6.0, y + 4.5)],
@@ -2973,11 +2895,20 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
                 p.line(pt(1.45, 0.0), pt(ex - 0.05, ey), r * 0.1, tn.face);
             }
             for (ex, ey) in ends {
-                let c = if v > 0.97 { hex(0xffd23f) } else { tn.shade };
+                let c = if v > 0.97 {
+                    Tones::of(Hue::Yellow).face
+                } else {
+                    tn.shade
+                };
                 p.disc(x + ex * r - r * 0.05, y + ey * r, r * 0.12, c);
             }
             shaded_disc(p, x - r * 1.2, y, r * 0.44, tn);
-            p.disc(x - r * 1.18, y + r * 0.02, r * 0.17, hex(0x27305f));
+            p.disc(
+                x - r * 1.18,
+                y + r * 0.02,
+                r * 0.17,
+                Tones::of(Hue::Navy).shade,
+            );
             // Its fatty coating, in pieces with gaps between.
             for k in 0..4 {
                 let sx = -0.62 + k as f32 * 0.52;
@@ -3001,8 +2932,13 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
             if v > 0.02 && v < 0.98 {
                 let at = x + lerp(-1.2, 1.5, v) * r;
                 let beat = 1.0 + 0.12 * (t * 14.0).sin();
-                p.disc(at, y, r * 0.42 * beat, alpha(hex(0xffd23f), 0.35));
-                p.disc(at, y, r * 0.25, hex(0xffd23f));
+                p.disc(
+                    at,
+                    y,
+                    r * 0.42 * beat,
+                    alpha(Tones::of(Hue::Yellow).face, 0.35),
+                );
+                p.disc(at, y, r * 0.25, Tones::of(Hue::Yellow).face);
                 p.disc(at, y, r * 0.13, hex(0xfff3b0));
             }
         }
@@ -3069,7 +3005,7 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
             p.rrect(x - hw, y - hh, hw * 2.0, hh * 2.0, r * 0.16, steel.face);
             let pad = r * 0.12;
             let (iw, ih) = ((hw - pad) * 2.0, (hh - pad) * 2.0);
-            p.rect(x - hw + pad, y - hh + pad, iw, ih, hex(LABEL_BACK));
+            p.rect(x - hw + pad, y - hh + pad, iw, ih, hex(STAGE));
             let v = q.value.clamp(0.0, 1.0);
             if v > 0.02 {
                 p.rect(x - hw + pad, y - hh + pad, iw * v, ih, tn.shade);
@@ -3086,9 +3022,9 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
         Kind::Bulb => {
             let lit = q.glow > 0.0;
             let off = Tones {
-                face: hex(0x8d95b5),
-                shade: hex(0x666e92),
-                light: hex(0xc9cfe6),
+                face: hex(0x7d838b),
+                shade: hex(0x5b6067),
+                light: hex(0xb4b9bf),
             };
             let g = if lit { tn } else { &off };
             let steel = Tones::of(Hue::Grey);
@@ -3158,19 +3094,13 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
                 r * 0.14,
                 steel.face,
             );
-            p.rect(
-                x - r * 1.08,
-                y - r * 0.82,
-                r * 2.16,
-                r * 1.14,
-                hex(LABEL_BACK),
-            );
+            p.rect(x - r * 1.08, y - r * 0.82, r * 2.16, r * 1.14, hex(STAGE));
             // Lines of code being typed.
             let typed = (t * 1.6) % 6.0;
             for k in 0..4 {
                 let u = (typed - k as f32).clamp(0.0, 1.0);
                 let long = [1.1, 1.5, 0.8, 1.3][k];
-                let c = [0x7cf0ff, 0x6ccb5f, 0xffd23f, 0x7cf0ff][k];
+                let c = [0x8fc3e0, 0x7db98a, 0xe3c46f, 0x8fc3e0][k];
                 p.rect(
                     x - r * 0.95,
                     y - r * (0.68 - 0.24 * k as f32),
@@ -3189,7 +3119,12 @@ fn actor(p: &mut Pen, q: &Pose, t: f32) {
                 r * 0.05,
                 hex(0xe4be98),
             );
-            p.disc(x - r * 0.73, y - r * 1.08, r * 0.12, hex(0xffd23f));
+            p.disc(
+                x - r * 0.73,
+                y - r * 1.08,
+                r * 0.12,
+                Tones::of(Hue::Yellow).face,
+            );
             let wave = |u: f32| ((u * 5.0 - t * 3.0).sin() * 0.08) * u * r;
             let cloth = |y0: f32, y1: f32| -> Vec<(f32, f32)> {
                 let at = |u: f32| x - r * 0.66 + r * 1.55 * u;
@@ -3222,7 +3157,7 @@ fn night(p: &mut Pen, x: f32, y: f32, r: f32, light: Option<f32>) {
             (x + r * a.cos(), y + r * a.sin())
         })
         .collect();
-    p.fill_poly(&pts, alpha(hex(0x0b0e26), 0.72));
+    p.fill_poly(&pts, alpha(hex(STAGE), 0.66));
 }
 
 /// Particles flowing along a gentle curve from one thing to another.
@@ -3322,9 +3257,9 @@ fn arrow(p: &mut Pen, a: &Pose, b: &Pose, f: f32) {
     };
     let grow = ease((f / 0.35).min(1.0));
     let end = (lerp(start.0, end.0, grow), lerp(start.1, end.1, grow));
-    let c = alpha(Color::WHITE, 0.9 * a.shown.min(b.shown));
-    p.line(start, end, 2.2, c);
-    let head = 6.0;
+    let c = alpha(hex(LIGHT), 0.85 * a.shown.min(b.shown));
+    p.line(start, end, 1.4, c);
+    let head = 5.0;
     p.fill_poly(
         &[
             (end.0 + ux * head * 0.6, end.1 + uy * head * 0.6),
@@ -3353,7 +3288,7 @@ fn join(p: &mut Pen, a: &Pose, b: &Pose, l: &Link, grow: f32, flow: Option<f32>,
         LinkKind::Line => {
             let c = match l.hue {
                 Some(h) => alpha(Tones::of(h).face, vis),
-                None => alpha(hex(0xdde3ff), 0.55 * vis),
+                None => alpha(hex(0xc9ccd0), 0.55 * vis),
             };
             p.line(start, end, if l.hue.is_some() { 3.0 } else { 2.6 }, c);
         }
@@ -3382,7 +3317,7 @@ fn join(p: &mut Pen, a: &Pose, b: &Pose, l: &Link, grow: f32, flow: Option<f32>,
         }
         LinkKind::Wire => {
             let t = Tones::of(l.hue.unwrap_or(Hue::Orange));
-            p.line(start, end, 5.0, alpha(hex(LABEL_BACK), vis));
+            p.line(start, end, 5.0, alpha(hex(STAGE), vis));
             p.line(start, end, 2.4, alpha(t.face, vis));
         }
     }
@@ -3438,7 +3373,8 @@ fn fit(x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
     )
 }
 
-/// Small white text on a dark rounded backing, kept inside the frame.
+/// A label, kept inside the frame. The patch behind it is the stage's own grey, so it is
+/// seen only where the label crosses a thing.
 fn pill(p: &mut Pen, x: f32, y: f32, text: &str, size: f32, vis: f32) {
     let (w, h) = pill_size(text, size);
     let (x, y) = fit(x, y, w, h);
@@ -3447,10 +3383,10 @@ fn pill(p: &mut Pen, x: f32, y: f32, text: &str, size: f32, vis: f32) {
         y - h / 2.0,
         w,
         h,
-        h / 2.0,
-        alpha(hex(LABEL_BACK), 0.6 * vis),
+        2.0,
+        alpha(hex(STAGE), 0.6 * vis),
     );
-    p.text(x, y, text, size, alpha(Color::WHITE, vis), true);
+    p.text(x, y, text, size, alpha(hex(LIGHT), vis), true);
 }
 
 /// Scenes used as examples: by the tests, the frame renderer and placeholder replies.
@@ -3710,7 +3646,7 @@ pub fn prompt_guide() -> String {
     let hues: Vec<&str> = Hue::ALL.iter().map(|h| h.name()).collect();
     format!(
         "When no named animation fits, draw your own: a ```scene block the app turns into a \
-short pixel-art animation in a flat, bright explainer style. Show the mechanism you are \
+short animation in a flat, calm explainer style. Show the mechanism you are \
 explaining (what moves where, what turns into what, what causes what), never decoration. \
 Format, one instruction per line:\n\n\
 ```scene\n\
@@ -3925,7 +3861,7 @@ mod tests {
             f32::MIN,
             -0.5,
         ] {
-            assert!(s.draw(t).len() > BACKDROP_SHAPES);
+            assert!(!s.draw(t).is_empty());
         }
     }
 
@@ -4114,13 +4050,6 @@ mod tests {
             assert_eq!(point(&ws, 1).map(|p| p.0), Some((10.0, 20.0)), "{line}");
         }
         assert_eq!(point(&words("at \"10,20\""), 1), None);
-    }
-
-    #[test]
-    fn the_backdrop_is_as_many_shapes_as_counted() {
-        let mut p = Pen::default();
-        backdrop(&mut p, 1.0);
-        assert_eq!(p.shapes.len(), BACKDROP_SHAPES);
     }
 
     #[test]

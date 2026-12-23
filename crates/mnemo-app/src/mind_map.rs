@@ -23,18 +23,18 @@ const GAP_Y: f32 = 18.0;
 
 fn fill(s: Option<Status>) -> Color {
     match s {
-        Some(Status::Mastered) => ui::ACCENT,
-        Some(Status::Solid) => Color::from_rgb8(0xc9, 0xe8, 0xd3),
-        Some(Status::Landed) => Color::from_rgb8(0xe3, 0xf3, 0xe8),
-        Some(Status::Shaky) => Color::from_rgb8(0xfb, 0xe9, 0xc6),
-        Some(Status::Learning) => ui::EDITOR_BG,
+        Some(Status::Mastered) => Color::from_rgb8(0x3a, 0x5c, 0x4c),
+        Some(Status::Solid) => Color::from_rgb8(0x2d, 0x42, 0x39),
+        Some(Status::Landed) => Color::from_rgb8(0x25, 0x2e, 0x2b),
+        Some(Status::Shaky) => Color::from_rgb8(0x3a, 0x33, 0x26),
+        Some(Status::Learning) => ui::CARD,
         None => ui::BG,
     }
 }
 
 fn edge(s: Option<Status>) -> Color {
     match s {
-        Some(Status::Mastered) => ui::ACCENT_INK,
+        Some(Status::Mastered) => ui::OK,
         Some(Status::Solid) | Some(Status::Landed) => ui::OK,
         Some(Status::Shaky) => ui::BUSY,
         Some(Status::Learning) => MUTED,

@@ -151,6 +151,8 @@ fn main() -> iced::Result {
         app = app.font(file);
     }
     app.default_font(ui::BODY)
+        // Smooth edges on the pictures, which are drawn as filled shapes.
+        .antialiasing(true)
         .subscription(App::subscription)
         .scale_factor(|app: &App| app.display.text.scale())
         .window_size((1440.0, 860.0))
@@ -549,8 +551,6 @@ pub enum Message {
     AskAbout(String),
     /// The model on the board: turning it, running it, its sliders and its parts.
     Model(model_view::Msg),
-    /// A tenth of a second of the character's life.
-    MascotTick,
     /// Shows or hides how Mnemo answers (research, sources, the model…) in the composer.
     ComposerMore,
     /// The memory palace: show it in the workspace, act on it, open one item's lesson
@@ -833,9 +833,6 @@ pub struct App {
     pub models: std::collections::HashMap<(usize, usize), ModelView>,
     /// The step the board's picture is held on, by the voice or by the learner.
     beat: Option<Beat>,
-    /// The character's clock, in seconds, and until when it is glad about a right answer.
-    pub mascot_t: f32,
-    pub pleased_until: Option<std::time::Instant>,
     /// The next message is a drawing made on the board.
     drawing_sent: bool,
     /// How Mnemo answers is shown in the composer.
@@ -1880,8 +1877,6 @@ impl App {
             offer_help: false,
             models: Default::default(),
             beat: None,
-            mascot_t: 0.0,
-            pleased_until: None,
             drawing_sent: false,
             composer_more: false,
             chat_open: true,
@@ -2213,14 +2208,10 @@ impl App {
         } else {
             Subscription::none()
         };
-        // The character breathes, blinks and talks while it is in view.
-        let mascot = if board::shows_mascot(self) && !self.reduce_motion() {
-            iced::time::every(Duration::from_millis(100)).map(|_| Message::MascotTick)
-        } else {
-            Subscription::none()
-        };
         let model = match board::current(self).and_then(|k| self.models.get(&k)) {
-            Some(v) if board::shows_mascot(self) => v.subscription().map(Message::Model),
+            Some(v) if board::stage(self) == board::Stage::Lesson => {
+                v.subscription().map(Message::Model)
+            }
             _ => Subscription::none(),
         };
         // Undo, redo and Esc while the learner draws on the board.
@@ -2270,7 +2261,6 @@ impl App {
             focus_clock,
             match_clock,
             drawing,
-            mascot,
             model,
             voice,
             tick,
@@ -2521,11 +2511,6 @@ impl App {
         let t = s.hold_after(b.k, b.secs, b.before);
         let fresh = self.fresh_clock();
         self.anim_clocks.entry(key).or_insert(fresh).t = t;
-    }
-
-    /// The character is glad for a moment: the learner got something right.
-    fn pleased(&mut self) {
-        self.pleased_until = Some(std::time::Instant::now() + Duration::from_secs(4));
     }
 
     /// Less motion: the learner's choice, or the Mac's.
@@ -3689,15 +3674,6 @@ impl App {
                         "Tell me more about the {} in this model.",
                         name.to_lowercase()
                     )));
-                }
-            }
-            Message::MascotTick => {
-                self.mascot_t += 0.1;
-                if self
-                    .pleased_until
-                    .is_some_and(|t| t <= std::time::Instant::now())
-                {
-                    self.pleased_until = None;
                 }
             }
             Message::Sketch(m) => {
@@ -5409,9 +5385,6 @@ yet (it is \"{answer}\"). That is honest: the lesson will teach it.",
             return String::new();
         };
         let right = q.is_right(k);
-        if right {
-            self.pleased();
-        }
         let sure = mnemo_core::quiz::confidence(question);
         let ruled = mnemo_core::quiz::ruled_out(question);
         let mut quiz_note = if right {
@@ -5740,9 +5713,6 @@ come back, and set the two ideas side by side.",
             return String::new();
         };
         let right = o.is_right(&given);
-        if right {
-            self.pleased();
-        }
         let hinted = Order::hinted(question);
         let mut note = match Order::mix_up(&given) {
             None => format!(
@@ -9236,7 +9206,7 @@ pick that file; the cards go into the deck “{pack}”.",
                 container(chat::home(self))
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .style(ui::board),
+                    .style(ui::page),
             );
         } else {
             layout = layout.push(container(board::view(self)).width(Length::Fill));
@@ -9266,7 +9236,7 @@ pick that file; the cards go into the deck “{pack}”.",
             lead,
             text(label)
                 .size(13)
-                .color(if active { TEXT } else { ui::ON_NIGHT_MUTED })
+                .color(if active { TEXT } else { ui::MUTED })
                 .wrapping(text::Wrapping::None)
         ]
         .spacing(8)
@@ -9295,27 +9265,22 @@ pick that file; the cards go into the deck “{pack}”.",
             column![
                 self.top_bar(),
                 container(self.main_area())
-                    .padding(12)
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .style(|t: &iced::Theme| container::Style {
-                        border: iced::border::rounded(16),
-                        ..ui::paper(t)
-                    })
             ]
-            .spacing(10)
-            .padding(12),
+            .spacing(12)
+            .padding([14, 20]),
         )
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(ui::board)
+        .style(ui::stage)
         .into()
     }
 
     fn top_bar(&self) -> Element<'_, Message> {
-        let chat_toggle = button(icon(&ui::CHAT, 18.0, ui::ON_NIGHT))
+        let chat_toggle = button(icon(&ui::CHAT, 18.0, ui::TEXT))
             .padding(8)
-            .style(ui::night_button(!self.chat_open))
+            .style(ui::quiet_button(!self.chat_open))
             .on_press(Message::ToggleChat);
         let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
         tabs = tabs.push(Self::tab(

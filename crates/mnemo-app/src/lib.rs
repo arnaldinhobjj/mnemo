@@ -23,4 +23,4 @@ pub mod viewer;
 pub mod voice;
 
 /// The face for words drawn inside pictures: the app's reading face (`ui::BODY`).
-pub const LABELS: iced::Font = iced::Font::with_name("Atkinson Hyperlegible Next");
+pub const LABELS: iced::Font = iced::Font::with_name("Hanken Grotesk");

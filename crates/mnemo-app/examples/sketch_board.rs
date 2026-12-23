@@ -89,7 +89,7 @@ fn main() -> iced::Result {
         }),
     );
     println!("circled {:?}", sketch.circled());
-    let _ = sketch.update(Msg::Pen(Pen::Cyan));
+    let _ = sketch.update(Msg::Pen(Pen::Blue));
     draw(
         &mut sketch,
         (0..=20).map(|i| {

@@ -167,7 +167,7 @@ pub fn sheet<'a>() -> Element<'a, Message> {
             .center_y(Length::Fill)
             .style(|_: &Theme| container::Style {
                 background: Some(Background::Color(Color {
-                    a: 0.35,
+                    a: 0.55,
                     ..Color::BLACK
                 })),
                 ..container::Style::default()
@@ -274,7 +274,7 @@ pub fn search<'a>(app: &'a App) -> Element<'a, Message> {
             })
             .style(|_: &Theme| container::Style {
                 background: Some(Background::Color(Color {
-                    a: 0.35,
+                    a: 0.55,
                     ..Color::BLACK
                 })),
                 ..container::Style::default()

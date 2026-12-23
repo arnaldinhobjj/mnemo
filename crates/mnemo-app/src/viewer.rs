@@ -338,7 +338,7 @@ impl shader::Primitive for ScenePrimitive {
             scene_radius: self.staging.radius,
             ground_y: self.staging.ground_y,
             cut: self.cut,
-            backdrop: Backdrop::Paper,
+            backdrop: Backdrop::STAGE,
         };
         pipeline.renderer.update(device, queue, &frame);
     }

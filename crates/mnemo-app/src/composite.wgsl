@@ -1,11 +1,10 @@
-// Final pass: studio background, depth-aware blurred ambient occlusion, filmic tone mapping of
+// Final pass: flat background, depth-aware blurred ambient occlusion, filmic tone mapping of
 // the HDR scene, and selection outlines.
 
 struct Params {
     texel: vec4<f32>, // xy = 1 / size, z = 1 if the target is sRGB, w = AO radius
-    proj: vec4<f32>,   // w = 1 for the night look
-    top: vec4<f32>,    // night backdrop (sRGB)
-    bottom: vec4<f32>,
+    proj: vec4<f32>,
+    backdrop: vec4<f32>, // the flat colour behind the model (sRGB)
 };
 
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -29,11 +28,13 @@ fn vs(@builtin(vertex_index) i: u32) -> VOut {
     return o;
 }
 
-/// A per-pixel hash in [0, 1): the paper grain behind the model.
-fn grain(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(0.1031, 0.1030));
-    let r = q + dot(q, q.yx + 33.33);
-    return fract((r.x + r.y) * r.x);
+/// A colour of the app's palette as linear light, so that behind the model it comes out
+/// exactly as the widgets around it show it.
+fn linear(c: vec3<f32>) -> vec3<f32> {
+    if (u.texel.z < 0.5) {
+        return pow(c, vec3<f32>(2.2)); // undone by the manual encode at the end
+    }
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
@@ -71,22 +72,7 @@ fn blurred_ao(uv: vec2<f32>) -> f32 {
 fn fs(i: VOut) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(hdr, samp, i.uv, 0.0);
 
-    // Background: a cool paper sweep matching the app's page (linear values; from near
-    // #eef1fc at the top to #c0ccea at the bottom), a faint vignette and a fine paper grain.
-    let top = vec3<f32>(0.855, 0.888, 0.965);
-    let bottom = vec3<f32>(0.520, 0.590, 0.830);
-    var bg = mix(top, bottom, smoothstep(0.0, 1.0, i.uv.y));
-    let night = u.proj.w > 0.5;
-    if (night) {
-        let s = mix(u.top.rgb, u.bottom.rgb, smoothstep(0.0, 1.0, i.uv.y));
-        bg = pow(s, vec3<f32>(2.2));
-    }
-    let vig = 1.0 - 0.1 * pow(length((i.uv - 0.5) * vec2<f32>(1.2, 1.0)), 2.0);
-    bg *= vig;
-    let px = floor(i.uv / u.texel.xy);
-    // Paper has a grain; the night only enough of one to keep its gradient from banding.
-    bg *= 1.0 + (grain(px) - 0.5) * select(0.035, 0.05, night);
-
+    let bg = linear(u.backdrop.rgb);
     let a = scene.a;
     let ao = blurred_ao(i.uv);
     let lit = aces(scene.rgb / max(a, 1e-4) * 0.9 * ao);
@@ -101,12 +87,8 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
         mmax = max(mmax, textureSampleLevel(mask, samp, i.uv + off, 0.0).r);
     }
     let edge = clamp((mmax - m0) * 3.0, 0.0, 1.0);
-    // Selected: ink; hovered: the theme's link blue. Linear values.
-    // At night: the board's gold and its pale cyan.
-    var outline = select(vec3<f32>(0.019, 0.114, 0.450), vec3<f32>(0.011, 0.012, 0.042), mmax > 0.75);
-    if (night) {
-        outline = select(vec3<f32>(0.2, 0.87, 1.0), vec3<f32>(1.0, 0.578, 0.047), mmax > 0.75);
-    }
+    // Selected: near-white; hovered: the pictures' blue.
+    let outline = linear(select(vec3<f32>(0.435, 0.624, 0.847), vec3<f32>(0.914, 0.922, 0.929), mmax > 0.75));
     c = mix(c, outline, edge);
 
     if (u.texel.z < 0.5) {

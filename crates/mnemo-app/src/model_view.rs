@@ -106,7 +106,7 @@ impl ModelView {
             apart: 0.0,
             hovered: None,
             selected: None,
-            backdrop: Backdrop::BOARD,
+            backdrop: Backdrop::STAGE,
         }
     }
 
@@ -115,7 +115,7 @@ impl ModelView {
         Model::parse(block).map(|m| Self::new(&m))
     }
 
-    /// Stands the model in front of something other than the board's night blue.
+    /// Stands the model in front of something other than the stage's own grey.
     pub fn backdrop(mut self, backdrop: Backdrop) -> Self {
         self.backdrop = backdrop;
         self
@@ -263,21 +263,21 @@ impl ModelView {
         let i = self.selected?;
         let p = self.scene.parts.get(i)?;
         let mut c = column![row![
-            text(&p.name).size(18).font(BOLD).color(INK),
+            text(&p.name).size(18).font(BOLD).color(TEXT),
             Space::new().width(Length::Fill),
             button(text("Close").size(13).font(BODY))
                 .padding([3, 8])
-                .style(quiet_on_paper)
+                .style(quiet)
                 .on_press(Msg::Close),
         ]
         .align_y(Alignment::Center)]
         .spacing(8);
         if !p.description.is_empty() {
-            c = c.push(text(&p.description).size(15).font(BODY).color(INK));
+            c = c.push(text(&p.description).size(15).font(BODY).color(TEXT));
         }
         let mut buttons = row![button(text("Ask about this").size(14).font(BOLD))
             .padding([6, 12])
-            .style(on_paper)
+            .style(second)
             .on_press(Msg::Ask)]
         .spacing(8);
         if let Some(speed) = self.sim.speed(i) {
@@ -291,7 +291,7 @@ impl ModelView {
             buttons = buttons.push(
                 button(text("Push it").size(14).font(BOLD))
                     .padding([6, 12])
-                    .style(on_paper)
+                    .style(second)
                     .on_press(Msg::Nudge),
             );
         }
@@ -299,13 +299,14 @@ impl ModelView {
             .width(290)
             .padding(14)
             .style(|_| container::Style {
-                background: Some(Background::Color(PAPER)),
+                background: Some(Background::Color(CARD)),
                 border: Border {
-                    radius: 14.0.into(),
-                    ..Border::default()
+                    color: LINE,
+                    width: 1.0,
+                    radius: 12.0.into(),
                 },
                 shadow: Shadow {
-                    color: Color::from_rgba(0.0, 0.0, 0.05, 0.45),
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
                     offset: Vector::new(0.0, 6.0),
                     blur_radius: 20.0,
                 },
@@ -333,7 +334,7 @@ impl ModelView {
                             .width(56),
                     )
                     .padding([8, 14])
-                    .style(gold)
+                    .style(main_button)
                     .on_press(Msg::Toggle),
                 )
                 .push(chip("Start again", false, Msg::Again))
@@ -344,7 +345,7 @@ impl ModelView {
         }
         buttons = buttons
             .push(Space::new().width(Length::Fill))
-            .push(text("Pull apart").size(14).font(BODY).color(SOFT))
+            .push(text("Pull apart").size(14).font(BODY).color(MUTED))
             .push(
                 slider(0.0..=1.0, self.apart, Msg::Apart)
                     .step(0.01_f32)
@@ -359,12 +360,12 @@ impl ModelView {
                 knobs = knobs.push(
                     column![
                         row![
-                            text(&s.label).size(14).font(BODY).color(SOFT),
+                            text(&s.label).size(14).font(BODY).color(MUTED),
                             Space::new().width(Length::Fill),
                             text(amount(s.value, s.max - s.min, &s.unit))
                                 .size(14)
                                 .font(BOLD)
-                                .color(PAPER),
+                                .color(TEXT),
                         ],
                         slider(s.min..=s.max, s.value, move |v| Msg::Slider(i, v))
                             .step(step)
@@ -666,61 +667,55 @@ impl shader::Primitive for ModelPrimitive {
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
 }
-const DUSK: Color = rgb(0x2d, 0x2a, 0x6b);
-const GOLD: Color = rgb(0xff, 0xc8, 0x3d);
-const CYAN: Color = rgb(0x7c, 0xf0, 0xff);
-const PAPER: Color = rgb(0xf6, 0xf7, 0xfc);
-const INK: Color = rgb(0x1b, 0x1d, 0x3a);
-const MUTED: Color = rgb(0x5c, 0x60, 0x84);
-/// Secondary text on the night.
-const SOFT: Color = rgb(0xc4, 0xc8, 0xe6);
+// The app's palette (`ui.rs`).
+const STAGE: Color = rgb(0x14, 0x15, 0x16);
+const CARD: Color = rgb(0x24, 0x26, 0x28);
+const RAISED: Color = rgb(0x2d, 0x30, 0x33);
+const BORDER: Color = rgb(0x34, 0x37, 0x3a);
+const LINE: Color = rgb(0x46, 0x4a, 0x4e);
+const ACCENT: Color = rgb(0xe9, 0xeb, 0xed);
+const TEXT: Color = rgb(0xf1, 0xf2, 0xf3);
+const MUTED: Color = rgb(0xa6, 0xaa, 0xb0);
 
-const BODY: Font = Font::with_name("Atkinson Hyperlegible Next");
+const BODY: Font = Font::with_name("Hanken Grotesk");
 const BOLD: Font = Font {
     weight: Weight::Semibold,
-    ..Font::with_name("Atkinson Hyperlegible Next")
+    ..Font::with_name("Hanken Grotesk")
 };
 
-fn filled(fill: Color, ink: Color) -> button::Style {
+fn filled(fill: Color, ink: Color, line: Color) -> button::Style {
     button::Style {
         background: Some(Background::Color(fill)),
         text_color: ink,
         border: Border {
-            radius: 10.0.into(),
-            ..Border::default()
+            color: line,
+            width: 1.0,
+            radius: 8.0.into(),
         },
         ..button::Style::default()
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color::from_rgb(
-        a.r + (b.r - a.r) * t,
-        a.g + (b.g - a.g) * t,
-        a.b + (b.b - a.b) * t,
-    )
+fn hot(s: button::Status) -> bool {
+    matches!(s, button::Status::Hovered | button::Status::Pressed)
 }
 
-fn gold(_: &Theme, s: button::Status) -> button::Style {
-    let fill = match s {
-        button::Status::Hovered => mix(GOLD, PAPER, 0.25),
-        button::Status::Pressed => mix(GOLD, INK, 0.12),
-        _ => GOLD,
-    };
-    filled(fill, INK)
+fn main_button(_: &Theme, s: button::Status) -> button::Style {
+    let fill = if hot(s) { MUTED } else { ACCENT };
+    filled(fill, STAGE, fill)
 }
 
-fn quiet_on_paper(_: &Theme, s: button::Status) -> button::Style {
-    let on = matches!(s, button::Status::Hovered | button::Status::Pressed);
-    filled(if on { mix(PAPER, INK, 0.1) } else { PAPER }, MUTED)
+fn quiet(_: &Theme, s: button::Status) -> button::Style {
+    let fill = if hot(s) { RAISED } else { CARD };
+    filled(fill, MUTED, fill)
 }
 
-fn on_paper(_: &Theme, s: button::Status) -> button::Style {
-    let on = matches!(s, button::Status::Hovered | button::Status::Pressed);
-    filled(mix(PAPER, INK, if on { 0.2 } else { 0.1 }), INK)
+fn second(_: &Theme, s: button::Status) -> button::Style {
+    filled(if hot(s) { LINE } else { RAISED }, TEXT, LINE)
 }
 
-fn chip<'a>(label: &'a str, active: bool, msg: Msg) -> Element<'a, Msg> {
+/// One of the model's own controls, lit while it is on.
+fn chip(label: &'static str, active: bool, msg: Msg) -> Element<'static, Msg> {
     button(
         text(label)
             .size(14)
@@ -729,11 +724,10 @@ fn chip<'a>(label: &'a str, active: bool, msg: Msg) -> Element<'a, Msg> {
     )
     .padding([8, 12])
     .style(move |_: &Theme, s| {
-        let on = matches!(s, button::Status::Hovered | button::Status::Pressed);
         if active {
-            filled(if on { mix(CYAN, PAPER, 0.3) } else { CYAN }, INK)
+            filled(LINE, TEXT, MUTED)
         } else {
-            filled(if on { mix(DUSK, PAPER, 0.15) } else { DUSK }, PAPER)
+            filled(if hot(s) { RAISED } else { CARD }, TEXT, BORDER)
         }
     })
     .on_press(msg)
@@ -744,10 +738,7 @@ fn rail(_: &Theme, s: slider::Status) -> slider::Style {
     let active = !matches!(s, slider::Status::Active);
     slider::Style {
         rail: slider::Rail {
-            backgrounds: (
-                Background::Color(CYAN),
-                Background::Color(mix(DUSK, PAPER, 0.15)),
-            ),
+            backgrounds: (Background::Color(MUTED), Background::Color(LINE)),
             width: 4.0,
             border: Border {
                 radius: 2.0.into(),
@@ -756,9 +747,9 @@ fn rail(_: &Theme, s: slider::Status) -> slider::Style {
         },
         handle: slider::Handle {
             shape: slider::HandleShape::Circle {
-                radius: if active { 9.0 } else { 8.0 },
+                radius: if active { 8.5 } else { 7.0 },
             },
-            background: Background::Color(PAPER),
+            background: Background::Color(ACCENT),
             border_width: 0.0,
             border_color: Color::TRANSPARENT,
         },

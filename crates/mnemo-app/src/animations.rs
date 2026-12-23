@@ -201,15 +201,7 @@ impl Animation {
     /// The canvas program that draws this animation at time `t` (seconds).
     pub fn diagram(self, t: f32) -> Diagram {
         Diagram {
-            shapes: frame(self, t),
-        }
-    }
-
-    /// The same drawing on the finer grid, for showing it large. (Named animations loop
-    /// freely: they have no beats to hold.)
-    pub fn board_diagram(self, t: f32) -> Diagram {
-        Diagram {
-            shapes: frame_on(self, t, crate::pixel::BOARD_COLS),
+            shapes: draw(self, t),
         }
     }
 }
@@ -423,12 +415,12 @@ pub(crate) fn alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }
 
-const INK: Color = Color::from_rgb(0.12, 0.12, 0.11);
-const MUTED: Color = Color::from_rgb(0.45, 0.45, 0.42);
-const METAL: Color = Color::from_rgb(0.62, 0.63, 0.66);
-const DARK_METAL: Color = Color::from_rgb(0.33, 0.34, 0.37);
-const CASTING: Color = Color::from_rgb(0.84, 0.84, 0.82);
-const SPARK: Color = Color::from_rgb(1.0, 0.82, 0.2);
+const INK: Color = Color::from_rgb(0.945, 0.949, 0.953);
+const MUTED: Color = Color::from_rgb(0.651, 0.667, 0.690);
+const METAL: Color = Color::from_rgb(0.70, 0.72, 0.75);
+const DARK_METAL: Color = Color::from_rgb(0.45, 0.475, 0.51);
+const CASTING: Color = Color::from_rgb(0.23, 0.245, 0.26);
+const SPARK: Color = Color::from_rgb(0.89, 0.77, 0.44);
 
 /// How a path is painted.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -508,32 +500,6 @@ impl Shape {
 /// The size of the design box every animation is drawn in.
 pub const DESIGN_SIZE: (f32, f32) = (W, H);
 
-/// `anim` as the chat shows it at `t`: [`draw`]'s shapes as pixel art (see
-/// [`crate::pixel`]), stepping a few frames a second.
-pub fn frame(anim: Animation, t: f32) -> Vec<Shape> {
-    frame_on(anim, t, crate::pixel::COLS)
-}
-
-/// [`frame`] on a pixel grid `cols` wide.
-pub fn frame_on(anim: Animation, t: f32, cols: usize) -> Vec<Shape> {
-    let mut shapes = vec![Shape::Path {
-        geom: Geom::Rect {
-            x: 0.0,
-            y: 0.0,
-            w: W,
-            h: H,
-            radius: 8.0,
-        },
-        paint: Paint::Fill,
-        color: PAPER,
-    }];
-    shapes.extend(draw(anim, crate::pixel::step(t)));
-    crate::pixel::pixelate_on(&shapes, 1, cols)
-}
-
-/// The sheet of paper the engine animations are drawn on.
-const PAPER: Color = Color::from_rgb(0.965, 0.969, 0.988);
-
 /// Draws `anim` as it looks `t` seconds into its loop.
 pub fn draw(anim: Animation, t: f32) -> Vec<Shape> {
     let mut pen = Pen::default();
@@ -600,15 +566,9 @@ pub fn svg_elements(shapes: &[Shape]) -> String {
                     }
                     Geom::Rect { x, y, w, h, radius } => format!(
                         "<rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{:.2}\" height=\"{:.2}\" \
-                         rx=\"{radius:.2}\" {}{paint}/>",
+                         rx=\"{radius:.2}\" {paint}/>",
                         w.max(0.0),
                         h.max(0.0),
-                        // Square pixels side by side: no smoothing, so no seams.
-                        if *radius == 0.0 {
-                            "shape-rendering=\"crispEdges\" "
-                        } else {
-                            ""
-                        }
                     ),
                 };
                 out.push_str(&el);
@@ -636,11 +596,11 @@ pub fn svg_elements(shapes: &[Shape]) -> String {
     out
 }
 
-/// One frame as a standalone SVG document, `scale` pixels per design unit, on white.
+/// One frame as a standalone SVG document, `scale` pixels per design unit, on the stage's grey.
 pub fn to_svg(shapes: &[Shape], scale: f32) -> String {
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {W} {H}\">\n\
-         <rect width=\"{W}\" height=\"{H}\" fill=\"white\"/>\n{}</svg>\n",
+         <rect width=\"{W}\" height=\"{H}\" fill=\"#141516\"/>\n{}</svg>\n",
         W * scale,
         H * scale,
         svg_elements(shapes)
@@ -840,20 +800,6 @@ fn paint(renderer: &Renderer, size: Size, layers: &[&[Shape]]) -> Geometry {
                         }
                     }),
                     Geom::Circle { c, r } => Path::circle(pt(c), r * s),
-                    Geom::Rect {
-                        x,
-                        y,
-                        w,
-                        h,
-                        radius: 0.0,
-                    } => {
-                        // A pixel of the picture: its edges go to half points, so that
-                        // neighbours meet exactly and look sharp.
-                        let snap = |v: f32| (v * 2.0).round() / 2.0;
-                        let (a, b) = (pt((x, y)), pt((x + w, y + h)));
-                        let a = Point::new(snap(a.x), snap(a.y));
-                        Path::rectangle(a, Size::new(snap(b.x) - a.x, snap(b.y) - a.y))
-                    }
                     Geom::Rect { x, y, w, h, radius } => Path::rounded_rectangle(
                         pt((x, y)),
                         Size::new(w * s, h * s),
@@ -868,9 +814,10 @@ fn paint(renderer: &Renderer, size: Size, layers: &[&[Shape]]) -> Geometry {
                             .with_color(color)
                             .with_line_cap(canvas::LineCap::Round)
                             .with_line_join(canvas::LineJoin::Round);
+                        let dash = [4.0 * s, 4.0 * s];
                         if dashed {
                             st.line_dash = LineDash {
-                                segments: &[4.0, 4.0],
+                                segments: &dash,
                                 offset: 0,
                             };
                         }
@@ -903,7 +850,7 @@ fn paint(renderer: &Renderer, size: Size, layers: &[&[Shape]]) -> Geometry {
     frame.into_geometry()
 }
 
-/// A picture whose labelled things can be pointed at: the one under the pointer gets a soft
+/// A picture whose labelled things can be pointed at: the one under the pointer gets a
 /// ring and a hand cursor, and a click publishes a message with its label. Clicks on
 /// anything else are left for the widgets around it. Made by
 /// [`crate::scenes::Scene::board`].
@@ -1536,7 +1483,7 @@ mod tests {
         for (name, _) in crate::scenes::SAMPLES {
             let s = crate::scenes::sample(name).unwrap();
             let start = std::time::Instant::now();
-            let n: usize = (0..50).map(|k| s.board_frame(k as f32 * 0.2).len()).sum();
+            let n: usize = (0..50).map(|k| s.frame(k as f32 * 0.2).len()).sum();
             println!(
                 "{name}: {:?} a frame, {} shapes",
                 start.elapsed() / 50,
