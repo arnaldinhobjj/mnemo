@@ -8,6 +8,7 @@ publish.workspace = true
 mnemo-3d = { path = "../mnemo-3d" }
 imagesize = "0.13"
 mnemo-core = { path = "../mnemo-core" }
+mnemo-lesson = { path = "../mnemo-lesson" }
 mnemo-llm = { path = "../mnemo-llm" }
 mnemo-voice = { path = "../mnemo-voice" }
 iced = { version = "0.14", features = ["wgpu", "advanced", "image", "smol", "svg", "highlighter", "markdown", "canvas"] }

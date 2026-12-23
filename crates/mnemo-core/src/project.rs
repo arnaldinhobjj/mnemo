@@ -153,8 +153,8 @@ impl Project {
         }
         let meta = ProjectMeta {
             name: name.trim().to_string(),
-            created: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            created: web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
             character: Default::default(),
@@ -309,8 +309,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "mnemo-test-{tag}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));

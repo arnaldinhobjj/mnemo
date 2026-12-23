@@ -40,9 +40,9 @@
 
 use std::f32::consts::{PI, TAU};
 
-use iced::Color;
+use iced_core::Color;
 
-use crate::animations::{alpha, AskDiagram, Diagram, Pen, Shape, DESIGN_SIZE};
+use crate::animations::{alpha, Pen, Shape, DESIGN_SIZE};
 
 /// The fence that opens a scene block.
 pub const FENCE: &str = "```scene";
@@ -1189,29 +1189,35 @@ impl Scene {
         -(code as f32) - 1.0
     }
 
+    /// Beat `beat` when it has been on for `secs`, after one that was on for `before`.
+    fn held(&self, beat: usize, secs: f32, before: f32) -> Moment {
+        let beat = beat.min(self.beats.len() - 1);
+        let run = secs / self.beats[beat].secs;
+        let extra = match beat {
+            0 => 0.0,
+            b => (before - self.beats[b - 1].secs).max(0.0),
+        };
+        Moment {
+            beat,
+            secs,
+            f: run.min(1.0),
+            run,
+            over: match beat {
+                0 => 0.0,
+                b => extra / self.beats[b - 1].secs,
+            },
+            clock: self.beat_span(beat).0 + extra + secs,
+        }
+    }
+
     /// Reads a time back: a held one, or seconds into the loop.
     fn moment(&self, t: f32) -> Moment {
         if t <= -1.0 && t.is_finite() {
             let code = (-t - 1.0) as u32;
-            let beat = ((code / HOLD_STEPS / BEFORE_STEPS) as usize).min(self.beats.len() - 1);
+            let beat = (code / HOLD_STEPS / BEFORE_STEPS) as usize;
             let secs = (code % HOLD_STEPS) as f32 / FPS;
             let before = (code / HOLD_STEPS % BEFORE_STEPS) as f32 / BEFORE_FPS;
-            let run = secs / self.beats[beat].secs;
-            let extra = match beat {
-                0 => 0.0,
-                b => (before - self.beats[b - 1].secs).max(0.0),
-            };
-            return Moment {
-                beat,
-                secs,
-                f: run.min(1.0),
-                run,
-                over: match beat {
-                    0 => 0.0,
-                    b => extra / self.beats[b - 1].secs,
-                },
-                clock: self.beat_span(beat).0 + extra + secs,
-            };
+            return self.held(beat, secs, before);
         }
         let clock = tidy(t.rem_euclid(self.period()));
         let mut u = clock;
@@ -1245,30 +1251,15 @@ impl Scene {
         }
     }
 
-    /// The canvas program that draws the scene at `t` seconds.
-    pub fn diagram(&self, t: f32) -> Diagram {
-        Diagram {
-            shapes: self.frame(t),
-        }
-    }
-
-    /// The scene for the stage, with a ring round the thing under
-    /// the pointer. A click on a thing publishes `on_ask` of its label.
-    pub fn board<'a, Message>(
-        &self,
-        t: f32,
-        on_ask: impl Fn(String) -> Message + 'a,
-    ) -> AskDiagram<'a, Message> {
-        AskDiagram {
-            shapes: self.frame(t),
-            things: self.things_at(t),
-            on_ask: Box::new(on_ask),
-        }
-    }
-
     /// The scene as it is shown at `t`, held or not.
     pub fn frame(&self, t: f32) -> Vec<Shape> {
         self.draw(stepped(t))
+    }
+
+    /// Beat `k` after `secs` (see [`Scene::hold_after`]), not rounded to whole frames: the
+    /// web version draws as often as the screen does.
+    pub fn beat_frame(&self, k: usize, secs: f32, before: f32) -> Vec<Shape> {
+        self.draw_moment(self.held(k, tidy(secs), tidy(before)))
     }
 
     /// Every labelled thing at `t`, hidden ones too, in the order they were declared.
@@ -1610,8 +1601,11 @@ impl Scene {
 
     /// One frame of the scene as shapes in the 320 × 200 design box.
     pub fn draw(&self, t: f32) -> Vec<Shape> {
+        self.draw_moment(self.moment(t))
+    }
+
+    fn draw_moment(&self, m: Moment) -> Vec<Shape> {
         let mut p = Pen::default();
-        let m = self.moment(t);
         let beat = &self.beats[m.beat];
         let poses = self.poses_at(m);
         if self.split.is_some() {

@@ -7,6 +7,7 @@
 
 use iced::widget::{canvas, column, container, stack};
 use iced::{keyboard, Element, Length, Point, Size};
+use mnemo_app::picture::Drawn;
 use mnemo_app::scenes::{self, Scene};
 use mnemo_app::sketch::{self, Background, Msg, Pen, Sketch};
 

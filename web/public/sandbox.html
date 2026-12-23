@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!-- Runs a lesson's JavaScript. The page frames this with sandbox="allow-scripts", so it has
+     an origin of its own: it can't see the page, its storage or the Claude key, and the
+     policy below leaves it no network. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:" />
+<script>
+  addEventListener("message", (e) => {
+    if (e.source !== parent) return;
+    const before = `
+      const show = (v) => { try { return typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v); } catch { return String(v); } };
+      let printed = 0;
+      const say = (...a) => { if (printed++ < 200) postMessage({ line: a.map(show).join(" ").slice(0, 2000) }); };
+      const console = { log: say, info: say, warn: say, error: say };
+      const print = say;
+      self.onerror = (m) => { postMessage({ error: String(m) }); };
+      self.onunhandledrejection = (e) => { postMessage({ error: String(e.reason) }); };
+      setTimeout(() => postMessage({ done: true }), 0);
+      {
+    `.replace(/\n/g, " ");
+    const url = URL.createObjectURL(new Blob([before + "\n" + e.data + "\n}"], { type: "text/javascript" }));
+    const lines = [];
+    const worker = new Worker(url);
+    const end = (error) => {
+      clearTimeout(clock);
+      worker.terminate();
+      URL.revokeObjectURL(url);
+      parent.postMessage({ lines, error }, "*");
+    };
+    const clock = setTimeout(() => end("Stopped after 3 seconds."), 3000);
+    worker.onmessage = (m) => {
+      if (m.data.line !== undefined) lines.push(String(m.data.line));
+      else if (m.data.error) end(String(m.data.error));
+      else end(null);
+    };
+    worker.onerror = (m) => end(m.message || "It didn't run.");
+  });
+  parent.postMessage({ ready: true }, "*");
+</script>

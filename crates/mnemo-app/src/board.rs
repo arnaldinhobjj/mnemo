@@ -10,6 +10,7 @@ use iced::widget::{
 };
 use iced::{border, Alignment, Background, Element, Font, Length, Theme};
 
+use mnemo_app::picture::Drawn;
 use mnemo_app::sketch;
 use mnemo_app::talk::Phase;
 use mnemo_voice::speech::Pace;
@@ -383,10 +384,14 @@ fn lesson(app: &App) -> Element<'_, Message> {
                     .height(Length::Fill)
                     .into()
             }
-            ReplyBlock::Scene(s) => canvas(s.board(clock(app, (m, b)).t, Message::PointAt))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
+            ReplyBlock::Scene(s) => canvas(mnemo_app::picture::board(
+                s,
+                clock(app, (m, b)).t,
+                Message::PointAt,
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
             ReplyBlock::Model(_) => match app.models.get(&(m, b)) {
                 Some(view) => view.view(Message::Model),
                 None => Space::new().into(),

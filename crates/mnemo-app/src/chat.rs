@@ -18,21 +18,23 @@ use mnemo_core::checks::Check;
 use mnemo_core::diagnosis::{self, Diagnosis, Pick};
 use mnemo_core::feedback::{self, Feedback};
 use mnemo_core::mastery;
-use mnemo_core::order::{self, Order};
-use mnemo_core::palace::{self, Lesson};
+use mnemo_core::order::Order;
+use mnemo_core::palace::Lesson;
 use mnemo_core::quiz::{self, Quiz};
 use mnemo_core::recall::{self, Recall};
 use mnemo_core::steps::{self, Marking, Problem};
-use mnemo_core::teaching::{self, Approach, Note};
+use mnemo_core::teaching::{self, Note};
 use mnemo_core::transfer;
 use mnemo_core::video::{self, Storyboard};
 use mnemo_core::Depth;
 
 use crate::ui::{self, icon, BORDER, FAINT, MUTED, TEXT};
 use crate::{ai_ui, slash, voice_ui, AiMsg, App, Message, PlayerPlace, Playing, VoiceMsg};
-use mnemo_app::animations::{self, Animation, Segment};
+use mnemo_app::animations::{self, Animation};
 use mnemo_app::research;
 use mnemo_app::scenes::Scene;
+pub use mnemo_lesson::reply::*;
+use mnemo_lesson::review::{done_words, grown_words, review_finish_note};
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
 /// put in the memory palace.
@@ -82,715 +84,42 @@ pub enum ReplyBlock {
     Recap(mnemo_core::recap::Recap),
 }
 
+impl From<Block> for ReplyBlock {
+    fn from(b: Block) -> Self {
+        match b {
+            Block::Markdown(x) => ReplyBlock::Markdown(Box::new(markdown::Content::parse(&x))),
+            Block::Animation(x) => ReplyBlock::Animation(x),
+            Block::Predict(x) => ReplyBlock::Predict(x),
+            Block::Scene(x) => ReplyBlock::Scene(x),
+            Block::Model(x) => ReplyBlock::Model(x),
+            Block::Palace(x) => ReplyBlock::Palace(x),
+            Block::Video(x) => ReplyBlock::Video(x),
+            Block::Teaching(x) => ReplyBlock::Teaching(x),
+            Block::Quiz(x) => ReplyBlock::Quiz(x),
+            Block::Blank(x) => ReplyBlock::Blank(x),
+            Block::Order(x) => ReplyBlock::Order(x),
+            Block::Feedback(x) => ReplyBlock::Feedback(x),
+            Block::Recall(x) => ReplyBlock::Recall(x),
+            Block::Transfer(x) => ReplyBlock::Transfer(x),
+            Block::Cards(x) => ReplyBlock::Cards(x),
+            Block::Diagnose(x) => ReplyBlock::Diagnose(x),
+            Block::Problem(x) => ReplyBlock::Problem(x),
+            Block::Marking(x) => ReplyBlock::Marking(x),
+            Block::Plan(x) => ReplyBlock::Plan(x),
+            Block::Plot(x) => ReplyBlock::Plot(x),
+            Block::Say(x) => ReplyBlock::Say(x),
+            Block::Playground(x) => ReplyBlock::Playground(x),
+            Block::Recap(x) => ReplyBlock::Recap(x),
+        }
+    }
+}
+
 /// Parses a message's text into the blocks shown in the chat.
 pub fn blocks(reply: &str) -> Vec<ReplyBlock> {
-    let mut out = Vec::new();
-    for piece in split_palace(reply) {
-        match piece {
-            Err(lesson) => out.push(ReplyBlock::Palace(lesson)),
-            Ok(text) => {
-                for piece in split_fence(text, VIDEO_FENCE, video::parse_block) {
-                    match piece {
-                        Err(board) => out.push(ReplyBlock::Video(board)),
-                        Ok(text) => text_blocks(text, &mut out),
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The teaching notes, quizzes, feedback, animations and Markdown in a piece of reply text.
-fn text_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
-    fenced(
-        text,
-        TEACHING_FENCE,
-        teaching::parse_block,
-        ReplyBlock::Teaching,
-        out,
-        &|t, out| {
-            fenced(
-                t,
-                QUIZ_FENCE,
-                quiz::parse_block,
-                ReplyBlock::Quiz,
-                out,
-                &|t, out| {
-                    fenced(
-                        t,
-                        BLANK_FENCE,
-                        blank::parse_block,
-                        ReplyBlock::Blank,
-                        out,
-                        &|t, out| {
-                            fenced(
-                                t,
-                                COMPLETE_FENCE,
-                                blank::parse_complete,
-                                ReplyBlock::Blank,
-                                out,
-                                &rest_blocks,
-                            )
-                        },
-                    )
-                },
-            )
-        },
-    );
-}
-
-/// Ordering checks, teach-back feedback, wrap-up grades, then animations and Markdown.
-fn rest_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
-    fenced(
-        text,
-        ORDER_FENCE,
-        order::parse_block,
-        ReplyBlock::Order,
-        out,
-        &|t, out| {
-            fenced(
-                t,
-                FEEDBACK_FENCE,
-                feedback::parse_block,
-                ReplyBlock::Feedback,
-                out,
-                &|t, out| {
-                    fenced(
-                        t,
-                        RECALL_FENCE,
-                        recall::parse_block,
-                        ReplyBlock::Recall,
-                        out,
-                        &|t, out| {
-                            fenced(
-                                t,
-                                CARDS_FENCE,
-                                mnemo_core::flash::parse_block,
-                                ReplyBlock::Cards,
-                                out,
-                                &|t, out| {
-                                    fenced(
-                                        t,
-                                        DIAGNOSE_FENCE,
-                                        diagnosis::parse_block,
-                                        ReplyBlock::Diagnose,
-                                        out,
-                                        &transfer_blocks,
-                                    )
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-        },
-    );
-}
-
-/// Splits out one kind of fenced block, handing the text around them to `rest`.
-fn fenced<T>(
-    text: &str,
-    fence: &str,
-    parse: impl Fn(&str) -> Option<T>,
-    wrap: fn(T) -> ReplyBlock,
-    out: &mut Vec<ReplyBlock>,
-    rest: &dyn Fn(&str, &mut Vec<ReplyBlock>),
-) {
-    for piece in split_fence(text, fence, parse) {
-        match piece {
-            Err(found) => out.push(wrap(found)),
-            Ok(text) => rest(text, out),
-        }
-    }
-}
-
-/// The grading of an idea used somewhere new, then step checks and the rest.
-fn transfer_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
-    fenced(
-        text,
-        TRANSFER_FENCE,
-        transfer::parse_block,
-        ReplyBlock::Transfer,
-        out,
-        &step_blocks,
-    );
-}
-
-/// Step check problems and their markings, then animations and Markdown.
-fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
-    fenced(
-        text,
-        PROBLEM_FENCE,
-        steps::parse_problem,
-        ReplyBlock::Problem,
-        out,
-        &|t, out| {
-            fenced(
-                t,
-                STEPCHECK_FENCE,
-                steps::parse_marking,
-                ReplyBlock::Marking,
-                out,
-                &|t, out| {
-                    fenced(
-                        t,
-                        PLAN_FENCE,
-                        mnemo_core::plan::parse_block,
-                        ReplyBlock::Plan,
-                        out,
-                        &|t, out| {
-                            fenced(
-                                t,
-                                PLOT_FENCE,
-                                mnemo_core::plot::parse_block,
-                                ReplyBlock::Plot,
-                                out,
-                                &|t, out| {
-                                    fenced(
-                                        t,
-                                        SAY_FENCE,
-                                        mnemo_core::pronounce::parse_block,
-                                        ReplyBlock::Say,
-                                        out,
-                                        &|t, out| {
-                                            fenced(
-                                                t,
-                                                PLAYGROUND_FENCE,
-                                                mnemo_core::playground::parse_block,
-                                                ReplyBlock::Playground,
-                                                out,
-                                                &|t, out| {
-                                                    fenced(
-                                                        t,
-                                                        RECAP_FENCE,
-                                                        mnemo_core::recap::parse_block,
-                                                        ReplyBlock::Recap,
-                                                        out,
-                                                        &plain_blocks,
-                                                    )
-                                                },
-                                            )
-                                        },
-                                    )
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-        },
-    );
-}
-
-/// Models the tutor made, then animations and Markdown.
-fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
-    fenced(
-        text,
-        MODEL_FENCE,
-        |body| mnemo_3d::Model::parse(body).ok().map(Box::new),
-        ReplyBlock::Model,
-        out,
-        &moving_blocks,
-    );
-}
-
-/// Animations and Markdown.
-fn moving_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
-    out.extend(animations::split(text).into_iter().map(|seg| match seg {
-        Segment::Text(t) => {
-            ReplyBlock::Markdown(Box::new(markdown::Content::parse(&keep_quote_lines(t))))
-        }
-        Segment::Animation(a) => ReplyBlock::Animation(a),
-        Segment::Predict(a) => ReplyBlock::Predict(a),
-        Segment::Scene(sc) => ReplyBlock::Scene(sc),
-    }))
-}
-
-const PALACE_FENCE: &str = "```palace";
-const VIDEO_FENCE: &str = "```video";
-const TEACHING_FENCE: &str = "```teaching";
-const QUIZ_FENCE: &str = "```quiz";
-const FEEDBACK_FENCE: &str = "```feedback";
-const RECALL_FENCE: &str = "```recall";
-const TRANSFER_FENCE: &str = "```transfer";
-const BLANK_FENCE: &str = "```blank";
-const COMPLETE_FENCE: &str = "```complete";
-const ORDER_FENCE: &str = "```order";
-const CARDS_FENCE: &str = "```cards";
-const PROBLEM_FENCE: &str = "```problem";
-const STEPCHECK_FENCE: &str = "```stepcheck";
-const PLAN_FENCE: &str = "```plan";
-pub const PLOT_FENCE: &str = "```plot";
-const MODEL_FENCE: &str = "```model";
-const SAY_FENCE: &str = "```say";
-const PLAYGROUND_FENCE: &str = "```playground";
-const RECAP_FENCE: &str = "```recap";
-
-/// `reply` with the JSON of its `n`th readable `plot` block (from 0) replaced by `json`.
-pub fn replace_plot(reply: &str, n: usize, json: &str) -> Option<String> {
-    let mut from = 0;
-    let mut seen = 0;
-    loop {
-        let start = from + animations::find_fence(&reply[from..], PLOT_FENCE)?;
-        let body = start + PLOT_FENCE.len();
-        let close = body + reply.get(body..)?.find("\n```")?;
-        if mnemo_core::plot::parse_block(&reply[body..close]).is_some() {
-            if seen == n {
-                return Some(format!("{}\n{json}{}", &reply[..body], &reply[close..]));
-            }
-            seen += 1;
-        }
-        from = close + 4;
-    }
-}
-
-/// What `/graph` puts in the chat: a graph with nothing on it yet.
-/// The reply that opens an empty code playground (`/code`), made without asking Claude.
-pub fn playground_reply() -> String {
-    format!(
-        "Here's a playground for JavaScript. Press **Edit** to write your own, then **Run**; \
-`console.log` prints a line.\n\n{PLAYGROUND_FENCE}\n{}\n```",
-        "// Try changing this, then Run.\nconst squares = [1, 2, 3, 4].map((n) => n * n);\nconsole.log(squares);"
-    )
-}
-
-pub fn graph_reply() -> String {
-    format!(
-        "Here's a graph to try functions on. Type one below it, such as `y = x^2 - 3`, and \
-point at the graph to read off values.\n\n{PLOT_FENCE}\n{}\n```",
-        r#"{"title": "Your graph", "functions": [], "x": [-10, 10]}"#
-    )
-}
-
-/// The lessons of the study plan in a reply, if any.
-pub fn plan_of(reply: &str) -> Option<Vec<String>> {
-    split_fence(reply, PLAN_FENCE, mnemo_core::plan::parse_block)
+    mnemo_lesson::reply::blocks(reply)
         .into_iter()
-        .filter_map(Result::err)
-        .next_back()
-}
-
-/// The last step check problem a reply sets, if any.
-pub fn problem_of(reply: &str) -> Option<Problem> {
-    split_fence(reply, PROBLEM_FENCE, steps::parse_problem)
-        .into_iter()
-        .filter_map(Result::err)
-        .next_back()
-}
-
-/// The marking of the learner's steps in a reply, if any.
-pub fn marking_of(reply: &str) -> Option<Marking> {
-    split_fence(reply, STEPCHECK_FENCE, steps::parse_marking)
-        .into_iter()
-        .filter_map(Result::err)
-        .next_back()
-}
-
-/// How many times the learner has sent steps on the latest problem in the chat: the
-/// steps messages after the last reply that set one.
-pub fn step_tries(messages: &[ChatMessage]) -> usize {
-    let set = messages
-        .iter()
-        .rposition(|m| m.speaker == Speaker::Mnemo && problem_of(&m.text).is_some());
-    let Some(set) = set else {
-        return 0;
-    };
-    messages[set + 1..]
-        .iter()
-        .filter(|m| m.speaker == Speaker::User && steps::read(&m.text).is_some())
-        .count()
-}
-
-/// The memory cards a finished reply made, to keep.
-pub fn card_sets(reply: &str) -> Vec<mnemo_core::flash::Set> {
-    blocks(reply)
-        .into_iter()
-        .filter_map(|b| match b {
-            ReplyBlock::Cards(set) => Some(set),
-            _ => None,
-        })
+        .map(ReplyBlock::from)
         .collect()
-}
-
-const DIAGNOSE_FENCE: &str = "```diagnose";
-
-/// The questions a reply asks before a lesson, if any (the ones a "Before we start:"
-/// message answers).
-pub fn diagnosis_of(reply: &str) -> Option<Diagnosis> {
-    split_fence(reply, DIAGNOSE_FENCE, diagnosis::parse_block)
-        .into_iter()
-        .filter_map(Result::err)
-        .next_back()
-}
-
-/// The last ordering check in a reply, if any (the one a "My order" message answers).
-pub fn order_of(reply: &str) -> Option<Order> {
-    blocks(reply)
-        .into_iter()
-        .filter_map(|b| match b {
-            ReplyBlock::Order(o) => Some(o),
-            _ => None,
-        })
-        .last()
-}
-
-/// The last fill-in-the-blank check in a reply, if any (the one a "Filled in" message
-/// answers).
-pub fn blank_of(reply: &str) -> Option<Blank> {
-    blocks(reply)
-        .into_iter()
-        .filter_map(|b| match b {
-            ReplyBlock::Blank(b) => Some(b),
-            _ => None,
-        })
-        .last()
-}
-
-/// The grading of a wrap-up in a reply, if any.
-pub fn recall_of(reply: &str) -> Option<Recall> {
-    blocks(reply).into_iter().find_map(|b| match b {
-        ReplyBlock::Recall(r) => Some(r),
-        _ => None,
-    })
-}
-
-/// The grading of an idea used somewhere new in a reply, if any.
-pub fn transfer_of(reply: &str) -> Option<transfer::Graded> {
-    blocks(reply).into_iter().find_map(|b| match b {
-        ReplyBlock::Transfer(g) => Some(g),
-        _ => None,
-    })
-}
-
-/// Learner messages after which a problem from a new situation is no longer waited for: its
-/// three hints, an answer, and a few questions about it.
-const MAX_SITUATION_TURNS: usize = 7;
-
-/// A new-situation problem in a chat ([`open_situation`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OpenSituation {
-    /// The idea it was set on, as the teaching block of the reply that set it names it.
-    pub concept: Option<String>,
-    /// Hints taken on it so far.
-    pub hints: usize,
-}
-
-/// The new-situation problem the learner is working on: asked for, and not graded yet.
-/// Which idea it needs must stay off the screen until it is.
-pub fn open_situation(messages: &[ChatMessage]) -> Option<OpenSituation> {
-    let asked = messages
-        .iter()
-        .rposition(|m| m.speaker == Speaker::User && transfer::read(&m.text).is_some())?;
-    let after = &messages[asked + 1..];
-    // A grading that never came must not hold the chat's controls back for good.
-    let said = after.iter().filter(|m| m.speaker == Speaker::User).count();
-    if said > MAX_SITUATION_TURNS {
-        return None;
-    }
-    let graded = after
-        .iter()
-        .any(|m| m.speaker == Speaker::Mnemo && !m.streaming && transfer_of(&m.text).is_some());
-    (!graded).then(|| OpenSituation {
-        concept: after
-            .iter()
-            .filter(|m| m.speaker == Speaker::Mnemo)
-            .find_map(|m| teaching_note(&m.text))
-            .map(|n| n.concept),
-        hints: after
-            .iter()
-            .filter(|m| m.speaker == Speaker::User && is_hint_step(&m.text))
-            .count(),
-    })
-}
-
-/// The last quiz in a reply, if any (the one a "My answer" message answers).
-pub fn quiz_of(reply: &str) -> Option<Quiz> {
-    let mut found = None;
-    for b in blocks(reply) {
-        if let ReplyBlock::Quiz(q) = b {
-            found = Some(q);
-        }
-    }
-    found
-}
-
-/// The feedback on a teach-back in a reply, if any.
-pub fn feedback_of(reply: &str) -> Option<Feedback> {
-    blocks(reply).into_iter().find_map(|b| match b {
-        ReplyBlock::Feedback(f) => Some(f),
-        _ => None,
-    })
-}
-
-/// Keeps each line of a blockquote on its own line (a song's lyrics, a poem), which
-/// Markdown would otherwise join into one paragraph: a hard break ends every quoted line
-/// that is followed by another non-empty quoted line.
-pub fn keep_quote_lines(text: &str) -> String {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let quoted = |l: &str| {
-        let t = l.trim_start();
-        t.starts_with('>') && !t.trim_start_matches('>').trim().is_empty()
-    };
-    let mut out = String::with_capacity(text.len() + 16);
-    for (i, line) in lines.iter().enumerate() {
-        out.push_str(line);
-        let next_quoted = lines.get(i + 1).is_some_and(|n| quoted(n));
-        if quoted(line) && next_quoted && !line.ends_with("  ") && !line.ends_with('\\') {
-            out.push_str("  ");
-        }
-        if i + 1 < lines.len() {
-            out.push('\n');
-        }
-    }
-    out
-}
-
-/// The teaching note of each finished reply in a conversation, oldest first (the last
-/// block of a reply, if it has several).
-pub fn teaching_notes(messages: &[ChatMessage]) -> Vec<Note> {
-    messages
-        .iter()
-        .filter(|m| m.speaker == Speaker::Mnemo && !m.streaming)
-        .filter_map(|m| teaching_note(&m.text))
-        .collect()
-}
-
-/// The teaching note of one reply. A reply that only asks what the learner already knows
-/// teaches nothing yet, so it has none, whatever it holds.
-pub fn teaching_note(reply: &str) -> Option<Note> {
-    if diagnosis_of(reply).is_some() {
-        return None;
-    }
-    split_fence(reply, TEACHING_FENCE, teaching::parse_block)
-        .into_iter()
-        .filter_map(Result::err)
-        .next_back()
-}
-
-/// A choice in the "Explain it another way" picker under the latest reply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnotherWay {
-    /// Let Mnemo choose.
-    Any,
-    Way(Approach),
-    /// The way that made this idea land in an earlier chat.
-    Worked(Approach),
-}
-
-/// How every "explain it another way" request starts.
-const NOT_YET: &str = "I don't get it yet.";
-
-impl AnotherWay {
-    /// What the learner's message says when they pick it.
-    pub fn request(self) -> String {
-        match self {
-            AnotherWay::Any => format!("{NOT_YET} Can you explain it another way?"),
-            AnotherWay::Way(a) | AnotherWay::Worked(a) => {
-                format!("{NOT_YET} Can you explain it {}?", a.label())
-            }
-        }
-    }
-}
-
-impl std::fmt::Display for AnotherWay {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            AnotherWay::Any => f.write_str("Your choice"),
-            AnotherWay::Way(a) => write!(f, "{a}"),
-            AnotherWay::Worked(a) => write!(f, "{a} · worked before"),
-        }
-    }
-}
-
-/// What the learner says with "I get it".
-pub const GOT_IT: &str = "I get it now.";
-
-/// The hint ladder for the question a reply ends with: a nudge, a narrower nudge, then the
-/// worked answer. Each is an ordinary learner message.
-pub const HINTS: [&str; 3] = [
-    "Give me a hint, not the answer.",
-    "Another hint, please. Still not the answer.",
-    "Show me the answer, step by step.",
-];
-
-/// How a learner's try before the worked answer starts ([`attempt_message`]).
-pub const ATTEMPT_PREFIX: &str = "My try: ";
-
-/// What **Show me** sends with the learner's try: the try, then the request for the worked
-/// answer against it. Trying first, however roughly, helps when the answer follows.
-pub fn attempt_message(attempt: &str) -> String {
-    format!(
-        "{ATTEMPT_PREFIX}{}\n\nShow me the answer, step by step, against my try.",
-        attempt.trim()
-    )
-}
-
-/// What **I can't start** sends instead of a try.
-pub const CANT_START: &str = "I can't start. Show me the answer, step by step.";
-
-/// Whether a learner message is a step of the hint ladder: a hint request, a try with the
-/// worked answer, or "I can't start".
-fn is_hint_step(text: &str) -> bool {
-    HINTS.contains(&text) || text == CANT_START || text.starts_with(ATTEMPT_PREFIX)
-}
-
-/// Whether a learner message answers a quick check (a pick, a filled blank or an order).
-fn check_answer(text: &str) -> bool {
-    [
-        mnemo_core::quiz::ANSWER_PREFIX,
-        mnemo_core::blank::ANSWER_PREFIX,
-        mnemo_core::order::ANSWER_PREFIX,
-        steps::HEADING,
-    ]
-    .iter()
-    .any(|p| text.starts_with(p))
-}
-
-/// Whether the reply at `i` only asks about its idea, without putting the idea itself in
-/// front of the learner: the reply to a refresher, a wrap-up or a mixed-practice request,
-/// the next check of a mixed practice, and a check the learner asked for when the reply
-/// before it only asked too. An answer to such a reply comes from memory, so after a rest
-/// it can prove the idea was learnt (`mastery::LATER`); an answer under an explanation
-/// only shows what is still in mind.
-pub fn asks_only(messages: &[ChatMessage], i: usize) -> bool {
-    let practice = messages
-        .first()
-        .is_some_and(|m| mnemo_core::practice::read(&m.text).is_some());
-    let mut i = i;
-    loop {
-        let Some(asked) = i
-            .checked_sub(1)
-            .and_then(|k| messages.get(k))
-            .filter(|m| m.speaker == Speaker::User)
-        else {
-            return false;
-        };
-        let t = asked.text.as_str();
-        if mastery::read_refresher(t).is_some()
-            || mnemo_core::recall::read(t).is_some()
-            || mnemo_core::practice::read(t).is_some()
-            || transfer::read(t).is_some()
-            || (practice && check_answer(t))
-        {
-            return true;
-        }
-        // A check asked for adds nothing to the screen: it is as the reply before it was.
-        if !crate::slash::is_check_request(t) || i < 2 {
-            return false;
-        }
-        i -= 2;
-    }
-}
-
-/// Whether a learner message is in their own words, not one a button sends (a check's
-/// answer, a hint request, "I get it", "explain it another way", a request for a check, or
-/// a headed request such as a teach-back).
-pub fn own_words(text: &str) -> bool {
-    let t = text.trim();
-    !(t.is_empty()
-        || mnemo_core::chat::headed(t)
-        || check_answer(t)
-        || HINTS.contains(&t)
-        || t == GOT_IT
-        || diagnosis::skipped(t)
-        || t.starts_with(NOT_YET)
-        || crate::slash::is_check_request(t))
-}
-
-/// Whether the reply at `i` answers the learner recalling `concept` from memory: their
-/// own words, in answer to the question a refresher on that concept opened with. How well
-/// they recalled it is the reply's teaching signal.
-pub fn recalled_for(messages: &[ChatMessage], i: usize, concept: &str) -> bool {
-    let user = |k: Option<usize>| {
-        k.and_then(|k| messages.get(k))
-            .filter(|m| m.speaker == Speaker::User)
-    };
-    let answered = user(i.checked_sub(1)).is_some_and(|m| own_words(&m.text));
-    let refreshed = user(i.checked_sub(3)).is_some_and(|m| {
-        mastery::read_refresher(&m.text)
-            .is_some_and(|(c, _)| c.trim().eq_ignore_ascii_case(concept.trim()))
-    });
-    answered && refreshed
-}
-
-/// How many steps of the hint ladder the learner has already used on the current question:
-/// the hint requests since their last other message.
-pub fn hint_step(messages: &[ChatMessage]) -> usize {
-    messages
-        .iter()
-        .rev()
-        .filter(|m| m.speaker == Speaker::User)
-        .take_while(|m| is_hint_step(&m.text))
-        .count()
-}
-
-/// Whether the last reply graded an answer and has nothing more to ask: a new situation,
-/// or a teach-back or wrap-up that was right. A hint then would be for no question, and
-/// asking for one would count against an idea just shown to be known.
-pub fn graded_last(messages: &[ChatMessage]) -> bool {
-    messages
-        .last()
-        .filter(|m| m.speaker == Speaker::Mnemo)
-        .is_some_and(|m| {
-            transfer_of(&m.text).is_some()
-                || feedback_of(&m.text)
-                    .is_some_and(|f| f.level == mnemo_core::feedback::Level::Solid)
-                || recall_of(&m.text).is_some_and(|r| r.solid() == r.items.len())
-        })
-}
-
-/// Splits reply text at its ```` ```palace ```` blocks: text pieces, and the lessons the
-/// blocks hold. A block still streaming in is hidden; one that isn't valid is dropped.
-fn split_palace(reply: &str) -> Vec<Result<&str, Lesson>> {
-    split_fence(reply, PALACE_FENCE, palace::parse_block)
-}
-
-/// Splits reply text at its `fence` blocks: text pieces, and what `parse` makes of each
-/// block's body.
-fn split_fence<'a, T>(
-    reply: &'a str,
-    fence: &str,
-    parse: impl Fn(&str) -> Option<T>,
-) -> Vec<Result<&'a str, T>> {
-    let mut out = Vec::new();
-    let mut rest = reply;
-    loop {
-        let Some(start) = animations::find_fence(rest, fence) else {
-            if !rest.trim().is_empty() {
-                out.push(Ok(rest));
-            }
-            return out;
-        };
-        if !rest[..start].trim().is_empty() {
-            out.push(Ok(&rest[..start]));
-        }
-        let body = start + fence.len();
-        let Some(close) = rest.get(body..).and_then(|b| b.find("\n```")) else {
-            return out;
-        };
-        if let Some(found) = parse(&rest[body..body + close]) {
-            out.push(Err(found));
-        }
-        rest = &rest[body + close + 4..];
-    }
-}
-
-/// The memory-palace lessons in a finished reply, to store.
-pub fn palace_lessons(reply: &str) -> Vec<Lesson> {
-    split_palace(reply)
-        .into_iter()
-        .filter_map(Result::err)
-        .collect()
-}
-
-/// The explainer video a finished reply asks for, if any.
-pub fn video_board(reply: &str) -> Option<Storyboard> {
-    split_palace(reply)
-        .into_iter()
-        .filter_map(Result::ok)
-        .flat_map(|t| split_fence(t, VIDEO_FENCE, video::parse_block))
-        .find_map(Result::err)
 }
 
 /// Playback of one animation in the chat.
@@ -885,54 +214,6 @@ impl std::fmt::Display for ModelChoice {
             ModelChoice::Local => "Local AI",
         })
     }
-}
-
-/// Starts the note added to a reply that failed before any of it came.
-pub const FAILED: &str = "**Couldn't get a reply.** ";
-/// Starts the note added to a reply that failed partway.
-pub const CUT_OFF: &str = "**This reply was cut off.** ";
-const PLACEHOLDER: &str = "**No AI is connected yet**";
-
-/// The part of a saved reply that the model wrote, to send back as history: placeholder
-/// replies and failure notes are the app's own words, so they are left out.
-pub fn model_text(reply: &str) -> &str {
-    if reply.starts_with(PLACEHOLDER) || reply.starts_with(FAILED) {
-        return "";
-    }
-    match failure_at(reply) {
-        Some(i) => &reply[..i],
-        None => reply,
-    }
-}
-
-/// Where the note on a reply that failed partway starts, if there is one.
-fn failure_at(reply: &str) -> Option<usize> {
-    [CUT_OFF, FAILED]
-        .iter()
-        .filter_map(|note| reply.find(&format!("\n\n{note}")))
-        .min()
-}
-
-/// What to add to `reply` when it fails with `message`. A block the reply was cut off in is
-/// closed first: an open one hides everything after it, the note included.
-pub fn failure_note(reply: &str, message: &str) -> String {
-    if reply.trim().is_empty() {
-        return format!("{FAILED}{message}");
-    }
-    let fences = reply
-        .lines()
-        .filter(|l| l.trim_start().starts_with("```"))
-        .count();
-    format!(
-        "{}\n\n{CUT_OFF}{message} Ask again to get all of it.",
-        if fences % 2 == 1 { "\n```" } else { "" }
-    )
-}
-
-/// Whether a reply never finished (it failed partway, or the learner stopped it), so
-/// nothing it made was saved.
-pub fn cut_off(m: &ChatMessage) -> bool {
-    m.stopped || failure_at(&m.text).is_some()
 }
 
 /// What a placeholder reply can mention about the current context.
@@ -1067,105 +348,6 @@ pub fn answer_key(key: &keyboard::Key, letters: bool) -> Option<AnswerKey> {
 }
 
 /// A faint reminder that the options can be picked from the keyboard.
-/// When a finished review's checks come back: ones still missed in an hour, ones missed
-/// and then got right on another try (`relearnt`) the next day, ones answered after a hint
-/// at the same gap (they have to be got without it to move on), the rest later.
-/// The ideas a review made solid or mastered, in one line; `None` when there were none.
-/// Positive feedback on real progress (an answer from memory a day later) is what keeps
-/// people wanting to come back, unlike a reward for showing up.
-fn grown_words(grown: &[(String, &str)]) -> Option<String> {
-    let (first, rest) = grown.split_first()?;
-    let one = |(n, s): &(String, &str)| format!("“{n}” is now {s}");
-    Some(match rest.len() {
-        0 => format!(
-            "{}: you remembered it a day or more after learning it.",
-            one(first)
-        ),
-        _ => {
-            let mut all: Vec<String> = grown.iter().map(one).collect();
-            let last = all.pop().unwrap_or_default();
-            format!(
-                "{} and {last}: you remembered them a day or more after learning them.",
-                all.join(", ")
-            )
-        }
-    })
-}
-
-/// The last line of a finished review: whether that was everything due, and when the
-/// next comes back. A session with a clear end, rather than an endless queue.
-fn done_words(left: usize, objects: usize, next: Option<u64>, now: u64) -> String {
-    use mnemo_core::palace::DAY;
-    if left == 0 && objects > 0 {
-        return format!(
-            "That's every card due. {objects} memory palace object{} {} due too: walk the \
-palace when you're ready.",
-            if objects == 1 { "" } else { "s" },
-            if objects == 1 { "is" } else { "are" }
-        );
-    }
-    if left > 0 {
-        return format!(
-            "{left} more {} due. Take a break first, or start another review when you're ready.",
-            if left == 1 { "is" } else { "are" }
-        );
-    }
-    match next {
-        Some(t) if t.saturating_sub(now) <= 2 * 60 * 60 => {
-            "That's everything due for now. The ones to try again come back in about an hour."
-                .to_string()
-        }
-        Some(t) if t.saturating_sub(now) < DAY / 2 => {
-            "That's everything due for now. A few come back later today.".to_string()
-        }
-        Some(t) => format!(
-            "That's everything due. You're done for today: the next review is {}.",
-            mnemo_core::stats::due_words(t, now)
-        ),
-        None => "That's everything due. You're done for today.".to_string(),
-    }
-}
-
-fn review_finish_note(total: usize, right: usize, helped: usize, relearnt: usize) -> String {
-    let missed = total - right;
-    let still = missed.saturating_sub(relearnt);
-    let clean = right - helped;
-    if missed == 0 && helped == 0 {
-        return "Each comes back a little later next time, so it sticks.".to_string();
-    }
-    let the = |n: usize| if n == 1 { ("one", "s") } else { ("ones", "") };
-    let mut parts = Vec::new();
-    if still > 0 {
-        let (w, s) = the(still);
-        parts.push(if relearnt > 0 {
-            format!("the {w} still missed come{s} back in an hour")
-        } else {
-            format!("the {w} you missed come{s} back in an hour")
-        });
-    }
-    if relearnt > 0 {
-        let (w, s) = the(relearnt);
-        parts.push(format!(
-            "the {w} you got on another try come{s} back tomorrow"
-        ));
-    }
-    if helped > 0 {
-        let (w, s) = the(helped);
-        parts.push(format!(
-            "the {w} you needed a hint for come{s} back at the same gap, to try without it"
-        ));
-    }
-    if clean > 0 {
-        let who = if clean == 1 { "other" } else { "others" };
-        parts.push(format!("the {who} a little later each time"));
-    }
-    let mut note = parts.join("; ");
-    if let Some(first) = note.get(..1) {
-        note.replace_range(..1, &first.to_uppercase());
-    }
-    note + "."
-}
-
 fn keys_hint<'a>(options: usize) -> Element<'a, Message> {
     text(format!("Keys 1–{}", options.min(5)))
         .size(11)
@@ -5017,7 +4199,7 @@ fn attempt_after_watching(app: &App, msg: usize) -> Option<Message> {
         return None;
     }
     let concept = teaching_note(&m.text)?.concept;
-    Some(Message::ChatSuggest(slash::check_request("quiz", &concept)))
+    Some(Message::ChatSuggest(check_request("quiz", &concept)))
 }
 
 /// The line under an animation or video that offers the attempt.
@@ -6685,6 +5867,7 @@ mod tests {
     }
 
     use super::*;
+    use mnemo_core::teaching::Approach;
 
     #[test]
     fn thinking_and_spending_read_plainly() {
@@ -7024,7 +6207,7 @@ come back tomorrow; the other a little later each time."
         );
         // A check the learner asked for is as the reply before it: under a lesson the
         // explanation is still on screen, under a refresher's question nothing is.
-        let request = crate::slash::check_request("blank", "Cams");
+        let request = check_request("blank", "Cams");
         let m = chat(&[
             "Q",
             "A",
@@ -7038,18 +6221,10 @@ come back tomorrow; the other a little later each time."
         let m = chat(&["Refresher · Cams\n\nWhy.", "Try:", &request, "```blank…"]);
         assert!(asks_only(&m, 3));
         assert!(!asks_only(&chat(&[&request, "```blank…"]), 1));
-        assert!(crate::slash::is_check_request(
-            &crate::slash::check_request("quiz", "Cams")
-        ));
-        assert!(crate::slash::is_check_request(
-            &crate::slash::check_request("order", "Cams")
-        ));
-        assert!(!crate::slash::is_check_request(
-            "Give me a quick check on “”."
-        ));
-        assert!(!crate::slash::is_check_request(
-            "Give me a hint, not the answer."
-        ));
+        assert!(is_check_request(&check_request("quiz", "Cams")));
+        assert!(is_check_request(&check_request("order", "Cams")));
+        assert!(!is_check_request("Give me a quick check on “”."));
+        assert!(!is_check_request("Give me a hint, not the answer."));
         // In a mixed practice each check only asks; a question of the learner's own
         // afterwards gets an explanation.
         let practice = mnemo_core::practice::message(&["A", "B"], false);

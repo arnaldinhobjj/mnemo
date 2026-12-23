@@ -25,12 +25,13 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::video::{jitter, nap, Retry};
 
 pub const API_VERSION: &str = "2026-10-21";
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 /// Beta that turns on server-side refusal fallbacks.
-const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+pub const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
 /// Where to send requests and the key to send.
 #[derive(Clone)]
@@ -81,7 +82,7 @@ impl Model {
     }
 
     /// Haiku has no server-side fallback.
-    fn has_fallbacks(self) -> bool {
+    pub fn has_fallbacks(self) -> bool {
         !matches!(self, Model::Haiku)
     }
 }
@@ -162,7 +163,7 @@ impl Image {
         }
         Ok(Image {
             media_type,
-            data: crate::video::encode_base64(bytes),
+            data: crate::base64::encode(bytes),
         })
     }
 }
@@ -375,6 +376,7 @@ pub fn messages(turns: &[Turn]) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Retry {
     /// How patient a Claude request is: four tries, waiting about 2, 4 and 8 s between
     /// them, or what the API's `Retry-After` asks for (at most 32 s).
@@ -415,7 +417,7 @@ impl Failure {
 
 /// HTTP statuses that say "not now" rather than "never": rate limited, server trouble,
 /// overloaded.
-fn passing_status(code: u16) -> bool {
+pub fn passing_status(code: u16) -> bool {
     matches!(code, 429 | 500 | 502 | 503 | 504 | 529)
 }
 
@@ -423,6 +425,7 @@ fn passing_status(code: u16) -> bool {
 /// is set. Blocking. Always ends with [`Event::Done`] or [`Event::Failed`] unless cancelled.
 /// A busy Claude is asked again ([`Retry::chat`]), each wait announced with
 /// [`Event::Retrying`].
+#[cfg(not(target_arch = "wasm32"))]
 pub fn stream(
     config: &Config,
     req: &Request,
@@ -433,6 +436,7 @@ pub fn stream(
 }
 
 /// [`stream`] with a chosen retry policy.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn stream_with(
     config: &Config,
     req: &Request,
@@ -480,6 +484,7 @@ pub fn stream_with(
 }
 
 /// One request. `None` when the reply ended (done, or cancelled); otherwise why it failed.
+#[cfg(not(target_arch = "wasm32"))]
 fn try_once(
     config: &Config,
     req: &Request,
@@ -719,6 +724,77 @@ impl Parser {
     }
 }
 
+/// Reads a stream that arrives in pieces, for a caller that does its own networking (the
+/// web version, where the browser fetches). Feed it the body as it comes, then call
+/// [`Feed::end`].
+#[derive(Default)]
+pub struct Feed {
+    parser: Parser,
+    /// A line still arriving.
+    rest: Vec<u8>,
+    data: String,
+    shown: bool,
+}
+
+/// How a fed stream went wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped {
+    pub message: String,
+    /// Asking again may work, and repeats nothing: none of the reply was shown yet.
+    pub passing: bool,
+}
+
+impl Feed {
+    /// Takes the next bytes. Returns true once the reply is over (done or failed).
+    pub fn push(&mut self, bytes: &[u8], on_event: &mut impl FnMut(Event)) -> bool {
+        self.rest.extend_from_slice(bytes);
+        while let Some(end) = self.rest.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.rest.drain(..=end).collect();
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches(['\n', '\r']);
+            if let Some(d) = line.strip_prefix("data:") {
+                if !self.data.is_empty() {
+                    self.data.push('\n');
+                }
+                self.data.push_str(d.trim_start());
+            } else if line.is_empty() && self.handle(on_event) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn handle(&mut self, on_event: &mut impl FnMut(Event)) -> bool {
+        let data = std::mem::take(&mut self.data);
+        if data.is_empty() {
+            return false;
+        }
+        let shown = &mut self.shown;
+        self.parser.handle(&data, &mut |e: Event| {
+            *shown |= !matches!(e, Event::Started { .. } | Event::Thinking | Event::Usage(_));
+            on_event(e);
+        })
+    }
+
+    /// The body ended. `None` when the reply was complete, otherwise why it failed.
+    pub fn end(&mut self, on_event: &mut impl FnMut(Event)) -> Option<Stopped> {
+        self.push(b"\n\n", on_event);
+        let f = match self.parser.failure.take() {
+            Some(f) => f,
+            None if self.parser.done => return None,
+            None => Failure {
+                message: "The reply ended early.".into(),
+                passing: true,
+                retry_after: None,
+            },
+        };
+        Some(Stopped {
+            message: f.message,
+            passing: f.passing && !self.shown,
+        })
+    }
+}
+
 /// A message for an HTTP error status, using the API's own message when there is one.
 pub fn http_error(code: u16, body: &str) -> String {
     let detail = serde_json::from_str::<Value>(body)
@@ -754,6 +830,33 @@ pub(crate) mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
+
+    #[test]
+    fn a_reply_fed_in_small_pieces_reads_the_same() {
+        let sse = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"m\"}}\n\n\
+            data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"H\u{e9}llo\"}}\r\n\r\n\
+            data: {\"type\":\"message_stop\"}\n\n";
+        for size in [1, 3, 7, 1000] {
+            let (mut feed, mut events) = (Feed::default(), Vec::new());
+            for piece in sse.as_bytes().chunks(size) {
+                feed.push(piece, &mut |e| events.push(e));
+            }
+            assert_eq!(feed.end(&mut |e| events.push(e)), None);
+            assert!(
+                events.contains(&Event::Text("H\u{e9}llo".into())),
+                "{events:?}"
+            );
+            assert_eq!(events.len(), 3);
+        }
+        let mut feed = Feed::default();
+        feed.push(&sse.as_bytes()[..80], &mut |_| {});
+        let stopped = feed.end(&mut |_| {}).unwrap();
+        assert!(stopped.passing);
+        let mut feed = Feed::default();
+        let end = sse.find("data: {\"type\":\"message_stop").unwrap();
+        feed.push(&sse.as_bytes()[..end], &mut |_| {});
+        assert!(!feed.end(&mut |_| {}).unwrap().passing);
+    }
 
     fn turn(role: Role, text: &str) -> Turn {
         Turn::new(role, text)

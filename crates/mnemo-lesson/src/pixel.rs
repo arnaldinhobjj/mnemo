@@ -8,7 +8,7 @@
 //! them, and time moves in steps of a few frames a second. Text stays as text on top, so
 //! labels can still be read at any size.
 
-use iced::Color;
+use iced_core::Color;
 
 use crate::animations::{Geom, Paint, Shape, DESIGN_SIZE};
 

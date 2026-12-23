@@ -8,13 +8,20 @@
 //! hang or fill the app. Python is not run: that would need the learner's own Python,
 //! outside any sandbox.
 //!
+//! In a browser the page runs it itself, in a worker with the same limits.
+//!
 //! A reply's ```` ```playground ```` block holds the program as plain code (not JSON), so
 //! Claude writes it as it would any code block.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use web_time::Instant;
 
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{CatchResultExt, CaughtError, Context, Function, Runtime, Value};
 
 /// Longest a run may take.
@@ -68,6 +75,7 @@ impl Run {
 
 /// Shows any value the way a console would: strings as they are, the rest as JSON when it
 /// can be, else as JavaScript writes it.
+#[cfg(not(target_arch = "wasm32"))]
 const PRELUDE: &str = r#"
 (() => {
   const out = globalThis.__mnemo_out;
@@ -88,6 +96,7 @@ const PRELUDE: &str = r#"
 "#;
 
 /// Runs `code` in a fresh sandbox.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run(code: &str) -> Run {
     let start = Instant::now();
     let mut result = Run::default();

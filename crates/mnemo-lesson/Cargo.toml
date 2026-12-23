@@ -1,0 +1,16 @@
+[package]
+name = "mnemo-lesson"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mnemo-3d = { path = "../mnemo-3d" }
+mnemo-core = { path = "../mnemo-core" }
+mnemo-llm = { path = "../mnemo-llm" }
+# Only for `Color`: the same type the Mac app draws with, without a window or a renderer.
+iced_core = "0.14"
+
+[dev-dependencies]
+# Checks that the SVG frames are ones a real reader takes.
+resvg = "0.45"
