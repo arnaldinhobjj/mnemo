@@ -701,7 +701,7 @@ fn hint_box<'a>(hint: Hint) -> Element<'a, Message> {
 /// A memory card in a review: its front with **Hint** and **Show answer**; once turned,
 /// its back and the three marks. A missed card stays up with its answer.
 pub fn face<'a>(app: &'a App, r: &'a Review, card: &'a Card, f: &'a Flash) -> Column<'a, Message> {
-    let mut col = column![text(f.front.clone()).size(16).color(TEXT)].spacing(10);
+    let mut col = column![text(f.front.clone()).size(20).color(TEXT)].spacing(10);
     if let Some(p) = &f.picture {
         col = col.push(crate::occlude::picture(p, r.turned));
     }

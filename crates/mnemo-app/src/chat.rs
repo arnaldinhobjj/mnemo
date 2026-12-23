@@ -3080,6 +3080,11 @@ part of it."
     .into()
 }
 
+/// Whether the composer is the large one on the board, under Mnemo's opening question.
+fn on_home(app: &App) -> bool {
+    app.conversation.is_empty() && crate::board::stage(app) == crate::board::Stage::Lesson
+}
+
 /// Reviewing quick checks from earlier lessons, one at a time, on the empty chat.
 fn review_card<'a>(app: &'a App, r: &'a crate::Review) -> Element<'a, Message> {
     let semibold = Font {
@@ -3216,7 +3221,7 @@ yourself, then turn the card."
         }
         match &r.check {
             Check::Choice(q) => {
-                col = col.push(text(q.question.clone()).size(15).color(TEXT));
+                col = col.push(text(q.question.clone()).size(20).color(TEXT));
                 if !r.answered() {
                     // How sure they are is asked on a first try only: after seeing the
                     // answer it says nothing about how well they judge what they know.
@@ -6022,7 +6027,7 @@ fn composer_controls(app: &App) -> Element<'_, Message> {
             );
         }
         both.into()
-    } else if typed || (app.conversation.is_empty() && app.first_run.is_none()) {
+    } else if typed || on_home(app) {
         // The home screen has its own, larger Talk key.
         send.into()
     } else {
