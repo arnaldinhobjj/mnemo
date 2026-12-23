@@ -472,13 +472,18 @@ fn speech<'a>(
     shown: Option<((usize, usize), &'a ReplyBlock)>,
 ) -> Element<'a, Message> {
     let mut col = Column::new().spacing(10).width(Length::Fill);
-    let line = said(app).or_else(|| match shown? {
-        (_, ReplyBlock::Predict(_)) => None,
-        (k, ReplyBlock::Animation(a)) => Some(a.caption(clock(app, k).t)),
-        (k, ReplyBlock::Scene(s)) => Some(s.caption(clock(app, k).t)),
-        (_, ReplyBlock::Model(m)) => (!m.note.is_empty()).then(|| m.note.clone()),
-        _ => None,
-    });
+    let line = said(app)
+        .or_else(|| drawing(app).map(str::to_string))
+        .or_else(|| match shown? {
+            (_, ReplyBlock::Predict(_)) => None,
+            (k, ReplyBlock::Animation(a)) => Some(a.caption(clock(app, k).t)),
+            (k, ReplyBlock::Scene(s)) => Some(s.caption(clock(app, k).t)),
+            (_, ReplyBlock::Plot(_)) => {
+                Some("Point at a curve to read it, or change it below.".to_string())
+            }
+            (_, ReplyBlock::Model(m)) => (!m.note.is_empty()).then(|| m.note.clone()),
+            _ => None,
+        });
     if let Some(line) = line {
         col = col.push(text(line).size(21).line_height(1.3).color(ON_NIGHT));
     }
@@ -542,6 +547,24 @@ fn speech<'a>(
         }
     }
     col.into()
+}
+
+/// While a picture is still being written: what Mnemo is doing, so the wait has a reason.
+fn drawing(app: &App) -> Option<&'static str> {
+    let m = app.conversation.messages.last().filter(|m| m.streaming)?;
+    unfinished_picture(&m.text)
+}
+
+/// The kind of picture `text` ends in the middle of, in Mnemo's words.
+fn unfinished_picture(text: &str) -> Option<&'static str> {
+    let (at, words) = [
+        ("```scene", "I'm drawing this for you…"),
+        ("```model", "I'm building this for you…"),
+    ]
+    .into_iter()
+    .filter_map(|(fence, words)| text.rfind(fence).map(|at| (at + fence.len(), words)))
+    .max_by_key(|(at, _)| *at)?;
+    (!text[at..].contains("\n```")).then_some(words)
 }
 
 /// The sentence being said aloud, if any.
@@ -720,7 +743,8 @@ fn mood(app: &App) -> (Mood, f32) {
             .conversation
             .messages
             .last()
-            .is_some_and(|m| m.streaming && !m.text.trim().is_empty());
+            .is_some_and(|m| m.streaming && !m.text.trim().is_empty())
+            && drawing(app).is_none();
         return if started {
             (telling, 0.5 + 0.4 * (app.mascot_t * 9.0).sin())
         } else {
@@ -728,4 +752,18 @@ fn mood(app: &App) -> (Mood, f32) {
         };
     }
     (Mood::Idle, 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_being_written_says_so_until_it_is_whole() {
+        assert_eq!(unfinished_picture("Your heart is"), None);
+        assert!(unfinished_picture("```scene\nheart").is_some());
+        assert!(unfinished_picture("```scene\nheart\n```\nSo").is_none());
+        let second = "```scene\nheart\n```\nSo\n```model\ntitle: x";
+        assert!(unfinished_picture(second).unwrap().contains("building"));
+    }
 }

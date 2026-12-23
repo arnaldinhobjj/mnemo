@@ -7227,6 +7227,20 @@ come back tomorrow; the other a little later each time."
     }
 
     #[test]
+    fn a_model_the_tutor_made_goes_on_the_board() {
+        let model = |body: &str| format!("Look:\n\n```model\n{body}\n```\n\nWhich legs move?");
+        let made = blocks(&model(mnemo_3d::maker::samples::SPIDER));
+        assert!(matches!(&made[1], ReplyBlock::Model(m) if m.can_run()));
+        assert_eq!(made.len(), 3);
+        // Half written it is hidden; with nothing in it to build it is dropped.
+        let half = model(mnemo_3d::maker::samples::SPIDER);
+        assert_eq!(blocks(&half[..half.len() / 2]).len(), 1);
+        assert!(!blocks(&model("nothing here"))
+            .iter()
+            .any(|b| matches!(b, ReplyBlock::Model(_))));
+    }
+
+    #[test]
     fn video_blocks_become_cards_but_not_for_english() {
         let video = "```video\n{\"subject\": \"Physics\", \"title\": \"Why the sky is blue\", \
                      \"scenes\": [{\"visual\": \"Sunlight hits air\", \"narration\": \"Blue \

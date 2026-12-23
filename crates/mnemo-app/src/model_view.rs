@@ -666,7 +666,6 @@ impl shader::Primitive for ModelPrimitive {
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
 }
-const NIGHT: Color = rgb(0x14, 0x17, 0x3a);
 const DUSK: Color = rgb(0x2d, 0x2a, 0x6b);
 const GOLD: Color = rgb(0xff, 0xc8, 0x3d);
 const CYAN: Color = rgb(0x7c, 0xf0, 0xff);

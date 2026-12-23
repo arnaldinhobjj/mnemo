@@ -3,12 +3,11 @@
 //! calculator). Pointing at the graph reads off x and y.
 
 use iced::alignment;
-use iced::font::Weight;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, Text};
 use iced::widget::{button, canvas as canvas_widget, container, row, text, text_input};
 use iced::widget::{Column, Space};
-use iced::{Alignment, Color, Element, Font, Length, Pixels, Point, Rectangle, Renderer, Theme};
+use iced::{Alignment, Color, Element, Length, Pixels, Point, Rectangle, Renderer, Theme};
 use mnemo_core::plot::Plot;
 
 use crate::ui::{self, icon, FAINT, MUTED, TEXT};
@@ -57,15 +56,6 @@ pub fn card<'a>(
         })
         .collect();
     let mut col = Column::new().spacing(10);
-    let title = if plot.title.is_empty() {
-        "Graph"
-    } else {
-        plot.title.as_str()
-    };
-    col = col.push(text(title).size(14).font(Font {
-        weight: Weight::Semibold,
-        ..ui::BODY
-    }));
     col = col.push(
         canvas_widget(Graph {
             plot: plot.clone(),
