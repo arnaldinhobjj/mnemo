@@ -21,7 +21,7 @@ pub trait Drawn {
 impl Drawn for Animation {
     fn diagram(&self, t: f32) -> Diagram {
         Diagram {
-            shapes: animations::frame(*self, t),
+            shapes: animations::draw(*self, t),
         }
     }
 }
@@ -34,15 +34,7 @@ impl Drawn for Scene {
     }
 }
 
-/// An animation on the finer grid, for showing it large. (Named animations loop freely:
-/// they have no beats to hold.)
-pub fn board_diagram(anim: Animation, t: f32) -> Diagram {
-    Diagram {
-        shapes: animations::frame_on(anim, t, crate::pixel::BOARD_COLS),
-    }
-}
-
-/// A scene for the board: on the finer pixel grid, with a ring round the thing under the
+/// A scene for the stage, with a ring round the thing under the
 /// pointer. A click on a thing publishes `on_ask` of its label.
 pub fn board<'a, Message>(
     scene: &Scene,
@@ -50,7 +42,7 @@ pub fn board<'a, Message>(
     on_ask: impl Fn(String) -> Message + 'a,
 ) -> AskDiagram<'a, Message> {
     AskDiagram {
-        shapes: scene.board_frame(t),
+        shapes: scene.frame(t),
         things: scene.things_at(t),
         on_ask: Box::new(on_ask),
     }
@@ -124,20 +116,6 @@ fn paint(renderer: &Renderer, size: Size, layers: &[&[Shape]]) -> Geometry {
                         }
                     }),
                     Geom::Circle { c, r } => Path::circle(pt(c), r * s),
-                    Geom::Rect {
-                        x,
-                        y,
-                        w,
-                        h,
-                        radius: 0.0,
-                    } => {
-                        // A pixel of the picture: its edges go to half points, so that
-                        // neighbours meet exactly and look sharp.
-                        let snap = |v: f32| (v * 2.0).round() / 2.0;
-                        let (a, b) = (pt((x, y)), pt((x + w, y + h)));
-                        let a = Point::new(snap(a.x), snap(a.y));
-                        Path::rectangle(a, Size::new(snap(b.x) - a.x, snap(b.y) - a.y))
-                    }
                     Geom::Rect { x, y, w, h, radius } => Path::rounded_rectangle(
                         pt((x, y)),
                         Size::new(w * s, h * s),
@@ -152,9 +130,10 @@ fn paint(renderer: &Renderer, size: Size, layers: &[&[Shape]]) -> Geometry {
                             .with_color(color)
                             .with_line_cap(canvas::LineCap::Round)
                             .with_line_join(canvas::LineJoin::Round);
+                        let dash = [4.0 * s, 4.0 * s];
                         if dashed {
                             st.line_dash = LineDash {
-                                segments: &[4.0, 4.0],
+                                segments: &dash,
                                 offset: 0,
                             };
                         }
@@ -187,7 +166,7 @@ fn paint(renderer: &Renderer, size: Size, layers: &[&[Shape]]) -> Geometry {
     frame.into_geometry()
 }
 
-/// A picture whose labelled things can be pointed at: the one under the pointer gets a soft
+/// A picture whose labelled things can be pointed at: the one under the pointer gets a
 /// ring and a hand cursor, and a click publishes a message with its label. Clicks on
 /// anything else are left for the widgets around it. Made by
 /// [`board`].

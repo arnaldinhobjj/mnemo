@@ -11,7 +11,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::CanvasRenderingContext2d;
 
 use crate::engine::Engine;
-use crate::{api, look, three};
+use crate::{api, three};
 
 #[wasm_bindgen(start)]
 fn start() {
@@ -178,7 +178,7 @@ impl Picture {
     ) {
         match &self.0 {
             Drawn::Scene(s) => {
-                paint(ctx, &s.bare(beat, secs, before));
+                paint(ctx, &s.beat_frame(beat, secs, before));
                 if let Some(name) = picked {
                     let things = s.things_at(s.hold_after(beat, secs, before));
                     if let Some(thing) = things.iter().find(|x| x.visible && x.label == name) {
@@ -203,7 +203,7 @@ impl Picture {
 
 fn paint(ctx: &CanvasRenderingContext2d, shapes: &[Shape]) {
     let css = |c: &mnemo_lesson::Color| {
-        let [r, g, b] = look::graphite([c.r, c.g, c.b]).map(|v| (v * 255.0).round());
+        let [r, g, b] = [c.r, c.g, c.b].map(|v| (v * 255.0).round());
         format!("rgba({r},{g},{b},{:.3})", c.a)
     };
     ctx.set_line_cap("round");

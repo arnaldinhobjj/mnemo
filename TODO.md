@@ -5,13 +5,14 @@ Working list of everything still to build or check. Sections follow the mileston
 
 ## Now (open items from the current work)
 
+- [x] New look, Graphite (2026-12-23), after the night classroom look was turned down as cheap: neutral greys, one near-white action, Hanken Grotesk, a sidebar with names, smooth lesson pictures instead of pixel art, no mascot, calmer palace colours (`ui.rs`, `board.rs`, `scenes.rs`, `animations.rs`, `renderer.rs`).
+- [ ] `pixel.rs` and `mascot.rs` are no longer used on screen: delete them once the 8-bit lesson videos no longer need them.
 - [x] Rebuild of the whole app (2026-12-22): the board and the conversation side by side, a rail of places, the night classroom look, lessons as a conversation, drawing on the picture (`board.rs`, `sketch.rs`, `ui.rs`; why it teaches this way: `docs/research/learning-by-conversation-and-pictures.md`).
 
 - [x] Web version (2026-12-23): Mnemo in a browser beside the Mac app, with the learner's own Claude key and no server (`crates/mnemo-lesson`, `crates/mnemo-web`, `web/`). Lessons with moving pictures, every kind of check, reviews, cards, the memory palace and 3D models in Three.js, the mind map, talking.
 - [?] Web version: only checked in Chromium against `scripts/mock_claude.py`. Try a real key; a real microphone and speakers (whether Mnemo hears itself: `isEcho` in `web/src/talk.ts`); Safari and Firefox; a slow laptop's frame rate with the engine running.
 - [ ] Web version: where to host it (any static host works; Arnaldo decides).
 - [ ] Web version: not there yet: explainer videos, a local AI, the AI team, Research first, projects and files, photos and drawing on the picture, the study plan, roleplay set-up, picture cards, moving lessons between the Mac app and the browser.
-- [ ] Web version: scenes keep the older bright colours, softened by `mnemo_web::look`; drop that once the scenes themselves are recoloured for Graphite.
 
 - [x] Local AI: connect a model running on this computer through any OpenAI-compatible server (Ollama, LM Studio, llama.cpp's server) from the **AI team** card (`mnemo_llm::local`, `Settings/ai.json`). It answers the chat like Claude does; no web search, so Research first stays with Claude.
 - [x] AI team: an orchestrator hands each message to the best-fitting specialist (Tutor, Quiz maker, Card maker, Coach), checks the reply and sends it back with what to fix, at most twice (`mnemo_core::team`, `mnemo_app::team`). Off by default; each seat can use a different AI.

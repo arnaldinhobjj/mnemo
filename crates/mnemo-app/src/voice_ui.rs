@@ -198,11 +198,6 @@ pub fn talk_button(app: &App) -> Element<'_, Message> {
     talk_key(app, 14.0, [7, 14])
 }
 
-/// The same key, large, under Mnemo's opening question.
-pub fn big_talk_button(app: &App) -> Element<'_, Message> {
-    talk_key(app, 18.0, [12, 24])
-}
-
 fn talk_key(app: &App, size: f32, padding: [u16; 2]) -> Element<'_, Message> {
     let v = &app.voice;
     let talking = app.talk.is_some();

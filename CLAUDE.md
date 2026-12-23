@@ -14,14 +14,14 @@ read its two tables before adding or changing a way Mnemo teaches).
   models the tutor makes (`maker.rs`: the ```` ```model ```` block, its guide in `maker/guide.md`, samples in `maker/samples/`;
   `physics.rs`: running them with rapier3d).
 - `crates/mnemo-app`: iced 0.14 app, wgpu renderer, `board.rs` (the window's shape: the
-  rail, the drawer and the board, which shows the lesson's picture, what is being said and the talking controls), `sketch.rs` (drawing on the picture to
-  ask about it), `mascot.rs` (Mnemo as a character, with a mood per thing it does),
+  sidebar, the drawer and the stage, which shows the lesson's picture, what is being said and the talking controls), `sketch.rs` (drawing on the picture to
+  ask about it), `mascot.rs` and `pixel.rs` (an earlier pixel-art look, not used on screen),
   `narration.rs` (which line of a reply is being said and the picture's step that goes with
   it), `model_view.rs` (a 3D model the tutor made, on the board),
   sidebar (Files / Activity / You / Part),
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
   (`palace_view.rs`), the chat's teaching animations (`animations.rs`; the scene the tutor
-  draws for every explanation is `scenes.rs`; both are shown as pixel art by `pixel.rs`) and the keyboard
+  draws for every explanation is `scenes.rs`; both are smooth shapes on the dark stage) and the keyboard
   shortcuts, their sheet and the ⌘K search panel (`shortcuts.rs`).
 - `crates/mnemo-core`: projects, chats, the activity log, the stored memory palace and its
   review reminders, explainer video storyboards (`video.rs`) and adaptive teaching

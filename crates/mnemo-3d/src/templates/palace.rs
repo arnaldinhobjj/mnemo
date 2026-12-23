@@ -1461,32 +1461,32 @@ struct Look {
 fn look(style: usize) -> Look {
     match style % STYLES.len() {
         1 => Look {
-            walls: rgb(245, 232, 205),
-            trim: rgb(150, 110, 70),
-            floor: rgb(196, 160, 120),
-            roof: rgb(205, 40, 40),
-            lawn: rgb(95, 160, 80),
+            walls: rgb(222, 212, 194),
+            trim: rgb(124, 98, 74),
+            floor: rgb(166, 138, 108),
+            roof: rgb(150, 74, 62),
+            lawn: rgb(74, 96, 76),
         },
         2 => Look {
-            walls: rgb(120, 190, 200),
+            walls: rgb(150, 172, 180),
             trim: ENAMEL,
-            floor: rgb(230, 225, 210),
-            roof: rgb(70, 140, 200),
-            lawn: rgb(110, 170, 90),
+            floor: rgb(206, 200, 188),
+            roof: rgb(82, 112, 146),
+            lawn: rgb(78, 100, 80),
         },
         3 => Look {
-            walls: rgb(170, 160, 190),
-            trim: rgb(70, 50, 100),
-            floor: rgb(120, 100, 90),
-            roof: rgb(90, 50, 150),
-            lawn: rgb(80, 140, 85),
+            walls: rgb(158, 154, 170),
+            trim: rgb(76, 68, 92),
+            floor: rgb(116, 102, 94),
+            roof: rgb(84, 74, 112),
+            lawn: rgb(70, 90, 74),
         },
         _ => Look {
-            walls: rgb(250, 190, 210),
+            walls: rgb(214, 210, 204),
             trim: ENAMEL,
-            floor: rgb(240, 225, 200),
-            roof: rgb(130, 210, 220),
-            lawn: rgb(120, 180, 90),
+            floor: rgb(186, 160, 130),
+            roof: rgb(96, 108, 122),
+            lawn: rgb(76, 98, 78),
         },
     }
 }
@@ -1749,7 +1749,7 @@ fn roof_shapes(style: usize, w: f32, d: f32, y: f32, lk: &Look, seed: u32) -> Ve
                 bx([4.0, rise * 0.8, 4.0]),
                 p(cx + w * 0.25, y + rise * 0.7, cz - d * 0.2),
                 UP,
-                rgb(240, 120, 150),
+                rgb(150, 74, 62),
             ));
             for k in 0..4 {
                 s.push(painted(
@@ -2016,7 +2016,7 @@ pub fn palace_with_roofs(houses: &[PalaceHouse], roofs: bool) -> (AssemblySpec, 
                     rbox([60.0, 1.0, 60.0], 2.0),
                     p(0.0, -0.5, 0.0),
                     UP,
-                    rgb(120, 180, 90),
+                    rgb(76, 98, 78),
                 ),
                 painted(cyl(0.6, 12.0), p(0.0, 6.0, 0.0), UP, DARK_WOOD),
                 painted(rbox([12.0, 5.0, 0.8], 0.4), p(0.0, 12.0, 0.0), UP, ENAMEL),

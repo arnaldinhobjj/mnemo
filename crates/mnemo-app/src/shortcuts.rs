@@ -72,8 +72,8 @@ pub const SHEET: [(&str, &[(&str, &str)]); 5] = [
         &[
             ("⌘ /", "Show or hide this list"),
             ("⌘ ⇧ P", "Run a command by name"),
-            ("⌘ N", "Start a new chat"),
-            ("⌘ K", "Search chats, notes, cards, papers and the palace"),
+            ("⌘ N", "Start a new lesson"),
+            ("⌘ K", "Search lessons, notes, cards, papers and the palace"),
             ("⌘ +, ⌘ −, ⌘ 0", "Bigger, smaller or usual text size"),
         ],
     ),
@@ -167,7 +167,7 @@ pub fn sheet<'a>() -> Element<'a, Message> {
             .center_y(Length::Fill)
             .style(|_: &Theme| container::Style {
                 background: Some(Background::Color(Color {
-                    a: 0.35,
+                    a: 0.55,
                     ..Color::BLACK
                 })),
                 ..container::Style::default()
@@ -207,7 +207,7 @@ pub fn search<'a>(app: &'a App) -> Element<'a, Message> {
     use mnemo_core::search::Hit;
     let query = app.search_all.as_deref().unwrap_or_default();
     let mut col = column![
-        text_input("Search chats, notes, cards, papers and the palace", query)
+        text_input("Search lessons, notes, cards, papers and the palace", query)
             .id(SEARCH_ALL)
             .on_input(Message::SearchAll)
             .on_submit(Message::SearchPick(0))
@@ -274,7 +274,7 @@ pub fn search<'a>(app: &'a App) -> Element<'a, Message> {
             })
             .style(|_: &Theme| container::Style {
                 background: Some(Background::Color(Color {
-                    a: 0.35,
+                    a: 0.55,
                     ..Color::BLACK
                 })),
                 ..container::Style::default()

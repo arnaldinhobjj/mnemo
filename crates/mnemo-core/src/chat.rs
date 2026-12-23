@@ -58,10 +58,10 @@ impl Conversation {
         self.messages.is_empty()
     }
 
-    /// The first question, shortened, or "New chat".
+    /// The first question, shortened, or "New lesson".
     pub fn title(&self) -> String {
         let Some(first) = self.messages.iter().find(|m| m.speaker == Speaker::User) else {
-            return "New chat".into();
+            return "New lesson".into();
         };
         // A teach-back or a refresher is titled by its heading line alone.
         let text = if headed(&first.text) {
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn title_comes_from_the_first_question() {
         let mut c = Conversation::default();
-        assert_eq!(c.title(), "New chat");
+        assert_eq!(c.title(), "New lesson");
         c.push_user("  How does a\n four-stroke engine work? ");
         assert_eq!(c.title(), "How does a four-stroke engine work?");
         let mut long = Conversation::default();

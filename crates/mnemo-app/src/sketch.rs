@@ -55,32 +55,35 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb8(r, g, b)
 }
 
-const NIGHT: Color = rgb(0x14, 0x17, 0x3a);
-const NIGHT_RAISED: Color = rgb(0x1e, 0x21, 0x50);
-const NIGHT_LIGHT: Color = rgb(0x2d, 0x2a, 0x6b);
-const GOLD: Color = rgb(0xff, 0xc8, 0x3d);
-const CYAN: Color = rgb(0x7c, 0xf0, 0xff);
-const PINK: Color = rgb(0xff, 0x7e, 0xb6);
-const PAPER: Color = rgb(0xf6, 0xf7, 0xfc);
-const INK: Color = rgb(0x1b, 0x1d, 0x3a);
+// The app's palette (`ui.rs`): the stage, a card, a raised control and its line, text.
+const STAGE: Color = rgb(0x14, 0x15, 0x16);
+const CARD: Color = rgb(0x24, 0x26, 0x28);
+const RAISED: Color = rgb(0x33, 0x36, 0x3a);
+const LINE: Color = rgb(0x46, 0x4a, 0x4e);
+const LIGHT: Color = rgb(0xf1, 0xf2, 0xf3);
+const ACCENT: Color = rgb(0xe9, 0xeb, 0xed);
+// The pens: clearer than the pictures' own colours, so a drawing stands out from them.
+const YELLOW: Color = rgb(0xf2, 0xc9, 0x4c);
+const BLUE: Color = rgb(0x6f, 0xb7, 0xf2);
+const PINK: Color = rgb(0xf2, 0x8f, 0xb8);
 
 /// The pen's colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Pen {
     #[default]
-    Gold,
-    Cyan,
+    Yellow,
+    Blue,
     Pink,
     White,
 }
 
 impl Pen {
-    pub const ALL: [Pen; 4] = [Pen::Gold, Pen::Cyan, Pen::Pink, Pen::White];
+    pub const ALL: [Pen; 4] = [Pen::Yellow, Pen::Blue, Pen::Pink, Pen::White];
 
     pub fn name(self) -> &'static str {
         match self {
-            Pen::Gold => "Gold",
-            Pen::Cyan => "Light blue",
+            Pen::Yellow => "Yellow",
+            Pen::Blue => "Light blue",
             Pen::Pink => "Pink",
             Pen::White => "White",
         }
@@ -88,10 +91,10 @@ impl Pen {
 
     pub fn color(self) -> Color {
         match self {
-            Pen::Gold => GOLD,
-            Pen::Cyan => CYAN,
+            Pen::Yellow => YELLOW,
+            Pen::Blue => BLUE,
             Pen::Pink => PINK,
-            Pen::White => PAPER,
+            Pen::White => LIGHT,
         }
     }
 }
@@ -156,7 +159,7 @@ pub enum Msg {
 /// What the drawing is laid over when it becomes a picture.
 #[derive(Debug, Clone, Copy)]
 pub enum Background<'a> {
-    /// The empty night board.
+    /// The empty stage.
     Night,
     /// An animation's or a scene's shapes, in the 320 × 200 design box.
     Shapes(&'a [Shape]),
@@ -435,7 +438,7 @@ impl Sketch {
     /// learner.
     pub fn to_png(&self, background: Background, size: Size) -> Result<Vec<u8>, String> {
         if self.is_empty() {
-            return Err("Draw something on the board first.".into());
+            return Err("Draw something on the picture first.".into());
         }
         let failed = || "The drawing could not be turned into a picture.".to_string();
         if !(size.width >= 1.0 && size.height >= 1.0 && size.width.max(size.height).is_finite()) {
@@ -451,7 +454,7 @@ impl Sketch {
             let w = (size.width * scale).round().max(1.0);
             let h = (size.height * scale).round().max(1.0);
             let mut pixels = tiny_skia::Pixmap::new(w as u32, h as u32).ok_or_else(failed)?;
-            let mut behind = night(w, h);
+            let mut behind = empty(w, h);
             if let Background::Shapes(shapes) = background {
                 let (dw, dh) = DESIGN_SIZE;
                 let b = fitted(Size::new(w, h), dw / dh);
@@ -640,7 +643,7 @@ fn curve(pts: &[Point]) -> Vec<(Point, Point)> {
 fn passes(s: &Stroke, height: f32) -> [(Color, f32, f32); 2] {
     let width = (s.width.share() * height).max(2.0);
     [
-        (NIGHT, width + (width * 0.5).clamp(1.5, 4.0), 0.55),
+        (STAGE, width + (width * 0.5).clamp(1.5, 4.0), 0.55),
         (s.pen.color(), width, 1.0),
     ]
 }
@@ -665,14 +668,11 @@ fn hex(c: Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// The empty night board.
-fn night(w: f32, h: f32) -> String {
+/// The empty stage.
+fn empty(w: f32, h: f32) -> String {
     format!(
-        "<defs><linearGradient id=\"night\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\
-         <stop offset=\"0\" stop-color=\"{}\"/><stop offset=\"1\" stop-color=\"{}\"/>\
-         </linearGradient></defs><rect width=\"{w}\" height=\"{h}\" fill=\"url(#night)\"/>",
-        hex(NIGHT),
-        hex(NIGHT_LIGHT)
+        "<rect width=\"{w}\" height=\"{h}\" fill=\"{}\"/>",
+        hex(STAGE)
     )
 }
 
@@ -702,22 +702,20 @@ fn paint(elements: &str, pixels: &mut tiny_skia::Pixmap) -> Option<()> {
 
 fn fonts(system: bool) -> Arc<usvg::fontdb::Database> {
     let mut db = usvg::fontdb::Database::new();
-    db.load_font_data(
-        include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf").to_vec(),
-    );
+    db.load_font_data(include_bytes!("../assets/fonts/HankenGrotesk-Regular.ttf").to_vec());
     if system {
         db.load_system_fonts();
     }
-    db.set_sans_serif_family("Atkinson Hyperlegible Next");
+    db.set_sans_serif_family("Hanken Grotesk");
     Arc::new(db)
 }
 
 /// Reads a picture file, the right way up, no larger than it will be shown in `w` × `h`.
 fn photo(path: &FilePath, w: f32, h: f32) -> Result<tiny_skia::Pixmap, String> {
     use image::ImageDecoder;
-    let failed = || "The picture on the board could not be read.".to_string();
+    let failed = || "The picture could not be read.".to_string();
     if std::fs::metadata(path).map_err(|_| failed())?.len() > MAX_FILE {
-        return Err("The picture on the board is too large to draw on.".into());
+        return Err("The picture is too large to draw on.".into());
     }
     let mut decoder = image::ImageReader::open(path)
         .and_then(|r| r.with_guessed_format())
@@ -894,7 +892,7 @@ impl<Message> canvas::Program<Message> for Layer<'_, Message> {
             }
             if let Some(at) = eraser {
                 let ring = Path::circle(at, (ERASER * b.height).max(4.0));
-                for (colour, width) in [(NIGHT, 3.5), (PAPER, 1.5)] {
+                for (colour, width) in [(STAGE, 3.5), (LIGHT, 1.5)] {
                     let line = canvas::Stroke::default()
                         .with_color(colour)
                         .with_width(width);
@@ -954,7 +952,7 @@ fn picture<'a, M: 'a>(handle: &LazyLock<svg::Handle>, live: bool) -> Element<'a,
         .style(move |_: &Theme, _| svg::Style {
             color: Some(Color {
                 a: if live { 1.0 } else { 0.35 },
-                ..PAPER
+                ..LIGHT
             }),
         })
         .into()
@@ -965,12 +963,12 @@ fn tool(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
-            background: (chosen || hot).then_some(Fill::Color(NIGHT_LIGHT)),
-            text_color: PAPER,
+            background: (chosen || hot).then_some(Fill::Color(RAISED)),
+            text_color: LIGHT,
             border: Border {
-                color: if chosen { PAPER } else { Color::TRANSPARENT },
-                width: 1.5,
-                radius: 9.0.into(),
+                color: if chosen { LIGHT } else { Color::TRANSPARENT },
+                width: 1.0,
+                radius: 7.0.into(),
             },
             ..button::Style::default()
         }
@@ -979,14 +977,14 @@ fn tool(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 
 fn ask_style(_: &Theme, status: button::Status) -> button::Style {
     let (background, text_color) = match status {
-        button::Status::Disabled => (NIGHT_LIGHT, Color { a: 0.5, ..PAPER }),
-        button::Status::Hovered => (rgb(0xff, 0xd6, 0x6b), INK),
-        _ => (GOLD, INK),
+        button::Status::Disabled => (RAISED, Color { a: 0.5, ..LIGHT }),
+        button::Status::Hovered => (LIGHT, STAGE),
+        _ => (ACCENT, STAGE),
     };
     button::Style {
         background: Some(Fill::Color(background)),
         text_color,
-        border: border::rounded(999),
+        border: border::rounded(8),
         ..button::Style::default()
     }
 }
@@ -1001,9 +999,9 @@ pub fn toolbar<'a, Message: Clone + 'a>(
         let note = container(text(says).size(12))
             .padding([4, 8])
             .style(|_: &Theme| container::Style {
-                background: Some(Fill::Color(PAPER)),
-                text_color: Some(INK),
-                border: border::rounded(8),
+                background: Some(Fill::Color(RAISED)),
+                text_color: Some(LIGHT),
+                border: border::rounded(6),
                 ..container::Style::default()
             });
         tooltip(what, note, tooltip::Position::Top).gap(6).into()
@@ -1029,7 +1027,7 @@ pub fn toolbar<'a, Message: Clone + 'a>(
     let divider = || -> Element<'a, Message> {
         container(Space::new().width(1).height(20))
             .style(|_: &Theme| container::Style {
-                background: Some(Fill::Color(Color { a: 0.2, ..PAPER })),
+                background: Some(Fill::Color(Color { a: 0.2, ..LIGHT })),
                 ..container::Style::default()
             })
             .into()
@@ -1047,7 +1045,7 @@ pub fn toolbar<'a, Message: Clone + 'a>(
         Width::Thick => (13.0, "Thick line. Click for thin"),
     };
     let width = square(
-        dot(size, PAPER),
+        dot(size, LIGHT),
         false,
         Some(Msg::Width(sketch.width.next())),
     );
@@ -1083,7 +1081,7 @@ pub fn toolbar<'a, Message: Clone + 'a>(
         .push(divider());
     if sketch.is_full() {
         tools = tools.push(
-            text("The board is full. Erase a line to draw more.")
+            text("The drawing is full. Erase a line to draw more.")
                 .size(12)
                 .wrapping(text::Wrapping::None),
         );
@@ -1094,12 +1092,12 @@ pub fn toolbar<'a, Message: Clone + 'a>(
         container(tools)
             .padding(6)
             .style(|_: &Theme| container::Style {
-                background: Some(Fill::Color(NIGHT_RAISED)),
-                text_color: Some(PAPER),
+                background: Some(Fill::Color(CARD)),
+                text_color: Some(LIGHT),
                 border: Border {
-                    color: Color { a: 0.18, ..PAPER },
+                    color: LINE,
                     width: 1.0,
-                    radius: 14.0.into(),
+                    radius: 12.0.into(),
                 },
                 ..container::Style::default()
             }),
@@ -1375,7 +1373,7 @@ mod tests {
                 at: (10.0, 10.0),
                 text: "a \u{1} < b".into(),
                 size: 9.0,
-                color: PAPER,
+                color: LIGHT,
                 centred: false,
             },
         ];
@@ -1386,9 +1384,9 @@ mod tests {
         let png = image::load_from_memory(&png).unwrap().into_rgba8();
         assert_eq!(png.dimensions(), (1000, 400));
         for x in [345, 500, 655] {
-            assert!(pixel(&png, x, 200, GOLD), "the line at {x}");
+            assert!(pixel(&png, x, 200, YELLOW), "the line at {x}");
         }
-        assert!(!pixel(&png, 320, 200, GOLD) && !pixel(&png, 680, 200, GOLD));
+        assert!(!pixel(&png, 320, 200, YELLOW) && !pixel(&png, 680, 200, YELLOW));
         assert!(pixel(&png, 500, 300, red) && !pixel(&png, 100, 300, red));
         // A large board comes out smaller, the same shape.
         let png = s
@@ -1396,7 +1394,7 @@ mod tests {
             .unwrap();
         let png = image::load_from_memory(&png).unwrap().into_rgba8();
         assert_eq!(png.dimensions(), (1280, 800));
-        assert!(pixel(&png, 640, 400, GOLD) && pixel(&png, 5, 2, NIGHT));
+        assert!(pixel(&png, 640, 400, YELLOW) && pixel(&png, 5, 2, STAGE));
     }
 
     #[test]
@@ -1422,7 +1420,7 @@ mod tests {
         let png = image::load_from_memory(&png).unwrap().into_rgba8();
         let (w, h) = png.dimensions();
         assert!((w as f32 / h as f32 - 2.0).abs() < 0.02);
-        assert!(pixel(&png, w / 2, h / 2, GOLD));
+        assert!(pixel(&png, w / 2, h / 2, YELLOW));
         std::fs::write(&file, b"not a picture").unwrap();
         assert!(s.to_png(Background::Image(&file), size).is_err());
         assert!(s
