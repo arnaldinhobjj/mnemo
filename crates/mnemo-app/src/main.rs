@@ -4920,7 +4920,7 @@ impl App {
                     } else if p.player.is_playing() {
                         p.player.pause();
                     } else {
-                        p.player.play();
+                        self.play_on();
                     }
                 }
             }

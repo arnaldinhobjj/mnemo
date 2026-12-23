@@ -366,7 +366,8 @@ impl Shared {
 
     /// The learner speaks over whatever is sounding: the voice, or else the video.
     fn hold(&self, tx: &mpsc::Sender<Event>) {
-        if self.talking() {
+        // Not the rest of a reply that was cut short: pausing that would hold the next one.
+        if self.talking() && self.active() {
             self.pause(false);
         }
         if self.video_playing() && !self.video_held.swap(true, Ordering::Relaxed) {
@@ -426,8 +427,13 @@ impl Shared {
         });
         if let Some(ask) = ask {
             self.video_held.store(false, Ordering::Relaxed);
-            if ask == VideoAsk::Play && self.cut_short() {
-                let _ = tx.send(Event::Interrupted);
+            if matches!(ask, VideoAsk::Play | VideoAsk::Back) {
+                if self.cut_short() {
+                    let _ = tx.send(Event::Interrupted);
+                }
+            } else if !self.asked_to_wait.load(Ordering::Relaxed) {
+                // The voice was only held to hear this.
+                self.resume();
             }
             let _ = tx.send(Event::Video(ask));
             return true;
@@ -1450,14 +1456,15 @@ pub(crate) fn mock_turns(text: &str) -> Vec<MockTurn> {
 }
 
 /// The listening thread standing in for a microphone: the learner says each turn, the
-/// first after a moment, the others when Mnemo has finished speaking or, breaking in,
-/// while it speaks.
+/// first after a moment, the others when Mnemo has finished speaking (or after a turn that
+/// gets no reply) or, breaking in, while it speaks.
 fn listen_mock(shared: &Shared, tx: &mpsc::Sender<Event>, turns: &[MockTurn]) {
     let stopping = || shared.stop.load(Ordering::Relaxed);
     let idle = || {
         std::thread::sleep(STEP);
         shared.level.store(0.01f32.to_bits(), Ordering::Relaxed);
     };
+    let mut replies = false;
     for (k, turn) in turns.iter().enumerate() {
         // Wait for the moment to speak.
         let start = Instant::now();
@@ -1477,7 +1484,7 @@ fn listen_mock(shared: &Shared, tx: &mpsc::Sender<Event>, turns: &[MockTurn]) {
                 // With no reply to wait for (it failed), it speaks up anyway.
                 let held = shared.player.paused();
                 let gone_quiet = !talking && (held || !shared.active());
-                let ready = k == 0 || held || spoken || start.elapsed().as_secs() > 30;
+                let ready = !replies || held || spoken || start.elapsed().as_secs() > 30;
                 // It asks for a video once there is one, and has been told so.
                 let watch = video_ask(&turn.text) == Some(VideoAsk::Play);
                 let there = !watch || *lock(&shared.video) != Video::None;
@@ -1538,7 +1545,7 @@ fn listen_mock(shared: &Shared, tx: &mpsc::Sender<Event>, turns: &[MockTurn]) {
         if stopping() {
             return;
         }
-        shared.heard(
+        replies = shared.heard(
             tx,
             Said {
                 text: turn.text.clone(),
@@ -2411,6 +2418,63 @@ mod tests {
             [Event::Interrupted, Event::Video(VideoAsk::Play)]
         );
         assert!(!talk.speaking());
+
+        // "Stop the video" while Mnemo talks holds its voice only while they say it.
+        talk.set_video(Video::Paused);
+        talk.read_reply(2);
+        talk.follow(REPLY, true);
+        until(&talk, in_line(0));
+        let (tx, _rx) = mpsc::channel();
+        talk.shared.hold(&tx);
+        assert!(talk.paused());
+        assert_eq!(
+            hears(&talk, "Stop the video."),
+            [Event::Video(VideoAsk::Pause)]
+        );
+        assert!(!talk.paused(), "nothing would let it go on");
+        until(&talk, |t| !t.speaking());
+        // Unless they had asked it to wait.
+        assert!(talk.say_again());
+        until(&talk, |t| t.saying().is_some());
+        hears(&talk, "Hold on.");
+        hears(&talk, "Close the video.");
+        assert!(talk.paused());
+        // Rewinding plays it, so the voice makes way.
+        assert_eq!(
+            hears(&talk, "Rewind the video"),
+            [Event::Interrupted, Event::Video(VideoAsk::Back)]
+        );
+        assert!(!talk.speaking());
+    }
+
+    /// Sentences of a reply that was cut short may still be on their way to the voice.
+    #[test]
+    fn breaking_in_after_a_cut_leaves_nothing_paused() {
+        let talk = quiet("cut");
+        talk.interrupt();
+        talk.shared.queued.fetch_add(1, Ordering::Relaxed);
+        talk.set_video(Video::Playing);
+        let (tx, rx) = mpsc::channel();
+        talk.shared.hold(&tx);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Event::OverVideo]);
+        assert!(!talk.paused());
+        talk.shared.queued.fetch_sub(1, Ordering::Relaxed);
+        assert!(talk.announce("Your video is ready."));
+        until(&talk, |t| t.saying().is_some());
+    }
+
+    /// The stand-in learner goes on by itself after a turn that gets no reply.
+    #[test]
+    fn the_stand_in_goes_on_after_stopping_a_video() {
+        let mut talk = Talk::start(setup("goes-on", "Why?|!Stop the video|What is that?")).unwrap();
+        wait_long(&mut talk, |e| matches!(e, Event::Said { .. }));
+        talk.interrupt();
+        talk.set_video(Video::Playing);
+        wait_long(&mut talk, |e| *e == Event::Video(VideoAsk::Pause));
+        talk.set_video(Video::Paused);
+        let stopped = Instant::now();
+        wait_long(&mut talk, |e| matches!(e, Event::Said { .. }));
+        assert!(stopped.elapsed().as_secs() < 10, "{:?}", stopped.elapsed());
     }
 
     #[test]

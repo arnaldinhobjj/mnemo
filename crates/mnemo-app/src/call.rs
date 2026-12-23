@@ -424,6 +424,15 @@ impl App {
         }
     }
 
+    /// Play was pressed on a paused video: it goes on, and Mnemo doesn't talk over it.
+    pub fn play_on(&mut self) {
+        if let Some(t) = &self.talk {
+            t.interrupt();
+        }
+        self.call.left = None;
+        self.hold_video(false);
+    }
+
     /// Does what the learner said about the video.
     pub fn steer_video(&mut self, ask: VideoAsk) {
         let open = self
@@ -517,6 +526,12 @@ impl App {
     pub fn call_step(&mut self) {
         self.give_way();
         self.tell_video();
+        // One they found by themselves is no news.
+        if let Some(p) = &self.player {
+            self.call
+                .news
+                .retain(|title| !p.label.starts_with(title.as_str()));
+        }
         let Some(t) = &mut self.talk else {
             self.call.news.clear();
             return;
