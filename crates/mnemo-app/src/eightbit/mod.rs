@@ -518,7 +518,7 @@ impl Reel {
         } else {
             p.scene.hold(beat, on)
         };
-        let (shapes, words) = part_words(p.scene.draw_things(t));
+        let (shapes, words) = part_words(p.scene.draw(t));
         let at = |x: f32, y: f32| {
             (
                 PIC_X + (x / UNIT).round() as i32,
@@ -681,7 +681,7 @@ fn part_words(shapes: Vec<Shape>) -> (Vec<Shape>, Vec<Words>) {
 fn label_font(scene: &Scene, k: usize) -> Font {
     let (start, end) = scene.beat_span(k);
     let clear = [(start + end) / 2.0, end - 0.05].into_iter().all(|t| {
-        let (_, words) = part_words(scene.draw_things(t));
+        let (_, words) = part_words(scene.draw(t));
         let areas: Vec<_> = words.iter().map(|w| (w, w.area(Font::Big))).collect();
         let things = scene.things_at(t);
         areas.iter().enumerate().all(|(i, (w, a))| {

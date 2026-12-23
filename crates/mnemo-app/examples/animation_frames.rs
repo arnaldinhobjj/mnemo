@@ -10,12 +10,11 @@
 //! (frames defaults to 8; names are those of `Animation::name`, e.g. `cam-valve`, a sample
 //! scene as `scene:<name>` (`scene:photosynthesis`, `scene:moon-phases`, `scene:heart`), or
 //! a file holding a scene block's body as `scene:<path>`; `scenes` renders every sample,
-//! `kinds` every kind of thing a scene can show). Add `board` as a name to see the frames
-//! as the board shows them: on its finer pixel grid, and also one PNG a beat at 900 × 560
+//! `kinds` every kind of thing a scene can show). Add `board` as a name to also
+//! write one PNG a beat at 900 × 560
 //! (`<name>_board_<k>.png`), with the text in the app's font and the first thing ringed.
 
-use mnemo_app::animations::{frame, frame_on, svg_elements, to_svg, Animation, Shape, DESIGN_SIZE};
-use mnemo_app::pixel;
+use mnemo_app::animations::{draw, svg_elements, to_svg, Animation, Shape, DESIGN_SIZE};
 use mnemo_app::scenes::{self, Scene};
 
 /// A named animation or a scene: what the contact sheet needs from either.
@@ -37,11 +36,9 @@ impl Clip {
             Clip::Scene(_, s) => s.period(),
         }
     }
-    fn draw(&self, t: f32, board: bool) -> Vec<Shape> {
+    fn draw(&self, t: f32) -> Vec<Shape> {
         match self {
-            Clip::Named(a) if board => frame_on(*a, t, pixel::BOARD_COLS),
-            Clip::Scene(_, s) if board => s.board_frame(t),
-            Clip::Named(a) => frame(*a, t),
+            Clip::Named(a) => draw(*a, t),
             Clip::Scene(_, s) => s.frame(t),
         }
     }
@@ -88,7 +85,7 @@ use resvg::{tiny_skia, usvg};
 
 const COLUMNS: usize = 4;
 /// The app's own text font.
-const FONT: &str = "Atkinson Hyperlegible Next";
+const FONT: &str = "Hanken Grotesk";
 const CAPTION_H: f32 = 56.0;
 
 fn main() {
@@ -107,7 +104,7 @@ fn main() {
 
     let mut options = usvg::Options::default();
     options.fontdb_mut().load_system_fonts();
-    let font = include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf");
+    let font = include_bytes!("../assets/fonts/HankenGrotesk-Regular.ttf");
     options.fontdb_mut().load_font_data(font.to_vec());
 
     let (w, h) = DESIGN_SIZE;
@@ -117,13 +114,13 @@ fn main() {
         let cell_h = h + CAPTION_H;
         let mut sheet = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{sw}\" height=\"{sh}\">\n\
-             <rect width=\"{sw}\" height=\"{sh}\" fill=\"white\"/>\n",
+             <rect width=\"{sw}\" height=\"{sh}\" fill=\"#141516\"/>\n",
             sw = w * cols as f32,
             sh = cell_h * rows as f32,
         );
         for k in 0..frames {
             let t = anim.period() * k as f32 / frames as f32;
-            let shapes = anim.draw(t, board);
+            let shapes = anim.draw(t);
             std::fs::write(
                 format!("{out}/{}_{k}.svg", anim.name()),
                 to_svg(&shapes, 1.0),
@@ -132,7 +129,7 @@ fn main() {
             let (x, y) = ((k % cols) as f32 * w, (k / cols) as f32 * cell_h);
             sheet.push_str(&format!(
                 "<g transform=\"translate({x},{y})\">\n\
-                 <rect x=\"0.5\" y=\"0.5\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#ddd\"/>\n{}",
+                 <rect x=\"0.5\" y=\"0.5\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#34373a\"/>\n{}",
                 w - 1.0,
                 cell_h - 1.0,
                 svg_elements(&shapes)
@@ -152,7 +149,7 @@ fn main() {
             lines.push(line);
             for (i, l) in lines.iter().take(5).enumerate() {
                 sheet.push_str(&format!(
-                    "<text x=\"6\" y=\"{}\" font-family=\"sans-serif\" font-size=\"8.5\" fill=\"#555\">{}</text>\n",
+                    "<text x=\"6\" y=\"{}\" font-family=\"sans-serif\" font-size=\"8.5\" fill=\"#a6aab0\">{}</text>\n",
                     h + 10.0 + i as f32 * 10.5,
                     l.replace('&', "&amp;").replace('<', "&lt;")
                 ));
@@ -182,15 +179,15 @@ fn main() {
                 // Held a little longer than the beat itself, as a long sentence would.
                 let (start, end) = s.beat_span(k);
                 let t = s.hold(k, end - start + 1.0);
-                let mut shapes = s.board_frame(t);
+                let mut shapes = s.frame(t);
                 if let Some(thing) = s.things_at(t).iter().find(|t| t.visible && k == 1) {
                     // Under the words, as the app draws it.
-                    let (words, mut pixels): (Vec<_>, Vec<_>) = shapes
+                    let (words, mut picture): (Vec<_>, Vec<_>) = shapes
                         .into_iter()
                         .partition(|s| matches!(s, Shape::Text { .. }));
-                    pixels.extend(scenes::ring(thing));
-                    pixels.extend(words);
-                    shapes = pixels;
+                    picture.extend(scenes::ring(thing));
+                    picture.extend(words);
+                    shapes = picture;
                 }
                 let svg = to_svg(&shapes, 2.8).replace("sans-serif", FONT);
                 let tree = usvg::Tree::from_str(&svg, &options).expect("valid SVG");

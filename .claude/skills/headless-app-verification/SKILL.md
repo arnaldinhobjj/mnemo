@@ -63,12 +63,13 @@ marks "está" close (heard "esto"), "la" not heard, and **Help me with these** s
 Useful places (1440 × 860; the helpers know them, `mnemo_go <place>` opens one: `learn`,
 `review`, `cards`, `palace`, `3d`, `map`, `chats`, `files`, `you`, `new`, `composer`):
 
-- **Rail** at x 39: Learn 42, Review 108, Cards 174, Palace 240, 3D 306, Map 372; Chats 686,
-  Files 752, You 818 (these three open a drawer beside the rail).
-- **Home** (an empty chat): the composer at 740, 449, on the board, with Talk above it.
-- **Lesson**: the board fills x 78–1010 (its tools play, restart, draw and bigger board run
-  along y 42 from about x 840), the words and Mnemo are at its foot, and the conversation is
-  x 1010–1440 (composer 1200, 748; Talk or Send 1385, 790; new chat 1412, 23).
+- **Sidebar** at x 106: Learn 78, Review 116, Cards 154, Memory palace 192, 3D models 230,
+  Mind map 268; Lessons (`chats`) 749, Files 787, You 825 (these three open a drawer beside
+  the sidebar).
+- **Home** (an empty lesson): the composer at 740, 255, with Talk at 1155, 290.
+- **Lesson**: the stage fills x 212–1040 (its tools play, restart, draw and full stage run
+  along y 38 from x 861, 44 apart), the words and steps are at its foot, and the conversation
+  is x 1040–1440 (composer 1240, 748; Talk or Send 1375, 787; new lesson 1409, 25).
 
 The helpers track home and lesson in `MNEMO_LAYOUT`. An open drawer moves the board, not the
 conversation. Take a full screenshot first if unsure. Coordinates further down this file that

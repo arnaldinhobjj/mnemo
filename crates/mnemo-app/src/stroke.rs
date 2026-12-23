@@ -52,10 +52,10 @@ impl Stroke {
     /// Colour for the UI and, in sRGB, for tinting the pistons.
     pub fn colour(self) -> [f32; 3] {
         match self {
-            Stroke::Intake => [0.25, 0.52, 0.88],
-            Stroke::Compression => [0.93, 0.68, 0.16],
-            Stroke::Power => [0.86, 0.27, 0.2],
-            Stroke::Exhaust => [0.52, 0.5, 0.56],
+            Stroke::Intake => [0.435, 0.624, 0.847],
+            Stroke::Compression => [0.89, 0.72, 0.38],
+            Stroke::Power => [0.88, 0.45, 0.435],
+            Stroke::Exhaust => [0.55, 0.57, 0.60],
         }
     }
 }

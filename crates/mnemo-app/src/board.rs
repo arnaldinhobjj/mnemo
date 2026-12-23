@@ -1,5 +1,5 @@
-//! The board: most of the window, where one picture is shown at a time while Mnemo talks
-//! about it. The rail at its left chooses what is on it (the lesson's pictures, the memory
+//! The stage: most of the window, where one picture is shown at a time while Mnemo talks
+//! about it. The sidebar at its left chooses what is on it (the lesson's pictures, the memory
 //! cards, the palace, the 3D model, the mind map) or opens a drawer beside it (past
 //! chats, files, what the learner knows). The conversation is never replaced by any of
 //! them: it stays at the window's right.
@@ -10,23 +10,22 @@ use iced::widget::{
 };
 use iced::{border, Alignment, Background, Element, Font, Length, Theme};
 
-use mnemo_app::mascot::{Mascot, Mood};
 use mnemo_app::sketch;
 use mnemo_app::talk::Phase;
 use mnemo_voice::speech::Pace;
 
 use crate::chat::{self, AnimClock, ReplyBlock};
-use crate::ui::{self, icon, ON_NIGHT, ON_NIGHT_MUTED};
+use crate::ui::{self, icon, MUTED, TEXT};
 use crate::{App, Message, PlayerPlace, Playing, Tab, VoiceMsg};
 
 /// Width over height of the scenes and animations.
 pub const ASPECT: f32 = 1.6;
 
 /// What a drawing sent on its own says.
-pub const ABOUT_DRAWING: &str = "Look at what I drew on the board.";
+pub const ABOUT_DRAWING: &str = "Look at what I drew on the picture.";
 
-/// Width of the rail.
-pub const RAIL: f32 = 78.0;
+/// Width of the sidebar.
+pub const RAIL: f32 = 212.0;
 
 /// What the board is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +63,7 @@ pub fn playing(app: &App) -> Option<&Playing> {
 }
 
 // ---------------------------------------------------------------------------------------
-// The rail
+// The sidebar
 
 pub fn rail(app: &App) -> Element<'_, Message> {
     let on = stage(app);
@@ -100,25 +99,25 @@ pub fn rail(app: &App) -> Element<'_, Message> {
         ),
         item(
             &ui::HOUSE,
-            "Palace",
+            "Memory palace",
             palace,
             app.palace.due_now(),
             Message::ShowPalace,
         ),
         item(
             &ui::CUBE,
-            "3D",
+            "3D models",
             on == Stage::Workspace && !palace,
             0,
             Message::ShowModel,
         ),
-        item(&ui::MAP, "Map", on == Stage::Map, 0, Message::RailMap),
+        item(&ui::MAP, "Mind map", on == Stage::Map, 0, Message::RailMap),
     ]
-    .spacing(4);
+    .spacing(2);
     let bottom = column![
         item(
             &ui::HISTORY,
-            "Chats",
+            "Lessons",
             app.history_open,
             0,
             Message::ToggleHistory,
@@ -138,13 +137,20 @@ pub fn rail(app: &App) -> Element<'_, Message> {
             Message::RailDrawer(Tab::You),
         ),
     ]
-    .spacing(4);
-    container(column![top, Space::new().height(Length::Fill), bottom].align_x(Alignment::Center))
-        .padding([12, 8])
-        .width(RAIL)
-        .height(Length::Fill)
-        .style(ui::rail)
-        .into()
+    .spacing(2);
+    let name = container(text("Mnemo").size(17).font(ui::DISPLAY)).padding([4, 10]);
+    container(column![
+        name,
+        Space::new().height(14),
+        top,
+        Space::new().height(Length::Fill),
+        bottom
+    ])
+    .padding([16, 10])
+    .width(RAIL)
+    .height(Length::Fill)
+    .style(ui::stage)
+    .into()
 }
 
 fn item<'a>(
@@ -154,31 +160,39 @@ fn item<'a>(
     count: usize,
     on_press: Message,
 ) -> Element<'a, Message> {
-    let ink = if active { ui::CYAN } else { ON_NIGHT_MUTED };
-    let mut face = Row::new().spacing(3).align_y(Alignment::Center);
-    face = face.push(icon(mark, 22.0, ink));
+    let ink = if active { TEXT } else { MUTED };
+    let mut face = Row::new()
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .push(icon(mark, 18.0, ink))
+        .push(
+            text(label)
+                .size(14)
+                .font(Font {
+                    weight: Weight::Medium,
+                    ..ui::BODY
+                })
+                .wrapping(text::Wrapping::None)
+                .width(Length::Fill),
+        );
     if count > 0 {
         face = face.push(ui::count_badge(count));
     }
-    button(
-        column![face, text(label).size(12)]
-            .spacing(4)
-            .width(Length::Fill)
-            .align_x(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .padding([9, 0])
-    .style(ui::rail_button(active))
-    .on_press(on_press)
-    .into()
+    button(face.height(Length::Fill))
+        .width(Length::Fill)
+        .height(36)
+        .padding([0, 10])
+        .style(ui::nav_button(active))
+        .on_press(on_press)
+        .into()
 }
 
-/// The drawer beside the rail: past chats, or files, activity and what the learner knows.
+/// The drawer beside the sidebar: past chats, or files, activity and what the learner knows.
 pub fn drawer(app: &App) -> Option<Element<'_, Message>> {
     if app.history_open {
         return Some(
             container(column![
-                container(text("Past chats").size(20).font(ui::DISPLAY)).padding([14, 18]),
+                container(text("Lessons").size(18).font(ui::DISPLAY)).padding([14, 18]),
                 chat::history(app)
             ])
             .width(340)
@@ -191,7 +205,7 @@ pub fn drawer(app: &App) -> Option<Element<'_, Message>> {
 }
 
 // ---------------------------------------------------------------------------------------
-// The board
+// The stage
 
 pub fn view(app: &App) -> Element<'_, Message> {
     match stage(app) {
@@ -206,15 +220,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
 }
 
-/// A page of the app shown on the board (cards, the map): paper, under its title.
+/// A page of the app shown on the board (cards, the map), under its title.
 fn page<'a>(title: &'static str, body: Element<'a, Message>) -> Element<'a, Message> {
     container(column![
-        container(text(title).size(24).font(ui::DISPLAY)).padding([14, 20]),
+        container(text(title).size(24).font(ui::DISPLAY)).padding([18, 16]),
         container(body).height(Length::Fill)
     ])
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(ui::paper)
+    .style(ui::page)
     .into()
 }
 
@@ -268,9 +282,9 @@ pub fn shapes(app: &App) -> Option<Vec<mnemo_app::animations::Shape>> {
     let t = clock(app, k).t;
     match block(app, k)? {
         ReplyBlock::Animation(a) | ReplyBlock::Predict(a) => {
-            Some(mnemo_app::animations::frame(*a, t))
+            Some(mnemo_app::animations::draw(*a, t))
         }
-        ReplyBlock::Scene(s) => Some(s.board_frame(t)),
+        ReplyBlock::Scene(s) => Some(s.frame(t)),
         _ => None,
     }
 }
@@ -296,7 +310,7 @@ pub fn shelf_line<'a>(app: &App, msg: usize, b: usize, block: &ReplyBlock) -> El
                     weight: Weight::Medium,
                     ..ui::BODY
                 }),
-            text(if here { "On the board" } else { "Show" })
+            text(if here { "Showing" } else { "Show" })
                 .size(12)
                 .color(ui::MUTED),
         ]
@@ -310,7 +324,7 @@ pub fn shelf_line<'a>(app: &App, msg: usize, b: usize, block: &ReplyBlock) -> El
     .into()
 }
 
-/// The lesson's board: the picture, Mnemo beside what is being said, and the pictures so
+/// The lesson: the picture, what is being said under it, and the pictures so
 /// far along the bottom.
 fn lesson(app: &App) -> Element<'_, Message> {
     let key = current(app);
@@ -322,9 +336,9 @@ fn lesson(app: &App) -> Element<'_, Message> {
 
     let mut head = Row::new().spacing(8).align_y(Alignment::Center).push(
         text(shown.map(|(_, b)| title_of(b)).unwrap_or_default())
-            .size(26)
+            .size(24)
             .font(ui::DISPLAY)
-            .color(ON_NIGHT)
+            .color(TEXT)
             .width(Length::Fill),
     );
     let covered =
@@ -362,7 +376,7 @@ fn lesson(app: &App) -> Element<'_, Message> {
         }
     }
     head = head.push(if app.chat_open {
-        tool(&ui::EXPAND, "Bigger board", false, Message::ToggleChat)
+        tool(&ui::EXPAND, "Bigger picture", false, Message::ToggleChat)
     } else {
         tool(
             &ui::CHAT,
@@ -376,7 +390,7 @@ fn lesson(app: &App) -> Element<'_, Message> {
         Some(((m, b), kind)) => match kind {
             ReplyBlock::Predict(a) if covered => covered_picture(a.title(), m, b),
             ReplyBlock::Animation(a) | ReplyBlock::Predict(a) => {
-                canvas(a.board_diagram(clock(app, (m, b)).t))
+                canvas(a.diagram(clock(app, (m, b)).t))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into()
@@ -390,7 +404,7 @@ fn lesson(app: &App) -> Element<'_, Message> {
                 None => Space::new().into(),
             },
             ReplyBlock::Plot(p) => container(crate::graph::card(p, app.plots.get(&(m, b)), m, b))
-                .style(ui::paper)
+                .style(ui::page)
                 .into(),
             _ => Space::new().into(),
         },
@@ -399,7 +413,7 @@ fn lesson(app: &App) -> Element<'_, Message> {
                 .padding(12)
                 .style(ui::editor_panel)
                 .into(),
-            None => container(mascot(app, 300.0)).center(Length::Fill).into(),
+            None => Space::new().into(),
         },
     };
 
@@ -415,25 +429,20 @@ fn lesson(app: &App) -> Element<'_, Message> {
     let tools = (drawable && app.sketch.is_drawing())
         .then(|| container(sketch::toolbar(&app.sketch, Message::Sketch)).center_x(Length::Fill));
 
-    let mut foot = Row::new().spacing(18).align_y(Alignment::Center);
-    if shown.is_some() {
-        foot = foot.push(mascot(app, 128.0));
-    }
-    foot = foot.push(speech(app, shown));
     let mut col = column![
         head,
         container(picture).width(Length::Fill).height(Length::Fill),
     ]
     .spacing(12)
     .push(tools)
-    .push(foot);
+    .push(speech(app, shown));
     if let Some(strip) = strip(app, key) {
         col = col.push(strip);
     }
-    container(col.padding([16, 22]))
+    container(col.padding([20, 28]))
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(ui::board)
+        .style(ui::stage)
         .into()
 }
 
@@ -444,9 +453,9 @@ fn tool<'a>(
     on_press: Message,
 ) -> Element<'a, Message> {
     tooltip(
-        button(icon(mark, 18.0, ON_NIGHT))
+        button(icon(mark, 18.0, TEXT))
             .padding(9)
-            .style(ui::night_button(active))
+            .style(ui::quiet_button(active))
             .on_press(on_press),
         container(text(hint).size(12)).padding([4, 8]),
         tooltip::Position::Bottom,
@@ -460,19 +469,19 @@ fn covered_picture<'a>(title: &'a str, m: usize, b: usize) -> Element<'a, Messag
     container(
         column![
             text("What do you think happens?")
-                .size(34)
+                .size(32)
                 .font(ui::DISPLAY)
-                .color(ON_NIGHT),
+                .color(TEXT),
             text(format!(
                 "Say or type your guess about “{title}”. The picture plays as soon as you do, \
                  and a wrong guess helps it stick."
             ))
             .size(17)
-            .color(ON_NIGHT_MUTED)
+            .color(MUTED)
             .align_x(Alignment::Center),
             button(text("Just show me").size(14))
                 .padding([8, 16])
-                .style(ui::night_button(false))
+                .style(ui::quiet_button(false))
                 .on_press(Message::AnimReveal(m, b)),
         ]
         .spacing(16)
@@ -484,7 +493,7 @@ fn covered_picture<'a>(title: &'a str, m: usize, b: usize) -> Element<'a, Messag
 }
 
 /// What is being said: the sentence Mnemo is on while it talks, otherwise what the
-/// picture shows at this moment, with a dot for each step of it.
+/// picture shows at this moment; then the talking controls and the step it is on.
 fn speech<'a>(
     app: &'a App,
     shown: Option<((usize, usize), &'a ReplyBlock)>,
@@ -503,24 +512,28 @@ fn speech<'a>(
             _ => None,
         });
     if let Some(line) = line {
-        col = col.push(text(line).size(21).line_height(1.3).color(ON_NIGHT));
+        col = col.push(text(line).size(21).line_height(1.35).color(TEXT));
     }
-    if let Some(controls) = talk_controls(app) {
-        col = col.push(controls);
+    let steps = steps(app, shown);
+    let controls = talk_controls(app);
+    if steps.is_some() || controls.is_some() {
+        col = col.push(
+            row![container(Column::new().push(controls)).width(Length::Fill)]
+                .push(steps)
+                .spacing(16)
+                .align_y(Alignment::Center),
+        );
     }
     if let Some(thing) = &app.pointed_at {
         let ask = |label: &'static str, question: String| {
             button(text(label).size(14))
                 .padding([7, 14])
-                .style(ui::night_button(false))
+                .style(ui::quiet_button(false))
                 .on_press(Message::AskAbout(question))
         };
         col = col.push(
             row![
-                text(thing.as_str())
-                    .size(17)
-                    .font(ui::DISPLAY)
-                    .color(ui::CYAN),
+                text(thing.as_str()).size(17).font(ui::DISPLAY).color(TEXT),
                 ask(
                     "What is this?",
                     format!("What is “{thing}” in this picture?")
@@ -533,38 +546,57 @@ fn speech<'a>(
                 ),
                 button(text("Close").size(14))
                     .padding([7, 10])
-                    .style(ui::night_button(false))
+                    .style(ui::quiet_button(false))
                     .on_press(Message::PointAt(String::new())),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
         );
     }
-    if let Some((k, ReplyBlock::Scene(s))) = shown {
-        let n = s.beats();
-        if n > 1 {
-            let at = s.beat_index(clock(app, k).t);
-            let mut dots = Row::new().spacing(6).align_y(Alignment::Center);
-            for i in 0..n {
-                dots = dots.push(
-                    button(Space::new().width(if i == at { 26 } else { 14 }).height(6))
-                        .padding(0)
-                        .style(move |_: &Theme, _| button::Style {
-                            background: Some(Background::Color(if i == at {
-                                ui::CYAN
-                            } else {
-                                ui::NIGHT_LINE
-                            })),
-                            border: border::rounded(3),
-                            ..button::Style::default()
-                        })
-                        .on_press(Message::BoardBeat(k.0, k.1, i)),
-                );
-            }
-            col = col.push(dots);
-        }
-    }
     col.into()
+}
+
+/// Which step of a scene is showing, in words and as a bar for each: press one to go to it.
+fn steps<'a>(
+    app: &App,
+    shown: Option<((usize, usize), &ReplyBlock)>,
+) -> Option<Element<'a, Message>> {
+    let Some((k, ReplyBlock::Scene(s))) = shown else {
+        return None;
+    };
+    let n = s.beats();
+    if n < 2 {
+        return None;
+    }
+    let at = s.beat_index(clock(app, k).t);
+    let mut bars = Row::new().spacing(4);
+    for i in 0..n {
+        bars = bars.push(
+            button(
+                container(ui::swatch(
+                    if i <= at { ui::ACCENT } else { ui::LINE },
+                    Length::Fixed(if n > 6 { 26.0 } else { 44.0 }),
+                    4.0,
+                    2.0.into(),
+                ))
+                .center_y(20),
+            )
+            .padding(0)
+            .style(|_: &Theme, _| button::Style::default())
+            .on_press(Message::BoardBeat(k.0, k.1, i)),
+        );
+    }
+    Some(
+        row![
+            text(format!("Step {} of {n}", at + 1))
+                .size(14)
+                .color(MUTED),
+            bars
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .into(),
+    )
 }
 
 /// While a picture is still being written: what Mnemo is doing, so the wait has a reason.
@@ -599,7 +631,7 @@ pub fn talk_controls(app: &App) -> Option<Element<'_, Message>> {
     let key = |label: &'static str, m: Message| {
         button(text(label).size(14))
             .padding([7, 14])
-            .style(ui::night_button(false))
+            .style(ui::quiet_button(false))
             .on_press(m)
     };
     let mut r = Row::new().spacing(8).align_y(Alignment::Center);
@@ -650,7 +682,7 @@ pub fn talk_controls(app: &App) -> Option<Element<'_, Message>> {
 }
 
 fn note<'a>(words: &'a str) -> Element<'a, Message> {
-    text(words).size(15).color(ON_NIGHT_MUTED).into()
+    text(words).size(15).color(MUTED).into()
 }
 
 /// How quickly Mnemo talks, as one key that goes to the next speed.
@@ -663,7 +695,7 @@ fn pace<'a>(now: Pace) -> Element<'a, Message> {
     tooltip(
         button(text(label).size(14))
             .padding([7, 14])
-            .style(ui::night_button(false))
+            .style(ui::quiet_button(false))
             .on_press(Message::Voice(VoiceMsg::TalkPace(next))),
         container(text("How quickly I talk").size(12)).padding([4, 8]),
         tooltip::Position::Top,
@@ -679,7 +711,7 @@ fn level<'a>(now: f32) -> Element<'a, Message> {
         let h = 4.0 + 18.0 * (now * share * 1.4).clamp(0.0, 1.0);
         bars = bars.push(
             container(Space::new().width(4).height(h)).style(|_: &Theme| container::Style {
-                background: Some(Background::Color(ui::CYAN)),
+                background: Some(Background::Color(ui::BLUE)),
                 border: border::rounded(2),
                 ..container::Style::default()
             }),
@@ -700,7 +732,7 @@ fn strip(app: &App, on: Option<(usize, usize)>) -> Option<Element<'_, Message>> 
         r = r.push(
             button(text(title).size(13).wrapping(text::Wrapping::None))
                 .padding([6, 12])
-                .style(ui::night_button(on == Some(k)))
+                .style(ui::quiet_button(on == Some(k)))
                 .on_press(Message::BoardShow(k.0, k.1)),
         );
     }
@@ -713,63 +745,6 @@ fn strip(app: &App, on: Option<(usize, usize)>) -> Option<Element<'_, Message>> 
             .width(Length::Fill)
             .into(),
     )
-}
-
-/// Mnemo, `height` pixels high, doing what it is doing now.
-pub fn mascot<'a>(app: &App, height: f32) -> Element<'a, Message> {
-    let (mood, level) = mood(app);
-    Mascot {
-        t: app.mascot_t,
-        level,
-        reduce_motion: app.reduce_motion(),
-        rim: true,
-        scale: app.display.text.scale(),
-        ..Mascot::new(mood)
-    }
-    .view(height)
-}
-
-/// Whether the character is on screen, so its clock runs only then.
-pub fn shows_mascot(app: &App) -> bool {
-    matches!(stage(app), Stage::Lesson)
-}
-
-/// What the character is doing: hearing the learner, thinking, telling them something,
-/// pointing at the picture or glad about a right answer.
-fn mood(app: &App) -> (Mood, f32) {
-    let points = current(app).is_some();
-    let telling = if points {
-        Mood::Pointing
-    } else {
-        Mood::Speaking
-    };
-    if app.pleased_until.is_some() {
-        return (Mood::Pleased, 0.0);
-    }
-    if let Some(t) = &app.talk {
-        return match t.phase() {
-            Phase::Starting | Phase::WritingDown | Phase::Thinking => (Mood::Thinking, 0.0),
-            Phase::Listening | Phase::Hearing => (Mood::Listening, t.level()),
-            Phase::Speaking => (telling, t.voice_level()),
-        };
-    }
-    if let Some(r) = app.voice.recording() {
-        return (Mood::Listening, r.level());
-    }
-    if app.busy() {
-        let started = app
-            .conversation
-            .messages
-            .last()
-            .is_some_and(|m| m.streaming && !m.text.trim().is_empty())
-            && drawing(app).is_none();
-        return if started {
-            (telling, 0.5 + 0.4 * (app.mascot_t * 9.0).sin())
-        } else {
-            (Mood::Thinking, 0.0)
-        };
-    }
-    (Mood::Idle, 0.0)
 }
 
 #[cfg(test)]

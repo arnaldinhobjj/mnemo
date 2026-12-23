@@ -340,7 +340,7 @@ fn models(out: &str, which: Option<String>, device: &wgpu::Device, queue: &wgpu:
                     scene_radius: s.staging.radius,
                     ground_y: s.staging.ground_y,
                     cut: pose.cut,
-                    backdrop: Backdrop::BOARD,
+                    backdrop: Backdrop::STAGE,
                 },
             );
             save(

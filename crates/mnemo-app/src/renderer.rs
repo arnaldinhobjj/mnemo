@@ -48,7 +48,7 @@ struct Globals {
     /// Cutaway plane: xyz = normal, w = offset. Parts marked `cutaway` lose everything on
     /// the side the normal points to. A zero normal turns the cut off.
     cut: [f32; 4],
-    /// Ground colour (sRGB) and how much of the night look to use (0 = paper, 1 = night).
+    /// Ground colour (sRGB).
     floor: [f32; 4],
 }
 
@@ -72,35 +72,32 @@ struct PartUniform {
 struct PostParams {
     /// xy = 1 / size, z = 1 if the output is sRGB, w = AO radius (view units)
     texel: [f32; 4],
-    /// x = proj[0][0], y = proj[1][1], z = AO strength, w = 1 for the night look
+    /// x = proj[0][0], y = proj[1][1], z = AO strength
     proj: [f32; 4],
-    /// Night backdrop, top and bottom (sRGB); unused on paper.
-    top: [f32; 4],
-    bottom: [f32; 4],
+    /// The colour behind the model (sRGB).
+    backdrop: [f32; 4],
 }
 
-/// What the model stands in front of.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum Backdrop {
-    /// The app's paper sweep with its inked grid.
-    #[default]
-    Paper,
-    /// A dark stage: a gradient from `top` to `bottom` behind the model and a ground of
-    /// colour `floor` that fades into it, all sRGB 0..=1.
-    Night {
-        top: [f32; 3],
-        bottom: [f32; 3],
-        floor: [f32; 3],
-    },
+/// What a model stands in front of: one flat colour, and a ground that catches its shadow
+/// and fades into that colour. All sRGB 0..=1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Backdrop {
+    pub colour: [f32; 3],
+    pub floor: [f32; 3],
 }
 
 impl Backdrop {
-    /// The board's own night blue.
-    pub const BOARD: Backdrop = Backdrop::Night {
-        top: [0.078, 0.090, 0.227],
-        bottom: [0.176, 0.165, 0.420],
-        floor: [0.215, 0.215, 0.475],
+    /// The app's stage (`ui::STAGE`).
+    pub const STAGE: Backdrop = Backdrop {
+        colour: [20.0 / 255.0, 21.0 / 255.0, 22.0 / 255.0],
+        floor: [0.135, 0.14, 0.146],
     };
+}
+
+impl Default for Backdrop {
+    fn default() -> Self {
+        Backdrop::STAGE
+    }
 }
 
 /// How a part is highlighted.
@@ -659,12 +656,7 @@ impl SceneRenderer {
             cut: frame
                 .cut
                 .map_or([0.0; 4], |(n, d)| n.normalize_or_zero().extend(d).into()),
-            floor: match frame.backdrop {
-                Backdrop::Paper => [0.0; 4],
-                Backdrop::Night {
-                    floor: [r, g, b], ..
-                } => [r, g, b, 1.0],
-            },
+            floor: Vec3::from(frame.backdrop.floor).extend(0.0).into(),
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -743,10 +735,6 @@ impl SceneRenderer {
         if self.targets.as_ref().map(|t| t.size) != Some(size) {
             self.targets = Some(self.make_targets(device, size));
         }
-        let (night, top, bottom) = match frame.backdrop {
-            Backdrop::Paper => (0.0, [0.0; 3], [0.0; 3]),
-            Backdrop::Night { top, bottom, .. } => (1.0, top, bottom),
-        };
         let params = PostParams {
             texel: [
                 1.0 / size.0 as f32,
@@ -754,9 +742,8 @@ impl SceneRenderer {
                 if self.output_srgb { 1.0 } else { 0.0 },
                 r * 0.06,
             ],
-            proj: [frame.proj.x_axis.x, frame.proj.y_axis.y, 1.0, night],
-            top: Vec3::from(top).extend(0.0).into(),
-            bottom: Vec3::from(bottom).extend(0.0).into(),
+            proj: [frame.proj.x_axis.x, frame.proj.y_axis.y, 1.0, 0.0],
+            backdrop: Vec3::from(frame.backdrop.colour).extend(0.0).into(),
         };
         queue.write_buffer(&self.post_buf, 0, bytemuck::bytes_of(&params));
     }
