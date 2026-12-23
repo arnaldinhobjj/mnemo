@@ -1,12 +1,20 @@
 //! AI providers: Claude (Anthropic's Messages API) and a model on the learner's own
 //! computer (any OpenAI-compatible local server). [`Backend`] is either one, so a caller
 //! can send the same request to whichever the learner chose.
+//!
+//! In a browser (wasm32) there are no sockets: only the request bodies, prices and
+//! [`anthropic::Feed`] are built, and the page does the fetching.
 
 pub mod anthropic;
+pub mod base64;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod keys;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod local;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod video;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +34,7 @@ pub enum Role {
 pub struct ProviderId(pub String);
 
 /// An AI that can answer a chat request.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
 pub enum Backend {
     /// Claude; the request's `model` says which one.
@@ -34,6 +43,7 @@ pub enum Backend {
     Local(local::Config),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Backend {
     /// Sends `req` and reports the reply as it arrives (see [`anthropic::stream`]).
     /// Blocking.

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use web_time::SystemTime;
 
 /// The school subjects that get videos (English Language and English Literature are left
 /// out on purpose; see [`video_subject`]).
@@ -477,7 +477,7 @@ mod tests {
 
     #[test]
     fn months_are_utc_calendar_months() {
-        use std::time::Duration;
+        use web_time::Duration;
         let at = |secs: u64| month_of(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
         assert_eq!(at(0), "1970-01");
         assert_eq!(at(951_782_400), "2000-02"); // 2000-02-29

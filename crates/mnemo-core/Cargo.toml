@@ -7,5 +7,9 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# std::time, except in a browser, where std's clock panics.
+web-time = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pdf-extract = "0.12"
 rquickjs = "0.15"

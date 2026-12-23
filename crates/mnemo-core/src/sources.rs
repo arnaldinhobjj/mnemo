@@ -102,10 +102,7 @@ pub fn read(root: &Path, path: &Path) -> Option<Source> {
     let (parts, paged) = if ext == "pdf" {
         let bytes = std::fs::read(path).ok()?;
         // The PDF reader can panic on damaged files: a bad source is skipped.
-        let pages =
-            std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(&bytes))
-                .ok()?
-                .ok()?;
+        let pages = std::panic::catch_unwind(|| pdf_pages(&bytes)).ok()??;
         (pages.iter().map(|p| tidy(p)).collect::<Vec<_>>(), true)
     } else {
         let raw = std::fs::read(path).ok()?;
@@ -284,6 +281,18 @@ pub fn context(sources: &[Source]) -> String {
         ));
     }
     out
+}
+
+/// A PDF's text, page by page.
+#[cfg(not(target_arch = "wasm32"))]
+fn pdf_pages(bytes: &[u8]) -> Option<Vec<String>> {
+    pdf_extract::extract_text_from_mem_by_pages(bytes).ok()
+}
+
+/// The PDF reader isn't built for the browser.
+#[cfg(target_arch = "wasm32")]
+fn pdf_pages(_: &[u8]) -> Option<Vec<String>> {
+    None
 }
 
 #[cfg(test)]

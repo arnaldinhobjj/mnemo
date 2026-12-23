@@ -2,7 +2,7 @@
 //! tool calls, file writes, 3D builds, Brain updates — shown in the Activity panel so the
 //! user can see each step, how long it took and whether it failed.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// Oldest entries are dropped past this many, so a long session stays cheap.
 const MAX_ENTRIES: usize = 500;
