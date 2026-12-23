@@ -40,9 +40,9 @@
 
 use std::f32::consts::{PI, TAU};
 
-use iced::Color;
+use iced_core::Color;
 
-use crate::animations::{alpha, AskDiagram, Diagram, Pen, Shape, DESIGN_SIZE};
+use crate::animations::{alpha, Pen, Shape, DESIGN_SIZE};
 use crate::pixel;
 
 /// The fence that opens a scene block.
@@ -1239,27 +1239,6 @@ impl Scene {
             "How it works"
         } else {
             &self.title
-        }
-    }
-
-    /// The canvas program that draws the scene at `t` seconds.
-    pub fn diagram(&self, t: f32) -> Diagram {
-        Diagram {
-            shapes: self.frame(t),
-        }
-    }
-
-    /// The scene for the board: on the finer pixel grid, with a ring round the thing under
-    /// the pointer. A click on a thing publishes `on_ask` of its label.
-    pub fn board<'a, Message>(
-        &self,
-        t: f32,
-        on_ask: impl Fn(String) -> Message + 'a,
-    ) -> AskDiagram<'a, Message> {
-        AskDiagram {
-            shapes: self.board_frame(t),
-            things: self.things_at(t),
-            on_ask: Box::new(on_ask),
         }
     }
 

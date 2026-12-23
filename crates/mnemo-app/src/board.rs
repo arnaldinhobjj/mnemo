@@ -364,15 +364,19 @@ fn lesson(app: &App) -> Element<'_, Message> {
         Some(((m, b), kind)) => match kind {
             ReplyBlock::Predict(a) if covered => covered_picture(a.title(), m, b),
             ReplyBlock::Animation(a) | ReplyBlock::Predict(a) => {
-                canvas(a.board_diagram(clock(app, (m, b)).t))
+                canvas(mnemo_app::picture::board_diagram(*a, clock(app, (m, b)).t))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into()
             }
-            ReplyBlock::Scene(s) => canvas(s.board(clock(app, (m, b)).t, Message::PointAt))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
+            ReplyBlock::Scene(s) => canvas(mnemo_app::picture::board(
+                s,
+                clock(app, (m, b)).t,
+                Message::PointAt,
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
             ReplyBlock::Model(_) => match app.models.get(&(m, b)) {
                 Some(view) => view.view(Message::Model),
                 None => Space::new().into(),

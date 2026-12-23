@@ -11,9 +11,8 @@
 //! like the model), [`listen`] hears when the learner stops talking or talks over the
 //! voice, and [`sentences`] cuts a streaming reply into sentences to say.
 
-pub mod intent;
+pub use mnemo_core::{intent, sentences};
 pub mod listen;
-pub mod sentences;
 pub mod speech;
 
 use std::fs;

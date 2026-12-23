@@ -3121,6 +3121,7 @@ dependencies = [
  "imagesize",
  "mnemo-3d",
  "mnemo-core",
+ "mnemo-lesson",
  "mnemo-llm",
  "mnemo-voice",
  "png 0.17.16",
@@ -3147,6 +3148,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mnemo-lesson"
+version = "0.0.1"
+dependencies = [
+ "iced_core",
+ "mnemo-3d",
+ "mnemo-core",
+ "mnemo-llm",
+ "resvg",
+]
+
+[[package]]
 name = "mnemo-llm"
 version = "0.0.1"
 dependencies = [
@@ -3161,6 +3173,7 @@ name = "mnemo-voice"
 version = "0.0.1"
 dependencies = [
  "bzip2 0.4.4",
+ "mnemo-core",
  "serde",
  "serde_json",
  "sha1 0.10.7",

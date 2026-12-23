@@ -6,6 +6,7 @@ members = [
     "crates/mnemo-brain",
     "crates/mnemo-voice",
     "crates/mnemo-3d",
+    "crates/mnemo-lesson",
     "crates/mnemo-app",
 ]
 

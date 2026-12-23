@@ -627,7 +627,7 @@ an idea feel clearer than it is.
         list(mnemo_core::video::SUBJECTS),
         mnemo_core::video::MAX_SCENES,
         mnemo_core::video::SCENE_SECONDS,
-        mnemo_app::animations::prompt_catalog(),
+        crate::animations::prompt_catalog(),
         mnemo_3d::maker::prompt_guide()
     )
 }
@@ -829,7 +829,7 @@ mod tests {
         let end = start + p[start..].find("\n```").unwrap();
         let r = mnemo_core::recall::parse_block(&p[start..end]).unwrap();
         assert_eq!(r.items.len(), 2);
-        for h in crate::chat::HINTS {
+        for h in crate::reply::HINTS {
             assert!(p.contains(h), "{h}");
         }
         assert!(p.contains("Health and Social Care") && p.contains("Never for English"));
