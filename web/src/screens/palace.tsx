@@ -43,7 +43,6 @@ export function Palace() {
         </header>
         {item ? (
           <div class="object">
-            <p class="quiet">{item.object}</p>
             <h3>{hidden ? "What does this stand for?" : item.title}</h3>
             <p>{item.image}</p>
             {hidden ? (
@@ -106,7 +105,7 @@ export function Palace() {
           make={() => palaceStage(at.house ?? undefined, at.item ?? undefined)}
           focus={(v) => {
             const mine = (p: number) => v.info.parts[p].item === at.item && v.info.parts[p].house === at.house;
-            if (at.item !== null) v.frameAll(false, mine, 1.9);
+            if (at.item !== null) v.frameAll(false, mine, 1.35);
           }}
           onPick={(p, v) => {
             const part = p !== null ? v.info.parts[p] : undefined;

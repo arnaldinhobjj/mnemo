@@ -95,7 +95,7 @@ const root = document.getElementById("app")!;
 function begin() {
   start().then(
     () => render(<App />, root),
-    () => render(<Problem title="Mnemo couldn't start" text="This browser may be too old, or the page didn't load fully." />, root),
+    (e) => (console.error(e), render(<Problem title="Mnemo couldn't start" text="This browser may be too old, or the page didn't load fully." />, root)),
   );
 }
 

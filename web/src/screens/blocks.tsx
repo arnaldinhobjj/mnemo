@@ -94,7 +94,7 @@ export function BlockView({ block, m, b, live }: Where & { block: Block; live: b
         </div>
       );
     case "plot":
-      return <Plot p={block} />;
+      return <Show m={m} b={b} icon="picture" title={block.title || "Graph"} note={block.sliders.length ? "Graph you can change" : "Graph"} />;
     case "say":
       return <Say s={block} />;
     case "code":
@@ -285,7 +285,7 @@ function ticks([a, b]: [number, number]): number[] {
   return out;
 }
 
-function Plot({ p }: { p: Of<"plot"> }) {
+export function Plot({ p }: { p: Of<"plot"> }) {
   const [values, setValues] = useState(p.sliders.map((s) => s.value));
   const c = call<Curves>("plot", { source: p.source, values });
   if (!c) return null;
@@ -303,8 +303,7 @@ function Plot({ p }: { p: Of<"plot"> }) {
     return d;
   };
   return (
-    <div class="card plot">
-      {p.title && <h4>{p.title}</h4>}
+    <div class="plot">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Graph of ${c.curves.map((k) => k.label || k.text).join(", ")}`}>
         <clipPath id={`in-${p.source.length}`}><rect x={L} y={4} width={W - L - 4} height={H - B - 4} /></clipPath>
         {ticks(c.x).map((v) => <g><line x1={X(v)} x2={X(v)} y1={4} y2={H - B} class={v === 0 ? "axis" : "grid"} /><text x={X(v)} y={H - 5} text-anchor="middle">{v}</text></g>)}
@@ -318,7 +317,7 @@ function Plot({ p }: { p: Of<"plot"> }) {
       {p.sliders.map((s, i) => (
         <label class="slider">
           <span>{s.name} = {+values[i].toFixed(2)}</span>
-          <input type="range" min={s.min} max={s.max} step={(s.max - s.min) / 100} value={values[i]}
+          <input type="range" min={s.min} max={s.max} step="any" value={values[i]}
             onInput={(e) => setValues(values.map((v, j) => (j === i ? +e.currentTarget.value : v)))} />
         </label>
       ))}

@@ -77,7 +77,7 @@ export function Composer({ placeholder, streaming, focus }: { placeholder: strin
         {app.draft.trim() && !app.talking ? (
           <Button kind="main" icon="send" onClick={send}>Send</Button>
         ) : (
-          <Button kind="main" icon={app.talking ? "stop" : "wave"} onClick={toggleTalk}>{app.talking ? "Stop" : "Talk"}</Button>
+          <Button kind="main" icon={app.talking ? "stop" : "wave"} onClick={toggleTalk}>{app.talking ? "Stop talking" : "Talk"}</Button>
         )}
       </div>
     </div>

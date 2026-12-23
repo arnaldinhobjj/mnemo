@@ -344,14 +344,14 @@ export function message(chat: Chat, i: number): Message {
   return m;
 }
 
-export type OnStage = { m: number; b: number; type: "picture" | "model" | "palace" };
+export type OnStage = { m: number; b: number; type: "picture" | "model" | "plot" | "palace" };
 
 /** The picture to show: the one asked for, or the lesson's latest. */
 export function onStage(chat: Chat): OnStage | null {
   const fits = (m: number, b: number): OnStage | null => {
     const msg = message(chat, m);
     const block = msg?.who === "mnemo" ? msg.blocks[b] : undefined;
-    return block && (block.type === "picture" || block.type === "model" || block.type === "palace")
+    return block && (block.type === "picture" || block.type === "model" || block.type === "plot" || block.type === "palace")
       ? { m, b, type: block.type }
       : null;
   };

@@ -15,7 +15,7 @@ export function Models() {
       <aside class="list">
         <header><h2>3D models</h2></header>
         <form class="make" onSubmit={(e) => { e.preventDefault(); make(); }}>
-          <input aria-label="A model to make" placeholder="Ask for one: a door lock" value={want} onInput={(e) => setWant(e.currentTarget.value)} />
+          <input aria-label="A model to make" placeholder="A door lock" value={want} onInput={(e) => setWant(e.currentTarget.value)} />
           <Button type="submit" disabled={!want.trim()}>Make</Button>
         </form>
         <div class="lines">

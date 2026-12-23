@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { act, call, newLesson, openLesson } from "../engine";
-import { Button, Page } from "../ui";
+import { Button, cap, Page } from "../ui";
 
 type Lesson = { id: string; title: string; when: string; messages: number };
 
@@ -20,7 +20,7 @@ export function Lessons() {
         {all.map((l) => (
           <div key={l.id}>
             <div class="line">
-              <button type="button" class="open" onClick={() => openLesson(l.id)}><span>{l.title}</span><span class="quiet">{l.when}</span></button>
+              <button type="button" class="open" onClick={() => openLesson(l.id)}><span>{l.title}</span><span class="quiet">{cap(l.when)}</span></button>
               <button type="button" class="link" aria-expanded={more === l.id} onClick={() => { setMore(more === l.id ? null : l.id); setName(l.title); setSure(false); }}>Edit</button>
             </div>
             {more === l.id && (

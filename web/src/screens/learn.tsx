@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { act, app, ask, bump, call, go, message, newLesson, openLesson } from "../engine";
+import { act, app, ask, bump, call, go, message, openLesson } from "../engine";
 import type { Chat, Home as HomeData } from "../types";
 import { Button, Icon } from "../ui";
 import { BlockView } from "./blocks";
@@ -67,24 +67,27 @@ const Tile = ({ title, note, action, onClick }: { title: string; note: string; a
 
 function Conversation({ chat }: { chat: Chat }) {
   const list = useRef<HTMLDivElement>(null);
-  const near = useRef(true);
+  /** Following the reply as it grows, until the learner scrolls. */
+  const follow = useRef(true);
   const [editing, setEditing] = useState<number | null>(null);
-  useEffect(() => {
-    // A new question goes to the top of what is read; a growing reply is followed only by
-    // someone already reading its end.
+  // Down to the newest message, but never past the question: a reply is read from its top.
+  const down = () => {
     const l = list.current!;
-    if (near.current) l.scrollTop = l.scrollHeight;
+    const mine = l.querySelectorAll<HTMLElement>(".mine");
+    const top = mine[mine.length - 1]?.offsetTop ?? 0;
+    l.scrollTop = Math.min(l.scrollHeight - l.clientHeight, top - 22);
+  };
+  useEffect(() => {
+    if (follow.current && chat.streaming) down();
   });
   useEffect(() => {
-    near.current = true;
-    list.current!.scrollTop = list.current!.scrollHeight;
+    follow.current = true;
+    down();
   }, [chat.count, chat.id]);
+  const mine = () => (follow.current = false);
   return (
     <section class="talk" aria-label="Conversation">
-      <div class="messages" ref={list} onScroll={(e) => {
-        const l = e.currentTarget;
-        near.current = l.scrollHeight - l.scrollTop - l.clientHeight < 60;
-      }}>
+      <div class="messages" ref={list} onWheel={mine} onTouchMove={mine}>
         {Array.from({ length: chat.count }, (_, i) => {
           const m = message(chat, i);
           const last = i === chat.count - 1;
@@ -156,14 +159,11 @@ function Next({ chat }: { chat: Chat }) {
             Explain it another way <Icon name={ways ? "up" : "more"} size={14} />
           </Button>
         )}
+        {chat.wrapUp && <Button kind="quiet" onClick={() => ask(chat.wrapUp!)}>Wrap up</Button>}
       </div>
       {ways && (
         <div class="ways">{chat.ways.map((w) => <button type="button" onClick={() => ask(w.message)}>{w.label}</button>)}</div>
       )}
-      <div class="row">
-        {chat.wrapUp && <Button kind="quiet" onClick={() => ask(chat.wrapUp!)}>Wrap up</Button>}
-        <Button kind="quiet" onClick={newLesson}>New lesson</Button>
-      </div>
     </div>
   );
 }

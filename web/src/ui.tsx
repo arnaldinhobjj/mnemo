@@ -47,6 +47,9 @@ export const Button = ({ kind = "plain", icon, children, ...rest }: ButtonProps)
   </button>
 );
 
+/** With a capital first letter. */
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 export const Md = ({ text }: { text: string }) => (
   <div class="md" dangerouslySetInnerHTML={{ __html: html(text) }} />
 );

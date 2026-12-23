@@ -38,7 +38,7 @@ export default defineConfig(({ command }) => ({
   base: "./",
   plugins: [policy(command === "serve")],
   oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
-  build: { target: "es2022", chunkSizeWarningLimit: 900 },
+  build: { target: "es2022", assetsInlineLimit: 0, chunkSizeWarningLimit: 900 },
   server: { proxy },
   preview: { proxy },
 }));

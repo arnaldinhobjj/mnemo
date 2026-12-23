@@ -11,6 +11,8 @@ use mnemo_3d::{Model, Pose, Scene, Sim};
 use mnemo_core::palace::Palace;
 use serde_json::{json, Value};
 
+use crate::look;
+
 /// The front half of a cut-open part is taken away.
 const CUT: (Vec3, f32) = (Vec3::Z, 0.0);
 
@@ -169,11 +171,14 @@ impl Stage {
     /// Each vertex's own colour, or the part's, in linear light.
     pub fn colours(&self, part: usize) -> Vec<f32> {
         let p = &self.scene.parts[part];
+        // A palace's houses stand back, so that the objects in them are what is noticed.
+        let house = matches!(self.picks.get(part), Some((_, None)));
         (0..p.mesh.positions.len())
-            .flat_map(|i| match p.mesh.colors.get(i) {
+            .map(|i| match p.mesh.colors.get(i) {
                 Some([r, g, b, a]) if *a > 0.5 => [*r, *g, *b],
                 _ => p.color,
             })
+            .flat_map(|c| if house { look::muted(c) } else { c })
             .map(|c| c.max(0.0).powf(2.2))
             .collect()
     }

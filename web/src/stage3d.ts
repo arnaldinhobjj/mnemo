@@ -52,16 +52,16 @@ export class Stage3D {
     this.env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.scene.environment = this.env;
-    this.scene.environmentIntensity = 0.55;
-    this.key = new THREE.DirectionalLight(0xfff4e6, 2.4);
+    this.scene.environmentIntensity = 0.95;
+    this.key = new THREE.DirectionalLight(0xfff4e6, 2.6);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
     this.key.shadow.normalBias = 0.02;
     this.scene.add(this.key, this.key.target);
-    const rim = new THREE.DirectionalLight(0xbfd4ff, 0.8);
+    const rim = new THREE.DirectionalLight(0xbfd4ff, 1.4);
     rim.position.set(-3, 2, -4);
     this.scene.add(rim);
-    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.35 }));
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.28 }));
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.receiveShadow = true;
     this.scene.add(this.floor);
@@ -109,6 +109,18 @@ export class Stage3D {
         emissive: GLOW,
         emissiveIntensity: 0,
       });
+      // Looking into a cut-open part, its inside is painted as a flat, solid cut face.
+      const face = this.info.note === null ? "vec3(0.72, 0.09, 0.045)" : "mix(diffuseColor.rgb, vec3(1.0), 0.2)";
+      m.onBeforeCompile = (sh) => {
+        const after = (chunk: string, code: string) => {
+          sh.fragmentShader = sh.fragmentShader.replace(`#include <${chunk}>`, `#include <${chunk}>\n${code}`);
+        };
+        after("color_fragment", `if (!gl_FrontFacing) diffuseColor.rgb = ${face};`);
+        after("roughnessmap_fragment", "if (!gl_FrontFacing) roughnessFactor = 0.85;");
+        after("metalnessmap_fragment", "if (!gl_FrontFacing) metalnessFactor = 0.0;");
+        after("normal_fragment_maps", "if (!gl_FrontFacing) normal = normalize((viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz);");
+      };
+      m.customProgramCacheKey = () => face;
       const mesh = new THREE.Mesh(g, m);
       mesh.matrixAutoUpdate = false;
       mesh.castShadow = mesh.receiveShadow = true;

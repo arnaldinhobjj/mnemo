@@ -267,7 +267,9 @@ fn paint(ctx: &CanvasRenderingContext2d, shapes: &[Shape]) {
                 color,
                 centred,
             } => {
-                ctx.set_font(&format!("500 {size}px \"Hanken Grotesk\", sans-serif"));
+                ctx.set_font(&format!(
+                    "500 {size}px \"Hanken Grotesk Variable\", sans-serif"
+                ));
                 ctx.set_text_baseline("middle");
                 ctx.set_text_align(if *centred { "center" } else { "left" });
                 ctx.set_fill_style_str(&css(color));

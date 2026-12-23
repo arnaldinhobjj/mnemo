@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { act, app, bump, call, openLesson, setKey, setSettings, settings } from "../engine";
 import type { You as Data } from "../types";
-import { Button, Page } from "../ui";
+import { Button, cap, Page } from "../ui";
 import { DEPTHS } from "./composer";
 
 export function You() {
@@ -46,7 +46,7 @@ export function You() {
         <>
           <h2>Coming up for review</h2>
           <div class="forecast" role="img" aria-label={`Cards due over the next ${days.length} days: ${days.join(", ")}`}>
-            {days.map((n, d) => <div title={`${n} ${d === 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`}`}><i style={{ height: `${(n / peak) * 100}%` }} /><small>{d === 0 ? "Today" : d % 7 === 0 ? `${d} days` : ""}</small></div>)}
+            {days.map((n, d) => <div title={`${n} ${d === 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`}`}><i style={{ height: `${(n / peak) * 100}%` }} class={n ? "" : "none"} /><small>{d === 0 ? "Today" : d % 7 === 0 ? `${d} days` : ""}</small></div>)}
           </div>
           <button type="button" class="link" onClick={() => setAll(!all)}>{all ? "Two weeks" : "A month"}</button>
         </>
@@ -55,7 +55,7 @@ export function You() {
       {y.ways.length > 0 && (
         <>
           <h2>What works for you</h2>
-          <div class="lines">{y.ways.map((w) => <div class="line"><span>{w.label}</span><span class="quiet">Worked {w.landed} of {w.tried} {w.tried === 1 ? "time" : "times"}</span></div>)}</div>
+          <div class="lines">{y.ways.map((w) => <div class="line"><span>{cap(w.label)}</span><span class="quiet">Worked {w.landed} of {w.tried} {w.tried === 1 ? "time" : "times"}</span></div>)}</div>
         </>
       )}
       <Setup spent={y.spent} cap={y.cap} />

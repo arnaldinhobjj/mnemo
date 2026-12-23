@@ -81,13 +81,13 @@ export function ThreeD({ make, bare, onPick, focus }: {
             {info.parts.length > 1 && (
               <label class="slider">
                 <span>Pull apart</span>
-                <input type="range" min={0} max={1} step={0.01} value={apart} onInput={(e) => { const t = +e.currentTarget.value; setApart(t); view.explode(t); }} />
+                <input type="range" min={0} max={1} step="any" value={apart} onInput={(e) => { const t = +e.currentTarget.value; setApart(t); view.explode(t); }} />
               </label>
             )}
             {info.sliders.map((s) => (
               <label class="slider">
                 <span>{s.label} {+(values[s.name] ?? s.value).toPrecision(3)}{s.unit && ` ${s.unit}`}</span>
-                <input type="range" min={s.min} max={s.max} step={(s.max - s.min) / 100} value={values[s.name] ?? s.value}
+                <input type="range" min={s.min} max={s.max} step="any" value={values[s.name] ?? s.value}
                   onInput={(e) => { const v = +e.currentTarget.value; setValues({ ...values, [s.name]: v }); view.setSlider(s.name, v); }} />
               </label>
             ))}

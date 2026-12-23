@@ -20,6 +20,12 @@ pub fn graphite(c: [f32; 3]) -> [f32; 3] {
     c.map(|v| (base + (v - grey) * 0.74 * keep).clamp(0.0, 1.0))
 }
 
+/// A colour for what only frames the picture: nearly grey, and darker.
+pub fn muted(c: [f32; 3]) -> [f32; 3] {
+    let grey = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    c.map(|v| (grey + (v - grey) * 0.3) * 0.72)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

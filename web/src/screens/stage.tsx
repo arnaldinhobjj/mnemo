@@ -1,10 +1,11 @@
 /** The stage: the lesson's picture, what is being said, and the talking controls. */
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { app, ask, bump, call, message, model, narrator, onStage, palaceStage, picture, setAloud, toggleTalk } from "../engine";
+import { app, ask, bump, call, message, model, narrator, newLesson, onStage, palaceStage, picture, setAloud } from "../engine";
 import { canSpeak } from "../narrator";
 import type { Block, Chat } from "../types";
 import { Button } from "../ui";
+import { Plot } from "./blocks";
 import { ThreeD } from "./three";
 
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -26,11 +27,12 @@ export function Stage({ chat }: { chat: Chat }) {
   const title = (block && "title" in block && block.title) || chat.title;
   const beats = block?.type === "picture" ? block.beats : [];
   const waiting = chat.streaming && !narrator.lines.length;
-  const saying = latest || !s ? narrator.current : "";
-  return (
-    <section class="stage" aria-label="The board">
+    return (
+    <section class={`stage ${block ? "" : "words"}`} aria-label="The board">
       <header>
         <h2>{title}</h2>
+        <span class="space" />
+        <Button class="square" icon="plus" title="New lesson" aria-label="New lesson" onClick={newLesson} />
         {canSpeak && (
           <Button class="square" icon={narrator.aloud ? "sound" : "mute"} title={narrator.aloud ? "Stop reading aloud" : "Read aloud"}
             aria-label="Read aloud" aria-pressed={narrator.aloud} onClick={() => setAloud(!narrator.aloud)} />
@@ -43,13 +45,15 @@ export function Stage({ chat }: { chat: Chat }) {
           <Picture key={key!} m={s.m} b={s.b} block={block} follow={latest} />
         ) : block.type === "model" ? (
           <ThreeD key={key!} make={() => model(s.m, s.b)} />
+        ) : block.type === "plot" ? (
+          <Plot key={key!} p={block} />
         ) : (
           <PalaceHere key={key!} topic={(block as Extract<Block, { type: "palace" }>).topic} />
         )}
       </div>
       <footer>
         <p class="caption" aria-live="polite">
-          {app.waiting || saying || (waiting ? (chat.thinking ? "Thinking about how to explain it…" : "One moment…") : "")}
+          {app.waiting || narrator.current || (waiting ? (chat.thinking ? "Thinking about how to explain it…" : "One moment…") : "")}
         </p>
         <div class="controls">
           {narrator.lines.length > 0 && (
@@ -65,7 +69,6 @@ export function Stage({ chat }: { chat: Chat }) {
               </Button>
             </>
           )}
-          {app.talking && <Button kind="quiet" onClick={toggleTalk}>Stop talking</Button>}
           <span class="space" />
           {beats.length > 1 && latest && <StepBar beats={beats} />}
         </div>
@@ -113,7 +116,7 @@ function Picture({ m, b, block, follow }: { m: number; b: number; block: Extract
     let frame = 0;
     const draw = () => {
       frame = requestAnimationFrame(draw);
-      const { clientWidth: w, clientHeight: h } = box.current!;
+      const { clientWidth: w = 0, clientHeight: h = 0 } = box.current ?? {};
       if (!w || !h) return;
       const dpr = Math.min(2, devicePixelRatio);
       const scale = Math.min(w / W, h / H);

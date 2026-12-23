@@ -2,3 +2,4 @@ node_modules/
 dist/
 dist-test/
 src/engine/
+test/shots/

@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { act, call, go } from "../engine";
 import type { Card } from "../types";
-import { Button, Page } from "../ui";
+import { Button, cap, Page } from "../ui";
 
 type Data = { cards: Card[]; packs: { name: string; count: number; due: number }[] };
 const NEW = { i: null as number | null, front: "", back: "", hint: "", pack: "" };
@@ -39,7 +39,7 @@ export function Cards() {
               {c.front}
               <small>{c.back}</small>
             </span>
-            <span class="quiet">{c.hard ? `Keeps slipping · ${c.due}` : c.due}</span>
+            <span class="quiet">{c.hard ? `Keeps slipping · ${c.due}` : cap(c.due)}</span>
           </button>
         ))}
       </div>

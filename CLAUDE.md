@@ -60,8 +60,19 @@ read its two tables before adding or changing a way Mnemo teaches).
   skill); real clips cost the user money, and nothing paid may start before the learner agrees to
   the price shown on the card. Describe the art style in words, never by a
   studio's name.
+- `crates/mnemo-lesson`: the lesson code with no window in it, shared by the Mac app and the
+  web version: the tutor's prompt (`tutor.rs`), a reply's blocks (`reply.rs`), scenes and
+  animations as shapes, reviews (`review.rs`), breaking in (`interruption.rs`). Keep it free
+  of iced's window, threads and files: it must build for `wasm32-unknown-unknown`.
+- The web version: `crates/mnemo-web` (the engine: lessons, checks, reviews, cards and the
+  palace, called by name with JSON; `three.rs`: 3D as plain arrays; `bindings.rs`: what
+  JavaScript sees) and the page in `web/` (TypeScript, Preact, Three.js, the Graphite look in
+  `web/src/style.css`). No server: everything is kept in the browser, and the learner's
+  Claude key goes from the page straight to Anthropic, never into the engine. Code from a
+  lesson runs only in `web/public/sandbox.html`. Build and check it: `web/README.md`.
 - Before finishing: `cargo fmt`, `cargo clippy --workspace --all-targets` (zero warnings),
-  `cargo test --workspace`.
+  `cargo test --workspace`; and for anything the web version uses, `npm run engine`,
+  `npm run check` and `npm test` in `web/`.
 
 ## Skills: check them on every request
 
