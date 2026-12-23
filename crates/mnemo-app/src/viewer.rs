@@ -10,8 +10,8 @@ use iced::{keyboard, wgpu, Event, Rectangle};
 use mnemo_3d::{OrbitCamera, Pose, Scene};
 
 use crate::renderer::{
-    blend_cameras, fitted_camera, fitted_camera_on, frame_parts, staging, Frame, PartDraw,
-    SceneRenderer, Staging,
+    blend_cameras, fitted_camera, fitted_camera_on, frame_parts, staging, Backdrop, Frame,
+    PartDraw, SceneRenderer, Staging,
 };
 
 /// A fresh key for [`Viewer::scene_key`]. Every viewer shares one GPU cache, so keys must be
@@ -91,6 +91,19 @@ pub struct ViewerState {
     zoom_modifier: bool,
 }
 
+impl ViewerState {
+    /// The pointer's shape: a hand that grabs, or points at a part.
+    pub fn interaction(&self) -> mouse::Interaction {
+        if self.dragging {
+            mouse::Interaction::Grabbing
+        } else if self.hovered.is_some() {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::Grab
+        }
+    }
+}
+
 impl Viewer {
     /// The camera for a view of this size (the fit depends on its aspect ratio).
     pub fn camera(&self, bounds: Rectangle) -> OrbitCamera {
@@ -149,6 +162,75 @@ impl Viewer {
     }
 }
 
+/// Turns pointer and wheel events over a 3D view into messages: drag turns, the wheel pulls
+/// apart (or zooms with Cmd/Ctrl), moving hovers and a click selects. `pick` finds the part
+/// under a point of the view. Shared by every 3D widget.
+pub fn pointer(
+    state: &mut ViewerState,
+    event: &Event,
+    bounds: Rectangle,
+    cursor: mouse::Cursor,
+    track_pointer: bool,
+    pick: impl Fn(iced::Point) -> Option<usize>,
+) -> Option<shader::Action<ViewerMessage>> {
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+            state.zoom_modifier = m.command() || m.control();
+            None
+        }
+        Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            if state.dragging {
+                let last = state.last.replace(*position).unwrap_or(*position);
+                let delta = Vec2::new(position.x - last.x, position.y - last.y);
+                state.travelled += delta.length();
+                return Some(shader::Action::publish(ViewerMessage::Orbit(delta)).and_capture());
+            }
+            let at = cursor.position_in(bounds);
+            let hovered = at.and_then(&pick);
+            if track_pointer && (hovered.is_some() || hovered != state.hovered) {
+                state.hovered = hovered;
+                let at = at.unwrap_or_default();
+                return Some(shader::Action::publish(ViewerMessage::HoverAt(hovered, at)));
+            }
+            if hovered != state.hovered {
+                state.hovered = hovered;
+                return Some(shader::Action::publish(ViewerMessage::Hover(hovered)));
+            }
+            None
+        }
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            cursor.position_in(bounds)?;
+            state.dragging = true;
+            state.travelled = 0.0;
+            state.last = cursor.position();
+            Some(shader::Action::capture())
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
+            state.dragging = false;
+            state.last = None;
+            if state.travelled < CLICK_SLOP {
+                let hit = cursor.position_in(bounds).and_then(pick);
+                return Some(shader::Action::publish(ViewerMessage::Select(hit)).and_capture());
+            }
+            Some(shader::Action::capture())
+        }
+        Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+            cursor.position_in(bounds)?;
+            let dy = match delta {
+                mouse::ScrollDelta::Lines { y, .. } => *y * 0.06,
+                mouse::ScrollDelta::Pixels { y, .. } => *y * 0.002,
+            };
+            let msg = if state.zoom_modifier {
+                ViewerMessage::ZoomBy((1.0 - dy * 4.0).clamp(0.5, 2.0))
+            } else {
+                ViewerMessage::ExplodeBy(dy)
+            };
+            Some(shader::Action::publish(msg).and_capture())
+        }
+        _ => None,
+    }
+}
+
 impl shader::Program<ViewerMessage> for Viewer {
     type State = ViewerState;
     type Primitive = ScenePrimitive;
@@ -160,66 +242,9 @@ impl shader::Program<ViewerMessage> for Viewer {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<shader::Action<ViewerMessage>> {
-        match event {
-            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.zoom_modifier = m.command() || m.control();
-                None
-            }
-            Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if state.dragging {
-                    let last = state.last.replace(*position).unwrap_or(*position);
-                    let delta = Vec2::new(position.x - last.x, position.y - last.y);
-                    state.travelled += delta.length();
-                    return Some(
-                        shader::Action::publish(ViewerMessage::Orbit(delta)).and_capture(),
-                    );
-                }
-                let at = cursor.position_in(bounds);
-                let hovered = at.and_then(|p| self.pick_at(bounds, p));
-                if self.track_pointer && (hovered.is_some() || hovered != state.hovered) {
-                    state.hovered = hovered;
-                    let at = at.unwrap_or_default();
-                    return Some(shader::Action::publish(ViewerMessage::HoverAt(hovered, at)));
-                }
-                if hovered != state.hovered {
-                    state.hovered = hovered;
-                    return Some(shader::Action::publish(ViewerMessage::Hover(hovered)));
-                }
-                None
-            }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                cursor.position_in(bounds)?;
-                state.dragging = true;
-                state.travelled = 0.0;
-                state.last = cursor.position();
-                Some(shader::Action::capture())
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
-                state.dragging = false;
-                state.last = None;
-                if state.travelled < CLICK_SLOP {
-                    let hit = cursor
-                        .position_in(bounds)
-                        .and_then(|p| self.pick_at(bounds, p));
-                    return Some(shader::Action::publish(ViewerMessage::Select(hit)).and_capture());
-                }
-                Some(shader::Action::capture())
-            }
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
-                cursor.position_in(bounds)?;
-                let dy = match delta {
-                    mouse::ScrollDelta::Lines { y, .. } => *y * 0.06,
-                    mouse::ScrollDelta::Pixels { y, .. } => *y * 0.002,
-                };
-                let msg = if state.zoom_modifier {
-                    ViewerMessage::ZoomBy((1.0 - dy * 4.0).clamp(0.5, 2.0))
-                } else {
-                    ViewerMessage::ExplodeBy(dy)
-                };
-                Some(shader::Action::publish(msg).and_capture())
-            }
-            _ => None,
-        }
+        pointer(state, event, bounds, cursor, self.track_pointer, |p| {
+            self.pick_at(bounds, p)
+        })
     }
 
     fn draw(
@@ -228,7 +253,11 @@ impl shader::Program<ViewerMessage> for Viewer {
         _cursor: mouse::Cursor,
         bounds: Rectangle,
     ) -> ScenePrimitive {
-        let mut parts = frame_parts(&self.scene, &self.pose, self.hovered, self.selected);
+        let pose = Pose {
+            cut: self.cutaway.then_some(CUT_PLANE),
+            ..self.pose
+        };
+        let mut parts = frame_parts(&self.scene, &pose, self.hovered, self.selected);
         for &(i, colour) in &self.tints {
             if let Some(p) = parts.get_mut(i) {
                 p.color = colour;
@@ -251,13 +280,7 @@ impl shader::Program<ViewerMessage> for Viewer {
         _bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if state.dragging {
-            mouse::Interaction::Grabbing
-        } else if state.hovered.is_some() {
-            mouse::Interaction::Pointer
-        } else {
-            mouse::Interaction::Grab
-        }
+        state.interaction()
     }
 }
 
@@ -315,6 +338,7 @@ impl shader::Primitive for ScenePrimitive {
             scene_radius: self.staging.radius,
             ground_y: self.staging.ground_y,
             cut: self.cut,
+            backdrop: Backdrop::Paper,
         };
         pipeline.renderer.update(device, queue, &frame);
     }

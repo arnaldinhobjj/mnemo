@@ -5,14 +5,18 @@
 pub mod camera;
 pub mod gltf_load;
 pub mod library;
+pub mod maker;
 pub mod mesh;
+pub mod physics;
 pub mod pick;
 pub mod scene;
 pub mod spec;
 pub mod templates;
 
 pub use camera::OrbitCamera;
+pub use maker::Model;
 pub use mesh::Mesh;
+pub use physics::Sim;
 pub use pick::{Aabb, Ray};
 pub use scene::{Pose, Scene, ScenePart};
 pub use spec::{AssemblySpec, Finish, PartSpec, Shape, SpecError};

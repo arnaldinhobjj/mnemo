@@ -11,10 +11,10 @@ read its two tables before adding or changing a way Mnemo teaches).
 
 - `crates/mnemo-3d`: assembly spec, mesh builders, scene, picking, camera, glTF import,
   templates (engine; memory palace houses and objects), reusable parts library (`library.rs`),
-  models the tutor makes (`maker.rs`: the ```` ```model ```` block and its guide for the tutor;
+  models the tutor makes (`maker.rs`: the ```` ```model ```` block, its guide in `maker/guide.md`, samples in `maker/samples/`;
   `physics.rs`: running them with rapier3d).
-- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, `board.rs` (the window's shape: the rail, the drawer and the board, which shows the lesson's
-  picture, what is being said and the talking controls), `sketch.rs` (drawing on the picture to
+- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, `board.rs` (the window's shape: the
+  rail, the drawer and the board, which shows the lesson's picture, what is being said and the talking controls), `sketch.rs` (drawing on the picture to
   ask about it), `mascot.rs` (Mnemo as a character, with a mood per thing it does),
   `narration.rs` (which line of a reply is being said and the picture's step that goes with
   it), `model_view.rs` (a 3D model the tutor made, on the board),
@@ -107,7 +107,7 @@ Render command (software Vulkan works headless):
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>
 ```
 
-Add `palace` (sample memory palace) or `object` (every palace object on a grid) after
+Add `model` (every made model, or then a sample's name or a file), `palace` (sample memory palace) or `object` (every palace object on a grid) after
 `<out_dir>` to render those instead of the engine.
 
 Chat animations, without a window or GPU:

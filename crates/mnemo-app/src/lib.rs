@@ -4,6 +4,7 @@ pub mod animations;
 pub mod engine_sound;
 pub mod marking;
 pub mod mascot;
+pub mod model_view;
 pub mod narration;
 pub mod notify;
 pub mod pixel;

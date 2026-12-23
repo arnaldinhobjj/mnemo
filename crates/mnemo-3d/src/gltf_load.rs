@@ -131,6 +131,7 @@ fn visit(
                 stage: 0,
                 motion: None,
                 cutaway: false,
+                cut_own: false,
             });
         }
     }

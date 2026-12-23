@@ -1,0 +1,14 @@
+title: Weight on a spring
+units: m
+note: Pull a weight down and let go, and it bobs. Idealised: the spring weighs nothing.
+view: 25 10
+slider stiffness 10 80 30 N/m | Stiffness of the spring
+slider load 0.2 1.5 0.5 kg | Mass of the weight
+
+part Stand | box 0.9 0.06 0.5 | at 0 0.03 0 | wood | note: Keeps everything steady.
++ cylinder 0.025 1.6 | at -0.35 0.8 0 | steel
++ rod 0.02 0.45 | at -0.15 1.55 0 | turn 0 0 90 | steel
+part Hook | ring 0.04 0.01 | at 0 1.5 0 | turn 90 0 0 | brass | note: The spring hangs from here.
+part Weight | cylinder 0.09 0.16 | at 0 0.95 0 | slide y | limit -0.8 0.4 | spring stiffness damping 0.05 | mass load | red metal | note: Gravity pulls it down, the spring pulls it back. A heavier weight bobs more slowly.
++ ring 0.03 0.008 | at 0 0.1 0 | turn 90 0 0 | steel
+part Spring | link Hook Weight | coil 0.05 12 0.007 | chrome | note: The further it is stretched, the harder it pulls.

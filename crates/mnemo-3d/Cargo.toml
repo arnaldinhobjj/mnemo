@@ -11,3 +11,4 @@ thiserror.workspace = true
 glam.workspace = true
 gltf.workspace = true
 earcutr = "0.5"
+rapier3d = "0.36"

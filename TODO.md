@@ -20,6 +20,8 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] Quick match shows fronts and backs of cards, which can also give a quick check away; it doesn't count as showing the idea yet.
 
 - [x] Push the repository to `arnaldinhobjj/mnemo` (SHA-256 repository).
+- [x] Made models: the tutor describes a thing in a `model` block (`mnemo_3d::maker`, `prompt_guide()`), it is built part by part, and real physics runs it (`mnemo_3d::physics`, on rapier3d): hinges, slides, springs, motors, swings, lift, ground, and up to four sliders. `ModelView` (`mnemo-app`'s `model_view.rs`) shows it: orbit, zoom, pull apart, click a part, Run, Start again. Samples: pendulum, walking spider, four-rotor drone, animal cell.
+- [ ] Made models: try them in a real window and on a real Mac (frame rate with the spider running, which is the costliest); see how well real models write the block and tune `guide.md`.
 - [x] Light theme like claude.ai: warm off-white chrome, white panels, light code theme, light 3D studio background and floor.
 - [x] Restyle after Garcy Studio (an Awwwards Site of the Day picked at random): paper off-white, black outlines with hard shadows, pill buttons that turn yellow on hover, acid-yellow accent as a fill only (`ON_ACCENT` / `ACCENT_INK` for text), bundled Inter Display ExtraBold for headings.
 - [x] Main chat screen like claude.ai's: left column with title, new chat, suggestions, streamed Markdown replies, composer (Enter sends, Shift+Enter new line), depth and model pickers, stop; each reply logged in Activity. Replies are placeholders until a provider is connected.

@@ -1348,6 +1348,9 @@ fn scale_shape(shape: Shape, k: f32) -> Shape {
             segments,
         },
         Shape::Sphere { radius } => Shape::Sphere { radius: radius * k },
+        Shape::Ellipsoid { radii } => Shape::Ellipsoid {
+            radii: radii.map(|r| r * k),
+        },
         Shape::Lathe { profile, segments } => Shape::Lathe {
             profile: v2(&profile),
             segments,

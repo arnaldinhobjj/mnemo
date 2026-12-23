@@ -1,0 +1,23 @@
+title: Pendulum
+units: m
+note: A weight on a rod, swinging. Idealised: no air, no friction, and the rod weighs nothing.
+gravity: gravity
+view: 24 12
+slider length 0.4 1.8 1 m | Length of the rod
+slider gravity 1 25 9.81 m/s2 | Gravity
+
+part Base | box 1.5 0.09 0.8 | at 0 0.045 -0.1 | wood | note: The heavy foot that keeps the stand still.
++ box 1.38 0.02 0.68 | at 0 0.1 0 | brown
++ cylinder 0.05 0.03 | at 0.62 -0.055 0.3 | rubber | mirror x z
+part Post | cylinder 0.035 2.3 | at 0 1.24 -0.3 | steel | note: Holds the pivot high enough for the longest rod.
++ cylinder 0.09 0.06 | at 0 -1.1 0 | brass
++ ball 0.05 | at 0 1.17 0 | brass
+part Arm | rod 0.025 0.44 | at 0 2.2 -0.12 | turn 90 0 0 | steel | note: Reaches out so the rod can swing clear of the post.
++ cylinder 0.06 0.12 | at 0 -0.17 0 | darkgrey
+part Angle scale | prism 0.012 -0.42 0, -0.4 0.13, -0.34 0.247, -0.247 0.34, -0.13 0.4, 0 0.42, 0.13 0.4, 0.247 0.34, 0.34 0.247, 0.4 0.13, 0.42 0 | at 0 2.2 -0.06 | turn 90 0 0 | cream | note: Shows how far the rod has swung. A small swing and a slightly bigger one take almost the same time.
++ box 0.008 0.014 0.09 | at 0 0.003 0.35 | navy | repeat 3 around y 30deg
++ box 0.008 0.014 0.09 | at 0 0.003 0.35 | navy | repeat 3 around y -30deg
+part Pivot | cylinder 0.045 0.08 | at 0 2.2 0.1 | turn 90 0 0 | brass | note: The point the rod turns about. Here it has no friction, so the swing never dies down.
+part Weight | ball 0.1 | at 0 (2.2-length) 0.1 | pivot 0 2.2 0.1 | hinge z | start 18deg | mass 1kg | brass | note: Gravity pulls it back to the middle. Making it heavier would not change the time of a swing.
++ cylinder 0.032 0.05 | at 0 0.105 0 | steel
+part Rod | link Pivot Weight | rod 0.011 | steel | note: Its length sets the time of one swing. Four times as long takes twice as long.
