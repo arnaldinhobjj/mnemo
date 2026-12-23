@@ -336,9 +336,11 @@ impl Voice {
             note: None,
             target: Target::Composer,
             engine: Arc::new(Engine::new()),
+            // With several turns (for a conversation), the first is what is dictated.
             mock: std::env::var("MNEMO_VOICE_MOCK")
                 .ok()
-                .filter(|s| !s.is_empty()),
+                .and_then(|s| crate::talk::mock_turns(&s).into_iter().next())
+                .map(|turn| turn.text),
         }
     }
 
