@@ -51,7 +51,7 @@ use mnemo_voice::intent::{
 use mnemo_voice::listen::{self, BargeIn, Standing, Turns, Utterance};
 use mnemo_voice::sentences::Sentences;
 use mnemo_voice::speech::{Audio, Pace, Speaker, SpeechVoice, VAD_FILE};
-use mnemo_voice::{Engine, Language};
+use mnemo_voice::{Engine, Language, Tongue};
 
 pub use mnemo_voice::intent::VideoAsk;
 pub use mnemo_voice::listen::Patience;
@@ -1215,12 +1215,13 @@ fn microphone(whisper: Arc<Engine>, model: PathBuf, language: Language) -> Ears 
     let mic = Recording::start(None);
     // Whisper loads while the learner thinks of what to say.
     let _ = whisper.warm(&model);
+    let mut tongue = Tongue::default();
     Ears {
         hear: Box::new(move || match mic.error() {
             Some(e) => Err(e),
             None => Ok(mic.drain()),
         }),
-        write: Box::new(move |samples| whisper.hear(&model, samples, language)),
+        write: Box::new(move |samples| whisper.hear_turn(&model, samples, language, &mut tongue)),
     }
 }
 
@@ -1250,7 +1251,6 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
     let mut draft: Option<(Span, Written)> = None;
     let mut last_live = Instant::now();
     let mut live = true;
-    let dt = STEP.as_secs_f32();
     while !shared.stop.load(Ordering::Relaxed) {
         std::thread::sleep(STEP);
         let heard = match (ears.hear)() {
@@ -1282,6 +1282,7 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
             done.extend(turns.finish());
         }
         let speech = turns.speaking();
+        let dt = heard.len() as f32 / mnemo_voice::RATE as f32;
         let sounding = shared.talking() || shared.video_playing();
         // Between two halves of a turn they are still being heard.
         shared
@@ -1297,8 +1298,9 @@ fn listen(shared: &Shared, tx: &mpsc::Sender<Event>, mut turns: Turns, mut ears:
                 talked_over = Some(Instant::now());
                 // What they said decides whether it carries on.
                 shared.hold(tx);
-                // Keep the half second before: the learner started before it was sure.
-                accept_from = turns.now().saturating_sub(mnemo_voice::RATE as u64 / 2);
+                // They started before it was sure, and softly.
+                let back = (barge.since() + 0.3) * mnemo_voice::RATE as f32;
+                accept_from = turns.now().saturating_sub(back as u64);
             } else if talked_over.is_none() {
                 accept_from = turns.now() + mnemo_voice::RATE as u64 * 3 / 10;
             }
@@ -2684,6 +2686,105 @@ mod tests {
             "{:?}",
             pressed.elapsed()
         );
+    }
+
+    /// The same loop with a video playing, whose sound the "microphone" hears as well, and
+    /// a learner as quiet as a laptop's own microphone makes them.
+    #[test]
+    fn a_quiet_voice_over_a_video_stops_it_and_is_all_heard() {
+        let Some(dir) = std::env::var_os("MNEMO_TEST_VOICES").map(PathBuf::from) else {
+            return;
+        };
+        const LEARNER: f32 = 0.25;
+        const ECHO: f32 = 0.1;
+        let voice = |v, text: &str| -> Vec<f32> {
+            let a = Speaker::load(v, &dir).unwrap().say(text, "en").unwrap();
+            let s = mnemo_voice::to_whisper_input(&a.samples, 1, a.rate);
+            let from = s.iter().position(|x| x.abs() > 0.02).unwrap();
+            let to = s.iter().rposition(|x| x.abs() > 0.02).unwrap();
+            s[from..to].to_vec()
+        };
+        let film = voice(
+            SpeechVoice::Female1,
+            "Light sets off at the same moment as the sound does. It arrives almost at once, \
+             but the sound takes three seconds for every kilometre. So you see the flash \
+             first and hear the thunder later. Count the seconds between them and divide by \
+             three. That tells you how many kilometres away the storm is.",
+        );
+        let stop = voice(SpeechVoice::Male1, "Stop the video.");
+        let question = voice(
+            SpeechVoice::Male1,
+            "Why is the sound slower than the light?",
+        );
+
+        // What the app plays, what the learner says, and how much Whisper was given.
+        let playing: Arc<Mutex<VecDeque<f32>>> = Arc::default();
+        let room: Arc<Mutex<VecDeque<f32>>> = Arc::default();
+        let saying: Arc<Mutex<&'static str>> = Arc::default();
+        let lengths: Arc<Mutex<Vec<f32>>> = Arc::default();
+        let speakers: Arc<Speakers> = Arc::default();
+        let ears = {
+            let (playing, room) = (playing.clone(), room.clone());
+            let (saying, lengths) = (saying.clone(), lengths.clone());
+            let (start, mut taken) = (Instant::now(), 0usize);
+            let mut tap = speakers.tap(16_000, 1);
+            let mut air: VecDeque<f32> = vec![0.0; 2_400].into();
+            Ears {
+                hear: Box::new(move || {
+                    let due = (start.elapsed().as_secs_f32() * 16_000.0) as usize;
+                    let n = due - taken;
+                    taken = due;
+                    let (mut playing, mut room) = (lock(&playing), lock(&room));
+                    Ok((0..n)
+                        .map(|_| {
+                            let s = playing.pop_front().unwrap_or(0.0);
+                            tap.played(&[s]);
+                            air.push_back(s);
+                            let back = air[1_680] * 0.8 + air[900] * 0.3 + air[10] * 0.1;
+                            air.pop_front();
+                            room.pop_front().unwrap_or(0.0) * LEARNER + 0.0003 + back * ECHO
+                        })
+                        .collect())
+                }),
+                write: Box::new(move |samples| {
+                    lock(&lengths).push(samples.len() as f32 / 16_000.0);
+                    Ok((lock(&saying).to_string(), Some("en")))
+                }),
+            }
+        };
+        let mut s = setup("over-video", "");
+        (s.mock, s.voices_dir, s.speakers) = (None, dir.clone(), speakers);
+        let mut talk = Talk::open(s, Some(ears)).unwrap();
+        until(&talk, |t| t.phase() != Phase::Starting);
+
+        // Nobody speaks: the video isn't stopped by its own sound.
+        talk.set_video(Video::Playing);
+        *lock(&saying) = "Something the video said.";
+        lock(&playing).extend(&film);
+        std::thread::sleep(Duration::from_secs(6));
+        assert_eq!(talk.poll(), []);
+
+        *lock(&saying) = "Stop the video.";
+        lock(&room).extend(&stop);
+        let events = wait_long(&mut talk, |e| matches!(e, Event::Video(_)));
+        assert_eq!(events, [Event::OverVideo, Event::Video(VideoAsk::Pause)]);
+        lock(&playing).clear();
+        talk.set_video(Video::Paused);
+        std::thread::sleep(Duration::from_millis(500));
+
+        // A question begun over its last words is heard from the start.
+        lock(&lengths).clear();
+        talk.set_video(Video::Playing);
+        lock(&playing).extend(&film[film.len() - 40_000..]);
+        std::thread::sleep(Duration::from_millis(1_500));
+        *lock(&saying) = "Why is the sound slower than the light?";
+        lock(&room).extend(&question);
+        until(&talk, |_| lock(&playing).is_empty());
+        talk.set_video(Video::Ready);
+        wait_long(&mut talk, |e| matches!(e, Event::Said { .. }));
+        let heard = lock(&lengths).iter().fold(0.0f32, |m, l| m.max(*l));
+        let whole = question.len() as f32 / 16_000.0;
+        assert!(heard > whole - 0.4, "{heard} of {whole}");
     }
 
     #[track_caller]

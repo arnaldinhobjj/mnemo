@@ -3188,6 +3188,7 @@ dependencies = [
  "sha1 0.10.7",
  "sherpa-onnx",
  "sonora",
+ "sonora-aec3",
  "tar",
  "ureq",
  "whisper-rs",

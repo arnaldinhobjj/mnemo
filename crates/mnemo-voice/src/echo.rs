@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use sonora::config::EchoCanceller;
 use sonora::{AudioProcessing, Config, StreamConfig};
+use sonora_aec3::config::EchoCanceller3Config;
 
 use crate::RATE;
 
@@ -217,9 +218,21 @@ impl Echo {
             echo_canceller: Some(EchoCanceller::default()),
             ..Config::default()
         };
+        // As it comes, it silences whatever might be echo, which is most of a short "stop
+        // the video" said over one. A little echo left is better: [`BargeIn`] and the
+        // speech detector tell it from the learner.
+        //
+        // [`BargeIn`]: crate::listen::BargeIn
+        let mut tuning = EchoCanceller3Config::default();
+        let gentle = &mut tuning.suppressor.normal_tuning;
+        gentle.mask_lf.enr_transparent = 1.09;
+        gentle.mask_lf.enr_suppress = 1.5;
+        gentle.mask_hf.enr_transparent = 0.5;
+        gentle.mask_hf.enr_suppress = 1.0;
         Echo {
             apm: AudioProcessing::builder()
                 .config(config)
+                .echo_canceller3_config(tuning)
                 .capture_config(one)
                 .render_config(one)
                 .build(),

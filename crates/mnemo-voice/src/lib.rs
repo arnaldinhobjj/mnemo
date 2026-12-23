@@ -168,6 +168,49 @@ impl std::fmt::Display for Language {
     }
 }
 
+/// Which language a conversation is in, when Whisper has to detect it. A guess from one or
+/// two words is often wrong ("Yes." heard as German), so a short turn is taken to be in the
+/// language of the turns before it, unless it is clearly in another one: the learner may
+/// be practising one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Tongue {
+    last: Option<&'static str>,
+}
+
+impl Tongue {
+    /// Seconds of speech from which Whisper's guess is taken as it is.
+    const LONG: f32 = 3.0;
+    /// Up to this it is a word or two ("yes", "go on"), which never changes the language.
+    const TINY: f32 = 1.2;
+    /// How sure the guess must be to count at all, and to change the language of a short
+    /// turn; there the language before must also be this unlikely.
+    const SURE: f32 = 0.5;
+    const CLEAR: f32 = 0.6;
+    const UNLIKELY: f32 = 0.1;
+
+    /// The language to write a turn of `seconds` down in, from Whisper's `odds` for each
+    /// language (0 to 1).
+    pub fn settle(&mut self, seconds: f32, odds: &[(&'static str, f32)]) -> Option<&'static str> {
+        let (best, p) = odds.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let Some(last) = self.last else {
+            if p >= Self::SURE {
+                self.last = Some(best);
+            }
+            return Some(best);
+        };
+        let before = odds.iter().find(|(l, _)| *l == last).map_or(0.0, |o| o.1);
+        let changes = if seconds >= Self::LONG {
+            p >= Self::SURE
+        } else {
+            seconds > Self::TINY && p >= Self::CLEAR && before <= Self::UNLIKELY
+        };
+        if changes {
+            self.last = Some(best);
+        }
+        self.last
+    }
+}
+
 /// The learner's voice choices, kept in `voice.json` in the settings folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceSettings {
@@ -481,7 +524,19 @@ impl Engine {
         samples: &[f32],
         language: Language,
     ) -> Result<(String, Option<&'static str>), String> {
-        self.with_model(model_path, |ctx| run(ctx, samples, language))
+        self.with_model(model_path, |ctx| run(ctx, samples, language, None))
+    }
+
+    /// Like [`Engine::hear`] for one turn of a conversation: a detected language takes the
+    /// turns before into account (see [`Tongue`]).
+    pub fn hear_turn(
+        &self,
+        model_path: &Path,
+        samples: &[f32],
+        language: Language,
+        tongue: &mut Tongue,
+    ) -> Result<(String, Option<&'static str>), String> {
+        self.with_model(model_path, |ctx| run(ctx, samples, language, Some(tongue)))
     }
 
     #[cfg(feature = "whisper")]
@@ -525,13 +580,13 @@ fn run(
     ctx: &whisper_rs::WhisperContext,
     samples: &[f32],
     language: Language,
+    tongue: Option<&mut Tongue>,
 ) -> Result<(String, Option<&'static str>), String> {
     use whisper_rs::{FullParams, SamplingStrategy};
     let mut state = ctx
         .create_state()
         .map_err(|e| format!("Couldn't start Whisper: {e}"))?;
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some(language.code));
     params.set_translate(false);
     params.set_no_context(true);
     params.set_suppress_blank(true);
@@ -551,6 +606,23 @@ fn run(
     } else {
         samples
     };
+    // Whisper would detect the language by itself; in a conversation, more is known.
+    let settled = match tongue.filter(|_| language == Language::AUTO) {
+        Some(tongue) => {
+            let odds = state
+                .pcm_to_mel(audio, threads)
+                .and_then(|()| state.lang_detect(0, threads))
+                .map_err(|e| format!("Whisper couldn't transcribe that: {e}"))?
+                .1;
+            let odds: Vec<_> = (0..)
+                .zip(odds)
+                .filter_map(|(id, p)| Some((whisper_rs::get_lang_str(id)?, p)))
+                .collect();
+            tongue.settle(samples.len() as f32 / RATE as f32, &odds)
+        }
+        None => None,
+    };
+    params.set_language(Some(settled.unwrap_or(language.code)));
     state
         .full(params, audio)
         .map_err(|e| format!("Whisper couldn't transcribe that: {e}"))?;
@@ -559,7 +631,9 @@ fn run(
         text.push_str(&segment.to_string());
         text.push(' ');
     }
-    let spoken = if language == Language::AUTO {
+    let spoken = if settled.is_some() {
+        settled
+    } else if language == Language::AUTO {
         whisper_rs::get_lang_str(state.full_lang_id_from_state())
     } else {
         Language::ALL
@@ -571,7 +645,12 @@ fn run(
 }
 
 #[cfg(not(feature = "whisper"))]
-fn run(_: &(), _: &[f32], _: Language) -> Result<(String, Option<&'static str>), String> {
+fn run(
+    _: &(),
+    _: &[f32],
+    _: Language,
+    _: Option<&mut Tongue>,
+) -> Result<(String, Option<&'static str>), String> {
     Err("This build of Mnemo was made without Whisper.".into())
 }
 
@@ -615,6 +694,28 @@ mod tests {
             let _ = stream.write_all(body);
         });
         format!("http://127.0.0.1:{port}/ggml-base.bin")
+    }
+
+    #[test]
+    fn a_short_answer_keeps_the_language_of_the_conversation() {
+        // The odds are Whisper base's own, for these sentences.
+        let mut t = Tongue::default();
+        assert_eq!(t.settle(2.9, &[("en", 0.91), ("hi", 0.02)]), Some("en"));
+        // "Yes." taken for German, however sure; "Yes please." in a noisy room.
+        assert_eq!(t.settle(0.6, &[("de", 0.9), ("en", 0.02)]), Some("en"));
+        assert_eq!(t.settle(1.3, &[("ko", 0.42), ("en", 0.3)]), Some("en"));
+        // A short sentence that is clearly Spanish is Spanish, and so is what follows.
+        assert_eq!(t.settle(2.0, &[("es", 0.98), ("en", 0.01)]), Some("es"));
+        assert_eq!(t.settle(0.5, &[("en", 0.8), ("es", 0.02)]), Some("es"));
+        // A long turn decides by itself, unless Whisper has no idea.
+        assert_eq!(t.settle(4.0, &[("en", 0.55), ("es", 0.4)]), Some("en"));
+        assert_eq!(t.settle(4.0, &[("ja", 0.36), ("en", 0.05)]), Some("en"));
+        // Nothing to go by yet: the guess, which only counts for later when it was sure.
+        let mut t = Tongue::default();
+        assert_eq!(t.settle(0.6, &[("de", 0.4), ("en", 0.3)]), Some("de"));
+        assert_eq!(t.settle(0.6, &[("en", 0.9), ("de", 0.0)]), Some("en"));
+        assert_eq!(t.settle(0.6, &[("de", 0.9), ("en", 0.0)]), Some("en"));
+        assert_eq!(t.settle(1.0, &[]), None);
     }
 
     #[test]
