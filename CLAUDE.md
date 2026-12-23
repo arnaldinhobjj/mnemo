@@ -3,14 +3,22 @@
 Native macOS AI tutor in Rust. Product design: `PLAN.md`. Open work: `TODO.md` (update it
 when you finish or discover work). `AGENTS.md` is the same guide for every AI assistant
 (tools and functions to run, skills index); keep the two in step when either changes.
-Evidence for how to teach: `docs/research/` (a review of the learning-science research;
+Evidence for how to teach: `docs/research/` (a review of the learning-science research,
+and why lessons are conversations with a picture: `learning-by-conversation-and-pictures.md`;
 read its two tables before adding or changing a way Mnemo teaches).
 
 ## Workspace
 
 - `crates/mnemo-3d`: assembly spec, mesh builders, scene, picking, camera, glTF import,
-  templates (engine; memory palace houses and objects), reusable parts library (`library.rs`).
-- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, sidebar (Files / Activity / You / Part),
+  templates (engine; memory palace houses and objects), reusable parts library (`library.rs`),
+  models the tutor makes (`maker.rs`: the ```` ```model ```` block and its guide for the tutor;
+  `physics.rs`: running them with rapier3d).
+- `crates/mnemo-app`: iced 0.14 app, wgpu renderer, `board.rs` (the window's shape: the rail, the drawer and the board, which shows the lesson's
+  picture, what is being said and the talking controls), `sketch.rs` (drawing on the picture to
+  ask about it), `mascot.rs` (Mnemo as a character, with a mood per thing it does),
+  `narration.rs` (which line of a reply is being said and the picture's step that goes with
+  it), `model_view.rs` (a 3D model the tutor made, on the board),
+  sidebar (Files / Activity / You / Part),
   engine run panel, captions, sound, the engine editor (`editor.rs`), the memory palace view
   (`palace_view.rs`), the chat's teaching animations (`animations.rs`; the scene the tutor
   draws for every explanation is `scenes.rs`; both are shown as pixel art by `pixel.rs`) and the keyboard
@@ -40,7 +48,7 @@ read its two tables before adding or changing a way Mnemo teaches).
   C++ compiler to build): the model list, the one-time model download, audio conversion and
   `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through
   sherpa-onnx, or the Mac's `say`), `listen.rs` (Silero voice activity detection, talking
-  over the voice) and `sentences.rs` (a streaming reply as sentences to say). The microphone
+  over the voice, how long to wait), `intent.rs` (what a few words mean while Mnemo talks: carry on, wait, repeat, slower) and `sentences.rs` (a streaming reply as sentences to say). The microphone
   and the background work are `mnemo_app::voice`, the conversation is `mnemo_app::talk`; the
   composer's microphone and wave button and the **Voice input** card are `voice_ui.rs`.
   Never download a real model in a check: point `MNEMO_WHISPER_URL` and `MNEMO_VOICES_URL`

@@ -221,7 +221,9 @@ pub fn prompt_catalog() -> String {
         "Every reply that explains something (a new idea, the same idea explained another \
          way, an answer to how or why) shows exactly one short animation of what it explains: \
          a named animation from the list below when it shows exactly that, otherwise a scene \
-         you write yourself (the ```scene block described after the list). Replies that only \
+         you write yourself (the ```scene block described after the list), or, when its shape in \
+         space or the forces on it are the point, a 3D model (the ```model block) in place of \
+         both. Replies that only \
          ask, check, mark, plan or chat need none, and neither does a short answer about the \
          picture already on the board: point at that one by its labels instead. Put the block \
          first in the reply, so the picture is on the board before you speak about it, and \

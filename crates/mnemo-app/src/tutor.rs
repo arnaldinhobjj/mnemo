@@ -617,6 +617,8 @@ text. A video or an animation adds to your explanation, never replaces it; after
 the learner to use what it showed (predict, explain why, apply it), since watching makes \
 an idea feel clearer than it is.
 
+{}
+
 {}",
         approaches(),
         list(templates::BASES),
@@ -625,7 +627,8 @@ an idea feel clearer than it is.
         list(mnemo_core::video::SUBJECTS),
         mnemo_core::video::MAX_SCENES,
         mnemo_core::video::SCENE_SECONDS,
-        mnemo_app::animations::prompt_catalog()
+        mnemo_app::animations::prompt_catalog(),
+        mnemo_3d::maker::prompt_guide()
     )
 }
 

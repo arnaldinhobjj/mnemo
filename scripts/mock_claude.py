@@ -446,6 +446,27 @@ HEART = ("```scene\n" + HEART_SCENE + "```\n\n"
          "Which side do you think has the thicker wall of muscle, and why?"
          '\n\n```teaching\n{"concept": "The heart is two pumps", "approach": "picture", '
          '"learner": "new", "subject": "Biology"}\n```')
+MODEL_WORDS = {
+    "spider": ("A spider walks on two sets of four legs. While one set pushes, the other swings "
+               "forward, so it always has four feet down.\n\nPress Run, then slow it down. "
+               "Which legs move together?"),
+    "drone": ("A drone stays up because its rotors push air down. Each pair spins the opposite "
+              "way, so the body doesn't twist round.\n\nWhat do you think happens if the "
+              "thrust is less than its weight? Try the slider."),
+    "pendulum": ("A pendulum trades height for speed and back.\n\nWill a longer one swing "
+                 "faster or slower? Guess, then move the slider."),
+}
+
+
+def model_reply(name):
+    """A 3D model the tutor makes: one of the samples kept with the reader."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    at = os.path.join(here, "..", "crates", "mnemo-3d", "src", "maker", "samples")
+    with open(os.path.join(at, name + ".model"), encoding="utf-8") as f:
+        body = f.read().strip()
+    return "```model\n" + body + "\n```\n\n" + MODEL_WORDS[name]
+
+
 HEART_ASIDE = ("A valve is a one-way door made of thin flaps: blood pushes it open one way and "
                "slams it shut if it tries to go back. That shutting is the thump you hear.\n\n"
                "We had got to the left side squeezing. Carry on?")
@@ -494,6 +515,9 @@ def chat_reply(body, system=''):
         return ("Adding a number to x² lifts the whole curve by that much: every point moves "
                 "up by **c**. Before you drag the slider, predict: where will the vertex be "
                 "when c = -2?\n\n```plot\n" + json.dumps(plot) + "\n```")
+    for name in MODEL_WORDS:
+        if name in last.lower():
+            return model_reply(name)
     if 'heart' in last.lower():
         return HEART
     if 'valve' in last.lower() and any('heart' in said(m['content']).lower() for m in body['messages'][:-1]):

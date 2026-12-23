@@ -45,6 +45,8 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, Element, Font, Length, Subscription, Task};
 use mnemo_3d::{gltf_load, templates, AssemblySpec, Pose, Scene};
+use mnemo_app::model_view::{self, ModelView};
+use mnemo_app::narration::{Driver, Narration};
 use mnemo_app::notify;
 use mnemo_app::research;
 use mnemo_app::sketch;
@@ -117,6 +119,14 @@ pub enum VoiceMsg {
     Talk,
     /// Stop what Mnemo is saying aloud.
     TalkSkip,
+    /// Hold the voice where it is, or carry on.
+    TalkPause,
+    /// Say the last sentence again.
+    TalkAgain,
+    /// The learner has finished what they were saying: don't wait for a pause.
+    TalkDone,
+    /// How quickly Mnemo talks.
+    TalkPace(mnemo_voice::speech::Pace),
     PickSpeech(mnemo_voice::speech::SpeechVoice),
     /// Download the chosen speaking voice.
     SetUpSpeech,
@@ -537,6 +547,8 @@ pub enum Message {
     /// the questions about it was picked.
     PointAt(String),
     AskAbout(String),
+    /// The model on the board: turning it, running it, its sliders and its parts.
+    Model(model_view::Msg),
     /// A tenth of a second of the character's life.
     MascotTick,
     /// Shows or hides how Mnemo answers (research, sources, the model…) in the composer.
@@ -812,6 +824,13 @@ pub struct App {
     pub sketch: sketch::Sketch,
     /// The thing in the picture the learner pressed, waiting for them to pick a question.
     pub pointed_at: Option<String>,
+    /// The reply being said aloud, line by line: its place in the conversation, and where
+    /// the voice is in it.
+    pub narration: Option<(usize, Narration)>,
+    /// A question has gone unanswered for a while: a hint is offered on the board.
+    pub offer_help: bool,
+    /// The models the tutor made in this chat, as the learner has left them.
+    pub models: std::collections::HashMap<(usize, usize), ModelView>,
     /// The step the board's picture is held on, by the voice or by the learner.
     beat: Option<Beat>,
     /// The character's clock, in seconds, and until when it is glad about a right answer.
@@ -1857,6 +1876,9 @@ impl App {
             board_pick: None,
             sketch: Default::default(),
             pointed_at: None,
+            narration: None,
+            offer_help: false,
+            models: Default::default(),
             beat: None,
             mascot_t: 0.0,
             pleased_until: None,
@@ -2197,6 +2219,10 @@ impl App {
         } else {
             Subscription::none()
         };
+        let model = match board::current(self).and_then(|k| self.models.get(&k)) {
+            Some(v) if board::shows_mascot(self) => v.subscription().map(Message::Model),
+            _ => Subscription::none(),
+        };
         // Undo, redo and Esc while the learner draws on the board.
         let drawing = if self.sketch.is_drawing() {
             iced::event::listen_with(|event, status, _| match (event, status) {
@@ -2245,6 +2271,7 @@ impl App {
             match_clock,
             drawing,
             mascot,
+            model,
             voice,
             tick,
             stream,
@@ -2316,6 +2343,30 @@ impl App {
                     self.end_talk(None);
                 } else {
                     self.start_talk();
+                }
+            }
+            VoiceMsg::TalkPause => {
+                if let Some(t) = &self.talk {
+                    if t.paused() {
+                        t.resume();
+                    } else {
+                        t.pause();
+                    }
+                }
+            }
+            VoiceMsg::TalkAgain => {
+                if let Some(t) = &self.talk {
+                    t.say_again();
+                }
+            }
+            VoiceMsg::TalkDone => {
+                if let Some(t) = &self.talk {
+                    t.done();
+                }
+            }
+            VoiceMsg::TalkPace(pace) => {
+                if let Some(t) = &self.talk {
+                    t.set_pace(pace);
                 }
             }
             VoiceMsg::TalkSkip => {
@@ -2582,6 +2633,8 @@ impl App {
     fn end_talk(&mut self, why: Option<String>) {
         let Some(t) = self.talk.take() else { return };
         t.stop();
+        self.narration = None;
+        self.offer_help = false;
         match why {
             None => {
                 self.activity
@@ -2618,6 +2671,7 @@ impl App {
                         t.turn = Some((stopped, whisper));
                         t.awaiting = true;
                     }
+                    self.offer_help = false;
                     self.begin(text);
                     self.follow_reply();
                 }
@@ -2640,7 +2694,7 @@ impl App {
                         continue;
                     };
                     let total = at.saturating_duration_since(stopped);
-                    let pause = Duration::from_secs_f32(mnemo_voice::listen::PAUSE);
+                    let pause = self.talk.as_ref().map(Talk::waited).unwrap_or_default();
                     self.activity.record(
                         ActivityKind::Voice,
                         format!(
@@ -2666,11 +2720,49 @@ impl App {
                 talk::Event::Ended(e) => self.end_talk(Some(e)),
             }
         }
+        self.narrate();
         let busy = self.busy();
         if let Some(t) = &mut self.talk {
             if t.awaiting && t.following().is_none() && !t.speaking() && !busy {
                 t.awaiting = false;
             }
+        }
+    }
+
+    /// Follows the voice through the reply: the words under the board and the picture's
+    /// step are the ones being said.
+    fn narrate(&mut self) {
+        let Some(t) = &mut self.talk else { return };
+        let moments = t.moments();
+        for m in &moments {
+            if *m == talk::Moment::Unanswered {
+                self.offer_help = true;
+            }
+            if let Some((_, n)) = &mut self.narration {
+                n.hear(m);
+            }
+        }
+        let Some((msg, n)) = &mut self.narration else {
+            return;
+        };
+        n.tick(std::time::Instant::now());
+        if n.line().is_none() {
+            return;
+        }
+        let msg = *msg;
+        // Only the reply's own picture: one put back on the board keeps its own time.
+        let Some(key) = board::current(self).filter(|k| k.0 == msg) else {
+            return;
+        };
+        if let Some(chat::ReplyBlock::Scene(s)) =
+            self.chat_blocks.get(key.0).and_then(|bs| bs.get(key.1))
+        {
+            let beats = s.beats();
+            let k = self
+                .narration
+                .as_ref()
+                .map_or(0, |(_, n)| n.beat_for(beats));
+            self.hold_beat(key, k);
         }
     }
 
@@ -2682,6 +2774,7 @@ impl App {
             if let Some(i) = messages.len().checked_sub(1) {
                 if messages[i].speaker == Speaker::Mnemo && messages[i].streaming {
                     t.read_reply(i);
+                    self.narration = Some((i, Narration::new(Driver::Voice)));
                 }
             }
         }
@@ -2695,7 +2788,11 @@ impl App {
             t.forget_reply();
             return;
         }
-        t.follow(chat::model_text(&m.text), !m.streaming);
+        let words = chat::model_text(&m.text);
+        t.follow(words, !m.streaming);
+        if let Some((_, n)) = self.narration.as_mut().filter(|(at, _)| *at == i) {
+            n.follow(words, !m.streaming, std::time::Instant::now());
+        }
     }
 
     /// Puts what the learner said into the box they spoke into, after anything already
@@ -3446,6 +3543,21 @@ impl App {
         if now.picture != before.picture {
             self.sketch.new_board(board::ASPECT);
         }
+        // A model the tutor made is set up the first time it is on the board.
+        let blocks = &self.chat_blocks;
+        self.models.retain(|k, view| {
+            matches!(
+                blocks.get(k.0).and_then(|bs| bs.get(k.1)),
+                Some(chat::ReplyBlock::Model(m)) if m.title == view.model().title
+            )
+        });
+        if let Some(k) = now.picture {
+            if let Some(chat::ReplyBlock::Model(m)) =
+                self.chat_blocks.get(k.0).and_then(|bs| bs.get(k.1))
+            {
+                self.models.entry(k).or_insert_with(|| ModelView::new(m));
+            }
+        }
         // Mnemo's opening question needs the conversation's composer back.
         if self.conversation.is_empty() && board::stage(self) == board::Stage::Lesson {
             self.chat_open = true;
@@ -3552,6 +3664,17 @@ impl App {
             Message::AskAbout(question) => {
                 self.pointed_at = None;
                 self.apply(Message::ChatSuggest(question));
+            }
+            Message::Model(m) => {
+                let asked = board::current(self)
+                    .and_then(|k| self.models.get_mut(&k))
+                    .and_then(|v| v.update(m));
+                if let Some(model_view::Event::Ask { name, .. }) = asked {
+                    self.apply(Message::ChatSuggest(format!(
+                        "Tell me more about the {} in this model.",
+                        name.to_lowercase()
+                    )));
+                }
             }
             Message::MascotTick => {
                 self.mascot_t += 0.1;
@@ -5836,6 +5959,14 @@ check it again later without help.",
         if self.research.as_ref().is_some_and(|r| r.ended.is_some()) {
             self.research = None;
         }
+        // Something typed or pressed during a spoken conversation breaks in like words do,
+        // and is answered aloud.
+        if let Some(t) = self.talk.as_mut().filter(|t| t.turn.is_none()) {
+            t.interrupt();
+            t.forget_reply();
+            t.awaiting = true;
+        }
+        self.offer_help = false;
         self.teach_back = None;
         self.attempting = false;
         self.steps_for = None;
@@ -6026,10 +6157,12 @@ check it again later without help.",
                             tutor::PHOTO.to_string()
                         },
                         // Talking out loud: replies written for the ear.
-                        if self.talk.is_some() {
-                            tutor::SPOKEN.to_string()
-                        } else {
-                            String::new()
+                        match &self.talk {
+                            Some(t) => match t.take_interruption() {
+                                Some(cut) => format!("{}\n\n{}", tutor::SPOKEN, cut.context()),
+                                None => tutor::SPOKEN.to_string(),
+                            },
+                            None => String::new(),
                         },
                         // Teach from my sources: the project's own files, to cite.
                         match (&self.project, self.use_sources && self.source_count > 0) {

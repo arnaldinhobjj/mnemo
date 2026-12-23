@@ -43,6 +43,8 @@ pub enum ReplyBlock {
     Predict(Animation),
     /// A short animated scene the reply wrote for what it explains.
     Scene(Box<Scene>),
+    /// A 3D model the reply made, which the learner turns, takes apart and runs.
+    Model(Box<mnemo_3d::Model>),
     Palace(Lesson),
     /// A lesson's explainer video (its storyboard; the clips are made in the background).
     Video(Storyboard),
@@ -281,8 +283,20 @@ fn step_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
     );
 }
 
-/// Animations and Markdown.
+/// Models the tutor made, then animations and Markdown.
 fn plain_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
+    fenced(
+        text,
+        MODEL_FENCE,
+        |body| mnemo_3d::Model::parse(body).ok().map(Box::new),
+        ReplyBlock::Model,
+        out,
+        &moving_blocks,
+    );
+}
+
+/// Animations and Markdown.
+fn moving_blocks(text: &str, out: &mut Vec<ReplyBlock>) {
     out.extend(animations::split(text).into_iter().map(|seg| match seg {
         Segment::Text(t) => {
             ReplyBlock::Markdown(Box::new(markdown::Content::parse(&keep_quote_lines(t))))
@@ -308,6 +322,7 @@ const PROBLEM_FENCE: &str = "```problem";
 const STEPCHECK_FENCE: &str = "```stepcheck";
 const PLAN_FENCE: &str = "```plan";
 pub const PLOT_FENCE: &str = "```plot";
+const MODEL_FENCE: &str = "```model";
 const SAY_FENCE: &str = "```say";
 const PLAYGROUND_FENCE: &str = "```playground";
 const RECAP_FENCE: &str = "```recap";
@@ -1388,7 +1403,9 @@ fn ask_cards(app: &App) -> Element<'_, Message> {
 
 /// Mnemo's opening question, the Talk key, the composer, starters and what is waiting.
 fn start(app: &App) -> Element<'_, Message> {
-    let talk = voice_ui::big_talk_button(app);
+    let talk = column![voice_ui::big_talk_button(app)]
+        .spacing(14)
+        .push(crate::board::talk_controls(app));
     let hello = row![
         crate::board::mascot(app, 190.0),
         column![
@@ -4502,16 +4519,17 @@ fn messages(app: &App) -> Element<'_, Message> {
                             ReplyBlock::Animation(_)
                             | ReplyBlock::Predict(_)
                             | ReplyBlock::Scene(_)
+                            | ReplyBlock::Model(_)
                             | ReplyBlock::Plot(_) => {
                                 let line = crate::board::shelf_line(app, i, b, block);
                                 match block {
-                                    ReplyBlock::Animation(_) | ReplyBlock::Scene(_) => {
-                                        Column::new()
-                                            .push(line)
-                                            .extend(attempt_after_watching(app, i).map(attempt_row))
-                                            .spacing(8)
-                                            .into()
-                                    }
+                                    ReplyBlock::Animation(_)
+                                    | ReplyBlock::Scene(_)
+                                    | ReplyBlock::Model(_) => Column::new()
+                                        .push(line)
+                                        .extend(attempt_after_watching(app, i).map(attempt_row))
+                                        .spacing(8)
+                                        .into(),
                                     _ => line,
                                 }
                             }
@@ -7175,6 +7193,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Predict(_) => "predict",
                 ReplyBlock::Scene(_) => "scene",
+                ReplyBlock::Model(_) => "model",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",
@@ -7222,6 +7241,7 @@ come back tomorrow; the other a little later each time."
                 ReplyBlock::Animation(_) => "anim",
                 ReplyBlock::Predict(_) => "predict",
                 ReplyBlock::Scene(_) => "scene",
+                ReplyBlock::Model(_) => "model",
                 ReplyBlock::Palace(_) => "palace",
                 ReplyBlock::Video(_) => "video",
                 ReplyBlock::Teaching(_) => "teaching",

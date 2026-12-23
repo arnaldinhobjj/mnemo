@@ -237,7 +237,7 @@ fn talk_key(app: &App, size: f32, padding: [u16; 2]) -> Element<'_, Message> {
 }
 
 /// The line above the composer's text during a spoken conversation: what it is doing,
-/// the microphone's level while listening, Skip while Mnemo speaks and Stop talking. Or
+/// the microphone's level while listening, and Skip while Mnemo speaks. Or
 /// why the last one ended, until the next.
 pub fn talk_banner(app: &App) -> Option<Element<'_, Message>> {
     if app.talk.is_none() {
@@ -255,42 +255,26 @@ pub fn talk_banner(app: &App) -> Option<Element<'_, Message>> {
             .into(),
         );
     }
-    // In a narrow chat the hint goes under the line rather than squeezing beside it.
-    Some(
-        iced::widget::responsive(move |size| talk_line(app, size.width < NARROW_BANNER))
-            .height(Length::Shrink)
-            .into(),
-    )
+    Some(talk_line(app))
 }
 
-/// Below this width the banner's hint takes a line of its own.
-const NARROW_BANNER: f32 = 600.0;
-
-fn talk_line(app: &App, narrow: bool) -> Element<'_, Message> {
+fn talk_line(app: &App) -> Element<'_, Message> {
     let Some(t) = &app.talk else {
         return Space::new().height(0).into();
     };
     let phase = t.phase();
-    let (label, hint, colour) = match phase {
-        Phase::Starting => ("Getting ready", "Loading the voice…", ui::BUSY),
-        Phase::Listening => (
-            "Listening",
-            "Speak when you're ready. A short pause ends your turn.",
-            ui::BAD,
-        ),
-        Phase::Hearing => ("Hearing you", "Pause when you're done.", ui::BAD),
-        Phase::WritingDown => (
-            "Writing it down",
-            "Whisper is writing down what you said, on this computer…",
-            ui::BUSY,
-        ),
-        Phase::Thinking => ("Thinking", "Mnemo is working out its answer…", ui::BUSY),
-        Phase::Speaking => ("Speaking", "Talk over Mnemo to interrupt it.", ui::OK),
+    let (label, colour) = match phase {
+        Phase::Starting => ("Getting ready", ui::BUSY),
+        Phase::Listening => ("Listening", ui::BLUE),
+        Phase::Hearing => ("Hearing you", ui::BLUE),
+        Phase::WritingDown => ("Writing down what you said", ui::BUSY),
+        Phase::Thinking => ("Thinking", ui::BUSY),
+        Phase::Speaking => ("Speaking", ui::OK),
     };
     let mut line = row![
-        icon(&ui::WAVE, 13.0, colour),
-        text(format!("Talking with Mnemo · {label}"))
-            .size(12)
+        icon(&ui::WAVE, 14.0, colour),
+        text(label)
+            .size(13)
             .color(TEXT)
             .wrapping(text::Wrapping::None),
     ]
@@ -300,16 +284,11 @@ fn talk_line(app: &App, narrow: bool) -> Element<'_, Message> {
         let lit = (t.level() * 25.0).ceil().clamp(0.0, 5.0) as usize;
         let mut dots = Row::new().spacing(3).align_y(Alignment::Center);
         for i in 0..5 {
-            dots = dots.push(dot(if i < lit { ui::BAD } else { ui::BORDER }, 6.0));
+            dots = dots.push(dot(if i < lit { ui::BLUE } else { ui::BORDER }, 6.0));
         }
         line = line.push(dots);
     }
-    let hint = move || text(hint).size(12).color(MUTED);
-    line = if narrow {
-        line.push(Space::new().width(Length::Fill))
-    } else {
-        line.push(hint().width(Length::Fill))
-    };
+    line = line.push(Space::new().width(Length::Fill));
     if phase == Phase::Speaking {
         line = line.push(
             button(text("Skip").size(12).wrapping(text::Wrapping::None))
@@ -318,17 +297,7 @@ fn talk_line(app: &App, narrow: bool) -> Element<'_, Message> {
                 .on_press(msg(VoiceMsg::TalkSkip)),
         );
     }
-    line = line.push(
-        button(text("Stop talking").size(12).wrapping(text::Wrapping::None))
-            .padding([3, 10])
-            .style(ui::chip)
-            .on_press(msg(VoiceMsg::Talk)),
-    );
-    if narrow {
-        Column::new().spacing(4).push(line).push(hint()).into()
-    } else {
-        line.into()
-    }
+    line.into()
 }
 
 /// The card's part for talking with Mnemo: the speaking voice, its one download, and

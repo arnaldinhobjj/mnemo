@@ -13,10 +13,11 @@ use iced::{border, Alignment, Background, Element, Font, Length, Theme};
 use mnemo_app::mascot::{Mascot, Mood};
 use mnemo_app::sketch;
 use mnemo_app::talk::Phase;
+use mnemo_voice::speech::Pace;
 
 use crate::chat::{self, AnimClock, ReplyBlock};
 use crate::ui::{self, icon, ON_NIGHT, ON_NIGHT_MUTED};
-use crate::{App, Message, Tab};
+use crate::{App, Message, Tab, VoiceMsg};
 
 /// Width over height of the scenes and animations.
 pub const ASPECT: f32 = 1.6;
@@ -221,6 +222,7 @@ pub fn pictures(app: &App) -> Vec<(usize, usize)> {
                     ReplyBlock::Animation(_)
                         | ReplyBlock::Predict(_)
                         | ReplyBlock::Scene(_)
+                        | ReplyBlock::Model(_)
                         | ReplyBlock::Plot(_)
                 )
                 .then_some((m, b))
@@ -245,6 +247,7 @@ fn title_of(block: &ReplyBlock) -> String {
     match block {
         ReplyBlock::Animation(a) | ReplyBlock::Predict(a) => a.title().to_string(),
         ReplyBlock::Scene(s) => s.heading().to_string(),
+        ReplyBlock::Model(m) => m.title.clone(),
         ReplyBlock::Plot(p) if p.title.is_empty() => "Graph".to_string(),
         ReplyBlock::Plot(p) => p.title.clone(),
         _ => String::new(),
@@ -370,6 +373,10 @@ fn lesson(app: &App) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
+            ReplyBlock::Model(_) => match app.models.get(&(m, b)) {
+                Some(view) => view.view(Message::Model),
+                None => Space::new().into(),
+            },
             ReplyBlock::Plot(p) => container(crate::graph::card(p, app.plots.get(&(m, b)), m, b))
                 .style(ui::paper)
                 .into(),
@@ -379,7 +386,9 @@ fn lesson(app: &App) -> Element<'_, Message> {
     };
 
     // The learner's drawing lies over a scene or animation, and the tools under it.
-    let drawable = shown.is_some_and(|(_, k)| !matches!(k, ReplyBlock::Plot(_))) && !covered;
+    let drawable = shown
+        .is_some_and(|(_, k)| !matches!(k, ReplyBlock::Plot(_) | ReplyBlock::Model(_)))
+        && !covered;
     let picture: Element<'_, Message> = if drawable {
         iced::widget::stack![picture, sketch::layer(&app.sketch, Message::Sketch)].into()
     } else {
@@ -467,10 +476,14 @@ fn speech<'a>(
         (_, ReplyBlock::Predict(_)) => None,
         (k, ReplyBlock::Animation(a)) => Some(a.caption(clock(app, k).t)),
         (k, ReplyBlock::Scene(s)) => Some(s.caption(clock(app, k).t)),
+        (_, ReplyBlock::Model(m)) => (!m.note.is_empty()).then(|| m.note.clone()),
         _ => None,
     });
     if let Some(line) = line {
         col = col.push(text(line).size(21).line_height(1.3).color(ON_NIGHT));
+    }
+    if let Some(controls) = talk_controls(app) {
+        col = col.push(controls);
     }
     if let Some(thing) = &app.pointed_at {
         let ask = |label: &'static str, question: String| {
@@ -532,8 +545,106 @@ fn speech<'a>(
 }
 
 /// The sentence being said aloud, if any.
-fn said(_app: &App) -> Option<String> {
-    None
+fn said(app: &App) -> Option<String> {
+    app.talk.as_ref()?;
+    let (_, n) = app.narration.as_ref()?;
+    n.caption().map(str::to_string)
+}
+
+/// During a spoken conversation, what the learner can do right now: hold Mnemo, hear the
+/// line again, say they are done, or take a hint when a question has them stuck.
+pub fn talk_controls(app: &App) -> Option<Element<'_, Message>> {
+    let t = app.talk.as_ref()?;
+    let key = |label: &'static str, m: Message| {
+        button(text(label).size(14))
+            .padding([7, 14])
+            .style(ui::night_button(false))
+            .on_press(m)
+    };
+    let mut r = Row::new().spacing(8).align_y(Alignment::Center);
+    let said_something = app.narration.is_some();
+    match t.phase() {
+        Phase::Starting => r = r.push(note("Getting my voice ready…")),
+        Phase::Thinking => r = r.push(note("Thinking…")),
+        Phase::WritingDown => r = r.push(note("Got it…")),
+        Phase::Speaking => {
+            r = r
+                .push(key("Pause", Message::Voice(VoiceMsg::TalkPause)))
+                .push(key("Say that again", Message::Voice(VoiceMsg::TalkAgain)))
+                .push(pace(t.pace()))
+                .push(note("Or just talk: I'll stop and listen."));
+        }
+        Phase::Hearing => {
+            r = r
+                .push(level(t.level()))
+                .push(key("I'm done", Message::Voice(VoiceMsg::TalkDone)))
+                .push(note("Take your time."));
+        }
+        Phase::Listening if t.paused() => {
+            r = r
+                .push(key("Carry on", Message::Voice(VoiceMsg::TalkPause)))
+                .push(note("Paused. Ask me anything."));
+        }
+        Phase::Listening => {
+            r = r.push(level(t.level()));
+            if app.offer_help {
+                r = r
+                    .push(key(
+                        "Give me a hint",
+                        Message::ChatSuggest("Give me a small hint, not the answer.".into()),
+                    ))
+                    .push(key(
+                        "Ask it another way",
+                        Message::ChatSuggest("Ask me that in a different way.".into()),
+                    ));
+            } else {
+                r = r.push(note("Your turn. I'm listening."));
+            }
+            if said_something {
+                r = r.push(key("Say that again", Message::Voice(VoiceMsg::TalkAgain)));
+            }
+        }
+    }
+    Some(r.wrap().into())
+}
+
+fn note<'a>(words: &'a str) -> Element<'a, Message> {
+    text(words).size(15).color(ON_NIGHT_MUTED).into()
+}
+
+/// How quickly Mnemo talks, as one key that goes to the next speed.
+fn pace<'a>(now: Pace) -> Element<'a, Message> {
+    let (label, next) = match now {
+        Pace::Slower => ("Slower", Pace::Normal),
+        Pace::Normal => ("Usual speed", Pace::Faster),
+        Pace::Faster => ("Faster", Pace::Slower),
+    };
+    tooltip(
+        button(text(label).size(14))
+            .padding([7, 14])
+            .style(ui::night_button(false))
+            .on_press(Message::Voice(VoiceMsg::TalkPace(next))),
+        container(text("How quickly I talk").size(12)).padding([4, 8]),
+        tooltip::Position::Top,
+    )
+    .style(ui::tooltip_box)
+    .into()
+}
+
+/// How loud the learner is, as bars that rise and fall.
+fn level<'a>(now: f32) -> Element<'a, Message> {
+    let mut bars = Row::new().spacing(3).height(22).align_y(Alignment::Center);
+    for share in [0.45, 0.8, 1.0, 0.7, 0.4] {
+        let h = 4.0 + 18.0 * (now * share * 1.4).clamp(0.0, 1.0);
+        bars = bars.push(
+            container(Space::new().width(4).height(h)).style(|_: &Theme| container::Style {
+                background: Some(Background::Color(ui::CYAN)),
+                border: border::rounded(2),
+                ..container::Style::default()
+            }),
+        );
+    }
+    bars.into()
 }
 
 /// The chat's pictures so far, once there are two: press one to put it back.
@@ -598,7 +709,7 @@ fn mood(app: &App) -> (Mood, f32) {
         return match t.phase() {
             Phase::Starting | Phase::WritingDown | Phase::Thinking => (Mood::Thinking, 0.0),
             Phase::Listening | Phase::Hearing => (Mood::Listening, t.level()),
-            Phase::Speaking => (telling, t.level()),
+            Phase::Speaking => (telling, t.voice_level()),
         };
     }
     if let Some(r) = app.voice.recording() {
