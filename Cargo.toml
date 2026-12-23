@@ -7,6 +7,7 @@ members = [
     "crates/mnemo-voice",
     "crates/mnemo-3d",
     "crates/mnemo-lesson",
+    "crates/mnemo-web",
     "crates/mnemo-app",
 ]
 
@@ -37,3 +38,12 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The web version's engine: small to download, quick to run.
+[profile.web]
+inherits = "release"
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

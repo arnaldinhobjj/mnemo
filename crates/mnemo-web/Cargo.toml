@@ -1,0 +1,24 @@
+[package]
+name = "mnemo-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glam.workspace = true
+mnemo-3d = { path = "../mnemo-3d" }
+mnemo-core = { path = "../mnemo-core" }
+mnemo-lesson = { path = "../mnemo-lesson" }
+mnemo-llm = { path = "../mnemo-llm" }
+serde.workspace = true
+serde_json.workspace = true
+web-time = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d"] }

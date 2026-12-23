@@ -1186,29 +1186,35 @@ impl Scene {
         -(code as f32) - 1.0
     }
 
+    /// Beat `beat` when it has been on for `secs`, after one that was on for `before`.
+    fn held(&self, beat: usize, secs: f32, before: f32) -> Moment {
+        let beat = beat.min(self.beats.len() - 1);
+        let run = secs / self.beats[beat].secs;
+        let extra = match beat {
+            0 => 0.0,
+            b => (before - self.beats[b - 1].secs).max(0.0),
+        };
+        Moment {
+            beat,
+            secs,
+            f: run.min(1.0),
+            run,
+            over: match beat {
+                0 => 0.0,
+                b => extra / self.beats[b - 1].secs,
+            },
+            clock: self.beat_span(beat).0 + extra + secs,
+        }
+    }
+
     /// Reads a time back: a held one, or seconds into the loop.
     fn moment(&self, t: f32) -> Moment {
         if t <= -1.0 && t.is_finite() {
             let code = (-t - 1.0) as u32;
-            let beat = ((code / HOLD_STEPS / HOLD_STEPS) as usize).min(self.beats.len() - 1);
+            let beat = (code / HOLD_STEPS / HOLD_STEPS) as usize;
             let secs = (code % HOLD_STEPS) as f32 / pixel::FPS;
             let before = (code / HOLD_STEPS % HOLD_STEPS) as f32 / pixel::FPS;
-            let run = secs / self.beats[beat].secs;
-            let extra = match beat {
-                0 => 0.0,
-                b => (before - self.beats[b - 1].secs).max(0.0),
-            };
-            return Moment {
-                beat,
-                secs,
-                f: run.min(1.0),
-                run,
-                over: match beat {
-                    0 => 0.0,
-                    b => extra / self.beats[b - 1].secs,
-                },
-                clock: self.beat_span(beat).0 + extra + secs,
-            };
+            return self.held(beat, secs, before);
         }
         let clock = tidy(t.rem_euclid(self.period()));
         let mut u = clock;
@@ -1257,6 +1263,13 @@ impl Scene {
             BACKDROP_PLAIN,
             pixel::BOARD_COLS,
         )
+    }
+
+    /// Beat `k` after `secs` (see [`Scene::hold_after`]), smooth and without the night sky,
+    /// for a stage that has a background of its own (the web version's).
+    pub fn bare(&self, k: usize, secs: f32, before: f32) -> Vec<Shape> {
+        self.draw_moment(self.held(k, tidy(secs), tidy(before)))
+            .split_off(BACKDROP_SHAPES)
     }
 
     /// Every labelled thing at `t`, hidden ones too, in the order they were declared.
@@ -1598,8 +1611,11 @@ impl Scene {
 
     /// One frame of the scene as shapes in the 320 × 200 design box.
     pub fn draw(&self, t: f32) -> Vec<Shape> {
+        self.draw_moment(self.moment(t))
+    }
+
+    fn draw_moment(&self, m: Moment) -> Vec<Shape> {
         let mut p = Pen::default();
-        let m = self.moment(t);
         backdrop(&mut p, m.clock);
         let beat = &self.beats[m.beat];
         let poses = self.poses_at(m);

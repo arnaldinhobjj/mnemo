@@ -34,6 +34,7 @@ use mnemo_app::animations::{self, Animation};
 use mnemo_app::research;
 use mnemo_app::scenes::Scene;
 pub use mnemo_lesson::reply::*;
+use mnemo_lesson::review::{done_words, grown_words, review_finish_note};
 
 /// A rendered piece of a message: Markdown, a teaching animation, or the objects a lesson
 /// put in the memory palace.
@@ -347,105 +348,6 @@ pub fn answer_key(key: &keyboard::Key, letters: bool) -> Option<AnswerKey> {
 }
 
 /// A faint reminder that the options can be picked from the keyboard.
-/// When a finished review's checks come back: ones still missed in an hour, ones missed
-/// and then got right on another try (`relearnt`) the next day, ones answered after a hint
-/// at the same gap (they have to be got without it to move on), the rest later.
-/// The ideas a review made solid or mastered, in one line; `None` when there were none.
-/// Positive feedback on real progress (an answer from memory a day later) is what keeps
-/// people wanting to come back, unlike a reward for showing up.
-fn grown_words(grown: &[(String, &str)]) -> Option<String> {
-    let (first, rest) = grown.split_first()?;
-    let one = |(n, s): &(String, &str)| format!("“{n}” is now {s}");
-    Some(match rest.len() {
-        0 => format!(
-            "{}: you remembered it a day or more after learning it.",
-            one(first)
-        ),
-        _ => {
-            let mut all: Vec<String> = grown.iter().map(one).collect();
-            let last = all.pop().unwrap_or_default();
-            format!(
-                "{} and {last}: you remembered them a day or more after learning them.",
-                all.join(", ")
-            )
-        }
-    })
-}
-
-/// The last line of a finished review: whether that was everything due, and when the
-/// next comes back. A session with a clear end, rather than an endless queue.
-fn done_words(left: usize, objects: usize, next: Option<u64>, now: u64) -> String {
-    use mnemo_core::palace::DAY;
-    if left == 0 && objects > 0 {
-        return format!(
-            "That's every card due. {objects} memory palace object{} {} due too: walk the \
-palace when you're ready.",
-            if objects == 1 { "" } else { "s" },
-            if objects == 1 { "is" } else { "are" }
-        );
-    }
-    if left > 0 {
-        return format!(
-            "{left} more {} due. Take a break first, or start another review when you're ready.",
-            if left == 1 { "is" } else { "are" }
-        );
-    }
-    match next {
-        Some(t) if t.saturating_sub(now) <= 2 * 60 * 60 => {
-            "That's everything due for now. The ones to try again come back in about an hour."
-                .to_string()
-        }
-        Some(t) if t.saturating_sub(now) < DAY / 2 => {
-            "That's everything due for now. A few come back later today.".to_string()
-        }
-        Some(t) => format!(
-            "That's everything due. You're done for today: the next review is {}.",
-            mnemo_core::stats::due_words(t, now)
-        ),
-        None => "That's everything due. You're done for today.".to_string(),
-    }
-}
-
-fn review_finish_note(total: usize, right: usize, helped: usize, relearnt: usize) -> String {
-    let missed = total - right;
-    let still = missed.saturating_sub(relearnt);
-    let clean = right - helped;
-    if missed == 0 && helped == 0 {
-        return "Each comes back a little later next time, so it sticks.".to_string();
-    }
-    let the = |n: usize| if n == 1 { ("one", "s") } else { ("ones", "") };
-    let mut parts = Vec::new();
-    if still > 0 {
-        let (w, s) = the(still);
-        parts.push(if relearnt > 0 {
-            format!("the {w} still missed come{s} back in an hour")
-        } else {
-            format!("the {w} you missed come{s} back in an hour")
-        });
-    }
-    if relearnt > 0 {
-        let (w, s) = the(relearnt);
-        parts.push(format!(
-            "the {w} you got on another try come{s} back tomorrow"
-        ));
-    }
-    if helped > 0 {
-        let (w, s) = the(helped);
-        parts.push(format!(
-            "the {w} you needed a hint for come{s} back at the same gap, to try without it"
-        ));
-    }
-    if clean > 0 {
-        let who = if clean == 1 { "other" } else { "others" };
-        parts.push(format!("the {who} a little later each time"));
-    }
-    let mut note = parts.join("; ");
-    if let Some(first) = note.get(..1) {
-        note.replace_range(..1, &first.to_uppercase());
-    }
-    note + "."
-}
-
 fn keys_hint<'a>(options: usize) -> Element<'a, Message> {
     text(format!("Keys 1–{}", options.min(5)))
         .size(11)
